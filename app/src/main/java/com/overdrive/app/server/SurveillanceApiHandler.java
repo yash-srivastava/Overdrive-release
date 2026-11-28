@@ -781,6 +781,9 @@ public class SurveillanceApiHandler {
                         com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected(),
                         vehicleConfig.optString("modelId", ""),
                         vehicleConfig.optString("modelSource", "")));
+        // D50F head units: only the DMS toggle applies (D50fDmsOffApplier).
+        config.put("assistOffDmsAvailable",
+                com.overdrive.app.byd.assist.D50fDmsOffApplier.available());
         // HV-battery SoC surveillance cutoff (%). Lives in the "power" section
         // (the key SocCutoffMonitor reads), NOT "surveillance" — surface it on
         // the surveillance config so the General-tab slider can hydrate. 0=Off.

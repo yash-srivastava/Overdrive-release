@@ -115,6 +115,8 @@ BYD.surveillance = {
         // rows stay disabled otherwise. Immediate-save, never part of the Apply diff.
         assistOff: { cpd: false, lda: false, elka: false, dms: false },
         assistOffAvailable: false,
+        // D50F head units: only the DMS row applies (server flag).
+        assistOffDmsAvailable: false,
         // Low-power-while-parked master toggle (mirrors camera.surveillanceIdleThrottle
         // + oemDashcam.idleThrottleWhenParked, which are driven together). Default
         // false = today's behaviour (full idle frame rate). Hydrated from
@@ -2992,17 +2994,39 @@ BYD.surveillance = {
      */
     applyAssistOffUI() {
         const available = this.config.assistOffAvailable === true;
+        // D50F: only the DMS row is offered; the other rows are hidden.
+        const dmsOnly = !available && this.config.assistOffDmsAvailable === true;
         const self = this;
         this._assistOffControls.forEach(function (control) {
             const toggle = document.getElementById(self._assistOffInputId(control));
             if (!toggle) return;
+            const on = available || (dmsOnly && control === 'dms');
             toggle.checked = self._assistOffEnabled(control);
-            toggle.disabled = !available;
+            toggle.disabled = !on;
             const row = toggle.closest ? toggle.closest('.setting-row') : null;
-            if (row) row.style.opacity = available ? '' : '0.6';
+            if (row) {
+                row.style.opacity = on ? '' : '0.6';
+                row.style.display = dmsOnly && control !== 'dms' ? 'none' : '';
+            }
         });
+        this._setAssistOffText('survAssistOffSection', dmsOnly
+            ? 'surveillance.assist_off_section_d50f' : 'surveillance.assist_off_section');
+        const dmsRow = document.getElementById('survAssistOffDmsRow');
+        const dmsDesc = dmsRow ? dmsRow.querySelector('.setting-desc') : null;
+        if (dmsDesc) {
+            this._setAssistOffText(dmsDesc, dmsOnly
+                ? 'surveillance.assist_off_dms_desc_d50f' : 'surveillance.assist_off_dms_desc');
+        }
         const hint = document.getElementById('survAssistOffUnavailableHint');
-        if (hint) hint.style.display = available ? 'none' : 'block';
+        if (hint) hint.style.display = available || dmsOnly ? 'none' : 'block';
+    },
+
+    _setAssistOffText(target, key) {
+        const el = typeof target === 'string' ? document.getElementById(target) : target;
+        if (!el || el.getAttribute('data-i18n') === key) return;
+        el.setAttribute('data-i18n', key);
+        const text = BYD.i18n && BYD.i18n.t ? BYD.i18n.t(key) : '';
+        if (text && text !== key) el.textContent = text;
     },
 
     /**

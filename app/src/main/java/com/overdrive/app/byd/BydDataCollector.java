@@ -620,6 +620,8 @@ public class BydDataCollector {
                     if (Boolean.TRUE.equals(accOn) && collector.isDiLink5ProducerActive()) {
                         com.overdrive.app.byd.assist.DiLink5AssistOffApplier
                                 .onProducerStarted(appContext);
+                        com.overdrive.app.byd.assist.D50fDmsOffApplier
+                                .onProducerStarted(appContext);
                     }
                     return;
                 }
@@ -5907,8 +5909,10 @@ public class BydDataCollector {
             if (isOn) {
                 com.overdrive.app.byd.assist.DiLink5AssistOffApplier.onAccOn(
                         context, pollSchedulerGeneration.get());
+                com.overdrive.app.byd.assist.D50fDmsOffApplier.onAccOn(context);
             } else {
                 com.overdrive.app.byd.assist.DiLink5AssistOffApplier.onAccOff();
+                com.overdrive.app.byd.assist.D50fDmsOffApplier.onAccOff();
             }
         }
         if (isDiLink5ProducerActive()) startFastDynamicsPoll();

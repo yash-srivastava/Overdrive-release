@@ -2914,6 +2914,8 @@
     "assist_off_elka_desc": "Turns emergency lane keeping assist (ELKA) off after each power-on and reads it back to confirm. ELKA can steer the car; disable it only if you accept that. Only applied while stationary.",
     "assist_off_dms": "Driver monitoring (Cabin Perception) off at every ignition",
     "assist_off_dms_desc": "Asks the car's settings service to turn the driver monitoring switches (monitoring, fatigue, attention) off after each power-on. This route has no readback, so the status can only say the request was sent; check Settings › Cabin Perception on the car.",
+    "assist_off_section_d50f": "Driver monitoring: turn it off at every ignition",
+    "assist_off_dms_desc_d50f": "Turns the Driver Monitoring System, Fatigue Driving Warning and Distraction Driving Warning switches off after each power-on, then reads them back to confirm. Only applied while the car is stationary.",
     "assist_off_confirm_title": "Turn a driver-assistance feature off at every ignition?",
     "assist_off_confirm_body": "This disables a driver-assistance feature at EVERY ignition, as soon as the car's assist service is ready and only while the car is stationary. The car would otherwise keep or restore that feature on each power cycle. The write is read back to confirm where the car offers a readback. Enable it only if you understand what this feature does on your car.",
     "assist_off_confirm_ok": "Enable",
