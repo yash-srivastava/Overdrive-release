@@ -1196,6 +1196,20 @@ public class SurveillanceEngineGpu {
             return aiQuadrantQueue.isEmpty();
         }
     }
+
+    // Night block diagnostic, logged with the V2 stats; off for good if the
+    // loaded native library predates it.
+    private boolean nightBlockDiagUnavailable = false;
+
+    private String drainNightBlockDiag(int q) {
+        if (nightBlockDiagUnavailable) return null;
+        try {
+            return NativeMotion.drainNightBlockDiag(q);
+        } catch (UnsatisfiedLinkError e) {
+            nightBlockDiagUnavailable = true;
+            return null;
+        }
+    }
     
     // Foveated AI cropping: high-res 640×640 crop from raw camera strip
     private FoveatedCropper foveatedCropper = null;
@@ -5209,6 +5223,11 @@ public class SurveillanceEngineGpu {
                 logger.info(String.format("  Q%d[%s]: %s active=%d confirmed=%d component=%d luma=%.0f",
                         q, MotionPipelineV2.QUADRANT_NAMES[q], status,
                         r.activeBlocks, r.confirmedBlocks, r.componentSize, r.meanLuma));
+                String night = drainNightBlockDiag(q);
+                if (night != null) {
+                    logger.info(String.format("  Q%d[%s] night blocks: %s",
+                            q, MotionPipelineV2.QUADRANT_NAMES[q], night));
+                }
             }
             
             // SOTA: Auto day/night mode switch based on ambient light.
