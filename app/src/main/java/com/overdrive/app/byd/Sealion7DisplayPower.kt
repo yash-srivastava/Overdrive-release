@@ -79,11 +79,15 @@ internal class Sealion7DisplayPower(
                     val previous = reading
                     val now = elapsedNanos()
                     reading = result?.takeIf { sample ->
-                        // The gauge reports changes. A new healthy dump can confirm a steady value.
+                        val fresh = sample.eventNs > boundary && now - sample.observedNs in 0..maxAgeNs
+                        // The gauge only reports changes, so a steady parked value keeps an old event.
+                        // After an ACC edge (the boundary), anything it reported since is current.
+                        if (boundary >= 0L) return@takeIf fresh
+                        // No edge seen since this daemon started: the event may predate this ignition,
+                        // so require a recent event, or a fresh dump confirming the accepted one.
                         val continuous = previous != null && sample.eventNs == previous.eventNs &&
                             sample.kw == previous.kw && sample.observedNs - previous.observedNs in 0..maxAgeNs
-                        sample.eventNs > boundary && now - sample.observedNs in 0..maxAgeNs &&
-                            (now - sample.eventNs in 0..maxAgeNs || continuous)
+                        fresh && (now - sample.eventNs in 0..maxAgeNs || continuous)
                     }
                     nextRefreshNs = (reading?.observedNs ?: now) +
                         TimeUnit.MILLISECONDS.toNanos(CarSvcTelemetry.DUMP_TTL_MS)
