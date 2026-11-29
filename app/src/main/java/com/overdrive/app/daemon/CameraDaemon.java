@@ -1196,7 +1196,7 @@ public class CameraDaemon {
         // listener that start()s/stop()s it live when the user flips the toggle. No daemon
         // restart needed either way.
         try {
-            roadSense = new com.overdrive.app.roadsense.RoadSenseController(sharedAppContext);
+            roadSense = new com.overdrive.app.roadsense.RoadSenseController();
             roadSense.attach();
             log("RoadSense controller attached (starts iff enabled)");
         } catch (Throwable t) {
@@ -7214,8 +7214,6 @@ public class CameraDaemon {
     // Failed attempts release their claim so reconciliation can retry.
     private static final int ACC_EFFECT_LEDGER_SIZE = 64;
     private static final AccEffectLedger persistedAccEventGenerations =
-        new AccEffectLedger();
-    private static final AccEffectLedger notifiedTripAccGenerations =
         new AccEffectLedger();
     // Once-per-generation guard for the RecordingModeManager ACC-OFF dispatch
     // (audit: arm/disarm notification storm). RMM's OFF handler activates mode

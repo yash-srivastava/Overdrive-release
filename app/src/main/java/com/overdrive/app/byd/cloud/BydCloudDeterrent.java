@@ -33,8 +33,6 @@ public final class BydCloudDeterrent {
     private static final String TAG = "BydCloudDeterrent";
     private static final DaemonLogger logger = DaemonLogger.getInstance(TAG);
 
-    private static final long DEFAULT_COOLDOWN_MS = 15_000; // 15 seconds
-
     /** Surveillance-config deadline (epoch ms) the ACC judge reads to confirm an ON reading seen right after our own command. */
     public static final String ACTUATION_UNTIL_KEY = "deterrentActuationUntilMs";
     private static final long ACTUATION_WINDOW_MS = 55_000; // covers a cloud fallback; replaced once the command returns

@@ -20,9 +20,7 @@ import java.lang.reflect.Method;
  *   // Now Safe.s() / S.d() / Enc.* works correctly
  */
 public final class DaemonBootstrap {
-    
-    private static final String TAG = "DaemonBootstrap";
-    
+
     // Hardcoded - this is the ONLY place we need to hardcode the package name
     // It's required to break the chicken-egg problem (can't decrypt package name without context)
     private static final String BOOTSTRAP_PACKAGE = "com.overdrive.app";

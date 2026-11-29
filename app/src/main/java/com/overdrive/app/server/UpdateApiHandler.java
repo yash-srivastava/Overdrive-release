@@ -42,7 +42,6 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public class UpdateApiHandler {
 
-    private static final String TAG = "UpdateApi";
     private static final String PROGRESS_FILE = com.overdrive.app.util.ScratchRoot.path("overdrive_update_progress.json");
 
     // One install at a time. AtomicReference so we don't hold an updater past
