@@ -1319,6 +1319,13 @@ public class GpuMosaicRecorder {
             if (encoder != null && encoder.triggerEventRecording(outputPath, postRecordDurationMs)) {
                 recording = true;
                 frameCount = 0;
+
+                try {
+                    com.overdrive.app.storage.StorageManager.getInstance().setRecordingActive(true);
+                } catch (Exception e) {
+                    logger.warn("Could not set recording active state: " + e.getMessage());
+                }
+
                 logger.info("Recording started: " + outputPath);
                 return TriggerResult.STARTED;
             }
