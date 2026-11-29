@@ -704,10 +704,15 @@ public class SurveillanceEngineGpu {
     private boolean yoloReleased = false;
     // Drive-time unload: YOLO only runs while armed with ACC off, so after
     // YOLO_IDLE_RELEASE_MS of ACC on (disarmed) the interpreter is closed and
-    // enable() reloads it before arming. Both guarded by yoloLifecycleLock.
+    // enable() reloads it before arming. The same applies when the car is parked
+    // with sentry disarmed (a safe location, sentry off) for YOLO_IDLE_RELEASE_MS.
+    // All guarded by yoloLifecycleLock.
     private static final long YOLO_IDLE_RELEASE_MS = 5 * 60_000L;
     private java.util.concurrent.ScheduledFuture<?> yoloIdleCheck = null;
     private boolean yoloClosedForDrive = false;
+    // elapsedRealtime since when the loaded detector has been unused (engine
+    // disarmed); 0 while armed.
+    private long yoloIdleSinceMs = 0L;
     
     // Object detection filters (SOTA: Quadrant-relative height filter in YoloDetector)
     private float minObjectSize = 0.12f;  // 12% of QUADRANT height (~8m for person in 2x2 grid)
@@ -8160,6 +8165,9 @@ public class SurveillanceEngineGpu {
             if (yoloIdleCheck != null) yoloIdleCheck.cancel(false);
             yoloIdleCheck = null;
             if (yoloReleased || yoloDetector == null) return;
+            if (!active && yoloIdleSinceMs == 0L) {
+                yoloIdleSinceMs = android.os.SystemClock.elapsedRealtime();
+            }
             try {
                 yoloIdleCheck = aiScheduler.schedule(this::yoloIdleCheckTick,
                         Math.max(60_000L, delayMs), java.util.concurrent.TimeUnit.MILLISECONDS);
@@ -8204,10 +8212,33 @@ public class SurveillanceEngineGpu {
                         logger.warn("YOLO scratch release failed: " + t.getMessage());
                     }
                     if (onSince > 0) nextDelay = YOLO_IDLE_RELEASE_MS - onFor;
+                } else {
+                    // Parked and disarmed: nothing runs YOLO until the next arm, which
+                    // reloads it (preloadYoloForArm / ensureYoloForArm).
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    long idleFor = yoloIdleSinceMs > 0L ? now - yoloIdleSinceMs : 0L;
+                    if (parkedYoloIdleExpired(yoloIdleSinceMs, now)) {
+                        try {
+                            det.close();
+                        } catch (Throwable t) {
+                            logger.warn("YoloDetector close failed: " + t.getMessage());
+                        }
+                        yoloDetector = null;
+                        yoloClosedForDrive = true;
+                        logger.info("YOLO detector closed: parked with sentry disarmed for "
+                                + (idleFor / 1000) + " s (reloaded before next arm)");
+                        return;
+                    }
+                    if (yoloIdleSinceMs > 0L) nextDelay = YOLO_IDLE_RELEASE_MS - idleFor;
                 }
                 scheduleYoloIdleCheck(nextDelay);
             }
         }
+    }
+
+    /** True once a parked, disarmed engine has left YOLO unused for YOLO_IDLE_RELEASE_MS. */
+    static boolean parkedYoloIdleExpired(long idleSinceMs, long nowMs) {
+        return idleSinceMs > 0L && nowMs - idleSinceMs >= YOLO_IDLE_RELEASE_MS;
     }
 
     private boolean yoloNeedsArmReload() {
@@ -8248,6 +8279,7 @@ public class SurveillanceEngineGpu {
         synchronized (yoloLifecycleLock) {
             if (yoloIdleCheck != null) yoloIdleCheck.cancel(false);
             yoloIdleCheck = null;
+            yoloIdleSinceMs = 0L;
         }
         if (continuousMode || !aiEnabled || !yoloNeedsArmReload()) return;
         if (!preloadTried) {
@@ -12748,7 +12780,11 @@ public class SurveillanceEngineGpu {
     }
 
     private void disableLocked() {
+        synchronized (yoloLifecycleLock) {
+            yoloIdleSinceMs = android.os.SystemClock.elapsedRealtime();
+        }
         // ACC-on disarm: drop YOLO scratch within a minute, unload it after the drive delay.
+        // Parked disarm: unload it after the same delay.
         scheduleYoloIdleCheck(com.overdrive.app.monitor.AccMonitor.isAccOn() ? 0 : YOLO_IDLE_RELEASE_MS);
         // Sentry disarmed → publish surveillanceArmed=off (before the continuous-mode
         // early return so both modes emit it). try/catch — never blocks teardown.
