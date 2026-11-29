@@ -199,8 +199,9 @@ object UnifiedConfigManager {
         if (stamped <= 0L || configFile.lastModified() != stamped) return false
         if ((System.currentTimeMillis() / 1000L) <= (stamped / 1000L)) return false
         val readStartNanos = System.nanoTime()
+        // Leave room for the TTL this restamp grants, so a parse is reused at most 5 s.
         if (readStartNanos - source.parsedAtNanos >= java.util.concurrent.TimeUnit.MILLISECONDS
-                .toNanos(CONTENT_REVALIDATE_MAX_MS)) return false
+                .toNanos(CONTENT_REVALIDATE_MAX_MS - CACHE_REVALIDATE_MS)) return false
         val text = try { configFile.readText() } catch (e: Exception) { return false }
         if (text != source.text || freshnessGeneration.get() != source.generation) return false
         lastFreshnessCheckNanos.set(readStartNanos)
