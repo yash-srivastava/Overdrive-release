@@ -282,6 +282,10 @@ class YoloDetector(private val context: Context) {
             // versus the encoder/drainer (nice -2) keeps the encoder fed
             // even when YOLO threads happen to land on the same physical
             // core.
+            // setNumThreads reaches only the kernels XNNPACK leaves out (33 of 435 nodes on
+            // yolo26n with LiteRT 1.4). The default XNNPACK delegate itself runs on one
+            // thread, the cheapest choice measured on DiLink 3 at the 500 ms AI cadence:
+            // 2-4 threads cut latency but raise CPU by 60-140%.
             try {
                 val cpuOptions = Interpreter.Options()
                 cpuOptions.setNumThreads(4)
