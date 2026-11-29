@@ -16,7 +16,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
-/** Content revalidation keeps the cache only for the exact text it was parsed from. */
+/** Content revalidation keeps the cache only for the exact bytes it was parsed from. */
 public class ConfigCacheContentRevalidationTest {
 
     private static final String TEXT = "{\"surveillance\":{\"enabled\":true}}";
@@ -89,9 +89,10 @@ public class ConfigCacheContentRevalidationTest {
         ((AtomicLong) field("lastModified").get(null)).set(file.lastModified());
         Class<?> type = Class.forName("com.overdrive.app.config.UnifiedConfigManager$CacheSource");
         Constructor<?> ctor = type.getDeclaredConstructor(
-                long.class, JSONObject.class, String.class, long.class);
+                long.class, JSONObject.class, byte[].class, long.class);
         ctor.setAccessible(true);
-        field("cacheSource").set(null, ctor.newInstance(generation, config, text, parsedAtNanos));
+        field("cacheSource").set(null, ctor.newInstance(
+                generation, config, text.getBytes(StandardCharsets.UTF_8), parsedAtNanos));
     }
 
     private boolean revalidate(JSONObject config) throws Exception {

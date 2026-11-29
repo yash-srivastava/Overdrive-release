@@ -159,11 +159,11 @@ object UnifiedConfigManager {
     private val lastFreshnessCheckNanos = AtomicLong(0)
     private val freshnessGeneration = AtomicLong(0)
 
-    /** The exact text [config] was parsed from, recorded only where nothing was applied on top. */
+    /** The exact bytes [config] was parsed from, recorded only where nothing was applied on top. */
     private class CacheSource(
         val generation: Long,
         val config: JSONObject,
-        val text: String,
+        val bytes: ByteArray,
         val parsedAtNanos: Long
     )
     @Volatile
@@ -187,7 +187,7 @@ object UnifiedConfigManager {
     }
 
     /**
-     * After the 1 s TTL, keep the cache when the file still holds exactly the text it was
+     * After the 1 s TTL, keep the cache when the file still holds exactly the bytes it was
      * parsed from: the reparse would rebuild the same object. Same mtime and same-second
      * guard as [isCacheFresh]; any difference, a newer stamp, a corruption latch or more
      * than [CONTENT_REVALIDATE_MAX_MS] since the parse falls back to the full reload.
@@ -202,8 +202,10 @@ object UnifiedConfigManager {
         // Leave room for the TTL this restamp grants, so a parse is reused at most 5 s.
         if (readStartNanos - source.parsedAtNanos >= java.util.concurrent.TimeUnit.MILLISECONDS
                 .toNanos(CONTENT_REVALIDATE_MAX_MS - CACHE_REVALIDATE_MS)) return false
-        val text = try { configFile.readText() } catch (e: Exception) { return false }
-        if (text != source.text || freshnessGeneration.get() != source.generation) return false
+        val bytes = try { configFile.readBytes() } catch (e: Exception) { return false }
+        if (!bytes.contentEquals(source.bytes) || freshnessGeneration.get() != source.generation) {
+            return false
+        }
         lastFreshnessCheckNanos.set(readStartNanos)
         return true
     }
@@ -1488,7 +1490,9 @@ object UnifiedConfigManager {
                     cachedConfig = config
                     val publishedGeneration = stampFreshness(configFile.lastModified())
                     if (!migrationNeeded) {
-                        cacheSource = CacheSource(publishedGeneration, config, content, System.nanoTime())
+                        cacheSource = CacheSource(
+                            publishedGeneration, config, content.toByteArray(Charsets.UTF_8), System.nanoTime()
+                        )
                     }
                     // DEBUG-only: this fires on every genuine reparse (the mtime
                     // early-return above gates unchanged loads), so a 2-3Hz writer
