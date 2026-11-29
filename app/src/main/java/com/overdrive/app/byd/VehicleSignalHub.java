@@ -4,17 +4,18 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.LongSupplier;
 
 /**
- * The newest DiLink 3/4 SDK reading of a few dynamics signals, from any live read or HAL push. A poller
- * that accepts a value up to maxAgeMs old reuses it instead of making its own binder call; a miss means
- * "read directly", exactly as before. Nothing here blocks or reads the car, so a stuck getter only ever
- * holds the caller that made it. Each value carries the unit factor it was converted with, and a value
- * converted under another factor is never served.
+ * The newest DiLink 3/4 SDK reading of selected vehicle signals, from any live read or HAL push. A
+ * poller that accepts a value up to maxAgeMs old reuses it instead of making its own binder call; a
+ * miss means "read directly", exactly as before. Nothing here blocks or reads the car, so a stuck
+ * getter only ever holds the caller that made it. Each value carries the unit factor it was converted
+ * with, and a value converted under another factor is never served.
  */
 final class VehicleSignalHub {
     static final int SPEED_KMH = 0;
     static final int BRAKE_PERCENT = 1;
     static final int ENGINE_POWER_KW = 2;
-    private static final int COUNT = 3;
+    static final int GEAR = 3;
+    private static final int COUNT = 4;
 
     private static final class Sample {
         final double value;

@@ -3838,15 +3838,15 @@ public class BydDataCollector {
                     brake = readBrakeNow();
                     gear = readGearNow();
                 } else if (speedDevice != null) {
-                    speedKmh = readSdkSpeedKmh();
+                    // Publish the same live sample used by other short-lived readers.
+                    speedKmh = readSpeedNowKmh();
                     accel = normalizePedalPercent(BydDeviceHelper.callGetter(
                             speedDevice, "getAccelerateDeepness"));
                     brake = normalizePedalPercent(BydDeviceHelper.callGetter(
                             speedDevice, "getBrakeDeepness"));
                 }
                 if (!isDiLink5Vehicle() && gearboxDevice != null) {
-                    Object g = BydDeviceHelper.callGetter(gearboxDevice, "getGearboxAutoModeType");
-                    if (g instanceof Number) gear = ((Number) g).intValue();
+                    gear = readGearNow();
                 }
                 // Fall back to the last main-snapshot value for any field the fast
                 // read couldn't get, so a momentary SDK miss doesn't blank a signal.
@@ -4644,6 +4644,15 @@ public class BydDataCollector {
     // call at a fast cadence. Each returns UNAVAILABLE on a miss so the caller skips the
     // publish rather than manufacturing a spurious edge.
 
+    /** Reuse a recent DiLink 3/4 gearbox sample when the caller accepts its age. */
+    public int readGearNow(long maxAgeMs) {
+        if (sharesLegacyDynamics() && gearboxDevice != null) {
+            double shared = signalHub.fresh(VehicleSignalHub.GEAR, 1.0, maxAgeMs);
+            if (!Double.isNaN(shared)) return (int) shared;
+        }
+        return readGearNow();
+    }
+
     /** Live gearbox mode (raw SDK enum for {@link com.overdrive.app.monitor.GearMonitor}),
      *  or UNAVAILABLE on a miss. Uses the same getter the 5s poll (collectGearbox) and the
      *  fast-dynamics poll already call — NOT the learningEPB() listener path. */
@@ -4667,9 +4676,13 @@ public class BydDataCollector {
         }
         if (gearboxDevice != null) {
             try {
+                long at = signalHub.now();
                 Object g = BydDeviceHelper.callGetter(gearboxDevice, "getGearboxAutoModeType");
                 if (g instanceof Number) {
                     int gear = ((Number) g).intValue();
+                    if (sharesLegacyDynamics()) {
+                        signalHub.offer(VehicleSignalHub.GEAR, gear, 1.0, at);
+                    }
                     return isDiLink5Vehicle()
                             ? selectDiLink5ChargingGear(
                                     gear, BydVehicleData.UNAVAILABLE)
