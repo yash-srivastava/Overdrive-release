@@ -1055,6 +1055,12 @@
         this._applyMute();
     };
 
+    Player.prototype.setVolume = function (v) {
+        v = Number(v);
+        if (this.dead || !isNum(v)) return;
+        this.video.volume = clamp(v, 0, 1);
+    };
+
     Player.prototype.destroy = function () {
         if (this.dead) return;
         this.dead = true;

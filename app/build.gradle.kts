@@ -499,7 +499,7 @@ android {
         // without a source edit per release; the defaults track the current
         // rolling head so a plain local build is still accurate.
         versionCode = (project.findProperty("overdriveVersionCode") as? String)?.toIntOrNull() ?: 231
-        versionName = (project.findProperty("overdriveVersionName") as? String) ?: "66.0"
+        versionName = (project.findProperty("overdriveVersionName") as? String) ?: "66.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
         // Note: abiFilters removed - using splits.abi instead for size optimization

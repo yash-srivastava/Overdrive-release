@@ -1520,7 +1520,7 @@
         
     </style>
     <link rel="stylesheet" href="../shared/video-player.css?v=3">
-    <link rel="stylesheet" href="../shared/timeline-view.css?v=2">
+    <link rel="stylesheet" href="../shared/timeline-view.css?v=3">
     <style>
         /* Timeline on phones fills the screen exactly: nothing to scroll under the strip, steady under iOS toolbars. */
         html.tlv-on.tlv-port-on .events-container,
@@ -2057,7 +2057,7 @@
         // ?file= first; if they fail to load, the List shows and works as before.
         (function () {
             var html = document.documentElement, root = document.getElementById('tlvRoot');
-            var SRC = ['../shared/timeline-strip.js?v=5', '../shared/dashcam-view.js?v=1', '../shared/timeline-player.js?v=6', '../shared/timeline-view.js?v=6'];
+            var SRC = ['../shared/timeline-strip.js?v=5', '../shared/dashcam-view.js?v=1', '../shared/timeline-player.js?v=7', '../shared/timeline-view.js?v=7'];
             var loaded = {}, wait = null, chosen = null, first = html.classList.contains('tlv-on'), listReady = !first, waiters = [];
             function view() { return window.BYD && BYD.tlview && BYD.tlview.setMode ? BYD.tlview : null; }
             function paint(mode) {
