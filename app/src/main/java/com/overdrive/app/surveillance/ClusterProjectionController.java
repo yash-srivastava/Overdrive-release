@@ -2081,24 +2081,19 @@ public final class ClusterProjectionController {
                 // (so a fresh install on a non-Seal trim gets the right aspect without
                 // the user touching the dropdown — the dropdown still overrides).
                 int seedDefault = fingerprintSizeProfile();
-                int sizeFromSurv = s.optInt("clusterSizeProfile", seedDefault);
                 org.json.JSONObject bs = UnifiedConfigManager.getBlindSpot();
-                sizeProfileOpcode = (bs != null) ? bs.optInt("clusterSizeProfile", sizeFromSurv) : sizeFromSurv;
                 // Safe-range guard: only 0 (skip) or the known size opcodes 29/30/31
                 // are valid here. A bad value (typo / stale config / out-of-range) would
                 // send a wrong opcode into the OEM container — clamp to the seed default.
                 // (NEVER opcode 1, and never outside the documented size set.)
-                boolean userSize = s.has("clusterSizeProfile")
-                        || (bs != null && bs.has("clusterSizeProfile"));
-                if (sizeProfileOpcode != 0
-                        && !isKnownLegacySizeProfile(sizeProfileOpcode)) {
-                    logger.warn("clusterSizeProfile " + sizeProfileOpcode
+                ClusterSizeSeed.Resolved size = ClusterSizeSeed.INSTANCE.resolveSaved(s, bs, seedDefault);
+                if (size.getRejected() != null) {
+                    logger.warn("clusterSizeProfile " + size.getRejected()
                             + " out of range — using fingerprint default " + seedDefault);
-                    sizeProfileOpcode = seedDefault;
-                    userSize = false;
                 }
+                sizeProfileOpcode = size.getProfile();
                 ClusterSizeSeed.Seed seed = lastSizeSeed;
-                String sizeSource = sizeProfileOpcode + (userSize ? " (saved setting)"
+                String sizeSource = sizeProfileOpcode + (size.getSaved() ? " (saved setting)"
                         : " (seed from " + (seed != null ? seed.getSource() : "model") + ")");
                 if (!sizeSource.equals(lastSizeSource)) {
                     lastSizeSource = sizeSource;
@@ -2191,9 +2186,9 @@ public final class ClusterProjectionController {
     /**
      * Default size-profile opcode, so a fresh install picks the right cluster aspect
      * without the user touching the layout dropdown. Only a SEED — the UCM/web value
-     * always overrides. The cluster's own ro.clu.size comes first (88 → 29, 102/103/1025
-     * → 31, 123 → 30); without it the ro.product.model mapping decides as before
-     * ({@link ClusterSizeSeed#fromModel}). Resolution-bucket guessing is deliberately
+     * always overrides. The ro.product.model mapping decides as before; ro.clu.size
+     * (88 → 29, 102/103/1025 → 31, 123 → 30) only fills in for a model it does not match
+     * ({@link ClusterSizeSeed#resolve}). Resolution-bucket guessing is deliberately
      * NOT used (it mis-maps the 1920×720 fission panel).
      */
     private static int fingerprintSizeProfile() {
@@ -2202,6 +2197,10 @@ public final class ClusterProjectionController {
         if (!seed.equals(lastSizeSeed)) {
             lastSizeSeed = seed;
             logger.info("cluster size seed " + seed.getProfile() + " from " + seed.getSource());
+            if (seed.getDisagreement() != null) {
+                logger.warn("cluster size sources disagree: " + seed.getDisagreement()
+                        + "; using " + seed.getProfile() + " from " + seed.getSource());
+            }
         }
         return seed.getProfile();
     }
