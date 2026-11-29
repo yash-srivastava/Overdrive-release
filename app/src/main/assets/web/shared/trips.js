@@ -5345,16 +5345,17 @@ const TRIPS = {
             // Convert: telemetry samples are km/h, and speedLabel() follows the
             // user's unit — printing the raw value under an "mph" label disagreed
             // with the HUD above by ~61% for the same sample.
-            ctx.fillText('Speed: '
+            const tl = (k, fb) => { const v = BYD.i18n && BYD.i18n.t ? BYD.i18n.t(k) : null; return v && v !== k ? v : fb; };
+            ctx.fillText(tl('trip.timeline.speed', 'Speed') + ': '
                     + Math.round(BYD.units.speedVal(s.s || 0))
                     + ' ' + BYD.units.speedLabel(), tx + 8, ty + 15);
-            ctx.fillText('Accel: ' + (s.a || 0) + '%', tx + 8, ty + 30);
-            ctx.fillText('Brake: ' + (s.b || 0) + '%', tx + 8, ty + 45);
+            ctx.fillText(tl('trip.timeline.accel', 'Accel') + ': ' + (s.a || 0) + '%', tx + 8, ty + 30);
+            ctx.fillText(tl('trip.timeline.brake', 'Brake') + ': ' + (s.b || 0) + '%', tx + 8, ty + 45);
             // SoC the car reported at this row
             const socAtPoint = socTrack ? socTrack.at[highlightIdx] : NaN;
             if (isFinite(socAtPoint)) {
                 ctx.fillStyle = 'rgba(245,158,11,0.8)';
-                ctx.fillText('SoC: ' + socAtPoint.toFixed(1) + '%', tx + 8, ty + 60);
+                ctx.fillText(tl('trip.timeline.soc', 'SoC') + ': ' + socAtPoint.toFixed(1) + '%', tx + 8, ty + 60);
             }
         }
         if (!reused || highlightIdx === undefined) {

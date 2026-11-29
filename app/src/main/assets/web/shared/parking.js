@@ -301,7 +301,7 @@
                 '</div>' +
                 '<div class="park-main-row">' +
                     '<span class="park-duration">' + esc(dur) + '</span>' +
-                    (isCurrent ? '<span class="park-live-tag">LIVE</span>' : '') +
+                    (isCurrent ? '<span class="park-live-tag">' + esc(t('parking.live_tag')) + '</span>' : '') +
                 '</div>' +
                 '<div class="park-place" title="' + esc(place) + '">' + ICON.pin + '<span>' + esc(place) + '</span></div>' +
             '</div>' +

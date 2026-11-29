@@ -23,6 +23,11 @@
     var waitTimer = null;
     var waitStartedAt = 0;
 
+    function tr(key, fallback) {
+        var value = window.BYD && BYD.i18n && BYD.i18n.t ? BYD.i18n.t(key) : null;
+        return value && value !== key ? value : fallback;
+    }
+
     function snapshot() {
         return {
             state: state,
@@ -59,7 +64,7 @@
     function prepareOutput(currentGeneration) {
         var AudioContextCtor = window.AudioContext || window.webkitAudioContext;
         if (!AudioContextCtor) {
-            return Promise.reject(new Error('This browser cannot play live audio'));
+            return Promise.reject(new Error(tr('communicate.listener_browser_unsupported', 'This browser cannot play live audio')));
         }
         try {
             context = new AudioContextCtor({
@@ -133,7 +138,7 @@
             .catch(function (error) {
                 if (currentGeneration === generation) {
                     fail(error && error.message
-                        ? error.message : 'Could not start cabin audio');
+                        ? error.message : tr('communicate.listener_start_failed', 'Could not start cabin audio'));
                 }
             });
     }
@@ -167,10 +172,10 @@
         if (currentGeneration !== generation) return;
         if (!waitStartedAt) waitStartedAt = Date.now();
         if (Date.now() - waitStartedAt >= WAIT_LIMIT_MS) {
-            fail('The car was not turned on, so listening was cancelled');
+            fail(tr('communicate.listener_car_not_on', 'The car was not turned on, so listening was cancelled'));
             return;
         }
-        if (state !== 'waiting') emit('waiting', 'Listening starts when the car turns on');
+        if (state !== 'waiting') emit('waiting', tr('communicate.listener_waiting_car_on', 'Listening starts when the car turns on'));
         clearWaitTimer();
         waitTimer = setTimeout(function () {
             waitTimer = null;
@@ -178,7 +183,7 @@
             checkCar(currentGeneration).catch(function (error) {
                 if (currentGeneration === generation) {
                     fail(error && error.message
-                        ? error.message : 'Could not start cabin audio');
+                        ? error.message : tr('communicate.listener_start_failed', 'Could not start cabin audio'));
                 }
             });
         }, WAIT_POLL_MS);
@@ -212,14 +217,14 @@
         };
         socket.onerror = function () {
             if (currentGeneration === generation) {
-                fail('Cabin audio connection failed');
+                fail(tr('communicate.listener_connection_failed', 'Cabin audio connection failed'));
             }
         };
         socket.onclose = function () {
             if (currentGeneration === generation
                     && state !== 'idle'
                     && state !== 'error') {
-                fail(reason || 'Cabin audio connection was lost');
+                fail(reason || tr('communicate.listener_connection_lost', 'Cabin audio connection was lost'));
             }
         };
     }
@@ -233,15 +238,15 @@
         } else if (message.type === 'paused') {
             serverPaused = true;
             resetPlayback();
-            emit('paused', message.reason || 'Push-to-talk active');
+            emit('paused', message.reason || tr('communicate.listener_ptt_active', 'Push-to-talk active'));
         } else if (message.type === 'resumed') {
             serverPaused = false;
             resetPlayback();
             emit(localPaused ? 'paused' : 'live', '');
         } else if (message.type === 'failed') {
-            fail(message.reason || 'Cabin audio is unavailable');
+            fail(message.reason || tr('communicate.listener_audio_unavailable', 'Cabin audio is unavailable'));
         } else if (message.type === 'stopped') {
-            fail(message.reason || 'Cabin audio stopped');
+            fail(message.reason || tr('communicate.listener_stopped', 'Cabin audio stopped'));
         }
     }
 
@@ -251,7 +256,7 @@
             try {
                 workletNode.port.postMessage(buffer, [buffer]);
             } catch (error) {
-                fail('Cabin audio playback failed');
+                fail(tr('communicate.listener_playback_failed', 'Cabin audio playback failed'));
             }
             return;
         }
@@ -285,7 +290,7 @@
         resetPlayback();
         if (state === 'live' || state === 'paused') {
             emit(localPaused || serverPaused ? 'paused' : 'live',
-                localPaused ? 'Push-to-talk active' : '');
+                localPaused ? tr('communicate.listener_ptt_active', 'Push-to-talk active') : '');
         }
     }
 
@@ -312,7 +317,7 @@
     function fail(message) {
         generation += 1;
         cleanup();
-        emit('error', message || 'Cabin audio is unavailable');
+        emit('error', message || tr('communicate.listener_audio_unavailable', 'Cabin audio is unavailable'));
     }
 
     function cleanup() {

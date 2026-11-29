@@ -796,7 +796,7 @@ dependencies {
     implementation("com.google.ai.edge.litert:litert-support:1.4.2")
     
     // OkHttp for Telegram HTTP client with proxy support
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.1")
     
     // Encrypted SharedPreferences for secure token/owner storage
     implementation("androidx.security:security-crypto:1.1.0-alpha06")

@@ -10,8 +10,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
-    <script src="../shared/theme.js?v=12"></script>
-    <script src="../shared/app-shell.js?v=26"></script>
+    <script src="../shared/theme.js?v=13"></script>
+    <script src="../shared/app-shell.js?v=27"></script>
     <!--
       Per-page bottom-tab manifest. Tabs grouped by user task:
         General   — mode toggle + schedule + deterrent (when/how surveillance runs)
@@ -1347,9 +1347,9 @@
                                 <div class="setting-name" data-i18n="surveillance.deterrent_schedule_hours">Active hours</div>
                             </div>
                             <div class="setting-control">
-                                <input type="time" class="select-control" id="deterrentScheduleStart" value="20:00" aria-label="Start" onchange="SurvSettings.updateDeterrentSchedule()">
+                                <input type="time" class="select-control" id="deterrentScheduleStart" value="20:00" aria-label="Start" data-i18n-attr="aria-label:surveillance.deterrent_schedule_start_aria" onchange="SurvSettings.updateDeterrentSchedule()">
                                 <span aria-hidden="true">–</span>
-                                <input type="time" class="select-control" id="deterrentScheduleEnd" value="06:00" aria-label="End" onchange="SurvSettings.updateDeterrentSchedule()">
+                                <input type="time" class="select-control" id="deterrentScheduleEnd" value="06:00" aria-label="End" data-i18n-attr="aria-label:surveillance.deterrent_schedule_end_aria" onchange="SurvSettings.updateDeterrentSchedule()">
                             </div>
                         </div>
                         <div class="setting-hint" data-i18n="surveillance.deterrent_hint_v2">Flash Lights and Horn + Lights use BYD's cloud API. BYD Cloud account setup required — set it up on the BYD Cloud page (sidebar → Integrations → BYD Cloud).</div>
@@ -1923,10 +1923,10 @@
     <script src="../shared/auth.js?v=18"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
     <script src="../shared/core.js?v=31"></script>
-    <script src="../shared/update-flow.js?v=6"></script>
+    <script src="../shared/update-flow.js?v=7"></script>
     <script src="../shared/storage-budget.js?v=9"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
-    <script src="../shared/surveillance.js?v=statusoverlay1"></script>
+    <script src="../shared/surveillance.js?v=statusoverlay2"></script>
     <script src="../shared/safe-locations.js?v=6"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
     <script src="../shared/parking-settings.js?v=7"></script>

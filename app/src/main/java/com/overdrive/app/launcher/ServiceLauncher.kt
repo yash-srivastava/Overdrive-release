@@ -1,6 +1,7 @@
 package com.overdrive.app.launcher
 
 import android.content.Context
+import com.overdrive.app.R
 import com.overdrive.app.logging.LogManager
 
 /**
@@ -18,6 +19,9 @@ class ServiceLauncher(
     private val adbShellExecutor: AdbShellExecutor,
     private val logManager: LogManager
 ) {
+    // Error texts follow the in-app language, not the system locale.
+    private val strings: Context get() = com.overdrive.app.util.AppLocaleContext.of(context)
+
     companion object {
         private const val TAG = "ServiceLauncher"
         private const val PACKAGE_NAME = "com.overdrive.app"
@@ -52,7 +56,7 @@ class ServiceLauncher(
                 
                 override fun onError(error: String) {
                     logManager.error(TAG, "Activity start failed: $error")
-                    callback.onError("Service start failed: $error")
+                    callback.onError(strings.getString(R.string.daemon_err_service_start_failed, error))
                 }
             }
         )
@@ -274,7 +278,7 @@ class ServiceLauncher(
                     callback.onLog("Service start result: ${output.trim()}")
                     
                     if (output.contains("Error") || output.contains("Exception")) {
-                        callback.onError("Service start failed: ${output.trim()}")
+                        callback.onError(strings.getString(R.string.daemon_err_service_start_failed, output.trim()))
                     } else {
                         callback.onLaunched()
                     }
@@ -282,7 +286,7 @@ class ServiceLauncher(
                 
                 override fun onError(error: String) {
                     logManager.error(TAG, "LocationSidecarService start failed: $error")
-                    callback.onError("Service start failed: $error")
+                    callback.onError(strings.getString(R.string.daemon_err_service_start_failed, error))
                 }
             }
         )

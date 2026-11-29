@@ -1752,7 +1752,11 @@ BYD.recording = {
 
         const native = document.getElementById('nativeResolution');
         if (native && this.config.nativeResolution) {
-            native.textContent = this.config.nativeResolution;
+            // The server sends this fixed English spec; show the translated one when it matches.
+            const specKey = 'surveillance.native_mosaic_spec';
+            const spec = BYD.i18n.t(specKey);
+            native.textContent = (this.config.nativeResolution === '2560\u00d71920 mosaic \u00b7 4 \u00d7 1280\u00d7960 cameras'
+                    && spec && spec !== specKey) ? spec : this.config.nativeResolution;
         }
     },
 

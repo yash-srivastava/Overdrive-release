@@ -4540,7 +4540,8 @@ BYD.surveillance = {
                 this.updateDeterrentUI();
                 if (BYD.utils && BYD.utils.toast) {
                     BYD.utils.toast(
-                        (e && e.message) || 'Could not save deterrent zone',
+                        (e && e.message) || this._survT('surveillance.deterrent_zone_save_failed',
+                            'Could not save deterrent zone'),
                         'error');
                 }
             });
@@ -4583,7 +4584,8 @@ BYD.surveillance = {
                 this.updateDeterrentUI();
                 if (BYD.utils && BYD.utils.toast) {
                     BYD.utils.toast(
-                        (e && e.message) || 'Could not save deterrent hours',
+                        (e && e.message) || this._survT('surveillance.deterrent_hours_save_failed',
+                            'Could not save deterrent hours'),
                         'error');
                 }
             });
@@ -5041,7 +5043,7 @@ BYD.surveillance = {
             self.updateScreenDeterrentUI();
         }).catch(function(e) {
             console.warn('Failed to clear screen deterrent image:', e);
-            self._uploadToastError(null,
+            self._uploadToastError(e && e.message ? null : 'surveillance.screen_deterrent_remove_failed',
                 e && e.message ? e.message : 'Could not remove the asset');
         });
     },

@@ -74,8 +74,7 @@ public class GpuSurveillancePipeline {
     // PanoramicCameraGpu's PASS 1C render-loop fan-out, rendering the libod view
     // 7/8 stitch STRAIGHT onto a daemon-owned SurfaceControl layer on screen.
     // NO encoder, NO WebSocket, NO MediaCodec decoder — GPU → screen, all in the
-    // daemon (UID 2000). Validated on this firmware by BsSurfaceControlSpike
-    // (non-fullscreen + GL-fed + setGeometry-positioned SC layer composites).
+    // daemon (UID 2000).
     // Buffer is BS_WIDTH×BS_HEIGHT; on-screen rect comes from config (setGeometry),
     // since SurfaceControl layers have no InputChannel (not finger-draggable).
     private com.overdrive.app.streaming.GpuStreamScaler bsScaler;
@@ -2419,6 +2418,10 @@ public class GpuSurveillancePipeline {
         // Recording engine: CPU only when the camera path, size and layout allow it.
         String engineBlocker = cpuRecordingBlocker();
         encoder.setCpuInput(engineBlocker == null);
+        // Nothing reaches this encoder before start() (the recorder binds it
+        // there), so its drainer waits for start() instead of polling an idle
+        // codec, e.g. after a daemon restart with ACC OFF that resolves to NONE.
+        encoder.setDeferDrainerStart(true);
         encoder.init();
         noteRecordingEngine(engineBlocker);
 
@@ -2945,6 +2948,10 @@ public class GpuSurveillancePipeline {
             // Reinitialize if stopped (encoder/recorder were released)
             if (!initialized) {
                 init();
+            }
+            HardwareEventRecorderGpu startEncoder = encoder;
+            if (startEncoder != null) {
+                startEncoder.startDeferredDrainer();
             }
             requireCurrentCameraStartEpoch(startEpoch, "pipeline initialization");
             

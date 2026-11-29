@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title data-i18n="app.performance_title">Performance - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
-    <script src="../shared/theme.js?v=12"></script>
-    <script src="../shared/app-shell.js?v=26"></script>
+    <script src="../shared/theme.js?v=13"></script>
+    <script src="../shared/app-shell.js?v=27"></script>
     <!--
       Bottom-tab manifest — performance dashboard splits into 4 tabs
       so the long single-scroll page stops being a wall of charts:
@@ -1027,11 +1027,11 @@
                         </div>
                         <div class="metric-value"><span id="cpuValue">--</span><span class="unit">%</span></div>
                         <div class="metric-subtitle" data-i18n="performance.system_cpu_basis">Whole device · all cores combined (0–100%).</div>
-                        <div class="metric-subtitle"><span data-i18n="performance.card_overdrive_app">OverDrive app</span>: <span id="cpuAppValue">--</span>% <span style="opacity:0.6">device</span></div>
+                        <div class="metric-subtitle"><span data-i18n="performance.card_overdrive_app">OverDrive app</span>: <span id="cpuAppValue">--</span>% <span style="opacity:0.6" data-i18n="performance.cpu_scope_device">device</span></div>
                         <div class="metric-bar"><div class="metric-bar-fill" id="cpuBar" style="width: 0%"></div></div>
                         <!-- Android top uses a per-core scale: 100% means one fully busy core. -->
                         <div class="metric-subtitle" style="font-family:'JetBrains Mono',monospace;font-size:11px;opacity:0.7;margin-top:4px">
-                            <span data-i18n="performance.cpu_per_core_prefix">Per-core (top)</span> · app <span id="cpuTopApp">--</span>% · system <span id="cpuTopSys">--</span>% · <span id="cpuCores">--</span> cores (max <span id="cpuTopMax">--</span>%)
+                            <span data-i18n="performance.cpu_per_core_prefix">Per-core (top)</span> · <span data-i18n="performance.cpu_per_core_app">app</span> <span id="cpuTopApp">--</span>% · <span data-i18n="performance.cpu_per_core_system">system</span> <span id="cpuTopSys">--</span>% · <span id="cpuCores">--</span> <span data-i18n="performance.cpu_cores">cores</span> (<span data-i18n="performance.cpu_max">max</span> <span id="cpuTopMax">--</span>%)
                         </div>
                         <div class="stats-row">
                             <div class="stat-item">
@@ -1118,7 +1118,7 @@
                                 <span data-i18n="performance.card_app_stats">App Stats</span>
                             </div>
                         </div>
-                        <div class="metric-value"><span id="threadCount">--</span><span class="unit">threads</span></div>
+                        <div class="metric-value"><span id="threadCount">--</span><span class="unit" data-i18n="performance.unit_threads">threads</span></div>
                         <div class="metric-subtitle" data-i18n="performance.card_active_threads">Active Threads</div>
                         <div class="stats-row">
                             <div class="stat-item">
@@ -1457,8 +1457,8 @@
 
     <script src="../shared/auth.js?v=18"></script>
     <script src="../shared/core.js?v=31"></script>
-    <script src="../shared/update-flow.js?v=6"></script>
-    <script src="../shared/performance.js?v=22"></script>
+    <script src="../shared/update-flow.js?v=7"></script>
+    <script src="../shared/performance.js?v=23"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
