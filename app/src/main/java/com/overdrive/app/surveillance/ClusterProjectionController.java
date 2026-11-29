@@ -2088,11 +2088,21 @@ public final class ClusterProjectionController {
                 // are valid here. A bad value (typo / stale config / out-of-range) would
                 // send a wrong opcode into the OEM container — clamp to the seed default.
                 // (NEVER opcode 1, and never outside the documented size set.)
+                boolean userSize = s.has("clusterSizeProfile")
+                        || (bs != null && bs.has("clusterSizeProfile"));
                 if (sizeProfileOpcode != 0
                         && !isKnownLegacySizeProfile(sizeProfileOpcode)) {
                     logger.warn("clusterSizeProfile " + sizeProfileOpcode
                             + " out of range — using fingerprint default " + seedDefault);
                     sizeProfileOpcode = seedDefault;
+                    userSize = false;
+                }
+                ClusterSizeSeed.Seed seed = lastSizeSeed;
+                String sizeSource = sizeProfileOpcode + (userSize ? " (saved setting)"
+                        : " (seed from " + (seed != null ? seed.getSource() : "model") + ")");
+                if (!sizeSource.equals(lastSizeSource)) {
+                    lastSizeSource = sizeSource;
+                    logger.info("cluster size profile " + sizeSource);
                 }
                 // Native profile to restore on close (29/30/31), for models whose
                 // native cluster size differs from the projection profile. 0 = none.
@@ -2179,28 +2189,37 @@ public final class ClusterProjectionController {
     }
 
     /**
-     * Default size-profile opcode seeded from the vehicle model fingerprint, so a
-     * fresh install picks the right cluster aspect without the user touching the
-     * layout dropdown. Only a SEED — the UCM/web value always overrides. Conservative
-     * mapping (ro.product.model substrings): Atto/Yuan-class small cluster → 29 (8.8"),
-     * larger Han/Tang/Song/Seal-U/DM-i → 30 (12.3"), else the Seal 10.25" native → 31.
-     * Resolution-bucket guessing is deliberately NOT used (it mis-maps the 1920×720
-     * fission panel). Unknown → OP_SIZE_PROFILE (31, the verified-good Seal default).
+     * Default size-profile opcode, so a fresh install picks the right cluster aspect
+     * without the user touching the layout dropdown. Only a SEED — the UCM/web value
+     * always overrides. The cluster's own ro.clu.size comes first (88 → 29, 102/103/1025
+     * → 31, 123 → 30); without it the ro.product.model mapping decides as before
+     * ({@link ClusterSizeSeed#fromModel}). Resolution-bucket guessing is deliberately
+     * NOT used (it mis-maps the 1920×720 fission panel).
      */
     private static int fingerprintSizeProfile() {
-        String m;
+        ClusterSizeSeed.Seed seed = ClusterSizeSeed.INSTANCE.resolve(
+                systemProperty("ro.clu.size"), systemProperty("ro.product.model"));
+        if (!seed.equals(lastSizeSeed)) {
+            lastSizeSeed = seed;
+            logger.info("cluster size seed " + seed.getProfile() + " from " + seed.getSource());
+        }
+        return seed.getProfile();
+    }
+
+    // The last seed logged, so a re-read logs only a change.
+    private static volatile ClusterSizeSeed.Seed lastSizeSeed;
+    // The last resolved size and its source, likewise.
+    private static volatile String lastSizeSource;
+
+    private static String systemProperty(String key) {
         try {
-            m = (String) Class.forName("android.os.SystemProperties")
+            Object v = Class.forName("android.os.SystemProperties")
                     .getMethod("get", String.class, String.class)
-                    .invoke(null, "ro.product.model", "");
-        } catch (Throwable t) { m = ""; }
-        if (m == null) m = "";
-        String lo = m.toLowerCase(java.util.Locale.US);
-        if (lo.contains("atto") || lo.contains("yuan")) return 29;       // 8.8"
-        if (lo.contains("han") || lo.contains("tang") || lo.contains("song")
-                || lo.contains("seal-u") || lo.contains("seal u") || lo.contains("dm-i")
-                || lo.contains("dmi")) return 30;                         // 12.3"
-        return OP_SIZE_PROFILE;                                          // 31 (10.25" Seal native)
+                    .invoke(null, key, "");
+            return v instanceof String ? (String) v : "";
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     // ── Cluster display presence ────────────────────────────────────────────────
