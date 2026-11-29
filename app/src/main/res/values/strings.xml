@@ -1047,6 +1047,26 @@
     <string name="recording_lib_selected_count">%1$d selected</string>
     <string name="video_player_playback_error">Playback error</string>
     <string name="video_player_no_events">No events</string>
+    <plurals name="video_player_legend_person">
+        <item quantity="one">%1$d person</item>
+        <item quantity="other">%1$d people</item>
+    </plurals>
+    <plurals name="video_player_legend_car">
+        <item quantity="one">%1$d car</item>
+        <item quantity="other">%1$d cars</item>
+    </plurals>
+    <plurals name="video_player_legend_bike">
+        <item quantity="one">%1$d bike</item>
+        <item quantity="other">%1$d bikes</item>
+    </plurals>
+    <plurals name="video_player_legend_animal">
+        <item quantity="one">%1$d animal</item>
+        <item quantity="other">%1$d animals</item>
+    </plurals>
+    <plurals name="video_player_legend_motion">
+        <item quantity="one">%1$d motion</item>
+        <item quantity="other">%1$d motions</item>
+    </plurals>
     <string name="daemon_configuration_required">Configuration required</string>
     <string name="daemon_configuration_message">%1$s</string>
 
@@ -1981,6 +2001,8 @@
     <string name="roadsense_map_then">then</string>
     <!-- Roundabout exit ordinal in the maneuver banner (%1$d = exit number) -->
     <string name="roadsense_map_exit_n">exit %1$d</string>
+    <!-- Turn banner distance when the turn is a few metres away -->
+    <string name="roadsense_map_turn_now">Now</string>
     <!-- Hazards-along-route pills (%1$d = count) -->
     <string name="roadsense_map_pill_severe">%1$d severe</string>
     <string name="roadsense_map_pill_moderate">%1$d moderate</string>
