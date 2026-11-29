@@ -429,6 +429,14 @@ public class HardwareEventRecorderGpu {
     private static H264ByteRingBuffer sharedPreRecordBuffer;
     private static int sharedPreRecordBudgetBytes = 0;  // actual size of allocated ring, 0 if none
     private static final Object bufferLock = new Object();
+    // Encoders attached to sharedPreRecordBuffer, and when the count last reached zero.
+    // Once no encoder has held the ring for SHARED_RING_IDLE_RELEASE_MS it is dropped
+    // (tens of MB of Java heap); the next init() allocates it again on the cold path.
+    // Guarded by bufferLock.
+    private static int sharedRingUsers = 0;
+    private static long sharedRingIdleSinceMs = 0L;
+    static final long SHARED_RING_IDLE_RELEASE_MS = 120_000L;
+    private static java.util.concurrent.ScheduledThreadPoolExecutor sharedRingReleaser;
     // Java-heap headroom that must REMAIN after a shared-ring regrow. On Android
     // a direct ByteBuffer is heap-backed (byte[]), so the old and new arenas are
     // both heap-resident until the next GC reclaims the old one. The margin keeps
@@ -522,6 +530,8 @@ public class HardwareEventRecorderGpu {
      * GC); shared references just get unhooked, leaving the static buffer
      * alive for the next encoder. */
     private boolean preRecordBufferIsInstance = false;
+    /** This encoder is counted in sharedRingUsers. */
+    private boolean holdsSharedRing = false;
     // Volatile + accessed only under startStopLock for read-modify-write safety.
     // Concurrent triggerEventRecording calls (e.g., RecordingModeManager + the
     // deferred-format listener thread firing in the same window) used to both
@@ -2453,6 +2463,10 @@ public class HardwareEventRecorderGpu {
                     }
                 }
                 preRecordBuffer = sharedPreRecordBuffer;
+                if (preRecordBuffer != null && !holdsSharedRing) {
+                    holdsSharedRing = true;
+                    sharedRingUsers++;
+                }
             }
         } else {
             logger.info("Pre-record buffer disabled (stream-only mode)");
@@ -2690,6 +2704,53 @@ public class HardwareEventRecorderGpu {
                     + (sharedPreRecordBudgetBytes / 1024 / 1024) + "MB: "
                     + allocationError.getMessage());
             return false;
+        }
+    }
+
+    /** An encoder let go of the shared ring; schedule the idle check when none holds it. */
+    private static void onSharedRingDetached(long nowMs) {
+        synchronized (bufferLock) {
+            if (sharedRingUsers > 0) sharedRingUsers--;
+            if (sharedRingUsers > 0 || sharedPreRecordBuffer == null) return;
+            sharedRingIdleSinceMs = nowMs;
+            try {
+                if (sharedRingReleaser == null) {
+                    sharedRingReleaser = new java.util.concurrent.ScheduledThreadPoolExecutor(1, r -> {
+                        Thread t = new Thread(r, "PreRecordRingIdle");
+                        t.setDaemon(true);
+                        return t;
+                    });
+                    sharedRingReleaser.setKeepAliveTime(10, java.util.concurrent.TimeUnit.SECONDS);
+                    sharedRingReleaser.allowCoreThreadTimeOut(true);
+                }
+                sharedRingReleaser.schedule(
+                        () -> releaseIdleSharedRing(android.os.SystemClock.elapsedRealtime()),
+                        SHARED_RING_IDLE_RELEASE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (RuntimeException e) {
+                logger.warn("Pre-record ring idle release not scheduled: " + e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * Drops the shared ring when no encoder has held it for SHARED_RING_IDLE_RELEASE_MS.
+     * Its content is never carried into the next session (init() clears it), and a
+     * running export cursor keeps its own reference. Package-visible for tests.
+     *
+     * @return true when the ring was released.
+     */
+    static boolean releaseIdleSharedRing(long nowMs) {
+        synchronized (bufferLock) {
+            if (sharedRingUsers > 0 || sharedPreRecordBuffer == null
+                    || nowMs - sharedRingIdleSinceMs < SHARED_RING_IDLE_RELEASE_MS) {
+                return false;
+            }
+            logger.info("Releasing idle pre-record byte ring ("
+                    + (sharedPreRecordBudgetBytes / 1024 / 1024) + "MB): no encoder for "
+                    + (SHARED_RING_IDLE_RELEASE_MS / 1000) + "s");
+            sharedPreRecordBuffer = null;
+            sharedPreRecordBudgetBytes = 0;
+            return true;
         }
     }
 
@@ -5871,6 +5932,10 @@ public class HardwareEventRecorderGpu {
         //       to read from it.
         preRecordBuffer = null;
         preRecordBufferIsInstance = false;
+        if (holdsSharedRing) {
+            holdsSharedRing = false;
+            onSharedRingDetached(android.os.SystemClock.elapsedRealtime());
+        }
 
         // Drain the per-instance muxer packet pools. Without this drain,
         // a bitrate-only reinit (release → new encoder) leaves the old
