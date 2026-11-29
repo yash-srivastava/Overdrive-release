@@ -8890,13 +8890,30 @@ public class SurveillanceEngineGpu {
         return "Motion at " + camHint;
     }
 
-    private static String notifText(String key, String fallback) {
+    /** Catalog text with {n} args; the English fallback is formatted the same way. */
+    private static String notifText(String key, String fallback, Object... args) {
         try {
-            String v = com.overdrive.app.server.Messages.get(key);
+            String v = com.overdrive.app.server.Messages.get(key, args);
             if (v != null && !v.equals(key)) return v;
         } catch (Throwable ignored) {
         }
-        return fallback;
+        return com.overdrive.app.util.MessageFormatSafe.format(fallback, java.util.Locale.ROOT, args);
+    }
+
+    /**
+     * Text for the final motion push. A locale that translates the older camera/motion keys but
+     * not yet the motion templates would mix languages ("CRITICAL · Person at avant"), so until
+     * its sheet adds them the whole push stays English, as before.
+     */
+    private static String motionText(String key, String fallback, Object... args) {
+        boolean own;
+        try {
+            own = com.overdrive.app.server.Messages.hasOwnTranslation("notifications.motion.actor_at");
+        } catch (Throwable t) {
+            own = true;
+        }
+        if (own) return notifText(key, fallback, args);
+        return com.overdrive.app.server.Messages.withLocale("en", () -> notifText(key, fallback, args));
     }
 
     /** Camera name for a caption — the actor's CURRENT (last-seen) quadrant, NOT
@@ -9166,12 +9183,30 @@ public class SurveillanceEngineGpu {
     private static String proximityPhrase(Actor.Proximity p) {
         if (p == null) return "";
         switch (p) {
-            case VERY_CLOSE: return "Very close";
-            case CLOSE:      return "Close";
-            case MID:        return "Mid range";
-            case FAR:        return "Far";
+            case VERY_CLOSE: return motionText("notifications.motion.proximity_very_close", "Very close");
+            case CLOSE:      return motionText("notifications.motion.proximity_close", "Close");
+            case MID:        return motionText("notifications.motion.proximity_mid", "Mid range");
+            case FAR:        return motionText("notifications.motion.proximity_far", "Far");
             default:         return "";
         }
+    }
+
+    /** Capitalised title word. Display only: Actor.groupLabel stays the machine id. */
+    private static String actorTitleLabel(Actor.ClassGroup g) {
+        switch (g) {
+            case PERSON:  return motionText("notifications.motion.actor_person", "Person");
+            case VEHICLE: return motionText("notifications.motion.actor_vehicle", "Vehicle");
+            case BIKE:    return motionText("notifications.motion.actor_bike", "Bike");
+            case ANIMAL:  return motionText("notifications.motion.actor_animal", "Animal");
+            default:      return motionText("notifications.motion.actor_object", "Object");
+        }
+    }
+
+    /** "{0} person" / "{0} people": keyPrefix + "_one" or "_many". */
+    private static String countPart(int n, String keyPrefix, String one, String many) {
+        return n == 1
+                ? motionText(keyPrefix + "_one", one, String.valueOf(n))
+                : motionText(keyPrefix + "_many", many, String.valueOf(n));
     }
 
     /**
@@ -9183,10 +9218,10 @@ public class SurveillanceEngineGpu {
      */
     private static String formatActorCounts(int persons, int vehicles, int bikes, int animals) {
         java.util.List<String> parts = new java.util.ArrayList<>(4);
-        if (persons > 0)  parts.add(persons  + " " + (persons  == 1 ? "person"  : "people"));
-        if (vehicles > 0) parts.add(vehicles + " " + (vehicles == 1 ? "vehicle" : "vehicles"));
-        if (bikes > 0)    parts.add(bikes    + " " + (bikes    == 1 ? "bike"    : "bikes"));
-        if (animals > 0)  parts.add(animals  + " " + (animals  == 1 ? "animal"  : "animals"));
+        if (persons > 0)  parts.add(countPart(persons, "notifications.motion.count_person", "{0} person", "{0} people"));
+        if (vehicles > 0) parts.add(countPart(vehicles, "notifications.motion.count_vehicle", "{0} vehicle", "{0} vehicles"));
+        if (bikes > 0)    parts.add(countPart(bikes, "notifications.motion.count_bike", "{0} bike", "{0} bikes"));
+        if (animals > 0)  parts.add(countPart(animals, "notifications.motion.count_animal", "{0} animal", "{0} animals"));
         return String.join(", ", parts);
     }
 
@@ -9555,16 +9590,18 @@ public class SurveillanceEngineGpu {
             if (threat == null) {
                 title = motionTitle(camHint);
             } else {
-                StringBuilder sb = new StringBuilder();
-                if (peakSev == Actor.Severity.CRITICAL) sb.append("CRITICAL · ");
-                else if (peakSev == Actor.Severity.ALERT) sb.append("Alert · ");
-                String label = Actor.groupLabel(threat.classGroup);
-                if (!label.isEmpty()) {
-                    label = Character.toUpperCase(label.charAt(0)) + label.substring(1);
+                // Display text only: data.camera / data.severity keep the raw values.
+                String label = actorTitleLabel(threat.classGroup);
+                if (camHint != null) {
+                    label = motionText("notifications.motion.actor_at", "{0} at {1}", label,
+                            motionText("notifications.camera_" + camHint, camHint));
                 }
-                sb.append(label);
-                if (camHint != null) sb.append(" at ").append(camHint);
-                title = sb.toString();
+                if (peakSev == Actor.Severity.CRITICAL) {
+                    label = motionText("notifications.motion.tier_critical", "CRITICAL · {0}", label);
+                } else if (peakSev == Actor.Severity.ALERT) {
+                    label = motionText("notifications.motion.tier_alert", "Alert · {0}", label);
+                }
+                title = label;
             }
 
             // ---- Body (proximity phrase + counts when relevant) ----
@@ -9585,8 +9622,9 @@ public class SurveillanceEngineGpu {
                 // reads as an unactionable non-event and undersells an Alert-tier
                 // push. Otherwise keep the neutral phrasing for plain motion.
                 body = eventTriggerWasStrongThreat
-                        ? "Movement near vehicle — tap to review"
-                        : "Motion recorded";
+                        ? motionText("notifications.motion.body_strong_threat",
+                                "Movement near vehicle — tap to review")
+                        : motionText("notifications.motion.body_recorded", "Motion recorded");
             } else {
                 StringBuilder sb = new StringBuilder();
                 if (closest != null && closest != Actor.Proximity.UNKNOWN) {
@@ -9596,8 +9634,10 @@ public class SurveillanceEngineGpu {
                     if (sb.length() > 0) sb.append(" · ");
                     sb.append(formatActorCounts(persons, vehicles, bikes, animals));
                 }
-                if (sb.length() == 0) sb.append("Motion detected");
-                if (hasHero) sb.append(" · close-up view");
+                if (sb.length() == 0) sb.append(motionText("notifications.motion_detected", "Motion detected"));
+                if (hasHero) {
+                    sb.append(" · ").append(motionText("notifications.motion.close_up_view", "close-up view"));
+                }
                 body = sb.toString();
             }
             // Before the place suffix: the Notification Log clamps to two lines.
@@ -9606,8 +9646,11 @@ public class SurveillanceEngineGpu {
             final boolean cloudDeterrentFired = firedDeterrents != null
                     && firedDeterrents.contains(EventTimelineCollector.DETERRENT_CLOUD);
             if (screenDeterrentFired || cloudDeterrentFired) {
-                body = body + " · Deterrent triggered: " + (screenDeterrentFired && cloudDeterrentFired
-                        ? "Screen + Cloud" : screenDeterrentFired ? "Screen" : "Cloud");
+                String screen = motionText("notifications.motion.deterrent_screen", "Screen");
+                String cloud = motionText("notifications.motion.deterrent_cloud", "Cloud");
+                body = body + " · " + motionText("notifications.motion.deterrent_triggered",
+                        "Deterrent triggered: {0}", screenDeterrentFired && cloudDeterrentFired
+                                ? screen + " + " + cloud : screenDeterrentFired ? screen : cloud);
             }
 
             // Place suffix — appended only when the resolver has a synchronous

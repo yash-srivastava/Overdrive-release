@@ -326,7 +326,35 @@
     "remote_access_lock_failed_body": "La commande de verrouillage du véhicule a échoué.",
     "remote_access_unlock_failed_body": "La commande de déverrouillage du véhicule a échoué.",
     "remote_access_device_key_suffix": "Clé : {0}.",
-    "remote_access_device_phone_suffix": "Téléphone : {0}."
+    "remote_access_device_phone_suffix": "Téléphone : {0}.",
+    "motion": {
+      "tier_critical": "CRITIQUE · {0}",
+      "tier_alert": "Alerte · {0}",
+      "actor_at": "{0} (caméra {1})",
+      "actor_person": "Personne",
+      "actor_vehicle": "Véhicule",
+      "actor_bike": "Vélo",
+      "actor_animal": "Animal",
+      "actor_object": "Objet",
+      "proximity_very_close": "Très proche",
+      "proximity_close": "Proche",
+      "proximity_mid": "Distance moyenne",
+      "proximity_far": "Loin",
+      "count_person_one": "{0} personne",
+      "count_person_many": "{0} personnes",
+      "count_vehicle_one": "{0} véhicule",
+      "count_vehicle_many": "{0} véhicules",
+      "count_bike_one": "{0} vélo",
+      "count_bike_many": "{0} vélos",
+      "count_animal_one": "{0} animal",
+      "count_animal_many": "{0} animaux",
+      "body_strong_threat": "Mouvement près du véhicule — appuyez pour voir",
+      "body_recorded": "Mouvement enregistré",
+      "close_up_view": "vue en gros plan",
+      "deterrent_triggered": "Dissuasion déclenchée : {0}",
+      "deterrent_screen": "Écran",
+      "deterrent_cloud": "Cloud"
+    }
   },
   "telegram": {
     "deterrent_triggered": "Dissuasion déclenchée : {0}",
@@ -1615,7 +1643,12 @@
       "sentry_vehicle_on_only": "mode véhicule allumé uniquement",
       "sentry_pipeline_down": "caméra arrêtée",
       "sentry_unknown": "inconnu",
-      "btn_walk": "Me guider jusqu'à la voiture"
+      "btn_walk": "Me guider jusqu'à la voiture",
+      "energy_charged_soc": "+{0}% SoC (recharge)",
+      "energy_used_soc": "−{0}% SoC",
+      "energy_charged": "{0} kWh rechargés{1}",
+      "energy_used": "{0} kWh consommés{1}",
+      "energy_soc_delta": "({0}% SoC)"
     }
   },
   "genai": {
