@@ -580,6 +580,8 @@ public class HttpServer {
         MarkerHeaderOutputStream marked = null;
         int routinePoll = RoutinePollLog.NONE;
         String routineLine = null;
+        // Only a routed HTTP request gets an error reply; idle or upgraded sockets do not.
+        boolean routed = false;
         try {
             client.setSoTimeout(15000);
             try { client.setTcpNoDelay(true); } catch (Exception ignored) {}
@@ -769,6 +771,7 @@ public class HttpServer {
             String body = framing.isChunked()
                     ? HttpRequestHead.readChunkedUtf8Body(input, maxBodyBytes)
                     : HttpRequestHead.readUtf8Body(input, contentLength);
+            routed = true;
 
             String[] parts = requestLine.split(" ");
             if (parts.length < 2) {
@@ -805,6 +808,7 @@ public class HttpServer {
                     || wsPathOnly.equals(RemoteDevViewWebSocketStream.PATH))
                     && websocketKey != null
                     && "websocket".equalsIgnoreCase(upgradeHeader)) {
+                routed = false;
                 if (GenAiRequestSecurity.isGenAiPath(wsPathOnly)
                         && !GenAiRequestSecurity.isAllowedOrigin(
                                 originHeader, hostHeader, forwardedHostHeader)) {
@@ -1290,7 +1294,7 @@ public class HttpServer {
             }
         } catch (Exception e) {
             CameraDaemon.log("HTTP error: " + e.getMessage());
-            if (out != null && (marked == null || marked.status() < 0)) {
+            if (routed && marked != null && marked.status() < 0) {
                 try {
                     HttpResponse.sendJsonError(out, "Internal server error");
                 } catch (Exception ignored) { /* peer may have disconnected */ }
