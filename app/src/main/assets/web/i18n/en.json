@@ -74,6 +74,9 @@
     "rightView": "Right view",
     "resetThisView": "Reset this view",
     "cameraGeometryHelp": "Drag or resize the view in the preview. RoadSense controls when live video appears.",
+    "roundMap": "Round",
+    "mapHelp": "Shows the navigation app chosen in Custom Layouts, or OverDrive’s map. A round map, or one under another instrument, the gear or the alerts, draws the app inside the map. An app that opens its own window shows there as a rectangle in the part clear of the instruments, or OverDrive’s map if no part is.",
+    "noRoute": "No route",
     "sendBackward": "Send backward",
     "bringForward": "Bring forward",
     "remove": "Remove",
@@ -112,7 +115,8 @@
       "music": "Music",
       "trip": "Trip",
       "tyres": "Tyres",
-      "nav": "Navigation"
+      "nav": "Turn-by-turn",
+      "map": "Map"
     },
     "faces": {
       "reading": "Number",
@@ -150,7 +154,8 @@
       "odo_km": "Odometer",
       "heading_deg": "Compass",
       "outside_c": "Outside temperature",
-      "cabin_c": "Cabin temperature"
+      "cabin_c": "Cabin temperature",
+      "cruise_set_kmh": "Cruise set speed"
     },
     "signalGroups": {
       "energy": "Energy & range",
@@ -209,6 +214,7 @@
     "addReading": "Add another reading",
     "changeReading": "Change what this shows",
     "speedForeground": "Speed stays in front",
+    "mapBackground": "The map stays at the back",
     "customReadings": "Custom readings",
     "dashboardInstruments": "Dashboard instruments",
     "replaceEdits": "Replace unsaved edits?",
