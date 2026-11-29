@@ -192,6 +192,7 @@ public class NetworkMonitor {
     private static void readWifiDetailsAndroid() {
         wifiMeteredHint = false; // only the shell probe below can read it
         wifiMeteredHintKnown = false;
+        signalPercent = -1;
         rssiDbm = Integer.MIN_VALUE;
         try {
             WifiManager wm = (WifiManager) appContext.getSystemService(Context.WIFI_SERVICE);
