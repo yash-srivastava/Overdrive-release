@@ -1614,18 +1614,10 @@ public class PanoramicCameraGpu {
         this.downscaler = downscaler;
         this.sentry = sentry;
 
-        // Build the AI lane worker once consumers are wired. Recycler points
-        // back to the downscaler's buffer pool so dropped frames are returned
-        // immediately (no leak under sustained submit-while-busy).
+        // Build the AI lane worker once consumers are wired. The downscaler
+        // owns its reusable readback arrays; no separate recycler is needed.
         if (this.aiLaneWorker == null) {
-            this.aiLaneWorker = new com.overdrive.app.camera.AiLaneWorker(frame -> {
-                GpuDownscaler ds = this.downscaler;
-                if (ds != null && frame != null) {
-                    try {
-                        ds.recycleBuffer(frame);
-                    } catch (Throwable ignored) {}
-                }
-            });
+            this.aiLaneWorker = new com.overdrive.app.camera.AiLaneWorker();
         }
         this.aiLaneWorker.setSentry(sentry);
         // Sentry's foveated crops now run on the AiLaneGl thread, so we
