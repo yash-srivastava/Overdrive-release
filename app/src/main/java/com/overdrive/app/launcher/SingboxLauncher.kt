@@ -1,6 +1,7 @@
 package com.overdrive.app.launcher
 
 import android.content.Context
+import com.overdrive.app.R
 import com.overdrive.app.logging.LogManager
 
 /**
@@ -14,6 +15,9 @@ class SingboxLauncher(
     private val adbShellExecutor: AdbShellExecutor,
     private val logManager: LogManager
 ) {
+    // Error texts follow the in-app language, not the system locale.
+    private val strings: Context get() = com.overdrive.app.util.AppLocaleContext.of(context)
+
     companion object {
         private const val TAG = "SingboxLauncher"
         
@@ -71,7 +75,7 @@ class SingboxLauncher(
                 override fun onSuccess(output: String) {
                     if (output.trim() != "yes") {
                         logManager.error(TAG, "libsingbox.so not found")
-                        callback.onError("libsingbox.so not found. Add it to jniLibs/arm64-v8a/")
+                        callback.onError(strings.getString(R.string.daemon_err_lib_missing, "libsingbox.so", "jniLibs/arm64-v8a/"))
                         return
                     }
                     
@@ -86,7 +90,7 @@ class SingboxLauncher(
                             
                             override fun onError(error: String) {
                                 logManager.error(TAG, "Failed to install sing-box: $error")
-                                callback.onError("Failed to install sing-box: $error")
+                                callback.onError(strings.getString(R.string.daemon_err_install_failed, "sing-box", error))
                             }
                         }
                     )
@@ -94,7 +98,7 @@ class SingboxLauncher(
                 
                 override fun onError(error: String) {
                     logManager.error(TAG, "Failed to check sing-box source: $error")
-                    callback.onError("Failed to check sing-box source: $error")
+                    callback.onError(strings.getString(R.string.daemon_err_singbox_source_check_failed, error))
                 }
             }
         )
@@ -205,7 +209,7 @@ class SingboxLauncher(
                 
                 override fun onError(error: String) {
                     logManager.error(TAG, "Failed to write config: $error")
-                    callback.onError("Failed to write config: $error")
+                    callback.onError(strings.getString(R.string.daemon_err_write_config_failed, error))
                 }
             }
         )
@@ -229,7 +233,7 @@ class SingboxLauncher(
                 
                 override fun onError(error: String) {
                     logManager.error(TAG, "Failed to launch sing-box: $error")
-                    callback.onError("Launch failed: $error")
+                    callback.onError(strings.getString(R.string.cloudflared_error_spawn_failed, error))
                 }
             }
         )
@@ -242,11 +246,11 @@ class SingboxLauncher(
                 callback = object : AdbShellExecutor.ShellCallback {
                     override fun onSuccess(output: String) {
                         logManager.error(TAG, "sing-box startup timed out. Log: $output")
-                        callback.onError("Startup timed out. Log:\n$output")
+                        callback.onError(strings.getString(R.string.daemon_err_startup_timeout_log, output))
                     }
                     
                     override fun onError(error: String) {
-                        callback.onError("Startup timed out")
+                        callback.onError(strings.getString(R.string.daemon_err_startup_timeout))
                     }
                 }
             )

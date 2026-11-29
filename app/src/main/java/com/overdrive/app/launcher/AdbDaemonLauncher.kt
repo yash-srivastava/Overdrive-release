@@ -1,6 +1,7 @@
 package com.overdrive.app.launcher
 
 import android.content.Context
+import com.overdrive.app.R
 import com.overdrive.app.logging.LogManager
 
 /**
@@ -15,6 +16,9 @@ import com.overdrive.app.logging.LogManager
  * Maintains backward compatibility with the original AdbDaemonLauncher API.
  */
 class AdbDaemonLauncher(private val context: Context) {
+    // Error texts follow the in-app language, not the system locale.
+    private val strings: Context get() = com.overdrive.app.util.AppLocaleContext.of(context)
+
     
     companion object {
         private const val TAG = "AdbDaemonLauncher"
@@ -416,7 +420,7 @@ class AdbDaemonLauncher(private val context: Context) {
                                     
                                     override fun onError(error: String) {
                                         logManager.error(TAG, "LocationSidecarService start failed: $error")
-                                        callback.onError("Location service start failed: $error")
+                                        callback.onError(strings.getString(R.string.daemon_err_location_start_failed, error))
                                     }
                                 })
                             }
@@ -438,7 +442,7 @@ class AdbDaemonLauncher(private val context: Context) {
             }
             
             override fun onError(error: String) {
-                callback.onError("Failed to grant Location permissions: $error")
+                callback.onError(strings.getString(R.string.daemon_err_location_grant_failed, error))
             }
         })
     }

@@ -58,7 +58,7 @@ public class CloudflaredRecoveryContractTest {
         // A survivor, or output with no marker at all, must be an error — never "stopped".
         assertTrue(stop.contains("output.contains(DaemonLauncher.CLOUDFLARED_STILL_RUNNING) ->"));
         assertTrue(stop.contains("output.contains(DaemonLauncher.CLOUDFLARED_STOPPED) ->"));
-        assertTrue(stop.contains("callback.onError(\"Could not verify that the tunnel stopped\")"));
+        assertTrue(stop.contains("callback.onError(strings.getString(R.string.daemon_err_tunnel_stop_unverified))"));
     }
 
     @Test
