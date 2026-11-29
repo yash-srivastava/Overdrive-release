@@ -45,4 +45,12 @@ class WebViewResponseHeadersTest {
         assertEquals(mapOf("Content-Length" to listOf("23")), upstream)
         assertEquals(mapOf("Access-Control-Allow-Origin" to "*"), webViewResponseHeaders(upstream))
     }
+
+    @Test
+    fun reasonPhraseFallsBackWhenWebViewWouldRejectIt() {
+        assertEquals("Not Found", webViewReasonPhrase("Not Found"))
+        assertEquals("OK", webViewReasonPhrase("Automatisation introuvable \u2014 r\u00e9essayez"))
+        assertEquals("OK", webViewReasonPhrase(""))
+        assertEquals("OK", webViewReasonPhrase(null))
+    }
 }

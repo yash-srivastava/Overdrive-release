@@ -16,3 +16,7 @@ internal fun webViewResponseHeaders(fields: Map<out String?, List<String>>?): Mu
     headers["Access-Control-Allow-Origin"] = "*"
     return headers
 }
+
+/** WebResourceResponse throws on an empty or non-ASCII reason phrase; fall back to "OK" then. */
+internal fun webViewReasonPhrase(message: String?): String =
+    message?.takeIf { it.isNotBlank() && it.all { c -> c.code in 0x20..0x7E } } ?: "OK"
