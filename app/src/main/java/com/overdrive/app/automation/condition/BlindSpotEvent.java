@@ -113,14 +113,22 @@ public final class BlindSpotEvent {
 
     /** 1 while a blind-spot alert on that side is inside the hold window, else 0. */
     public static int widgetLevel(boolean left) {
+        return widgetLevel(left, android.os.SystemClock.elapsedRealtime());
+    }
+
+    static int widgetLevel(boolean left, long nowMs) {
         long at = (left ? widgetLeftMs : widgetRightMs).get();
-        return at > 0 && android.os.SystemClock.elapsedRealtime() - at < ALERT_HOLD_MS ? 1 : 0;
+        return at > 0 && nowMs - at < ALERT_HOLD_MS ? 1 : 0;
     }
 
     /** 1 while the car reports a vehicle in a blind spot without saying which side, else 0. */
     public static int widgetLevelAny() {
+        return widgetLevelAny(android.os.SystemClock.elapsedRealtime());
+    }
+
+    static int widgetLevelAny(long nowMs) {
         long at = widgetAnyMs.get();
-        return at > 0 && android.os.SystemClock.elapsedRealtime() - at < ANY_HOLD_MS ? 1 : 0;
+        return at > 0 && nowMs - at < ANY_HOLD_MS ? 1 : 0;
     }
 
     /**
@@ -142,18 +150,22 @@ public final class BlindSpotEvent {
     }
 
     private static void stampWidget(int packed, String via) {
-        long now = android.os.SystemClock.elapsedRealtime();
+        stampWidget(packed, via, android.os.SystemClock.elapsedRealtime());
+    }
+
+    // Beside a named side the BSD state still stamps "any": the side the read does not name is unknown.
+    static void stampWidget(int packed, String via, long now) {
         // the field log notes a zone lighting, not every tick that keeps it lit
         if ((packed & com.overdrive.app.byd.BydDataCollector.BS_LEFT_BIT) != 0) {
-            if (widgetLevel(true) == 0) com.overdrive.app.byd.AdasDiag.zone(true, via);
+            if (widgetLevel(true, now) == 0) com.overdrive.app.byd.AdasDiag.zone(true, via);
             widgetLeftMs.set(now);
         }
         if ((packed & com.overdrive.app.byd.BydDataCollector.BS_RIGHT_BIT) != 0) {
-            if (widgetLevel(false) == 0) com.overdrive.app.byd.AdasDiag.zone(false, via);
+            if (widgetLevel(false, now) == 0) com.overdrive.app.byd.AdasDiag.zone(false, via);
             widgetRightMs.set(now);
         }
         if ((packed & com.overdrive.app.byd.BydDataCollector.BS_ANY_BIT) != 0) {
-            if (widgetLevelAny() == 0) com.overdrive.app.byd.AdasDiag.zoneAny(via);
+            if (widgetLevelAny(now) == 0) com.overdrive.app.byd.AdasDiag.zoneAny(via);
             widgetAnyMs.set(now);
         }
     }

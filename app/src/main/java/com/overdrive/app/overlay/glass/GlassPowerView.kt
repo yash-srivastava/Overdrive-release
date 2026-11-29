@@ -33,6 +33,10 @@ class GlassPowerView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
 
     enum class Phase { DRIVING, CHARGING, PARKED }
     enum class Drive { AWD, FWD, RWD }
+    /** A rear quarter's blind-spot cue: [LIT] at the side's level, or [FAINT] for a vehicle the car can't place. */
+    enum class BsCue { OFF, FAINT, LIT }
+    /** The status line's blind-spot word. */
+    enum class BsWord { NONE, LEFT, RIGHT, BOTH, UNKNOWN }
 
     /**
      * [kw] is pack power (negative on regen), or charging power while charging; null when the car
@@ -48,7 +52,23 @@ class GlassPowerView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
         val loBar: Float = 2.34f, val hiBar: Float = 3.10f,
         /** Core's verdict per corner [FL, FR, RL, RR], null where it gave none (the band decides then). */
         val tyreStates: List<String?>? = null,
-    )
+    ) {
+        /** Lit where the car names a vehicle; while [bsAny] warns, a side it doesn't name is unknown, never clear. */
+        fun bsCue(left: Boolean): BsCue = when {
+            (if (left) bsLeft else bsRight) > 0 -> BsCue.LIT
+            bsAny > 0 -> BsCue.FAINT
+            else -> BsCue.OFF
+        }
+
+        /** A named side outranks the unsided warning in the status line. */
+        val bsWord: BsWord get() = when {
+            bsLeft > 0 && bsRight > 0 -> BsWord.BOTH
+            bsLeft > 0 -> BsWord.LEFT
+            bsRight > 0 -> BsWord.RIGHT
+            bsAny > 0 -> BsWord.UNKNOWN
+            else -> BsWord.NONE
+        }
+    }
 
     private enum class Mode { DRIVE, REGEN, HYBRID, CHARGING, PARKED, COAST, UNKNOWN }
 
@@ -305,7 +325,7 @@ class GlassPowerView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
     private fun syncLive(now: Long): Boolean {
         var mask = 0
         for ((i, w) in wheels.withIndex()) {
-            val covered = bsOn && !w.front && ((if (w.left) state.bsLeft else state.bsRight) > 0 || bsUnknownSide())
+            val covered = bsOn && !w.front && state.bsCue(w.left) != BsCue.OFF
             w.live = w.b.moving || pulsing(w, now) || covered
             if (w.live) mask = mask or (1 shl i)
         }
@@ -348,11 +368,12 @@ class GlassPowerView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
             color = if (inf.kind == GlassTyres.Kind.MISSING) t.text2 else if (inf.crit) t.danger else t.warn
         }
         // a vehicle beside the car outranks everything while it's there
-        if (bsOn && (state.bsLeft > 0 || state.bsRight > 0 || state.bsAny > 0)) {
-            word = when {
-                state.bsLeft > 0 && state.bsRight > 0 -> gs(R.string.glass_bs_both)
-                state.bsLeft > 0 -> gs(R.string.glass_bs_left)
-                state.bsRight > 0 -> gs(R.string.glass_bs_right)
+        val bsWord = state.bsWord
+        if (bsOn && bsWord != BsWord.NONE) {
+            word = when (bsWord) {
+                BsWord.BOTH -> gs(R.string.glass_bs_both)
+                BsWord.LEFT -> gs(R.string.glass_bs_left)
+                BsWord.RIGHT -> gs(R.string.glass_bs_right)
                 else -> gs(R.string.glass_bs_unknown)
             }
             color = t.warn
@@ -360,9 +381,6 @@ class GlassPowerView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
         text.statusText = word
         text.statusColor = color
     }
-
-    // the car reports a vehicle in a blind spot but not the side: both quarters light, softer
-    private fun bsUnknownSide() = state.bsAny > 0 && state.bsLeft <= 0 && state.bsRight <= 0
 
     // formats only when the shown value changes, not every animation frame
     private fun updateValue() {
@@ -479,9 +497,11 @@ class GlassPowerView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
     override fun drawLive(c: Canvas, nowMs: Long) {
         val t = env.theme
         ensureShaders(t)
-        if (bsOn && shows(PART_BODY)) {
-            if (bsUnknownSide()) { drawZone(c, t, true, 1, faint = true); drawZone(c, t, false, 1, faint = true) }
-            else { drawZone(c, t, true, state.bsLeft); drawZone(c, t, false, state.bsRight) }
+        // a named side draws at its level; while the car warns without naming a side, that quarter lights softer
+        if (bsOn && shows(PART_BODY)) for (left in BOTH_SIDES) when (state.bsCue(left)) {
+            BsCue.LIT -> drawZone(c, t, left, if (left) state.bsLeft else state.bsRight)
+            BsCue.FAINT -> drawZone(c, t, left, 1, faint = true)
+            BsCue.OFF -> {}
         }
         if (shows(PART_TYRES)) for (w in wheels) if (w.live) drawWheel(c, w, nowMs)
         s.pathEffect = null; s.shader = null; s.strokeCap = Paint.Cap.ROUND; s.strokeWidth = 3f
@@ -881,6 +901,7 @@ class GlassPowerView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
         const val PART_FLOW = 32
         const val PART_PORT = 64
         const val PARTS_ALL = 127
+        private val BOTH_SIDES = booleanArrayOf(true, false)
         private const val DASH = -1
         private const val NP = 7
         private const val CY = 92f
