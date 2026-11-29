@@ -408,6 +408,8 @@ BYD.surveillance = {
             this.loadOemNativeDvr(),
             // ACC-off surveillance telemetry overlay (own master + field selection).
             this.loadSurvTelemetryOverlay(),
+            // Floating status-pill controls are shared with Android Settings → Overlay.
+            this.loadStatusOverlaySettings(),
         ]);
         this.savedConfig = JSON.parse(JSON.stringify(this.config));
         this.updateUI();
@@ -418,6 +420,7 @@ BYD.surveillance = {
             }, 5000);
         }
         this._hydrated = true;
+        this.setStatusOverlayBusy(false);
         this._initLoading = false;
         this.updateBluetoothKeepAliveUI();
         this.startClock();
@@ -495,6 +498,8 @@ BYD.surveillance = {
     async reloadConfig() {
         // Don't reload if user has unsaved changes
         if (this.hasUnsavedChanges) {
+            // These controls are independent of the Apply-based surveillance form.
+            await this.loadStatusOverlaySettings();
             // ...but keep the overcommit advisory current: it depends on the OTHER
             // categories' limits, so a dirty page would otherwise show a stale verdict
             // indefinitely. Writes no control, so it's safe with edits in flight.
@@ -657,6 +662,7 @@ BYD.surveillance = {
                 }
             }
         } catch (_) {}
+        await this.loadStatusOverlaySettings();
     },
 
     async loadStorageSettings() {
@@ -5879,6 +5885,108 @@ BYD.surveillance = {
             if (wsToggle) {
                 wsToggle.disabled = !this._surveillanceWindshieldAvailable;
             }
+        }
+    },
+
+    // ==================== Floating Status Overlay ====================
+    // Same persisted statusOverlay section used by Android Settings → Overlay.
+
+    _statusOverlaySettings: null,
+    _statusOverlayWritePending: false,
+    _statusOverlayReadGeneration: 0,
+
+    async loadStatusOverlaySettings() {
+        if (this._statusOverlayWritePending) return false;
+        const readGeneration = ++this._statusOverlayReadGeneration;
+        try {
+            const resp = await fetch('/api/settings/status-overlay', { cache: 'no-store' });
+            const data = await resp.json();
+            if (!data || data.success !== true || this._statusOverlayWritePending ||
+                    readGeneration !== this._statusOverlayReadGeneration) return false;
+            this._statusOverlaySettings = {
+                cameraVisible: !!data.cameraVisible,
+                replayVisible: !!data.replayVisible,
+                tripVisible: !!data.tripVisible,
+                chipOpacity: data.chipOpacity,
+                iconOpacity: data.iconOpacity,
+                iconSizeDp: data.iconSizeDp
+            };
+            document.getElementById('statusOverlayCamera').checked = this._statusOverlaySettings.cameraVisible;
+            document.getElementById('statusOverlayReplay').checked = this._statusOverlaySettings.replayVisible;
+            document.getElementById('statusOverlayTrip').checked = this._statusOverlaySettings.tripVisible;
+            document.getElementById('statusOverlayChipOpacity').value =
+                Math.floor((100 - this._statusOverlaySettings.chipOpacity) / 5) * 5;
+            document.getElementById('statusOverlayIconOpacity').value =
+                Math.floor((100 - this._statusOverlaySettings.iconOpacity) / 5) * 5;
+            document.getElementById('statusOverlayIconSize').value =
+                12 + Math.floor((this._statusOverlaySettings.iconSizeDp - 12) / 2) * 2;
+            this.previewStatusOverlaySlider('chipOpacity');
+            this.previewStatusOverlaySlider('iconOpacity');
+            this.previewStatusOverlaySlider('iconSizeDp');
+            this.setStatusOverlayBusy(false);
+            return true;
+        } catch (e) {
+            console.warn('Failed to load floating status overlay settings:', e);
+            return false;
+        }
+    },
+
+    setStatusOverlayBusy(busy) {
+        if (busy) this._statusOverlayReadGeneration++;
+        document.querySelectorAll('#statusOverlaySettings .status-overlay-control').forEach(control => {
+            control.disabled = busy || !this._hydrated || !this._statusOverlaySettings;
+        });
+        this._statusOverlayWritePending = busy;
+    },
+
+    previewStatusOverlaySlider(key) {
+        const ids = { chipOpacity: 'statusOverlayChipOpacity', iconOpacity: 'statusOverlayIconOpacity', iconSizeDp: 'statusOverlayIconSize' };
+        const labels = { chipOpacity: 'statusOverlayChipOpacityValue', iconOpacity: 'statusOverlayIconOpacityValue', iconSizeDp: 'statusOverlayIconSizeValue' };
+        const input = document.getElementById(ids[key]);
+        const label = document.getElementById(labels[key]);
+        if (!input || !label) return;
+        label.textContent = key === 'iconSizeDp' ? input.value : (input.value + '%');
+    },
+
+    async toggleStatusOverlay(key) {
+        if (!this._hydrated || this._statusOverlayWritePending ||
+                !['cameraVisible', 'replayVisible', 'tripVisible'].includes(key)) return;
+        const ids = { cameraVisible: 'statusOverlayCamera', replayVisible: 'statusOverlayReplay', tripVisible: 'statusOverlayTrip' };
+        const control = document.getElementById(ids[key]);
+        const desired = control.checked;
+        this.setStatusOverlayBusy(true);
+        const data = await this._postJson('/api/settings/status-overlay', { [key]: desired });
+        if (data && data.success) {
+            this._statusOverlaySettings[key] = !!data[key];
+            control.checked = this._statusOverlaySettings[key];
+            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(this._survT('surveillance.status_overlay_saved', 'Status indicator settings saved'), 'success');
+            this.setStatusOverlayBusy(false);
+        } else {
+            this._statusOverlayWritePending = false;
+            await this.loadStatusOverlaySettings();
+            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(this._survT('surveillance.status_overlay_save_failed', 'Could not save status indicator settings'), 'error');
+        }
+    },
+
+    async saveStatusOverlaySlider(key) {
+        if (!this._hydrated || this._statusOverlayWritePending ||
+                !['chipOpacity', 'iconOpacity', 'iconSizeDp'].includes(key)) return;
+        const ids = { chipOpacity: 'statusOverlayChipOpacity', iconOpacity: 'statusOverlayIconOpacity', iconSizeDp: 'statusOverlayIconSize' };
+        const input = document.getElementById(ids[key]);
+        const desired = key === 'iconSizeDp' ? Number(input.value) : 100 - Number(input.value);
+        const previous = this._statusOverlaySettings[key];
+        this.setStatusOverlayBusy(true);
+        const data = await this._postJson('/api/settings/status-overlay', { [key]: desired });
+        if (data && data.success) {
+            this._statusOverlaySettings[key] = data[key];
+            this.previewStatusOverlaySlider(key);
+            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(this._survT('surveillance.status_overlay_saved', 'Status indicator settings saved'), 'success');
+            this.setStatusOverlayBusy(false);
+        } else {
+            this._statusOverlaySettings[key] = previous;
+            this._statusOverlayWritePending = false;
+            await this.loadStatusOverlaySettings();
+            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(this._survT('surveillance.status_overlay_save_failed', 'Could not save status indicator settings'), 'error');
         }
     },
 

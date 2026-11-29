@@ -1693,6 +1693,61 @@
                     </div>
                 </div>
 
+                <!-- Floating status-pill preferences shared with Android Settings → Overlay. -->
+                <div class="card" data-tab="recording" id="statusOverlaySettings">
+                    <div class="card-header">
+                        <div class="card-title">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <rect x="3" y="5" width="18" height="14" rx="4"/><path d="M7 10h10M7 14h6"/>
+                            </svg>
+                            <span data-i18n="surveillance.status_overlay_title">Floating Status Indicators</span>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.status_overlay_camera">Camera indicator</div>
+                                <div class="setting-desc" data-i18n="surveillance.status_overlay_camera_desc">Show the REC / PROX badge while recording is active.</div>
+                            </div>
+                            <div class="setting-control"><label class="toggle-switch"><input class="status-overlay-control" type="checkbox" id="statusOverlayCamera" disabled onchange="SurvSettings.toggleStatusOverlay('cameraVisible')"><span class="toggle-slider"></span></label></div>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.status_overlay_replay">Instant replay indicator</div>
+                                <div class="setting-desc" data-i18n="surveillance.status_overlay_replay_desc">Show the CLIP badge for replay status when the camera indicator is enabled.</div>
+                            </div>
+                            <div class="setting-control"><label class="toggle-switch"><input class="status-overlay-control" type="checkbox" id="statusOverlayReplay" disabled onchange="SurvSettings.toggleStatusOverlay('replayVisible')"><span class="toggle-slider"></span></label></div>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.status_overlay_trip">Trip indicator</div>
+                                <div class="setting-desc" data-i18n="surveillance.status_overlay_trip_desc">Show the TRIP badge while trip detection is running.</div>
+                            </div>
+                            <div class="setting-control"><label class="toggle-switch"><input class="status-overlay-control" type="checkbox" id="statusOverlayTrip" disabled onchange="SurvSettings.toggleStatusOverlay('tripVisible')"><span class="toggle-slider"></span></label></div>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.status_overlay_chip_opacity">Indicator transparency</div>
+                                <div class="setting-desc" data-i18n="surveillance.status_overlay_chip_opacity_desc">Higher values make the indicator background more transparent.</div>
+                            </div>
+                            <div class="setting-control"><div class="slider-control"><span class="slider-value" id="statusOverlayChipOpacityValue">0%</span><input class="slider status-overlay-control" type="range" id="statusOverlayChipOpacity" min="0" max="80" step="5" value="0" disabled oninput="SurvSettings.previewStatusOverlaySlider('chipOpacity')" onchange="SurvSettings.saveStatusOverlaySlider('chipOpacity')"></div></div>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.status_overlay_icon_opacity">Icon transparency</div>
+                                <div class="setting-desc" data-i18n="surveillance.status_overlay_icon_opacity_desc">Higher values make the icons more transparent.</div>
+                            </div>
+                            <div class="setting-control"><div class="slider-control"><span class="slider-value" id="statusOverlayIconOpacityValue">0%</span><input class="slider status-overlay-control" type="range" id="statusOverlayIconOpacity" min="0" max="80" step="5" value="0" disabled oninput="SurvSettings.previewStatusOverlaySlider('iconOpacity')" onchange="SurvSettings.saveStatusOverlaySlider('iconOpacity')"></div></div>
+                        </div>
+                        <div class="setting-row" style="border-bottom:none;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.status_overlay_icon_size">Icon size</div>
+                            </div>
+                            <div class="setting-control"><div class="slider-control"><span class="slider-value" id="statusOverlayIconSizeValue">18</span><input class="slider status-overlay-control" type="range" id="statusOverlayIconSize" min="12" max="32" step="2" value="18" disabled oninput="SurvSettings.previewStatusOverlaySlider('iconSizeDp')" onchange="SurvSettings.saveStatusOverlaySlider('iconSizeDp')"></div></div>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- Fisheye Correction (Fitzgibbon division-model rectifier).
                      SHARED with the recording page — same unified-config key
                      (recording.rectifyStrength). Editing on either page
@@ -1871,7 +1926,7 @@
     <script src="../shared/update-flow.js?v=6"></script>
     <script src="../shared/storage-budget.js?v=9"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
-    <script src="../shared/surveillance.js?v=codecavailability3"></script>
+    <script src="../shared/surveillance.js?v=statusoverlay1"></script>
     <script src="../shared/safe-locations.js?v=6"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
     <script src="../shared/parking-settings.js?v=7"></script>
