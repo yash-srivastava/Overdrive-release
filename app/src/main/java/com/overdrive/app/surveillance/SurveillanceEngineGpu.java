@@ -584,8 +584,6 @@ public class SurveillanceEngineGpu {
     private byte[] roiMask = null;
     private int roiPixelCount = 0;  // Number of pixels in ROI (for normalization)
     
-    // Reference to downscaler for buffer recycling
-    private GpuDownscaler downscaler;
     
     // Reference to mosaic recorder for triggering recording
     private GpuMosaicRecorder recorder;
@@ -1892,38 +1890,36 @@ public class SurveillanceEngineGpu {
         new java.util.concurrent.atomic.AtomicInteger(0);
     private final Object segmentMetadataDrainLock = new Object();
     
+    /** Legacy overload retained for callers that still pass the downscaler. */
+    @Deprecated
+    public void init(File eventDir, GpuDownscaler ignored) {
+        init(eventDir, null, null);
+    }
+
+    /** Legacy overload retained for callers that still pass the downscaler. */
+    @Deprecated
+    public void init(File eventDir, GpuDownscaler ignored,
+                     android.content.res.AssetManager assetManager) {
+        init(eventDir, assetManager, null);
+    }
+
+    /** Legacy overload retained for callers that still pass the downscaler. */
+    @Deprecated
+    public void init(File eventDir, GpuDownscaler ignored,
+                     android.content.res.AssetManager assetManager, android.content.Context context) {
+        init(eventDir, assetManager, context);
+    }
+
     /**
      * Initializes the surveillance engine.
-     * 
+     *
      * @param eventDir Directory for saving event recordings
-     * @param downscaler GPU downscaler reference for buffer recycling
-     */
-    public void init(File eventDir, GpuDownscaler downscaler) {
-        init(eventDir, downscaler, null, null);
-    }
-    
-    /**
-     * Initializes the surveillance engine with optional AssetManager for YOLO loading.
-     * 
-     * @param eventDir Directory for saving event recordings
-     * @param downscaler GPU downscaler reference for buffer recycling
      * @param assetManager Android AssetManager for loading YOLO model (null = skip YOLO)
-     */
-    public void init(File eventDir, GpuDownscaler downscaler, android.content.res.AssetManager assetManager) {
-        init(eventDir, downscaler, assetManager, null);
-    }
-    
-    /**
-     * Initializes the surveillance engine with Context for Java TFLite.
-     * 
-     * @param eventDir Directory for saving event recordings
-     * @param downscaler GPU downscaler reference for buffer recycling
-     * @param assetManager Android AssetManager (unused, kept for compatibility)
      * @param context Android Context for TFLite initialization
      */
-    public void init(File eventDir, GpuDownscaler downscaler, android.content.res.AssetManager assetManager, android.content.Context context) {
+    public void init(File eventDir, android.content.res.AssetManager assetManager,
+                     android.content.Context context) {
         this.eventOutputDir = eventDir;
-        this.downscaler = downscaler;
         // Retain for lazy YOLO re-init (Bug B fix path)
         this.yoloContext = context;
         this.yoloAssetManager = assetManager;
@@ -2292,15 +2288,12 @@ public class SurveillanceEngineGpu {
     
     /**
      * Processes a frame from the GPU downscaler.
-     * 
+     *
      * This is called at 2 FPS during idle mode. When motion is detected,
-     * it can be called at 5 FPS for more responsive AI.
-     * 
-     * CRITICAL: This method receives a BORROWED buffer from the pool.
-     * The buffer MUST be recycled in a finally block to prevent pool exhaustion.
-     * If async AI is needed, the data must be copied before recycling.
-     * 
-     * @param smallRgbFrame 320x240 RGB frame from GPU (borrowed from pool)
+     * it can be called at 5 FPS for more responsive AI. The downscaler owns
+     * and reuses its readback arrays, so this method must not retain the frame.
+     *
+     * @param smallRgbFrame 320x240 RGB frame from GPU (borrowed readback array)
      */
     public void processFrame(byte[] smallRgbFrame) {
         // ADMISSION PROTOCOL (audit R13-3 / ExtE-4): increment the in-flight
@@ -2317,10 +2310,6 @@ public class SurveillanceEngineGpu {
         motionFramesInFlight.incrementAndGet();
         if (!active) {
             motionFramesInFlight.decrementAndGet();
-            // Still need to recycle even if not active
-            if (downscaler != null) {
-                downscaler.recycleBuffer(smallRgbFrame);
-            }
             return;
         }
 
@@ -2335,13 +2324,9 @@ public class SurveillanceEngineGpu {
 
         // Continuous mode: encoder is fed by the GL→encoder surface chain
         // independently of this method, so skip every CPU-side stage
-        // (mosaic snapshot, motion throttle, V2 pipeline, YOLO). Still
-        // recycle the borrowed buffer or the downscaler pool starves.
+        // (mosaic snapshot, motion throttle, V2 pipeline, YOLO).
         if (continuousMode) {
             motionFramesInFlight.decrementAndGet();
-            if (downscaler != null) {
-                downscaler.recycleBuffer(smallRgbFrame);
-            }
             return;
         }
 
@@ -2354,18 +2339,12 @@ public class SurveillanceEngineGpu {
             // drain doesn't count this thread's own admission (audit R13-3).
             motionFramesInFlight.decrementAndGet();
             disable();
-            if (downscaler != null) {
-                downscaler.recycleBuffer(smallRgbFrame);
-            }
             return;
         }
         
         if (smallRgbFrame == null || smallRgbFrame.length != FRAME_SIZE) {
             logger.warn( "Invalid frame size: " + (smallRgbFrame != null ? smallRgbFrame.length : 0));
             motionFramesInFlight.decrementAndGet();
-            if (downscaler != null && smallRgbFrame != null) {
-                downscaler.recycleBuffer(smallRgbFrame);
-            }
             return;
         }
         
@@ -2445,11 +2424,6 @@ public class SurveillanceEngineGpu {
             
         } finally {
             motionFramesInFlight.decrementAndGet(); // audit R11-6 / ExtD-6
-            // CRITICAL: Always recycle buffer back to pool
-            // This MUST happen in finally block to prevent pool exhaustion
-            if (downscaler != null) {
-                downscaler.recycleBuffer(smallRgbFrame);
-            }
         }
     }
     
