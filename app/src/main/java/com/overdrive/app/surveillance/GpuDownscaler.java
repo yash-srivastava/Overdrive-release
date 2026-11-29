@@ -1034,6 +1034,7 @@ public class GpuDownscaler {
                     + DIRECT_PBO_RING_SIZE + ", " + WIDTH + "×" + HEIGHT + " RGBA)");
         } catch (Exception e) {
             logger.error("Failed to init direct FBO: " + e.getMessage());
+            releaseDirectResources();
         }
     }
 
