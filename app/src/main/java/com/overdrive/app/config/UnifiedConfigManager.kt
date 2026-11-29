@@ -3019,7 +3019,7 @@ object UnifiedConfigManager {
     @JvmStatic
     fun setTelemetryOverlayFields(flow: String, fieldKeys: org.json.JSONArray): Boolean {
         val tel = getTelemetryOverlay()
-        val fields = tel.optJSONObject("fields") ?: JSONObject()
+        val fields = tel.optJSONObject("fields")?.let { JSONObject(it.toString()) } ?: JSONObject()
         fields.put(fieldsKeyForFlow(flow), fieldKeys)
         val delta = JSONObject()
         delta.put("fields", fields)
@@ -3442,7 +3442,8 @@ object UnifiedConfigManager {
     @JvmStatic
     fun getVehicle(): JSONObject {
         val config = loadConfig()
-        val stored = config.optJSONObject("vehicle")
+        // Backfill a copy: the section is a live reference into the shared cache.
+        val stored = config.optJSONObject("vehicle")?.let { JSONObject(it.toString()) }
         if (stored != null) {
             // Backfill driveSide on configs written before this field existed
             // so call sites can read it unconditionally without a default.
