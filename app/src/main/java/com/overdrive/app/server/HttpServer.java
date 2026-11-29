@@ -191,7 +191,12 @@ public class HttpServer {
             if (!cacheHit && expectedStamp != null) {
                 writeWebAssetStamp(webRoot, expectedStamp, manifest);
             }
-            if (!cacheHit) CameraDaemon.log("Web assets extracted to " + WEB_ROOT);
+            if (!cacheHit) {
+                // Catalogs looked up before this point (boot recovery) came from the previous
+                // build's copy; drop them so this build's server-i18n keys resolve from now on.
+                Messages.invalidate();
+                CameraDaemon.log("Web assets extracted to " + WEB_ROOT);
+            }
         } catch (Exception e) {
             CameraDaemon.log("Failed to extract web assets: " + e.getMessage());
         }
