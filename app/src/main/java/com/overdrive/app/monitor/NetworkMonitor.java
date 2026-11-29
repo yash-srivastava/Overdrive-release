@@ -217,7 +217,7 @@ public class NetworkMonitor {
                 wifiSsid = ssid;
             }
             int rssi = info.getRssi();
-            signalPercent = Math.max(0, Math.min(100, (rssi + 90) * 100 / 60));
+            signalPercent = signalPercentForRssi(rssi);
             rssiDbm = usableRssi(rssi);
         } catch (Exception e) {
             CameraDaemon.log("NetworkMonitor: WifiInfo error: " + e.getMessage());
@@ -409,7 +409,7 @@ public class NetworkMonitor {
     private static void shellGetWifiSignal() {
         Integer probed = lastShellRssi;
         if (probed != null) {
-            signalPercent = Math.max(0, Math.min(100, (probed + 90) * 100 / 60));
+            signalPercent = signalPercentForRssi(probed);
             rssiDbm = usableRssi(probed);
             return;
         }
@@ -418,7 +418,7 @@ public class NetworkMonitor {
         if (wpa.startsWith("RSSI=")) {
             try {
                 int rssi = Integer.parseInt(wpa.substring(5).trim());
-                signalPercent = Math.max(0, Math.min(100, (rssi + 90) * 100 / 60));
+                signalPercent = signalPercentForRssi(rssi);
                 rssiDbm = usableRssi(rssi);
                 return;
             } catch (NumberFormatException ignored) {}
@@ -430,6 +430,13 @@ public class NetworkMonitor {
     // -127 is Android's "no reading"; anything at or above 0 dBm is not a real signal.
     private static int usableRssi(int rssi) {
         return rssi > -127 && rssi < 0 ? rssi : Integer.MIN_VALUE;
+    }
+
+    /** Keep unavailable RSSI distinct from a genuine zero-percent signal. */
+    static int signalPercentForRssi(int rssi) {
+        int usable = usableRssi(rssi);
+        return usable == Integer.MIN_VALUE
+                ? -1 : Math.max(0, Math.min(100, (usable + 90) * 100 / 60));
     }
 
     private static String firstLine(String text) {
