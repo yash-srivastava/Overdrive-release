@@ -11,6 +11,9 @@ import java.util.Map;
 public class BydEvent {
     private static final com.overdrive.app.logging.DaemonLogger logger =
             com.overdrive.app.logging.DaemonLogger.getInstance("Automations");
+    // State signals can reuse a recent RoadSense sample; transient pedal, brake, and
+    // steering events stay direct.
+    private static final long SHARED_SIGNAL_MAX_AGE_MS = 150L;
     // Stored as static variables to prevent the EventData objects being created repeatedly
     public static final EventData POWER = new EventData("power");
     public static final EventData GEAR = new EventData("gear");
@@ -1252,20 +1255,22 @@ public class BydEvent {
     }
 
     /**
-     * Publish the current GEAR from a LIVE read, for the fast {@link GearEvent} poller — so a
+     * Publish the current GEAR from a fresh live read, for the fast {@link GearEvent} poller — so a
      * "when gear → R" / "only while in P" trigger fires promptly instead of lagging up to the
      * ~5s telemetry snapshot (gear rides {@code bydEvent}'s collectGearbox, which runs only on
      * the periodic poll and only while ACC is on). Reads the SAME getter the 5s poll uses
      * ({@link com.overdrive.app.byd.BydDataCollector#readGearNow()} → getGearboxAutoModeType)
-     * — NOT the crashing learningEPB() listener path that forced the gearbox HAL listener to
-     * be disabled — and publishes through the same {@link #GEAR} + {@link
+     * — reusing a recent RoadSense sample when available, otherwise using the same getter — NOT
+     * the crashing learningEPB() listener path that forced the gearbox HAL listener to be
+     * disabled — and publishes through the same {@link #GEAR} + {@link
      * com.overdrive.app.monitor.GearMonitor#gearToString} path, so the edge/dedup semantics
      * are identical to the snapshot path, just sampled faster. UNAVAILABLE is skipped so a
      * trim without the getter never manufactures a spurious edge.
      */
     public static void pollGear() {
         if (Automations.isDisabled() && !Automations.editorSeedActive()) return;
-        int gear = com.overdrive.app.byd.BydDataCollector.getInstance().readGearNow();
+        int gear = com.overdrive.app.byd.BydDataCollector.getInstance()
+                .readGearNow(SHARED_SIGNAL_MAX_AGE_MS);
         if (gear == BydVehicleData.UNAVAILABLE) return;
         // Publish only in-band selector values (P=1 … S=6). During head-unit boot / HAL init the
         // getter can return an out-of-band transient (0, sentinel); gearToString maps that to
@@ -1277,15 +1282,16 @@ public class BydEvent {
     }
 
     /**
-     * Publish speed from a single live HAL read. The speed-device listener does not push
+     * Publish speed from a fresh live observation. The speed-device listener does not push
      * {@code onSpeedChanged} on every supported firmware, so relying on that callback leaves the
      * regular five-second snapshot as the fallback. DynamicsEvent calls this at 250 ms only while
-     * an enabled rule references speed.
+     * an enabled rule references speed, reusing a recent RoadSense sample when available.
      */
     public static void pollSpeed() {
         if (Automations.isDisabled() && !Automations.editorSeedActive()) return;
         double speedKmh =
-                com.overdrive.app.byd.BydDataCollector.getInstance().readSpeedNowKmh();
+                com.overdrive.app.byd.BydDataCollector.getInstance()
+                        .readSpeedNowKmh(SHARED_SIGNAL_MAX_AGE_MS);
         publishSpeedKmh(speedKmh);
     }
 
