@@ -92,7 +92,7 @@ public final class GenAiApiHandler {
             JSONObject input = parseBody(body, out);
             if (input == null) return true;
             if ("save".equals(input.optString("decision", ""))
-                    && !StepUpGate.requireBundle("config", "Save an automation", out)) return true;
+                    && !StepUpGate.requireBundle("config", Messages.get("stepup.save_an_automation"), out)) return true;
             JSONObject response = GenAiRoutineLearner.decision(
                     input.optString("suggestionId", ""),
                     input.optString("decision", ""));
@@ -412,7 +412,7 @@ public final class GenAiApiHandler {
                 && "POST".equals(method)) {
             JSONObject input = parseBody(body, out);
             if (input == null) return true;
-            if (!StepUpGate.requireBundle("config", "Save an automation", out)) return true;
+            if (!StepUpGate.requireBundle("config", Messages.get("stepup.save_an_automation"), out)) return true;
             handleAutomationCommit(input, out);
             return true;
         }
@@ -568,7 +568,7 @@ public final class GenAiApiHandler {
                     return;
                 }
             }
-            if (!StepUpGate.requireBundle("run", "Run an automation", out)) return;
+            if (!StepUpGate.requireBundle("run", Messages.get("stepup.run_an_automation"), out)) return;
             AutomationApiHandler.dispatchExplicitAutomation(id, false);
             JSONObject accepted = new JSONObject()
                     .put("success", true)

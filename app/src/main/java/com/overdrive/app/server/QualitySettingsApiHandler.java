@@ -686,7 +686,7 @@ public class QualitySettingsApiHandler {
                 return;
             }
             if (STEP_UP_SECTIONS.contains(section)
-                    && !StepUpGate.requireBundle("config", "Change settings", out)) {
+                    && !StepUpGate.requireBundle("config", Messages.get("stepup.change_settings"), out)) {
                 return;
             }
             // Collect first: removing during keys() iteration would throw.

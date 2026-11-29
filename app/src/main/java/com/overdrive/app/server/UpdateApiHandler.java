@@ -70,7 +70,7 @@ public class UpdateApiHandler {
             if (method.equals("GET")) { handleGetChannel(out); return true; }
             if (method.equals("POST")) {
                 // An older build would not know the lock.
-                if (!StepUpGate.requireBundle("config", "Change the update channel", out)) return true;
+                if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_the_update_channel"), out)) return true;
                 handleSetChannel(path, out);
                 return true;
             }
@@ -78,7 +78,7 @@ public class UpdateApiHandler {
         if (path.startsWith("/api/update/auto")) {
             if (method.equals("GET")) { handleGetAuto(out); return true; }
             if (method.equals("POST")) {
-                if (!StepUpGate.requireBundle("config", "Change automatic updates", out)) return true;
+                if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_automatic_updates"), out)) return true;
                 handleSetAuto(path, out);
                 return true;
             }
@@ -88,7 +88,7 @@ public class UpdateApiHandler {
             return true;
         }
         if (path.startsWith("/api/update/install") && method.equals("POST")) {
-            if (!StepUpGate.requireBundle("config", "Install an update", out)) return true;
+            if (!StepUpGate.requireBundle("config", Messages.get("stepup.install_an_update"), out)) return true;
             handleInstall(path, out);
             return true;
         }

@@ -1804,6 +1804,38 @@
   "ipc": {
     "surveillance_stopped": "Surveillance stopped"
   },
+  "stepup": {
+    "change_action_groups": "Change action groups",
+    "change_automatic_updates": "Change automatic updates",
+    "change_automations": "Change automations",
+    "change_key_mapping": "Change key mapping",
+    "change_lock": "Change the Face ID or fingerprint lock",
+    "change_mqtt_connections": "Change MQTT connections",
+    "change_proximity_settings": "Change proximity settings",
+    "change_quick_controls": "Change quick controls",
+    "change_safety_settings": "Change safety settings",
+    "change_settings": "Change settings",
+    "change_telegram": "Change Telegram",
+    "change_the_update_channel": "Change the update channel",
+    "change_wireguard": "Change WireGuard",
+    "confirm_action": "Confirm this action",
+    "control_the_car_screen": "Control the car screen",
+    "control_the_cluster_screen": "Control the cluster screen",
+    "install_an_update": "Install an update",
+    "open_trunk": "Open the trunk",
+    "play_sound_in_the_car": "Play sound in the car",
+    "power_off": "Switch the car off",
+    "power_on": "Switch the car on",
+    "remove_a_phone": "Remove a phone",
+    "restore_a_backup": "Restore a backup",
+    "run_an_automation": "Run an automation",
+    "run_named": "Run {0}",
+    "save_an_automation": "Save an automation",
+    "send_key_to_screen": "Send a key to the car screen",
+    "show_app_on_cluster": "Show an app on the cluster screen",
+    "speak_in_the_car": "Speak in the car",
+    "unlock_car": "Unlock the car"
+  },
   "module_faults": {
     "notice": "This is a partial live-warning overview, not an ECU DTC scan. No diagnostic commands are sent and no vehicle state is changed.",
     "name": {
