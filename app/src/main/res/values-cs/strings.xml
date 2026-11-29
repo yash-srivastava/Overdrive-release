@@ -622,7 +622,6 @@
     <string name="settings_action_reset_data">Obnovit data…</string>
     <string name="cd_brand_logo">OverDrive</string>
     <string name="dashboard_hero_headline">Sledováno</string>
-    <string name="dashboard_modern_vehicle_status">Stav vozidla</string>
     <string name="dashboard_subtitle_all_systems">Všechny systémy online</string>
     <string name="dashboard_subtitle_some_offline">%1$d služeb %2$d online</string>
     <string name="dashboard_subtitle_no_tunnel">Vzdálený přístup offline</string>

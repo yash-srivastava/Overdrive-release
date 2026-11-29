@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="dashboard_modern_vehicle_status">Состояние автомобиля</string>
     <string name="dashboard_modern_updating">Обновляем данные автомобиля</string>
     <string name="dashboard_modern_vehicle_unavailable">Данные автомобиля недоступны</string>
     <string name="dashboard_modern_vehicle_connected">Автомобиль подключён</string>

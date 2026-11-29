@@ -1375,7 +1375,6 @@
     <string name="projection_preset_right">右半屏</string>
     <string name="projection_preset_center">居中</string>
     <string name="projection_lock_aspect">保持仪表盘宽高比</string>
-    <string name="dashboard_modern_vehicle_status">车辆状态</string>
     <string name="vehicle_dialog_detection">检测：%1$s</string>
     <string name="vehicle_dialog_detection_auto">自动</string>
     <string name="vehicle_dialog_detection_manual">手动</string>

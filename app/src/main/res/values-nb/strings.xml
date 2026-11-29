@@ -1108,7 +1108,6 @@
     <string name="projection_preset_right">Høyre halvdel</string>
     <string name="projection_preset_center">Midtstilt</string>
     <string name="projection_lock_aspect">Behold cluster aspect</string>
-    <string name="dashboard_modern_vehicle_status">Kjøretøystatus</string>
     <string name="vehicle_dialog_detection">Gjenkjenning: %1$s</string>
     <string name="vehicle_dialog_detection_auto">Automatisk</string>
     <string name="vehicle_dialog_detection_manual">Manuell</string>
