@@ -1,6 +1,7 @@
 package com.overdrive.app.launcher
 
 import android.content.Context
+import com.overdrive.app.R
 import android.provider.Settings
 import com.overdrive.app.logging.LogManager
 import com.overdrive.app.util.ShellProcessScripts
@@ -21,6 +22,9 @@ class DaemonLauncher(
     private val adbShellExecutor: AdbShellExecutor,
     private val logManager: LogManager
 ) {
+    // Error texts follow the in-app language, not the system locale.
+    private val strings: Context get() = com.overdrive.app.util.AppLocaleContext.of(context)
+
     companion object {
         private const val TAG = "DaemonLauncher"
         
@@ -1201,7 +1205,7 @@ class DaemonLauncher(
                 
                 override fun onError(error: String) {
                     logManager.error(TAG, "Failed to launch CameraDaemon: $error")
-                    callback.onError("Launch failed: $error")
+                    callback.onError(strings.getString(R.string.cloudflared_error_spawn_failed, error))
                 }
             }
         )
@@ -1353,7 +1357,7 @@ class DaemonLauncher(
                 
                 override fun onError(error: String) {
                     logManager.error(TAG, "Failed to launch SentryDaemon: $error")
-                    callback.onError("Launch failed: $error")
+                    callback.onError(strings.getString(R.string.cloudflared_error_spawn_failed, error))
                 }
             }
         )
@@ -1411,16 +1415,16 @@ class DaemonLauncher(
                 override fun onSuccess(logContent: String) {
                     if (logContent.trim().isNotEmpty()) {
                         logManager.error(TAG, "SentryDaemon failed to start. Log: $logContent")
-                        callback.onError("SentryDaemon failed to start. Log:\n$logContent")
+                        callback.onError(strings.getString(R.string.daemon_err_failed_to_start_log, "SentryDaemon", logContent))
                     } else {
                         logManager.error(TAG, "SentryDaemon process not found and no log output")
-                        callback.onError("SentryDaemon process not found and no log output")
+                        callback.onError(strings.getString(R.string.daemon_err_process_not_found, "SentryDaemon"))
                     }
                 }
                 
                 override fun onError(error: String) {
                     logManager.error(TAG, "SentryDaemon process not found and couldn't read log: $error")
-                    callback.onError("SentryDaemon process not found and no log output")
+                    callback.onError(strings.getString(R.string.daemon_err_process_not_found, "SentryDaemon"))
                 }
             }
         )
@@ -1512,7 +1516,7 @@ class DaemonLauncher(
         callback: LaunchCallback
     ) {
         if (guardHeld(accSentryLaunchStartedAt)) {
-            callback.onError("AccSentryDaemon launch already in progress")
+            callback.onError(strings.getString(R.string.daemon_err_launch_in_progress, "AccSentryDaemon"))
             return
         }
         accSentryLaunchStartedAt = System.currentTimeMillis()
@@ -1735,7 +1739,7 @@ class DaemonLauncher(
                 override fun onError(error: String) {
                     accSentryLaunchStartedAt = 0L  // Reset flag
                     logManager.error(TAG, "Failed to launch AccSentryDaemon (fallback): $error")
-                    callback.onError("Launch failed: $error")
+                    callback.onError(strings.getString(R.string.cloudflared_error_spawn_failed, error))
                 }
             }
         )
@@ -1769,14 +1773,14 @@ class DaemonLauncher(
                                 override fun onSuccess(logContent: String) {
                                     if (logContent.trim().isNotEmpty()) {
                                         logManager.error(TAG, "AccSentryDaemon failed. Log: $logContent")
-                                        callback.onError("AccSentryDaemon failed:\n$logContent")
+                                        callback.onError(strings.getString(R.string.daemon_err_failed_log, "AccSentryDaemon", logContent))
                                     } else {
-                                        callback.onError("AccSentryDaemon not found and no log")
+                                        callback.onError(strings.getString(R.string.daemon_err_not_found_no_log, "AccSentryDaemon"))
                                     }
                                 }
                                 
                                 override fun onError(error: String) {
-                                    callback.onError("AccSentryDaemon not found")
+                                    callback.onError(strings.getString(R.string.daemon_err_not_found, "AccSentryDaemon"))
                                 }
                             }
                         )
@@ -1785,7 +1789,7 @@ class DaemonLauncher(
                 
                 override fun onError(error: String) {
                     accSentryLaunchStartedAt = 0L  // Reset flag
-                    callback.onError("Failed to verify AccSentryDaemon: $error")
+                    callback.onError(strings.getString(R.string.daemon_err_verify_failed, "AccSentryDaemon", error))
                 }
             }
         )
@@ -1866,7 +1870,7 @@ class DaemonLauncher(
                 override fun onSuccess(output: String) {
                     if (output.contains("USER_STOP")) {
                         logManager.info(TAG, "Telegram start aborted: user stop recorded")
-                        guarded.onError("Daemon was stopped by the user")
+                        guarded.onError(strings.getString(R.string.daemon_err_stopped_by_user))
                         return
                     }
                     if (output.contains("SUPERVISED:")) {
@@ -1883,7 +1887,7 @@ class DaemonLauncher(
                     // State unknown: never relaunch on it. Look once more only while this launch
                     // still owns the guard (past it, a newer launch may run), then report.
                     logManager.warn(TAG, "Telegram supervision probe failed: $error")
-                    val giveUp = { guarded.onError("Could not check the Telegram daemon: $error") }
+                    val giveUp = { guarded.onError(strings.getString(R.string.daemon_err_telegram_check_failed, error)) }
                     if (retriesLeft > 0 && telegramGuardHasRoom(launchEpoch)) {
                         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                             if (telegramGuardHasRoom(launchEpoch)) {
@@ -1954,7 +1958,7 @@ class DaemonLauncher(
                 override fun onSuccess(output: String) {
                     if (output.contains("USER_STOP") || output.contains("aborted")) {
                         logManager.info(TAG, "Telegram launch aborted: user stop recorded")
-                        callback.onError("Daemon was stopped by the user")
+                        callback.onError(strings.getString(R.string.daemon_err_stopped_by_user))
                         return
                     }
                     logManager.info(TAG, "TelegramBotDaemon watchdog launched")
@@ -1996,7 +2000,7 @@ class DaemonLauncher(
                 }
                 override fun onError(error: String) {
                     logManager.error(TAG, "Failed to write Telegram watchdog: $error")
-                    callback.onError("Watchdog script write failed: $error")
+                    callback.onError(strings.getString(R.string.daemon_err_watchdog_write_failed, error))
                 }
             }
         )
@@ -2034,10 +2038,10 @@ class DaemonLauncher(
                     if (output.contains("MACHINE_STOP:")) {
                         val reason = output.substringAfter("MACHINE_STOP:").trim()
                         logManager.info(TAG, "Telegram launch held by a system stop: $reason")
-                        callback.onError("Daemon was stopped by the system ($reason)")
+                        callback.onError(strings.getString(R.string.daemon_err_stopped_by_system, reason))
                     } else if (output.contains("USER_STOP")) {
                         logManager.info(TAG, "Telegram launch superseded by a user stop")
-                        callback.onError("Daemon was stopped by the user")
+                        callback.onError(strings.getString(R.string.daemon_err_stopped_by_user))
                     } else if (output.trim().isNotEmpty()) {
                         val parts = output.trim().split(Regex("\\s+"))
                         val pid = parts.getOrNull(0) ?: "?"
@@ -2058,14 +2062,14 @@ class DaemonLauncher(
                                 override fun onSuccess(logContent: String) {
                                     if (logContent.trim().isNotEmpty()) {
                                         logManager.error(TAG, "TelegramBotDaemon failed. Log: $logContent")
-                                        callback.onError("TelegramBotDaemon failed:\n$logContent")
+                                        callback.onError(strings.getString(R.string.daemon_err_failed_log, "TelegramBotDaemon", logContent))
                                     } else {
-                                        callback.onError("TelegramBotDaemon not found and no log")
+                                        callback.onError(strings.getString(R.string.daemon_err_not_found_no_log, "TelegramBotDaemon"))
                                     }
                                 }
                                 
                                 override fun onError(error: String) {
-                                    callback.onError("TelegramBotDaemon not found")
+                                    callback.onError(strings.getString(R.string.daemon_err_not_found, "TelegramBotDaemon"))
                                 }
                             }
                         )
@@ -2079,7 +2083,7 @@ class DaemonLauncher(
                             verifyTelegramDaemonRunning(callback, retriesLeft - 1)
                         }, 3000)
                     } else {
-                        callback.onError("Failed to verify TelegramBotDaemon: $error")
+                        callback.onError(strings.getString(R.string.daemon_err_verify_failed, "TelegramBotDaemon", error))
                     }
                 }
             }
@@ -2349,7 +2353,7 @@ class DaemonLauncher(
                 
                 override fun onError(error: String) {
                     logManager.error(TAG, "Failed to launch ProxyDaemon: $error")
-                    callback.onError("Launch failed: $error")
+                    callback.onError(strings.getString(R.string.cloudflared_error_spawn_failed, error))
                 }
             }
         )
@@ -2982,7 +2986,7 @@ class DaemonLauncher(
                 override fun onSuccess(logContent: String) {
                     if (logContent.trim().isNotEmpty()) {
                         logManager.error(TAG, "$daemonName failed to start. Log: $logContent")
-                        callback.onError("$daemonName failed to start. Log:\n$logContent")
+                        callback.onError(strings.getString(R.string.daemon_err_failed_to_start_log, daemonName, logContent))
                     } else {
                         // Check if log file exists at all
                         adbShellExecutor.execute(
@@ -2990,12 +2994,12 @@ class DaemonLauncher(
                             callback = object : AdbShellExecutor.ShellCallback {
                                 override fun onSuccess(debugOutput: String) {
                                     logManager.error(TAG, "$daemonName process not found. Debug: $debugOutput")
-                                    callback.onError("$daemonName process not found and no log output.\nDebug: $debugOutput")
+                                    callback.onError(strings.getString(R.string.daemon_err_process_not_found_debug, daemonName, debugOutput))
                                 }
                                 
                                 override fun onError(error: String) {
                                     logManager.error(TAG, "$daemonName process not found and no log output")
-                                    callback.onError("$daemonName process not found and no log output")
+                                    callback.onError(strings.getString(R.string.daemon_err_process_not_found, daemonName))
                                 }
                             }
                         )
@@ -3004,7 +3008,7 @@ class DaemonLauncher(
                 
                 override fun onError(error: String) {
                     logManager.error(TAG, "$daemonName process not found and couldn't read log: $error")
-                    callback.onError("$daemonName process not found and no log output")
+                    callback.onError(strings.getString(R.string.daemon_err_process_not_found, daemonName))
                 }
             }
         )
