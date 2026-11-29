@@ -11,7 +11,7 @@ class DiLink5InstrumentFullCommandsTest {
     private val owner = Owner(42, "boot-id")
 
     @Test
-    fun temporaryFullUsesOnlyDirectMapTypeOnOpenAndClose() {
+    fun temporaryFullOpensDirectlyAndClosesWithoutMessages() {
         assertCommands(
             owner,
             message(31, "subtype" to 3, "mode" to 4),
@@ -19,24 +19,14 @@ class DiLink5InstrumentFullCommandsTest {
             message(35, "subtype" to 2, "mapType" to 1, "naviState" to 0),
             message(31, "subtype" to 14, "mapType" to 1),
         )
-        assertCommands(
-            owner.copy(closing = true),
-            message(31, "subtype" to 15, "mapType" to 1, "state" to 1),
-            message(35, "subtype" to 2, "mapType" to 1, "naviState" to 1),
-            message(31, "subtype" to 14, "mapType" to 0),
-            message(31, "subtype" to 3, "mode" to 1),
-        )
+        assertCommands(owner.copy(closing = true))
     }
 
     @Test
     fun recoveryOfLegacyOwnerAbandonsPreviouslyRequestedFocus() {
         assertCommands(
             owner.copy(closing = true, legacyMapFocus = true),
-            message(31, "subtype" to 15, "mapType" to 1, "state" to 1),
-            message(35, "subtype" to 2, "mapType" to 1, "naviState" to 1),
             message(34, "mapType" to 1),
-            message(31, "subtype" to 14, "mapType" to 0),
-            message(31, "subtype" to 3, "mode" to 1),
         )
     }
 

@@ -67,7 +67,7 @@ internal object DiLink5InstrumentFullSession {
                 val closeNotSent = json.has("closeNotSent") && json.getBoolean("closeNotSent")
                 val savedOffPending = json.has("savedOffPending") && json.getBoolean("savedOffPending")
                 if (generation > 0 && bootId.isNotBlank() && (closing || !rebootRestore && !closeNotSent) &&
-                    (!savedOffPending || closing && rebootRestore && !closeNotSent)
+                    (!savedOffPending || closing && !closeNotSent)
                 ) {
                     Owner(generation, bootId, closing, legacyMapFocus, rebootRestore, closeNotSent, savedOffPending)
                 } else null
@@ -82,6 +82,7 @@ internal object DiLink5InstrumentFullSession {
         fun readOwner(): Owner?
         fun writeOwner(owner: Owner?): Boolean
         fun readMode(): Int
+        fun raiseSavedOffToFull(): Boolean
         fun restoreSavedOffIfFull(): Boolean
         fun accOn(): Boolean
         fun dispatch(owner: Owner): Reply
@@ -148,7 +149,7 @@ internal object DiLink5InstrumentFullSession {
                 (reply.definitive() || reply.code == RESULT_BIND_TIMEOUT || reply.code == RESULT_EXPIRED)
             log("$event previousBoot=$previousBoot mode=$mode " +
                 "result=${reply.name()} sent=${reply.sent}/$expected")
-            if (complete && closing.rebootRestore) {
+            if (complete) {
                 val pending = closing.copy(savedOffPending = true)
                 return io.writeOwner(pending) && finishSavedOff(pending)
             }
@@ -161,11 +162,21 @@ internal object DiLink5InstrumentFullSession {
             return false
         }
 
-        // The OEM acknowledgement covers the cluster messages. Verify the Android
-        // preference separately, so a settings retry need not send the batch again.
+        // The mode goes back through the Android setting, whose observer updates QNX and
+        // the car's navigation. Verified separately, so a retry need not resend the batch.
         private fun finishSavedOff(owner: Owner): Boolean {
             if (io.readOwner() != owner || !io.accOn()) return false
-            val before = io.readMode()
+            var before = io.readMode()
+            if (!owner.rebootRestore && before == OFF) {
+                // This boot's open left the setting at Off. The observer only acts on a
+                // change, so step it to Full first and then back to Off.
+                val raised = io.raiseSavedOffToFull()
+                val after = io.readMode()
+                log("Instrument Full saved Off raise generation=${owner.generation} " +
+                    "write=$raised readback=$after")
+                if (after != FULL) return after in SIMPLE until FULL && io.writeOwner(null)
+                before = after
+            }
             if (before in OFF until FULL) return io.writeOwner(null)
             if (before != FULL) return false
             val written = io.restoreSavedOffIfFull()
@@ -262,6 +273,16 @@ internal object DiLink5InstrumentFullSession {
 
         override fun readMode(): Int = readDaemonSavedMode()
 
+        override fun raiseSavedOffToFull(): Boolean {
+            val key = ClusterCommContract.INSTRUMENT_MODE_SETTING
+            val settings = "/system/bin/settings"
+            // The pause lets the cluster service pass Full on before the Off write.
+            return BoundedShell.run(
+                """[ "$($settings get global $key)" = "$OFF" ] && $settings put global $key $FULL && sleep 1""",
+                BoundedShell.DEFAULT_DEADLINE_MS + 1_000L,
+            ).ok()
+        }
+
         override fun restoreSavedOffIfFull(): Boolean {
             val key = ClusterCommContract.INSTRUMENT_MODE_SETTING
             // Recheck in the writing shell to narrow the race with the vehicle settings UI.
@@ -338,18 +359,13 @@ internal object DiLink5InstrumentFullSession {
     @JvmStatic
     fun parseOwner(raw: String): Owner? = Owner.decode(raw)
 
-    /** The QNX display-mode messages leave the saved Android setting untouched. */
+    /** The open goes straight to QNX and leaves the saved Android setting at Off. */
     @JvmStatic
     fun commands(owner: Owner): List<Bundle> = commandBuilders(owner).map { it() }
 
+    // The close sends nothing on the car navigation's behalf; finishSavedOff restores the mode.
     private fun commandBuilders(owner: Owner): List<() -> Bundle> = if (owner.closing) {
-        listOfNotNull(
-            { presentation(1) },
-            { naviState(1) },
-            if (owner.legacyMapFocus) ::abandonMapFocus else null,
-            { mapFocusDirect(0) },
-            { displayModeDirect(OFF) },
-        )
+        listOfNotNull(if (owner.legacyMapFocus) ::abandonMapFocus else null)
     } else {
         listOf({ displayModeDirect(FULL) }, { presentation(6) }, { naviState(0) }, { mapFocusDirect(1) })
     }
