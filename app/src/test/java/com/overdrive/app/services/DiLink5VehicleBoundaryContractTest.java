@@ -141,7 +141,7 @@ public class DiLink5VehicleBoundaryContractTest {
         assertTrue(cast.contains(
                 "isClosedAaosProjectionTopology("));
         assertTrue(cast.contains(
-                "BYD AAOS HDMI cluster exposes OEM navigation only"));
+                "throw ProjectionFailure(\"aaos_hdmi_oem_only\")"));
         assertTrue(cast.contains(
                 "ClusterProjectionController.sendDiLink5ContainerInfoResult(16)"));
         assertTrue(cast.contains(

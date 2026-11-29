@@ -765,7 +765,7 @@ public class VehicleControlApiHandler {
                                         .currentActiveMode()
                                 + "; select DiLink 5 and restart the camera service"
                             : (detail == null || detail.isEmpty()
-                                ? "could not cast (unresolved component or projection failed)"
+                                ? Messages.get("projection.cast_unresolved")
                                 : detail)));
             }
         } catch (Exception e) {

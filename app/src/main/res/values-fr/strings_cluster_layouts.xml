@@ -51,4 +51,12 @@
     <string name="cluster_layouts_choose_app">Choisir une application</string>
     <string name="cluster_layouts_app_label">Application</string>
     <string name="cluster_layouts_dpi_help">160 DPI par défaut. Des valeurs plus élevées agrandissent les commandes de l’application.</string>
+    <string name="cluster_layouts_reason_stopped">Arrêtée</string>
+    <string name="cluster_layouts_reason_preparing">Préparation de la disposition</string>
+    <string name="cluster_layouts_reason_invalid_preset">Cette disposition n’est pas valide</string>
+    <string name="cluster_layouts_reason_cancelled">Le lancement de la disposition a été annulé</string>
+    <string name="cluster_layouts_reason_projection_closed">La projection sur le combiné s’est fermée</string>
+    <string name="cluster_layouts_reason_projection_not_open">La projection sur le combiné ne s’est pas ouverte</string>
+    <string name="cluster_layouts_reason_display_not_ready">L’écran du combiné n’est pas prêt</string>
+    <string name="cluster_layouts_reason_previous_pending">Le nettoyage de la disposition précédente est toujours en cours</string>
 </resources>

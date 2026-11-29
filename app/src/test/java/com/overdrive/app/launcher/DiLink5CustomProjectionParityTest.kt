@@ -81,11 +81,11 @@ class DiLink5CustomProjectionParityTest {
         val hdmi = method("enableAndAwaitProjectionDisplay")
             .substringAfter("if (ClusterTransport.isAaosHdmi()) {")
             .substringBefore("if (factoryMiniMap)")
-        val sealion = hdmi.substringBefore("check(kind != SessionKind.CUSTOM)")
+        val sealion = hdmi.substringBefore("if (kind == SessionKind.CUSTOM) throw ProjectionFailure(\"custom_layouts_no_hdmi\")")
         assertTrue(sealion.contains("if (Sealion7HdmiProjection.isEnabled(context))"))
         assertTrue(sealion.contains("sealion7Hdmi = true"))
         assertTrue(sealion.contains("return configureHostedProjectionTarget("))
-        val factory = hdmi.substringAfter("check(kind != SessionKind.CUSTOM)", "")
+        val factory = hdmi.substringAfter("if (kind == SessionKind.CUSTOM) throw ProjectionFailure(\"custom_layouts_no_hdmi\")", "")
         assertTrue(factory.contains("AaosNavigationPresentation.isOpen("))
         assertTrue(factory.contains("aaosMapArea = true"))
     }

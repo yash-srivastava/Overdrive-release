@@ -8,6 +8,7 @@ import com.overdrive.app.launcher.dilink5.cluster.DiLink5HostedProjectionBridge
 import com.overdrive.app.launcher.dilink5.cluster.DiLink5ProjectionConfig
 import com.overdrive.app.launcher.dilink5.cluster.DiLink5ProjectionOwnership
 import com.overdrive.app.monitor.AccMonitor
+import com.overdrive.app.server.Messages
 import com.overdrive.app.surveillance.ClusterProjectionController
 import org.json.JSONArray
 import org.json.JSONObject
@@ -128,7 +129,7 @@ object ClusterAppDensity {
         lastApplication = Application(pkg, displayId, desired, "preparing")
         if (!densityWritesAllowed()) {
             return if (desired > 0 || directScale != 100) {
-                applicationFailed("Density is waiting for confirmed ACC-on")
+                applicationFailed("density_waiting_acc")
             } else false
         }
         loadLeases()
@@ -139,14 +140,14 @@ object ClusterAppDensity {
             if (lease.displayId == displayId
                 && (lease.owner != owner || lease.owner !in activeOwners)
                 && !restore(lease, live)) {
-                return applicationFailed("Previous cluster density could not be restored")
+                return applicationFailed("density_not_restored")
             }
         }
         if (!live.asBoolean) return false
         CameraDaemon.log("Cluster density: requested configuration for $pkg on display $displayId")
-        val display = identity(displayId) ?: return applicationFailed("Cluster display is unavailable")
+        val display = identity(displayId) ?: return applicationFailed("density_display_unavailable")
         val reading = readDensity(displayId)
-            ?: return applicationFailed("Firmware did not report density for the cluster display")
+            ?: return applicationFailed("density_not_reported")
         desired = densityForProjectionPolicy(
             preferredDpi = desired,
             nativeDensity = reading.physical,
@@ -162,7 +163,7 @@ object ClusterAppDensity {
         }
         leases[owner]?.let {
             if (it.displayId != displayId || it.applied != desired || !matches(it)) {
-                return applicationFailed("An earlier density change is still awaiting restoration")
+                return applicationFailed("density_restore_pending")
             }
             lastApplication = lastApplication?.copy(state = "existing_session")
             return false
@@ -178,7 +179,7 @@ object ClusterAppDensity {
         leases[owner] = lease
         if (!persist()) {
             leases.remove(owner)
-            return applicationFailed("Could not save the cluster density recovery record")
+            return applicationFailed("density_record_not_saved")
         }
         if (!live.asBoolean || !densityWritesAllowed()) {
             leases.remove(owner)
@@ -188,7 +189,7 @@ object ClusterAppDensity {
         if (!matches(lease)) {
             leases.remove(owner)
             persist()
-            return applicationFailed("Cluster display changed before the density write")
+            return applicationFailed("density_display_changed")
         }
         if (!live.asBoolean || !densityWritesAllowed()) {
             leases.remove(owner)
@@ -202,7 +203,7 @@ object ClusterAppDensity {
         // Sending another wm command here would race the compositor teardown.
         if (!live.asBoolean || !densityWritesAllowed()) {
             activeOwners.remove(owner)
-            return applicationFailed("Cast ended during density change; restoration is pending")
+            return applicationFailed("density_cast_ended")
         }
         val verifiedReading = readDensity(displayId)
         val verified = result?.success == true && matches(lease) &&
@@ -210,12 +211,12 @@ object ClusterAppDensity {
             (!resetToNative || verifiedReading.override == null)
         if (!live.asBoolean || !densityWritesAllowed()) {
             activeOwners.remove(owner)
-            return applicationFailed("Cast ended during density change; restoration is pending")
+            return applicationFailed("density_cast_ended")
         }
         if (!verified) {
             activeOwners.remove(owner)
             restore(lease, live)
-            return applicationFailed("Firmware refused or did not confirm the cluster density change")
+            return applicationFailed("density_refused")
         }
         lastReason = ""
         lastApplication = lastApplication?.copy(state = "applied", reason = "")
@@ -761,9 +762,11 @@ object ClusterAppDensity {
         return false
     }
 
-    private fun applicationFailed(reason: String): Boolean {
+    /** [key] in server-i18n "projection": the user sees the app language, the log stays English. */
+    private fun applicationFailed(key: String): Boolean {
+        val reason = projectionReason(key)
         lastApplication = lastApplication?.copy(state = "failed", reason = reason)
-        return fail(reason)
+        return fail(Messages.withLocale("en") { projectionReason(key) })
     }
 
     private data class CommandResult(val success: Boolean, val output: String)

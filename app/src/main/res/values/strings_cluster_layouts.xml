@@ -28,6 +28,14 @@
     <string name="cluster_layouts_assign_apps">Assign a different app to each pane</string>
     <string name="cluster_layouts_missing_app">Unavailable app: %1$s</string>
     <string name="cluster_layouts_request_failed">Could not change the layout: %1$s</string>
+    <string name="cluster_layouts_reason_stopped">Stopped</string>
+    <string name="cluster_layouts_reason_preparing">Preparing the layout</string>
+    <string name="cluster_layouts_reason_invalid_preset">This layout is invalid</string>
+    <string name="cluster_layouts_reason_cancelled">The layout start was cancelled</string>
+    <string name="cluster_layouts_reason_projection_closed">The cluster projection closed</string>
+    <string name="cluster_layouts_reason_projection_not_open">The cluster projection did not open</string>
+    <string name="cluster_layouts_reason_display_not_ready">The cluster display is not ready</string>
+    <string name="cluster_layouts_reason_previous_pending">The previous layout is still being cleaned up</string>
     <string name="cluster_layouts_stop_first">Stop the layout before starting a single app</string>
     <string name="cluster_layouts_stop_to_edit">Stop the layout before editing or deleting its preset</string>
     <string name="cluster_layouts_app_unavailable">An assigned app is no longer installed</string>
