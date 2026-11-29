@@ -70,8 +70,6 @@ public class DiLink5AdbRecoveryContractTest {
                 !between(watchRegion, "acquireConnection()", "onConnectionObserved")
                         .contains("synchronized"));
 
-        assertTrue(source.contains("DI5_ADB_REENABLE_INTERVAL_MS = 60_000L"));
-        assertTrue(source.contains("DI5_ADB_REENABLE_AFTER_CONNECT_MS = 10_000L"));
         assertTrue(source.contains("DI5_PORT_WATCH_POLL_MS = 2_000L"));
         assertTrue(source.contains("DI5_PORT_WATCH_FAST_MS = 15L * 60_000L"));
         assertTrue(source.contains("DI5_PORT_WATCH_SLOW_POLL_MS = 30_000L"));

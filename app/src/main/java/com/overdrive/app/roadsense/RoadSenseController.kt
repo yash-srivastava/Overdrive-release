@@ -1,6 +1,5 @@
 package com.overdrive.app.roadsense
 
-import android.content.Context
 import android.util.Log
 import org.json.JSONObject
 import com.overdrive.app.roadsense.detect.Assessment
@@ -42,15 +41,9 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * Daemon-side brain of RoadSense (D-019/D-023). Wires the whole pipeline and owns
- * the vehicle-state lifecycle. Self-contained: nothing in CameraDaemon /
- * SurveillanceIpcServer references this yet — those two integration points are
- * DEFERRED tiny patches (see dev/roadsense/06-DAEMON-PATCHES.md) because another
- * session is editing those files. To go live, the daemon calls:
- *   - [start] once at boot (after BydDataCollector/GpsMonitor are up),
- *   - [onImuBatch] from the IPC server's `IMU_BATCH` case,
- *   - [onVehicleStatePoll] periodically (or it self-polls — see [start]),
- *   - [stop] at shutdown.
+ * Daemon-side coordinator for RoadSense. The daemon owns one instance and its
+ * lifecycle: it starts the pipeline at boot, forwards IMU batches from the IPC
+ * server, polls vehicle state, and stops the controller during shutdown.
  *
  * ## Data flow (all on the IPC reader thread, single-threaded per the engine
  *    contract — see DaemonImuStream):
@@ -74,7 +67,6 @@ import kotlin.math.abs
  * lifecycle. Clock injected for testability.
  */
 class RoadSenseController @JvmOverloads constructor(
-    private val appContext: Context,
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val vehicleSource: VehicleDataSource = VehicleDataSource(),
     private val locationSource: LocationSource = LocationSource(),

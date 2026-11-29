@@ -6793,7 +6793,6 @@ open class RoadSenseMapActivity : AppCompatActivity() {
     }
 
     private companion object {
-        private const val TAG = "RoadSenseMapActivity"
 
         /** Cluster-only self-finish poll cadence (ms). The daemon sets
          *  navMap.clusterMapActive=false on stop/disable/ACC-off; ~500ms matches the
