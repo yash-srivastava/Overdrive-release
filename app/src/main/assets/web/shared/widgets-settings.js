@@ -281,7 +281,7 @@ const WidgetsSettings = {
             row.innerHTML =
                 '<label class="toggle-switch"><input type="checkbox"' + (on ? ' checked' : '') + '><span class="toggle-slider"></span></label>' +
                 '<div class="setting-info"><div class="setting-name"></div><div class="setting-desc"></div></div>' +
-                '<div class="gw-order"><button type="button" aria-label="Move up">&#8593;</button><button type="button" aria-label="Move down">&#8595;</button></div>';
+                '<div class="gw-order"><button type="button">&#8593;</button><button type="button">&#8595;</button></div>';
             const name = row.querySelector('.setting-name');
             const desc = row.querySelector('.setting-desc');
             const checkbox = row.querySelector('input');
@@ -294,6 +294,8 @@ const WidgetsSettings = {
             checkbox.setAttribute('aria-describedby', desc.id);
             checkbox.addEventListener('change', (e) => this.toggleWidget(w.id, e.target.checked));
             const [up, down] = row.querySelectorAll('.gw-order button');
+            up.setAttribute('aria-label', this._t('widgets.move_up', 'Move up'));
+            down.setAttribute('aria-label', this._t('widgets.move_down', 'Move down'));
             up.disabled = !on || idx === 0;
             down.disabled = !on || idx === sel.length - 1;
             up.addEventListener('click', () => this.move(w.id, -1));

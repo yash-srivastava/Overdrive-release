@@ -905,6 +905,51 @@
     <string name="cloudflared_error_url_timeout">Timed out waiting for tunnel URL</string>
     <string name="cloudflared_error_proxy">Proxy Error: Is sing-box running on port 8119?\n%1$s</string>
     <string name="cloudflared_error_connection">Cloudflared connection error: %1$s</string>
+    <!-- Daemon card error texts from the launchers; %1$s etc. carry names and raw error output. -->
+    <string name="daemon_err_service_start_failed">Service start failed: %1$s</string>
+    <string name="daemon_err_free_tunnel_stop_failed">Could not stop the free tunnel before switching to paid: %1$s</string>
+    <string name="daemon_err_still_running_after_kill">%1$s is still running after kill</string>
+    <string name="daemon_err_tunnel_stop_unverified">Could not verify that the tunnel stopped</string>
+    <string name="daemon_err_tunnel_stop_failed">Failed to stop tunnel: %1$s</string>
+    <string name="daemon_err_tailscale_no_url">Failed to get tailscale url. Are you logged in?</string>
+    <string name="daemon_err_tailscale_start_failed">Failed to start tailscale daemon: %1$s</string>
+    <string name="daemon_err_install_failed">Failed to install %1$s: %2$s</string>
+    <string name="daemon_err_update_failed">Failed to update %1$s: %2$s</string>
+    <string name="daemon_err_start_failed">Failed to start %1$s: %2$s</string>
+    <string name="daemon_err_restart_failed">Failed to restart %1$s: %2$s</string>
+    <string name="daemon_err_location_start_failed">Location service start failed: %1$s</string>
+    <string name="daemon_err_location_grant_failed">Failed to grant Location permissions: %1$s</string>
+    <string name="daemon_err_lib_missing">%1$s not found. Add it to %2$s</string>
+    <string name="daemon_err_singbox_source_check_failed">Failed to check sing-box source: %1$s</string>
+    <string name="daemon_err_write_config_failed">Failed to write config: %1$s</string>
+    <string name="daemon_err_startup_timeout">Startup timed out</string>
+    <string name="daemon_err_startup_timeout_log">Startup timed out. Log:\n%1$s</string>
+    <string name="daemon_err_failed_to_start_log">%1$s failed to start. Log:\n%2$s</string>
+    <string name="daemon_err_process_not_found">%1$s process not found and no log output</string>
+    <string name="daemon_err_process_not_found_debug">%1$s process not found and no log output.\nDebug: %2$s</string>
+    <string name="daemon_err_launch_in_progress">%1$s launch already in progress</string>
+    <string name="daemon_err_failed_log">%1$s failed:\n%2$s</string>
+    <string name="daemon_err_not_found">%1$s not found</string>
+    <string name="daemon_err_not_found_no_log">%1$s not found and no log</string>
+    <string name="daemon_err_verify_failed">Failed to verify %1$s: %2$s</string>
+    <string name="daemon_err_stopped_by_user">Daemon was stopped by the user</string>
+    <string name="daemon_err_stopped_by_system">Daemon was stopped by the system (%1$s)</string>
+    <string name="daemon_err_telegram_check_failed">Could not check the Telegram daemon: %1$s</string>
+    <string name="daemon_err_watchdog_write_failed">Watchdog script write failed: %1$s</string>
+    <string name="daemon_err_watchdog_launch_failed">Watchdog launch failed: %1$s</string>
+    <string name="daemon_err_disable_failed">Failed to disable: %1$s</string>
+    <string name="daemon_err_zrok_no_token">❌ No Zrok token configured. Please set your token in Daemons settings.</string>
+    <string name="daemon_err_zrok_prepare_failed">Failed to prepare zrok</string>
+    <string name="daemon_err_zrok_prepare_failed_detail">Failed to prepare zrok: %1$s</string>
+    <string name="daemon_err_zrok_env_limit">❌ Zrok environment limit reached: %1$s</string>
+    <string name="daemon_err_zrok_enable_failed">Failed to enable zrok: %1$s</string>
+    <string name="daemon_err_zrok_token_undecryptable">Reserved token could not be decrypted. Retry shortly, or re-set it from the app UI.</string>
+    <string name="daemon_err_zrok_reserve_retries">Failed to reserve URL after multiple attempts</string>
+    <string name="daemon_err_zrok_reserve_url_failed">Failed to reserve URL: %1$s</string>
+    <string name="daemon_err_zrok_reserve_failed">Reserve failed: %1$s</string>
+    <string name="daemon_err_zrok_connection">Zrok connection error: %1$s</string>
+    <string name="daemon_err_zrok_invalid_token">Invalid zrok token. Please check your token.</string>
+    <string name="daemon_err_zrok_identity_missing">Identity not found. Device may need re-registration.</string>
     <string name="daemon_uptime_fmt">Uptime: %1$s</string>
     <string name="daemon_subprocess_pid">%1$s (PID: %2$d)</string>
     <string name="toast_cloudflared_encrypt_failed">Could not secure Cloudflared token.</string>
@@ -1047,6 +1092,26 @@
     <string name="recording_lib_selected_count">%1$d selected</string>
     <string name="video_player_playback_error">Playback error</string>
     <string name="video_player_no_events">No events</string>
+    <plurals name="video_player_legend_person">
+        <item quantity="one">%1$d person</item>
+        <item quantity="other">%1$d people</item>
+    </plurals>
+    <plurals name="video_player_legend_car">
+        <item quantity="one">%1$d car</item>
+        <item quantity="other">%1$d cars</item>
+    </plurals>
+    <plurals name="video_player_legend_bike">
+        <item quantity="one">%1$d bike</item>
+        <item quantity="other">%1$d bikes</item>
+    </plurals>
+    <plurals name="video_player_legend_animal">
+        <item quantity="one">%1$d animal</item>
+        <item quantity="other">%1$d animals</item>
+    </plurals>
+    <plurals name="video_player_legend_motion">
+        <item quantity="one">%1$d motion</item>
+        <item quantity="other">%1$d motions</item>
+    </plurals>
     <string name="daemon_configuration_required">Configuration required</string>
     <string name="daemon_configuration_message">%1$s</string>
 
@@ -1981,6 +2046,8 @@
     <string name="roadsense_map_then">then</string>
     <!-- Roundabout exit ordinal in the maneuver banner (%1$d = exit number) -->
     <string name="roadsense_map_exit_n">exit %1$d</string>
+    <!-- Turn banner distance when the turn is a few metres away -->
+    <string name="roadsense_map_turn_now">Now</string>
     <!-- Hazards-along-route pills (%1$d = count) -->
     <string name="roadsense_map_pill_severe">%1$d severe</string>
     <string name="roadsense_map_pill_moderate">%1$d moderate</string>

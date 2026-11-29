@@ -181,19 +181,24 @@ BYD.map = {
                 const ago = this.formatTimeAgo(gpsData.lastUpdate);
                 if (gpsData.isCached) {
                     // Location is from cache (ACC likely off, no recent GPS)
-                    this._setFreshness(lastUpdateEl, ago + ' (cached)', 'is-stale');
+                    this._setFreshness(lastUpdateEl, this._t('map.gps_cached', { ago: ago }, ago + ' (cached)'), 'is-stale');
                 } else if (gpsData.isStale) {
                     // Location is stale but not too old
-                    this._setFreshness(lastUpdateEl, ago + ' (stale)', 'is-stale');
+                    this._setFreshness(lastUpdateEl, this._t('map.gps_stale', { ago: ago }, ago + ' (stale)'), 'is-stale');
                 } else {
                     this._setFreshness(lastUpdateEl, ago, 'is-live');
                 }
             }
         } else {
             if (lastUpdateEl) {
-                this._setFreshness(lastUpdateEl, 'No GPS', 'is-down');
+                this._setFreshness(lastUpdateEl, this._t('map.no_gps', null, 'No GPS'), 'is-down');
             }
         }
+    },
+
+    _t(key, vars, fallback) {
+        const v = (window.BYD && BYD.i18n && BYD.i18n.t) ? BYD.i18n.t(key, vars) : null;
+        return v && v !== key ? v : fallback;
     },
 
     /** Freshness reads as a state dot plus a plain label, never coloured text. */

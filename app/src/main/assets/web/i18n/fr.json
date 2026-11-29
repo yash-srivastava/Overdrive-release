@@ -77,7 +77,8 @@
     "parking": "Stationnement",
     "safekeep": "SafeKeep",
     "remote_access": "Proximité",
-    "remote_dev_view": "Vue dév. à distance"
+    "remote_dev_view": "Vue dév. à distance",
+    "close_menu": "Fermer le menu"
   },
   "road_sense": {
     "cluster_size_not_loaded": "Impossible de lire la taille enregistrée du combiné d'instruments — rechargez la page avant de la modifier.",
@@ -408,7 +409,21 @@
     "bs_speed_err_range": "Saisissez un nombre entier entre 0 et {max} km/h (0 = toutes).",
     "bs_speed_max_aria": "Vitesse maximale en km/h, 0 pour toutes",
     "bs_speed_min_aria": "Vitesse minimale en km/h, 0 pour toutes",
-    "bs_speed_not_loaded": "Impossible de lire la plage de vitesse enregistrée — rechargez la page avant de la modifier."
+    "bs_speed_not_loaded": "Impossible de lire la plage de vitesse enregistrée — rechargez la page avant de la modifier.",
+    "map_cluster_bars": "Combiné plein écran (sans les bandeaux BYD)",
+    "map_cluster_bars_checking": "Vérification du combiné de cette voiture…",
+    "map_cluster_bars_restart": "Redémarrage nécessaire · redémarrez le combiné à l'arrêt pour appliquer",
+    "map_cluster_bars_active": "Actif · OverDrive utilise tout le combiné",
+    "map_cluster_bars_error": "Erreur · impossible de configurer le combiné plein écran. Réessayez.",
+    "map_cluster_bars_not_installed": "Pas encore configuré",
+    "map_cluster_bars_working": "Configuration du combiné…",
+    "map_cluster_bars_off": "Désactivé · les bandeaux BYD du haut et du bas restent affichés",
+    "map_cluster_bars_restored": "Combiné BYD restauré · redémarrez le combiné pour terminer",
+    "map_cluster_icons": "Masquer les icônes du véhicule et de l'ADAS",
+    "map_cluster_icons_desc": "Masque les voyants, icônes d'aide à la conduite et de mode BYD tant que le combiné plein écran est actif. Les alertes de défaut et de sécurité BYD restent toujours visibles.",
+    "map_cluster_bars_restart_hint": "Pour redémarrer le combiné, utilisez Dispositions personnalisées ou Projection dans l'application de la voiture, à l'arrêt.",
+    "map_cluster_bars_restore": "Restaurer le combiné BYD",
+    "map_cluster_bars_restore_confirm": "Restaurer le combiné BYD ? Cela supprime le fichier du combiné plein écran. Redémarrez ensuite le combiné pour terminer."
   },
   "status": {
     "device": "Appareil",
@@ -1859,7 +1874,8 @@
     "trigger_blind_spot": "Alertes d'angle mort",
     "trigger_blind_spot_desc": "Enregistre aussi lorsque le radar d'angle mort de la voiture détecte un véhicule à côté de vous. L'enregistrement continue jusqu'à ce que le radar et l'angle mort soient dégagés. Nécessite d'activer la détection d'angle mort de la voiture.",
     "values_rejected_all": "Aucune modification appliquée — valeurs rejetées : {fields}",
-    "kept_old_values": "{applied} — mais anciennes valeurs conservées pour : {fields}"
+    "kept_old_values": "{applied} — mais anciennes valeurs conservées pour : {fields}",
+    "layout_dashcam_hint": "Pour une option plus légère, enregistrez la grille 2x2 avec la dashcam d'OverDrive activée. La lecture affiche la même vue dashcam, la voiture utilise bien moins de CPU et ne perd aucune image."
   },
   "events": {
     "select_date": "Sélectionnez une date",
@@ -1994,7 +2010,40 @@
     "playlist_unwatched_only": "Ignorer les clips déjà vus",
     "playlist_no_unwatched": "Aucun clip non vu correspondant",
     "playlist_end": "Fin de la playlist",
-    "playlist_failed": "Impossible de poursuivre la playlist. Réessayez."
+    "playlist_failed": "Impossible de poursuivre la playlist. Réessayez.",
+    "pack_create_title": "Créer un dossier de preuves IA",
+    "dv_export": "Enregistrer en une seule vidéo",
+    "dv_export_hint": "Combine la caméra de pare-brise et la vue 360° dans un seul fichier partageable. S'exécute sur la voiture à l'arrêt et peut prendre quelques minutes.",
+    "dv_export_capped": "Ce clip dépasse 5 minutes : seules les 5 premières minutes sont enregistrées.",
+    "dv_export_confirm": "Enregistrer la vidéo",
+    "dv_export_started": "Enregistrement de la vue dashcam. Cela peut prendre quelques minutes.",
+    "dv_export_running": "Enregistrement de la vue dashcam… touchez pour annuler",
+    "dv_export_ready": "Vue dashcam enregistrée dans Rediffusions. Touchez à nouveau le bouton pour la télécharger.",
+    "dv_export_ready_full": "Enregistrée — attention : le stockage est presque plein, les anciens clips peuvent être supprimés. Touchez à nouveau le bouton pour la télécharger.",
+    "dv_export_download": "Télécharger la vidéo de la vue dashcam",
+    "dv_export_cancelled": "Export annulé.",
+    "dv_failed": "Impossible d'enregistrer la vidéo de la vue dashcam",
+    "dv_err_busy": "Un export est déjà en cours.",
+    "dv_err_acc_on": "L'enregistrement ne fonctionne que lorsque la voiture est garée. Éteignez la voiture et réessayez.",
+    "dv_err_unavailable": "La vue dashcam n'est pas disponible pour cet enregistrement.",
+    "dv_err_no_dashcam": "Aucun enregistrement de la caméra de pare-brise ne couvre ce clip.",
+    "dv_err_storage_full": "Espace libre insuffisant pour enregistrer la vidéo. Supprimez des enregistrements et réessayez.",
+    "dv_err_storage": "Le stockage des enregistrements n'est pas accessible en écriture pour le moment.",
+    "dv_err_index": "Les enregistrements sont encore en cours de chargement. Réessayez dans un instant.",
+    "dv_err_recording": "La voiture est en train d'enregistrer. Réessayez une fois l'enregistrement terminé.",
+    "dv_err_live_view": "Fermez la vue caméra en direct, puis réessayez.",
+    "dv_err_codecs_busy": "Le matériel vidéo de la voiture est occupé. Réessayez plus tard.",
+    "dv_export_paused": "En pause pendant que les caméras sont occupées",
+    "dv_stopped_recording": "Arrêté car la voiture a commencé à enregistrer.",
+    "dv_stopped_acc_on": "Arrêté car la voiture a été allumée.",
+    "dv_stopped_live_view": "Arrêté car la vue caméra en direct a été ouverte.",
+    "dv_stopped_cameras_busy": "Arrêté car les caméras sont restées occupées trop longtemps.",
+    "dv_stopped_storage_full": "Arrêté car le stockage est presque plein.",
+    "dv_err_storage_limit": "Ce clip est trop volumineux pour la limite de stockage des enregistrements. Choisissez un clip plus court ou augmentez la limite.",
+    "dv_err_storage_not_ready": "La carte SD n'est pas prête — réessayez dans un instant.",
+    "dv_stopped_storage_not_ready": "La carte SD n'est pas prête — réessayez dans un instant.",
+    "dv_err_range": "Vous pouvez enregistrer jusqu'à 5 minutes à la fois.",
+    "playlist_skip_dvr_on": "Ignorer dvr_* (véhicule allumé)"
   },
   "surveillance": {
     "tab_general": "Général",
@@ -2520,7 +2569,12 @@
     "di5_qnx_keepalive_desc": "Lorsque la voiture est éteinte, demande au système QNX de l'écran multimédia toutes les 30 secondes de garder le réseau du véhicule éveillé (la même requête que le firmware pendant les mises à jour à distance). Aucun cloud ni Internet requis. Consomme davantage la batterie 12V : s'arrête après la durée limite ci-dessous, ou quand la tension 12V passe sous 12 V.",
     "di5_qnx_keepalive_minutes": "Garder éveillé au maximum (minutes)",
     "di5_qnx_keepalive_saved": "Maintien d'éveil QNX DI5 enregistré (appliqué au prochain cycle à l'arrêt)",
-    "di5_qnx_keepalive_save_failed": "Impossible d'enregistrer le maintien d'éveil QNX DI5"
+    "di5_qnx_keepalive_save_failed": "Impossible d'enregistrer le maintien d'éveil QNX DI5",
+    "deterrent_schedule_start_aria": "Début",
+    "deterrent_schedule_end_aria": "Fin",
+    "screen_deterrent_remove_failed": "Impossible de supprimer le fichier",
+    "deterrent_zone_save_failed": "Impossible d'enregistrer la zone de dissuasion",
+    "deterrent_hours_save_failed": "Impossible d'enregistrer les horaires de dissuasion"
   },
   "mqtt": {
     "tab_connections": "Connexions",
@@ -2651,7 +2705,9 @@
     "app_mode_running": "ABRP est en cours d'exécution (arrière-plan inclus)",
     "app_grace": "Période de grâce",
     "app_status": "Application ABRP",
-    "card_token": "Jeton ABRP"
+    "card_token": "Jeton ABRP",
+    "temp_ext": "ext.",
+    "temp_battery": "batterie"
   },
   "soh": {
     "fallback_caption": "Depuis la dernière recharge · {pct}% · {date}",
@@ -2921,7 +2977,14 @@
     "process_scope_hint": "Ces lignes sont par processus, pas des totaux de l'appareil. Le CPU est par cœur (100 % = un cœur entièrement occupé ; les processus multicœurs peuvent dépasser 100 %). La RAM % est la part de RAM totale de chaque processus ; Résidente est sa mémoire résidente.",
     "col_cpu_per_core": "CPU / cœur",
     "col_ram_percent": "RAM %",
-    "system_cpu_basis": "Appareil entier · tous cœurs confondus (0–100 %)."
+    "system_cpu_basis": "Appareil entier · tous cœurs confondus (0–100 %).",
+    "data_usage_other": "Autre",
+    "unit_threads": "threads",
+    "cpu_scope_device": "appareil",
+    "cpu_per_core_app": "appli",
+    "cpu_per_core_system": "système",
+    "cpu_cores": "cœurs",
+    "cpu_max": "max"
   },
   "update": {
     "check_for_updates": "Vérifier les mises à jour",
@@ -3280,7 +3343,9 @@
     "paint_atlantic_blue": "Bleu Atlantique",
     "paint_deepsea_green": "Vert Deepsea",
     "paint_cherry_red": "Rouge Cerise",
-    "paint_storm_grey": "Gris Orage"
+    "paint_storm_grey": "Gris Orage",
+    "model_load_timeout": "Le chargement du modèle a expiré. Touchez Réessayer.",
+    "engine_load_failed_retry": "Le moteur 3D n'a pas pu se charger. Touchez Réessayer pour recharger."
   },
   "roi": {
     "zones_not_loaded": "Impossible de lire les zones enregistrées — rechargez la page avant de les modifier.",
@@ -3402,7 +3467,10 @@
     "location_inaccurate": "Position imprécise ({m} m). Essayez d'activer le GPS.",
     "location_found": "Position trouvée",
     "location_failed": "Impossible d'obtenir la position",
-    "car_location_unavailable": "Position de la voiture indisponible"
+    "car_location_unavailable": "Position de la voiture indisponible",
+    "gps_cached": "{ago} (en cache)",
+    "gps_stale": "{ago} (périmé)",
+    "no_gps": "Pas de GPS"
   },
   "pip": {
     "select_camera": "Sélection de la caméra",
@@ -3484,7 +3552,8 @@
   "theme": {
     "dark": "Sombre",
     "light": "Clair",
-    "auto": "Auto"
+    "auto": "Auto",
+    "picker_aria": "Thème"
   },
   "backup": {
     "section_title": "Sauvegarde et restauration",
@@ -3963,7 +4032,15 @@
     "native_dvr_disable_toast": "DVR natif désactivé. OverDrive contrôle désormais la caméra.",
     "native_dvr_enable_toast": "DVR natif réactivé.",
     "start_timeout": "Délai de démarrage du pipeline dépassé — vérifiez les journaux du service",
-    "telemetry_fields_desc": "Choisissez ce que l'incrustation affiche sur les clips de la dashcam OEM."
+    "telemetry_fields_desc": "Choisissez ce que l'incrustation affiche sur les clips de la dashcam OEM.",
+    "fps_title": "Fréquence d'images du DVR",
+    "fps_tradeoff": "15 i/s : moitié moins de charge CPU/encodeur, images plus nettes au même débit ; 30 i/s : mouvements plus fluides",
+    "fps_follow": "Suivre",
+    "fps_follow_note": "Suit la fréquence d'images de l'enregistrement (actuellement {n} i/s)",
+    "fps_follow_note_split": "Suit la fréquence d'images de l'enregistrement (actuellement {n} i/s en conduite, {p} i/s en stationnement)",
+    "fps_next_session": "S'applique à partir de la prochaine session DVR ; un clip en cours garde sa fréquence.",
+    "proximity_idle_title": "DVR à fréquence réduite pendant la veille de la Garde de proximité",
+    "proximity_idle_desc": "Mode intelligent. Tant que la Garde de proximité veille à sa fréquence basse consommation, le DVR enregistre son pré-enregistrement à cette même fréquence et revient à la fréquence normale lors de l'événement. Économise de l'énergie ; le pré-enregistrement avant l'événement est plus saccadé."
   },
   "notiflog": {
     "load_failed": "Impossible de charger les notifications",
@@ -4404,7 +4481,32 @@
     "qc_need_label": "Donnez un libellé au bouton.",
     "qc_save_failed": "Impossible d'enregistrer les boutons du tableau de bord",
     "qc_saved": "Boutons du tableau de bord enregistrés",
-    "act_ivi_reboot": "Redémarrer l'IVI"
+    "act_ivi_reboot": "Redémarrer l'IVI",
+    "climate_preset_title": "Préréglage de préconditionnement",
+    "climate_preset_action": "Préconditionnement",
+    "climate_preset_desc": "Créez un bouton de tableau de bord pour lancer la climatisation en une touche, choisir la direction de l'air et éventuellement chauffer un siège avant. La climatisation s'arrête après la durée choisie.",
+    "climate_preset_name": "Nom du préréglage",
+    "climate_preset_temp": "Température cible (°C)",
+    "climate_preset_temp_hint": "17–31 °C est pris en charge par le préconditionnement local et à distance.",
+    "climate_preset_duration": "Durée de fonctionnement",
+    "climate_preset_minutes_10": "10 minutes",
+    "climate_preset_minutes_15": "15 minutes",
+    "climate_preset_minutes_20": "20 minutes",
+    "climate_preset_minutes_25": "25 minutes",
+    "climate_preset_minutes_30": "30 minutes",
+    "climate_preset_airflow": "Direction de l'air",
+    "climate_preset_airflow_hint": "Les modes 6 et 7 nécessitent la prise en charge des sept modes. La direction de l'air passe par la liaison de commande locale : elle peut ne pas s'appliquer si seul le préconditionnement à distance via le cloud est disponible.",
+    "climate_preset_keep": "Conserver l'actuel",
+    "climate_preset_driver_heat": "Chauffage du siège conducteur",
+    "climate_preset_passenger_heat": "Chauffage du siège passager",
+    "climate_preset_level_1": "Niveau 1",
+    "climate_preset_level_2": "Niveau 2",
+    "climate_preset_save": "Ajouter le préréglage au tableau de bord",
+    "climate_preset_need_name": "Saisissez un nom pour ce préréglage.",
+    "climate_preset_invalid_temp": "Choisissez une température entière de 17 à 31 °C, prise en charge par le préconditionnement local et à distance.",
+    "climate_preset_invalid_duration": "Choisissez une durée prise en charge.",
+    "climate_preset_invalid_airflow": "Choisissez une direction de l'air prise en charge.",
+    "climate_preset_invalid_seat_heat": "Choisissez un niveau de chauffage de siège pris en charge."
   },
   "voice_assistant": {
     "command_language": "Langue des commandes",
@@ -4512,7 +4614,19 @@
     "enroll_moving": "Garez la voiture pour l'entraînement : en roulant, le bruit de la route couvre votre voix.",
     "enroll_clear_confirm": "Oublier toutes les voix entraînées ? OverDrive revient à la prononciation standard jusqu'au prochain entraînement.",
     "enroll_forget_confirm": "Oublier la voix entraînée de {name} ?",
-    "enroll_cancel": "Annuler"
+    "enroll_cancel": "Annuler",
+    "engine_health": "Moteur audio",
+    "engine_health_fmt": "Latence {lag} ms · {drops} pertes/min",
+    "echo_health": "Annulation d'écho",
+    "echo_healthy_fmt": "Fonctionne ({erle} dB)",
+    "echo_healthy": "Fonctionne",
+    "echo_unhealthy": "Non convergée (la musique est mise en pause pour les commandes)",
+    "patience": "Attente avant de répondre",
+    "patience_quick": "Rapide",
+    "patience_normal": "Normale",
+    "patience_relaxed": "Détendue",
+    "patience_hint": "Durée de pause qui termine votre demande. Choisissez Détendue si OverDrive répond avant que vous ayez fini.",
+    "enroll_voice_rematch": "réentraîner pour ajouter la reconnaissance vocale"
   },
   "trip_briefing": {
     "tab": "Briefing trajet",
@@ -4803,7 +4917,8 @@
       "music": "Musique",
       "trip": "Trajet",
       "tyres": "Pneus",
-      "nav": "Navigation"
+      "nav": "Navigation",
+      "map": "Carte"
     },
     "faces": {
       "reading": "Nombre",
@@ -4833,13 +4948,24 @@
       "tyre_fl": "Pneu avant gauche",
       "tyre_fr": "Pneu avant droit",
       "tyre_rl": "Pneu arrière gauche",
-      "tyre_rr": "Pneu arrière droit"
+      "tyre_rr": "Pneu arrière droit",
+      "trip_avg_kwh100": "Consommation moyenne",
+      "recovered_kwh": "Énergie récupérée",
+      "trip_a_km": "Trajet A",
+      "trip_b_km": "Trajet B",
+      "odo_km": "Compteur kilométrique",
+      "heading_deg": "Boussole",
+      "outside_c": "Température extérieure",
+      "cabin_c": "Température habitacle",
+      "cruise_set_kmh": "Vitesse du régulateur"
     },
     "signalGroups": {
       "energy": "Énergie et autonomie",
       "driving": "Conduite",
       "trip": "Trajet",
-      "tyres": "Pneus"
+      "tyres": "Pneus",
+      "meters": "Compteurs du véhicule",
+      "climate": "Climatisation"
     },
     "regen": "Régén.",
     "battery": "Batterie",
@@ -4932,7 +5058,21 @@
     "changeDesign": "Changer de design",
     "newDashboard": "Nouveau tableau de bord",
     "create": "Créer",
-    "limitReached": "Ce tableau de bord a atteint sa limite d'instruments."
+    "limitReached": "Ce tableau de bord a atteint sa limite d'instruments.",
+    "roundMap": "Ronde",
+    "mapHelp": "Affiche l'appli de navigation choisie dans Custom Layouts, ou la carte d'OverDrive. Une carte ronde, ou placée sous un autre instrument, le rapport engagé ou les alertes, affiche l'appli dans la carte. Une appli qui ouvre sa propre fenêtre s'affiche en rectangle dans la partie libre d'instruments, ou à défaut la carte d'OverDrive.",
+    "noRoute": "Aucun itinéraire",
+    "cardinals": {
+      "n": "N",
+      "ne": "NE",
+      "e": "E",
+      "se": "SE",
+      "s": "S",
+      "sw": "SO",
+      "w": "O",
+      "nw": "NO"
+    },
+    "mapBackground": "La carte reste en arrière-plan"
   },
   "tlview": {
     "tabList": "Liste",
@@ -5052,7 +5192,11 @@
     "durS": "{s} s",
     "watchDrive": "Voir ce trajet",
     "watchSession": "Voir cette session",
-    "rewind": "Retour arrière"
+    "rewind": "Retour arrière",
+    "sourceDash": "Vue dashcam",
+    "dashView": "Vue dashcam",
+    "dashViewDesc": "Affiche la caméra de pare-brise en haut, les caméras latérales et arrière en dessous, composées à partir de vos enregistrements pendant la lecture : la voiture ne fait aucun travail supplémentaire en roulant. Désactivez pour regarder un seul flux caméra à la fois.",
+    "volumeTitle": "Volume"
   },
   "factory_dvr": {
     "title": "DVR d'origine",
@@ -5340,7 +5484,17 @@
     "mic_unavailable": "Le micro est indisponible",
     "reason_touch_cancelled": "Toucher annulé",
     "reason_page_hidden": "Page masquée",
-    "reason_navigation": "Navigation"
+    "reason_navigation": "Navigation",
+    "listener_start_failed": "Impossible de démarrer l'audio de l'habitacle",
+    "listener_browser_unsupported": "Ce navigateur ne peut pas lire l'audio en direct",
+    "listener_waiting_car_on": "L'écoute démarre quand la voiture s'allume",
+    "listener_car_not_on": "La voiture ne s'est pas allumée, l'écoute a été annulée",
+    "listener_connection_failed": "Échec de la connexion à l'audio de l'habitacle",
+    "listener_connection_lost": "Connexion à l'audio de l'habitacle perdue",
+    "listener_ptt_active": "Talkie-walkie actif",
+    "listener_audio_unavailable": "L'audio de l'habitacle est indisponible",
+    "listener_stopped": "Audio de l'habitacle arrêté",
+    "listener_playback_failed": "Échec de la lecture de l'audio de l'habitacle"
   },
   "remote_dev": {
     "page_title": "Vue dév. à distance",
@@ -5465,7 +5619,9 @@
     "blind_spot_desc": "Le widget de puissance éclaire le côté où le radar de la voiture voit un véhicule. Nécessite une voiture qui signale les alertes d'angle mort.",
     "enabled_toast": "Widgets activés",
     "disabled_toast": "Widgets désactivés",
-    "save_failed": "Échec de l'enregistrement"
+    "save_failed": "Échec de l'enregistrement",
+    "move_up": "Monter",
+    "move_down": "Descendre"
   },
   "seatpos": {
     "page_title": "Positions de siège",
@@ -5552,7 +5708,9 @@
     "unconfirmed_title": "Non confirmé pour cette voiture",
     "unconfirmed_body": "Les positions du siège et des rétroviseurs sont lues avec des adresses confirmées sur une BYD Seal, et votre voiture peut en utiliser d'autres. Chaque valeur envoyée a été relue sur cette même voiture lors de la capture de la position, et la voiture doit être garée : dans le pire des cas, un autre élément que le siège bouge légèrement. Vérifiez d'abord les valeurs : capturez une position, déplacez le siège, capturez-en une autre et voyez si les valeurs suivent le siège.",
     "unconfirmed_confirm": "Appliquer quand même",
-    "gate_state_unavailable": "Le rapport ou la vitesse actuels n'ont pas pu être confirmés : le mouvement du siège est bloqué par sécurité. L'enregistrement et le renommage fonctionnent toujours."
+    "gate_state_unavailable": "Le rapport ou la vitesse actuels n'ont pas pu être confirmés : le mouvement du siège est bloqué par sécurité. L'enregistrement et le renommage fonctionnent toujours.",
+    "batch_mirrors": "lot 1 · rétroviseurs",
+    "batch_seat": "lot 2 · siège"
   },
   "network": {
     "nav": "Réseau",
@@ -5606,7 +5764,8 @@
     "tab_limits": "Limites",
     "stopping": "Arrêt du point d'accès…",
     "starting": "Démarrage du point d'accès…",
-    "usage_reset": "Compteur d'utilisation réinitialisé"
+    "usage_reset": "Compteur d'utilisation réinitialisé",
+    "proxy_clients_desc_static": "Se connecter au point d'accès ne suffit pas : ce véhicule ne peut pas router seul les appareils vers internet, chaque appareil doit donc utiliser le proxy de la voiture. Sur l'appareil, après avoir rejoint ce point d'accès : 1) ouvrez ses paramètres Wi-Fi et modifiez ce réseau, 2) réglez le proxy sur Manuel, 3) saisissez le nom d'hôte et le port affichés ici, 4) enregistrez, puis naviguez. L'appareil continue d'afficher « pas d'internet » et sa propre icône de données mobiles même quand cela fonctionne : cette vérification ignore les proxys."
   },
   "genai": {
     "page_title": "Assistant OverDrive",
@@ -5952,7 +6111,8 @@
     "budget_over_capacity": "Vos limites de stockage totalisent {total} sur {volume}, qui ne contient que {capacity}. Réduisez une limite, sinon les plus anciens clips de {others} risquent d'être supprimés plus tôt que prévu par vos limites.",
     "budget_over_capacity_solo": "Votre limite de stockage de {total} dépasse la taille de {volume}, qui ne contient que {capacity}. Les plus anciens clips seront supprimés plus tôt que prévu par votre limite.",
     "budget_over_free": "Vos limites de stockage totalisent {total} sur {volume}, mais seuls {capacity} y sont disponibles. Réduisez une limite ou libérez de l'espace, sinon les plus anciens clips de {others} risquent d'être supprimés plus tôt que prévu par vos limites.",
-    "budget_over_free_solo": "Votre limite de stockage de {total} dépasse les {capacity} disponibles sur {volume}. Réduisez la limite ou libérez de l'espace, sinon les plus anciens clips seront supprimés plus tôt que prévu par votre limite."
+    "budget_over_free_solo": "Votre limite de stockage de {total} dépasse les {capacity} disponibles sur {volume}. Réduisez la limite ou libérez de l'espace, sinon les plus anciens clips seront supprimés plus tôt que prévu par votre limite.",
+    "sd_format_reason_dvr_restart": "La carte SD a été formatée, mais le DVR d'origine n'a pas encore redémarré. Redémarrez la voiture pour reprendre l'enregistrement DVR."
   },
   "wireguard": {
     "page_title": "Tunnel WireGuard",
@@ -5986,7 +6146,11 @@
     "toast_deleted": "Configuration WireGuard supprimée",
     "confirm_delete": "Supprimer la configuration WireGuard ? La clé privée sera effacée et le tunnel s'arrêtera.",
     "network_error": "Erreur réseau : {message}",
-    "detail_proxy_off": "Le trafic de l'app ne passe pas par le tunnel (option proxy désactivée)"
+    "detail_proxy_off": "Le trafic de l'app ne passe pas par le tunnel (option proxy désactivée)",
+    "expose_label": "Tableau de bord accessible via WireGuard",
+    "expose_warning": "Tout pair pouvant joindre l'adresse du tunnel de la voiture peut ouvrir la page de connexion. Restreignez l'accès sur le serveur WireGuard.",
+    "expose_restart": "Il s'agit de la préférence enregistrée, pas de l'accessibilité réelle. Redémarrez WireGuard sur la voiture pour appliquer les changements.",
+    "expose_saved": "Préférence enregistrée. Redémarrez WireGuard sur la voiture pour l'appliquer."
   },
   "safekeep": {
     "never": "jamais",
@@ -7105,7 +7269,10 @@
       "door_hood_unknown": "capot inconnu",
       "door_trunk_open": "coffre ouvert",
       "door_trunk_unknown": "coffre inconnu"
-    }
+    },
+    "reason_permission_denied": "Cette voiture a refusé la reconnexion automatique · en attente de sa propre connexion",
+    "reason_recovery_context_changed": "Le service Bluetooth a changé · vérification de la prise en charge de la reconnexion",
+    "safe_zones_bluetooth_disabled_walk_away_detail": "L'éloignement est confirmé et la radio Bluetooth de maintien d'OverDrive en stationnement est coupée. Elle est rétablie si une porte s'ouvre, si le véhicule démarre ou si ce lieu n'est plus confirmé."
   },
   "widgetBuilder": {
     "title": "Créateur de widgets",

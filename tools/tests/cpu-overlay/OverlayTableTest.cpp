@@ -114,7 +114,136 @@ static bool referenceOverlay(const uint8_t* rgba, size_t rgbaCap, int bw, int bh
     return true;
 }
 
+// The table bytes the reference builder writes (everything before the baked rows).
+static size_t legacyBytes(int w, int h) {
+    return 16 + (size_t) h * 8 + (size_t) (h / 2) * 8 + (size_t) w * h * 4 + (size_t) (w / 2) * (h / 2) * 6;
+}
+
+// blendOverlay before baked rows: mixes every span entry into the frame.
+static void referenceBlend(const uint8_t* table, const Planes& d) {
+    const int32_t* hdr = (const int32_t*) table;
+    const int w = hdr[1], h = hdr[2], wc = w / 2;
+    const int32_t* spansY = hdr + 4;
+    const int32_t* spansC = spansY + (size_t) h * 2;
+    const uint16_t* tabY = (const uint16_t*) (spansC + (size_t) (h / 2) * 2);
+    const uint16_t* tabC = tabY + (size_t) w * h * 2;
+    for (int y = 0; y < h; y++) {
+        const uint16_t* t = tabY + (size_t) y * w * 2;
+        uint8_t* row = d.y + (size_t) y * d.rowY;
+        for (int x = spansY[y * 2]; x < spansY[y * 2 + 1]; x++) row[x] = mix(t[x * 2], t[x * 2 + 1], row[x]);
+    }
+    for (int yc = 0; yc < h / 2; yc++) {
+        const uint16_t* t = tabC + (size_t) yc * wc * 3;
+        uint8_t* ur = d.u + (size_t) yc * d.rowUV;
+        uint8_t* vr = d.v + (size_t) yc * d.rowUV;
+        for (int xc = spansC[yc * 2]; xc < spansC[yc * 2 + 1]; xc++) {
+            const size_t o = (size_t) xc * d.pixUV;
+            ur[o] = mix(t[xc * 3], t[xc * 3 + 2], ur[o]);
+            vr[o] = mix(t[xc * 3 + 1], t[xc * 3 + 2], vr[o]);
+        }
+    }
+}
+
 }  // namespace odcpu
+
+// blendOverlay (baked opaque rows) writes the same frame as the reference blend,
+// for NV12, NV21, planar and strided chroma. Returns the number of baked rows.
+static int checkBlend(const uint8_t* table, size_t bytes, uint32_t seed) {
+    const int32_t* hdr = (const int32_t*) table;
+    const int w = hdr[1], h = hdr[2];
+    const int dw = w + 6, dh = h + 4;
+    std::mt19937 rng(seed);
+    for (int layout = 0; layout < 4; ++layout) {
+        const int pix = layout < 2 ? 2 : layout == 2 ? 1 : 3;
+        const int rowUV = layout < 2 ? dw : (dw / 2) * pix;
+        std::vector<uint8_t> y((size_t) dw * dh), c((size_t) rowUV * (dh / 2) * (layout == 2 ? 2 : 1));
+        for (auto& b : y) b = (uint8_t) rng();
+        for (auto& b : c) b = (uint8_t) rng();
+        auto want = std::make_pair(y, c);
+        auto planes = [&](std::vector<uint8_t>& py, std::vector<uint8_t>& pc) {
+            uint8_t* u = pc.data() + (layout == 1 ? 1 : 0);
+            uint8_t* v = layout == 2 ? pc.data() + pc.size() / 2 : pc.data() + (layout == 1 ? 0 : 1);
+            const size_t cap = layout == 2 ? pc.size() / 2 : pc.size() - 1;
+            return odcpu::Planes{py.data(), u, v, py.size(), cap, cap, dw, rowUV, pix};
+        };
+        odcpu::referenceBlend(table, planes(want.first, want.second));
+        assert(odcpu::blendOverlay(table, bytes, planes(y, c), dw, dh) == 0);
+        assert(y == want.first && c == want.second);
+    }
+    const auto baked = odcpu::overlayBaked(const_cast<uint8_t*>(table), w, h);
+    int rows = 0;
+    for (int i = 0; i < h; ++i) rows += baked.opaqueY[i];
+    for (int i = 0; i < h / 2; ++i) rows += baked.opaqueC[i];
+    return rows;
+}
+
+// composeGrid skipping the rows overlayCoveredTop reports, then blendOverlay, writes the
+// same frame as the full compose then blendOverlay, with the skipped rows scrambled
+// first. Returns the covered luma and chroma rows of the last layout.
+static std::pair<int, int> checkComposeSkip(const uint8_t* table, size_t bytes, uint32_t seed,
+                                            bool halfHeightTiles) {
+    const int32_t* hdr = (const int32_t*) table;
+    const int w = hdr[1], h = hdr[2];
+    const int camW = (w / 2) & ~1;
+    const int camH = std::max(2, (halfHeightTiles ? h / 2 : h) & ~1);
+    if (camW < 2) return {-1, -1};
+    const int srcW = 4 * camW + 2, dw = w + 6, dh = std::max(2 * camH, h) + 4;
+    const int srcX[4] = {0, camW, 2 * camW, 3 * camW};
+    std::mt19937 rng(seed);
+    std::vector<uint8_t> sy((size_t) srcW * camH), sc((size_t) srcW * (camH / 2));
+    for (auto& b : sy) b = (uint8_t) rng();
+    for (auto& b : sc) b = (uint8_t) rng();
+    // NV21 camera strip.
+    const odcpu::Planes src{sy.data(), sc.data() + 1, sc.data(), sy.size(), sc.size() - 1,
+                            sc.size(), srcW, srcW, 2};
+    std::pair<int, int> covered{0, 0};
+    for (int layout = 0; layout < 4; ++layout) {
+        const int pix = layout < 2 ? 2 : layout == 2 ? 1 : 3;
+        const int rowUV = layout < 2 ? dw : (dw / 2) * pix;
+        std::vector<uint8_t> y((size_t) dw * dh), c((size_t) rowUV * (dh / 2) * (layout == 2 ? 2 : 1));
+        for (auto& b : y) b = (uint8_t) rng();
+        for (auto& b : c) b = (uint8_t) rng();
+        auto planes = [&](std::vector<uint8_t>& py, std::vector<uint8_t>& pc) {
+            uint8_t* u = pc.data() + (layout == 1 ? 1 : 0);
+            uint8_t* v = layout == 2 ? pc.data() + pc.size() / 2 : pc.data() + (layout == 1 ? 0 : 1);
+            const size_t cap = layout == 2 ? pc.size() / 2 : pc.size() - 1;
+            return odcpu::Planes{py.data(), u, v, py.size(), cap, cap, dw, rowUV, pix};
+        };
+        auto wantY = y, wantC = c;
+        const odcpu::Planes want = planes(wantY, wantC);
+        assert(odcpu::composeGrid(src, srcW, camH, want, dw, dh, srcX, camW, camH) == 0);
+        assert(odcpu::blendOverlay(table, bytes, want, dw, dh) == 0);
+
+        const odcpu::Planes got = planes(y, c);
+        int rowsY = -1, rowsC = -1;
+        odcpu::overlayCoveredTop(table, bytes, got, dw, dh, 2 * camW, &rowsY, &rowsC);
+        assert(rowsY >= 0 && rowsY <= h && rowsC >= 0 && rowsC <= h / 2);
+        for (int r = 0; r < rowsY; ++r) for (int x = 0; x < 2 * camW; ++x) got.y[(size_t) r * dw + x] ^= 0x5a;
+        for (int r = 0; r < rowsC; ++r) for (int x = 0; x < camW; ++x) {
+            got.u[(size_t) r * rowUV + (size_t) x * pix] ^= 0x3c;
+            got.v[(size_t) r * rowUV + (size_t) x * pix] ^= 0x69;
+        }
+        assert(odcpu::composeGrid(src, srcW, camH, got, dw, dh, srcX, camW, camH, rowsY, rowsC) == 0);
+        assert(odcpu::blendOverlay(table, bytes, got, dw, dh) == 0);
+        assert(y == wantY && c == wantC);
+        covered = {rowsY, rowsC};
+    }
+    // A table that is not ready, a band narrower than the grid, or one the blend
+    // would reject covers nothing.
+    std::vector<uint8_t> copy(table, table + bytes);
+    std::vector<uint8_t> py((size_t) dw * dh), pc((size_t) dw * (dh / 2));
+    const odcpu::Planes p{py.data(), pc.data(), pc.data() + 1, py.size(), pc.size() - 1,
+                          pc.size() - 1, dw, dw, 2};
+    int ry = -1, rc = -1;
+    reinterpret_cast<int32_t*>(copy.data())[3] = 0;
+    odcpu::overlayCoveredTop(copy.data(), bytes, p, dw, dh, 2 * camW, &ry, &rc);
+    assert(ry == 0 && rc == 0);
+    odcpu::overlayCoveredTop(table, bytes, p, dw, dh, w + 2, &ry, &rc);
+    assert(ry == 0 && rc == 0);
+    odcpu::overlayCoveredTop(table, bytes, p, w - 1, dh, 2 * camW, &ry, &rc);
+    assert(ry == 0 && rc == 0);
+    return covered;
+}
 
 static void check(int bw, int bh, int w, int h, int pad, int mode) {
     const int stride = bw * 4 + pad;
@@ -129,7 +258,10 @@ static void check(int bw, int bh, int w, int h, int pad, int mode) {
                     : mode == 3 ? (int) (rng() % 256) : (int) (rng() % 3);
             for (int c = 0; c < 3; ++c) p[c] = (uint8_t) (rng() % (a + 1));
             p[3] = (uint8_t) a;
-            if (mode == 5) {
+            if (mode == 6 && y < bh / 2) {
+                // Opaque strip rows above mixed ones.
+                p[3] = 255;
+            } else if (mode == 5 || mode == 6) {
                 // Recording strip: opaque black, uniform panels (one nearly
                 // transparent), sparse opaque text. Exercises uniform reuse.
                 const uint8_t black[4] = {0, 0, 0, 255}, panel[4] = {40, 40, 40, 160},
@@ -154,15 +286,27 @@ static void check(int bw, int bh, int w, int h, int pad, int mode) {
             reinterpret_cast<uint8_t*>(expected.data() + 1), bytes, w, h));
     assert(odcpu::prepareOverlay(rgba.data(), rgba.size(), bw, bh, stride,
             reinterpret_cast<uint8_t*>(actual.data() + 1), bytes, w, h));
-    assert(actual == expected);
-    assert(actual.front() == 0xa5a5a5a5u && actual.back() == 0xa5a5a5a5u);
     const auto* raw = reinterpret_cast<const uint8_t*>(actual.data() + 1);
+    assert(memcmp(raw, expected.data() + 1, odcpu::legacyBytes(w, h)) == 0);
+    assert(actual.front() == 0xa5a5a5a5u && actual.back() == 0xa5a5a5a5u);
     for (size_t i = bytes; i < ((bytes + 3) / 4) * 4; ++i) assert(raw[i] == 0xa5);
     assert(rgba == original);
+    const int baked = checkBlend(raw, bytes, 300 + mode);
+    if (mode == 0 || mode == 3) assert(baked == 0);
+    if (mode == 1) assert(baked == h + h / 2);
+    if (mode == 6 && h >= 8) assert(baked > 0 && baked < h + h / 2);
+    for (bool half : {false, true}) {
+        const auto covered = checkComposeSkip(raw, bytes, 500 + mode, half);
+        if (covered.first < 0) continue;
+        if (mode == 0 || mode == 3) assert(covered.first == 0 && covered.second == 0);
+        if (mode == 1) assert(covered.first == h && covered.second == h / 2);
+        if (mode == 6 && h >= 8) assert(covered.first > 0 && covered.first < h);
+    }
 }
 
 // Partial rebuilds must leave exactly the table a full build writes, whatever changed.
-static void checkUpdate(int bw, int bh, int w, int h, int pad, uint32_t seed) {
+// opaque: the recording strip, alpha forced to 255 before every build.
+static void checkUpdate(int bw, int bh, int w, int h, int pad, uint32_t seed, bool opaque) {
     const int stride = bw * 4 + pad;
     std::mt19937 rng(seed);
     std::vector<uint8_t> prev((bh - 1) * stride + bw * 4, 0xa5);
@@ -183,6 +327,7 @@ static void checkUpdate(int bw, int bh, int w, int h, int pad, uint32_t seed) {
     assert(odcpu::updateOverlay(prev.data(), prev.size(), prev.data(), prev.size(),
             bw, bh, stride, out, bytes, w, h) == -1);
     assert(table == std::vector<uint32_t>((bytes + 3) / 4 + 2, 0xa5a5a5a5u));
+    if (opaque) assert(odcpu::forceOpaque(prev.data(), prev.size(), bw, bh, stride));
     assert(odcpu::prepareOverlay(prev.data(), prev.size(), bw, bh, stride, out, bytes, w, h));
 
     for (int step = 0; step < 30; ++step) {
@@ -206,6 +351,8 @@ static void checkUpdate(int bw, int bh, int w, int h, int pad, uint32_t seed) {
         } else if (kind == 5) {   // everything
             for (int y = 0; y < bh; ++y) for (int x = 0; x < bw * 4; ++x) cur[y * stride + x] = (uint8_t) rng();
         }
+        // Opaque strip: semi-transparent texels only between two opaque builds.
+        if (opaque && step % 5 != 4) assert(odcpu::forceOpaque(cur.data(), cur.size(), bw, bh, stride));
         std::vector<uint32_t> full((bytes + 3) / 4 + 2, 0xa5a5a5a5u);
         assert(odcpu::prepareOverlay(cur.data(), cur.size(), bw, bh, stride,
                 reinterpret_cast<uint8_t*>(full.data() + 1), bytes, w, h));
@@ -215,6 +362,8 @@ static void checkUpdate(int bw, int bh, int w, int h, int pad, uint32_t seed) {
         if (kind == 0) assert(cells == 0);
         if (kind == 5) assert(cells == (w / 2) * (h / 2));
         assert(table == full);
+        checkBlend(out, bytes, seed + step);
+        checkComposeSkip(out, bytes, seed + step, step % 2 == 0);
         prev = cur;
     }
     // Another geometry than the table's is refused.
@@ -222,14 +371,14 @@ static void checkUpdate(int bw, int bh, int w, int h, int pad, uint32_t seed) {
             bw, bh, stride, out, bytes, w, h + 2) == -1);
 
     // forceOpaque is the recorder's makeOpaque loop.
-    std::vector<uint8_t> opaque = prev, expected = prev;
+    std::vector<uint8_t> forced = prev, expected = prev;
     for (int y = 0; y < bh; ++y) for (int x = 0; x < bw; ++x) expected[y * stride + x * 4 + 3] = 0xFF;
-    assert(odcpu::forceOpaque(opaque.data(), opaque.size(), bw, bh, stride));
-    assert(opaque == expected);
+    assert(odcpu::forceOpaque(forced.data(), forced.size(), bw, bh, stride));
+    assert(forced == expected);
 }
 
 int main() {
-    for (int mode = 0; mode < 6; ++mode) {
+    for (int mode = 0; mode < 7; ++mode) {
         for (int pad : {0, 7}) {
             check(1, 1, 2, 2, pad, mode);
             check(2, 2, 32, 16, pad, mode);
@@ -240,14 +389,14 @@ int main() {
         }
     }
     int updates = 0;
-    for (int pad : {0, 7}) {
-        checkUpdate(1, 1, 2, 2, pad, 11);
-        checkUpdate(2, 2, 32, 16, pad, 12);
-        checkUpdate(7, 5, 14, 10, pad, 13);
-        checkUpdate(15, 11, 8, 6, pad, 14);
-        checkUpdate(23, 9, 18, 14, pad, 15);
-        checkUpdate(1280, 80, 2560, 160, pad, 16);
+    for (bool opaque : {false, true}) for (int pad : {0, 7}) {
+        checkUpdate(1, 1, 2, 2, pad, 11, opaque);
+        checkUpdate(2, 2, 32, 16, pad, 12, opaque);
+        checkUpdate(7, 5, 14, 10, pad, 13, opaque);
+        checkUpdate(15, 11, 8, 6, pad, 14, opaque);
+        checkUpdate(23, 9, 18, 14, pad, 15, opaque);
+        checkUpdate(1280, 80, 2560, 160, pad, 16, opaque);
         updates += 6;
     }
-    std::printf("Overlay table parity passed (72 cases, %d update sequences)\n", updates);
+    std::printf("Overlay table parity passed (84 cases, %d update sequences)\n", updates);
 }

@@ -3399,7 +3399,7 @@ open class MainActivity : AppCompatActivity() {
         }
         manualCameraGroup.check(initialManualRadioId)
         currentManualCameraView.text = state.manualCameraId?.let {
-            getString(R.string.camera_mapping_current_format, "Camera $it")
+            getString(R.string.camera_mapping_current_format, getString(R.string.diagnostics_camera_value_camera_n, it))
         } ?: getString(R.string.camera_current_auto)
 
         saveManualCameraButton.setOnClickListener {
@@ -3424,7 +3424,7 @@ open class MainActivity : AppCompatActivity() {
                 saveManualCameraButton.isEnabled = legacyMappingEditable
                 if (success) {
                     currentManualCameraView.text = if (selectedId >= 0) {
-                        getString(R.string.camera_mapping_current_format, "Camera $selectedId")
+                        getString(R.string.camera_mapping_current_format, getString(R.string.diagnostics_camera_value_camera_n, selectedId))
                     } else {
                         getString(R.string.camera_current_auto)
                     }
@@ -3848,7 +3848,7 @@ open class MainActivity : AppCompatActivity() {
         ) {
             currentOemDashcamView.text = when {
                 isManual && dashcamId in 0..5 ->
-                    getString(R.string.camera_mapping_current_format, "Camera $dashcamId")
+                    getString(R.string.camera_mapping_current_format, getString(R.string.diagnostics_camera_value_camera_n, dashcamId))
                 isManual ->
                     getString(R.string.camera_current_auto)
                 else -> {

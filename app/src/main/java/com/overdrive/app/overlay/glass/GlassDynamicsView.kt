@@ -208,9 +208,9 @@ class GlassDynamicsView(context: Context, env: GlassEnv, ticker: GlassTicker) : 
         val mid = (PX0 + PX1) / 2f
         c.drawLine(mid, ROW3 + BAR_DY - 3f, mid, ROW3 + BAR_DY + BAR_H + 3f, s)
         small.textAlign = Paint.Align.LEFT
-        c.drawText("slowing", PX0, ROW3 + BAR_DY + BAR_H + 13f, small)
+        c.drawText(gs(com.overdrive.app.R.string.glass_dyn_slowing), PX0, ROW3 + BAR_DY + BAR_H + 13f, small)
         small.textAlign = Paint.Align.RIGHT
-        c.drawText("speeding up", PX1, ROW3 + BAR_DY + BAR_H + 13f, small)
+        c.drawText(gs(com.overdrive.app.R.string.glass_dyn_speeding_up), PX1, ROW3 + BAR_DY + BAR_H + 13f, small)
     }
 
     private fun tick(c: Canvas, deg: Float, len: Float) {

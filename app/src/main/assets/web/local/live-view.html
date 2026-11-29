@@ -10,9 +10,9 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
-    <script src="../shared/theme.js?v=12"></script>
+    <script src="../shared/theme.js?v=13"></script>
     <script src="../shared/skeleton.js?v=4"></script>
-    <script src="../shared/app-shell.js?v=26"></script>
+    <script src="../shared/app-shell.js?v=27"></script>
     <script>
         if (typeof window.AndroidBridge !== 'undefined') {
             document.documentElement.classList.add('is-app-webview');
@@ -1804,7 +1804,7 @@
                             </div>
 
                             <aside class="live-utility-rail" id="liveUtilityRail">
-                            <section class="camera-selector-card" aria-label="Camera selector">
+                            <section class="camera-selector-card" aria-label="Camera selector" data-i18n-attr="aria-label:events.quadrant_group">
                             <!-- Camera selector — first card in the landscape utility rail. -->
                             <div class="selector-card-header">
                                 <h2 data-i18n="liveview.cameras">Cameras</h2>
@@ -1942,11 +1942,11 @@
     <script src="../shared/auth.js?v=18"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
     <script src="../shared/core.js?v=31"></script>
-    <script src="../shared/update-flow.js?v=6"></script>
-    <script src="../shared/cabin-audio.js?v=3"></script>
+    <script src="../shared/update-flow.js?v=7"></script>
+    <script src="../shared/cabin-audio.js?v=4"></script>
     <script src="../shared/stream.js?v=index10"></script>
-    <script src="../shared/map.js?v=10"></script>
-    <script src="../shared/surveillance.js?v=codecavailability3"></script>
+    <script src="../shared/map.js?v=11"></script>
+    <script src="../shared/surveillance.js?v=codecavailability4"></script>
     <script>
         // Diagnostic only (sessionStorage od.broadwayAbDiagnostic='1'). Modes live in
         // sessionStorage and reload in place: the app's /live-view route 404s on a query.
@@ -2635,7 +2635,7 @@
                 console.log("[Stream] WebCodecs not supported, using fallback decoder...");
                 const decoderReady = await this.initDecoder();
                 if (!decoderReady) {
-                    if (BYD.utils && BYD.utils.toast) BYD.utils.toast('Decoder init failed', 'error');
+                    if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('stream.decoder_failed'), 'error');
                     this.streamStarted = false;
                     return false;
                 }

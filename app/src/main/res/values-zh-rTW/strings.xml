@@ -1353,7 +1353,6 @@
     <string name="projection_status_mirror_unavailable">鏡像無法使用</string>
     <string name="projection_fullscreen_enter">全螢幕</string>
     <string name="projection_fullscreen_exit">結束全螢幕</string>
-    <string name="dashboard_modern_vehicle_status">車輛狀態</string>
     <string name="vehicle_dialog_detection">偵測：%1$s</string>
     <string name="vehicle_dialog_detection_auto">自動</string>
     <string name="vehicle_dialog_detection_manual">手動</string>

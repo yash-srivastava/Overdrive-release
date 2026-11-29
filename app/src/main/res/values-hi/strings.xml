@@ -1356,7 +1356,6 @@
     <string name="projection_status_mirror_unavailable">मिरर उपलब्ध नहीं है</string>
     <string name="projection_fullscreen_enter">पूर्ण स्क्रीन</string>
     <string name="projection_fullscreen_exit">पूर्ण स्क्रीन से बाहर निकलें</string>
-    <string name="dashboard_modern_vehicle_status">वाहन की स्थिति</string>
     <string name="vehicle_dialog_detection">पहछान: %1$s</string>
     <string name="vehicle_dialog_detection_auto">स्वचालित</string>
     <string name="vehicle_dialog_detection_manual">मैन्युअल</string>

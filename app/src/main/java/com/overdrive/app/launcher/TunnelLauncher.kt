@@ -208,7 +208,7 @@ class TunnelLauncher(
                                 override fun onTunnelUrl(url: String) { launchCloudflaredInternal(callback) }
                                 // Never launch a second cloudflared next to one that is still running.
                                 override fun onError(error: String) {
-                                    callback.onError("Could not stop the free tunnel before switching to paid: $error")
+                                    callback.onError(strings.getString(R.string.daemon_err_free_tunnel_stop_failed, error))
                                 }
                             })
                             return@getTunnelUrl
@@ -419,7 +419,7 @@ class TunnelLauncher(
                     when {
                         output.contains(DaemonLauncher.CLOUDFLARED_STILL_RUNNING) -> {
                             logManager.error(TAG, "Tunnel stop failed: cloudflared still running after SIGKILL")
-                            callback.onError("cloudflared is still running after kill")
+                            callback.onError(strings.getString(R.string.daemon_err_still_running_after_kill, "cloudflared"))
                         }
                         output.contains(DaemonLauncher.CLOUDFLARED_STOPPED) -> {
                             logManager.info(TAG, "Tunnel stopped")
@@ -428,7 +428,7 @@ class TunnelLauncher(
                         }
                         else -> {
                             logManager.error(TAG, "Tunnel stop not verified: no marker in output '${output.take(200)}'")
-                            callback.onError("Could not verify that the tunnel stopped")
+                            callback.onError(strings.getString(R.string.daemon_err_tunnel_stop_unverified))
                         }
                     }
                 }
@@ -436,7 +436,7 @@ class TunnelLauncher(
                 override fun onError(error: String) {
                     // The ADB command failed, so whether cloudflared still runs is unknown.
                     logManager.error(TAG, "Tunnel stop failed: $error")
-                    callback.onError("Failed to stop tunnel: $error")
+                    callback.onError(strings.getString(R.string.daemon_err_tunnel_stop_failed, error))
                 }
             }
         )

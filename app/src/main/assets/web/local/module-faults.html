@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title data-i18n="moduleFaults.page_title">Module Faults - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
-    <script src="../shared/theme.js?v=12"></script>
-    <script src="../shared/app-shell.js?v=26"></script>
+    <script src="../shared/theme.js?v=13"></script>
+    <script src="../shared/app-shell.js?v=27"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=38">
     <link rel="stylesheet" href="../shared/revamp.css?v=3">
     <style>
@@ -52,7 +52,7 @@
         <div id="app-shell-mount"></div>
         <main class="main-content">
             <div class="mobile-header">
-                <button class="menu-toggle" onclick="toggleSidebar()" aria-label="Open menu">
+                <button class="menu-toggle" onclick="toggleSidebar()" aria-label="Open menu" data-i18n-attr="aria-label:dashboard.aria_open_menu">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
                 </button>
                 <span style="font-weight:600;" data-i18n="moduleFaults.page_title">Module Faults</span>
@@ -74,7 +74,7 @@
                     <span class="mf-updated"><span data-i18n="moduleFaults.last_updated">Last updated</span>: <span id="mfUpdated">—</span></span>
                 </div>
                 <div class="mf-summary" id="mfSummary" aria-live="polite">
-                    <div class="mf-summary-item"><div class="mf-summary-value">—</div><div class="mf-summary-label">Warnings</div></div>
+                    <div class="mf-summary-item"><div class="mf-summary-value">—</div><div class="mf-summary-label" data-i18n="moduleFaults.warning_modules">Warnings</div></div>
                 </div>
                 <div class="mf-grid" id="mfModules" aria-live="polite">
                     <div class="mf-empty" data-i18n="moduleFaults.loading">Reading available vehicle telemetry…</div>
@@ -87,7 +87,7 @@
     <div id="toastContainer" class="toast-container"></div>
     <script src="../shared/auth.js?v=18"></script>
     <script src="../shared/core.js?v=31"></script>
-    <script src="../shared/update-flow.js?v=6"></script>
+    <script src="../shared/update-flow.js?v=7"></script>
     <script src="../shared/module-faults.js?v=2"></script>
     <script>
         function toggleSidebar() {

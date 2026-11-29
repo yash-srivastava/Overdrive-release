@@ -10,8 +10,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
-    <script src="../shared/theme.js?v=12"></script>
-    <script src="../shared/app-shell.js?v=26"></script>
+    <script src="../shared/theme.js?v=13"></script>
+    <script src="../shared/app-shell.js?v=27"></script>
     <!--
       Per-page bottom-tab manifest. Tabs grouped by user task:
         General   — mode toggle + schedule + deterrent (when/how surveillance runs)
@@ -1347,9 +1347,9 @@
                                 <div class="setting-name" data-i18n="surveillance.deterrent_schedule_hours">Active hours</div>
                             </div>
                             <div class="setting-control">
-                                <input type="time" class="select-control" id="deterrentScheduleStart" value="20:00" aria-label="Start" onchange="SurvSettings.updateDeterrentSchedule()">
+                                <input type="time" class="select-control" id="deterrentScheduleStart" value="20:00" aria-label="Start" data-i18n-attr="aria-label:surveillance.deterrent_schedule_start_aria" onchange="SurvSettings.updateDeterrentSchedule()">
                                 <span aria-hidden="true">–</span>
-                                <input type="time" class="select-control" id="deterrentScheduleEnd" value="06:00" aria-label="End" onchange="SurvSettings.updateDeterrentSchedule()">
+                                <input type="time" class="select-control" id="deterrentScheduleEnd" value="06:00" aria-label="End" data-i18n-attr="aria-label:surveillance.deterrent_schedule_end_aria" onchange="SurvSettings.updateDeterrentSchedule()">
                             </div>
                         </div>
                         <div class="setting-hint" data-i18n="surveillance.deterrent_hint_v2">Flash Lights and Horn + Lights use BYD's cloud API. BYD Cloud account setup required — set it up on the BYD Cloud page (sidebar → Integrations → BYD Cloud).</div>
@@ -1363,7 +1363,8 @@
                 </div>
 
                 <!-- Parked impact watch (opt-in). Reads the head unit's accelerometer only while
-                     the car is off and sentry is armed; sends a notification on a knock or bump. -->
+                     the car is off and sentry is armed; confirmed detections are sent as notifications
+                     and retained in the Notifications Log. -->
                 <div class="card" data-tab="general">
                     <div class="card-header">
                         <div class="card-title">
@@ -1375,7 +1376,7 @@
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.impact_enable">Detect knocks and bumps while parked</div>
-                                <div class="setting-desc" data-i18n="surveillance.impact_enable_desc">Uses the head unit's motion sensor while the car is off and sentry is armed, and sends a notification when the car is knocked. Experimental: not every vehicle keeps the sensor powered while parked.</div>
+                                <div class="setting-desc" data-i18n="surveillance.impact_enable_desc">Uses the head unit's motion sensor while the car is off and sentry is armed. Experimental: not every vehicle keeps the sensor powered while parked.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -1384,7 +1385,8 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="setting-desc" style="margin: 0 0 12px 16px;" data-i18n="surveillance.impact_notify_only">Impact detections currently send a notification only; they do not create a recording or an event clip.</div>
+                        <div class="setting-desc" style="margin: 0 0 6px 16px;" data-i18n="surveillance.impact_delivery_desc">Each detection is sent as a notification on your enabled channels and kept in Notifications → Log (filter: Parked impact). It does not create a camera recording or event clip.</div>
+                        <div style="margin: 0 0 12px 16px;"><a href="/notifications.html#log" style="color:var(--accent); text-decoration:underline;" data-i18n="surveillance.impact_history_link">Open Notifications Log →</a></div>
                         <div class="setting-row" id="impactSensorStatusRow">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.impact_sensor_status">Motion sensor status</div>
@@ -1866,10 +1868,10 @@
     <script src="../shared/auth.js?v=18"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
     <script src="../shared/core.js?v=31"></script>
-    <script src="../shared/update-flow.js?v=6"></script>
+    <script src="../shared/update-flow.js?v=7"></script>
     <script src="../shared/storage-budget.js?v=9"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
-    <script src="../shared/surveillance.js?v=codecavailability3"></script>
+    <script src="../shared/surveillance.js?v=codecavailability4"></script>
     <script src="../shared/safe-locations.js?v=6"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
     <script src="../shared/parking-settings.js?v=7"></script>

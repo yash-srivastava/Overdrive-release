@@ -2030,17 +2030,6 @@ public class HttpServer {
             return AdasDebugApiHandler.handle(method, path, body, out);
         }
 
-        // THROWAWAY de-risk spike for the native SurfaceControl blind-spot path:
-        // proves whether a non-fullscreen, GL-fed, positioned SurfaceControl layer
-        // composites on this firmware. Renders a red 400x300 box at (100,100) for
-        // ~6s and returns a capability report. Remove with BsSurfaceControlSpike.
-        if (path.startsWith("/api/debug/bs-spike")) {
-            org.json.JSONObject report =
-                com.overdrive.app.surveillance.BsSurfaceControlSpike.run();
-            HttpResponse.sendJson(out, report.toString());
-            return true;
-        }
-
         // Performance API
         if (path.startsWith("/api/performance")) {
             return PerformanceApiHandler.handle(method, path, body, out);
