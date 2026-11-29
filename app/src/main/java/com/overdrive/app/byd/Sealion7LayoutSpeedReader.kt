@@ -212,7 +212,8 @@ internal class Sealion7LayoutSpeedReader private constructor(private val context
                 managerType.getMethod("removeOnManagerConnChangedListener", listenerType),
                 managerType.getMethod("getCarAdapterManager", String::class.java),
                 constants.getField("SENSOR_SERVICE").get(null) as String,
-                sensorType.getMethod("getSpeedValue"),
+                // getCurrentSpeed() matches the factory cluster speedometer; getSpeedValue() reads ~3-4 km/h low.
+                sensorType.getMethod("getCurrentSpeed"),
             )
             if (closed) return
             managerType.getMethod("setOnManagerConnChangedListener", listenerType).invoke(manager, listener)
