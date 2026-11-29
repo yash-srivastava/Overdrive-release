@@ -116,7 +116,10 @@ internal object DiLink5InstrumentFullSession {
             val previousBoot = owner.bootId != bootId
             val event = "Instrument Full close generation=${owner.generation}"
             val retryAcrossBoot = !owner.closing || owner.closeNotSent
-            if (previousBoot && !retryAcrossBoot) {
+            // This session's own saved-Off restore survives a reboot: Android may stop us
+            // mid-restore. Our open only starts from Off, so Full at the next boot is ours.
+            val interruptedRestore = owner.savedOffPending && !owner.rebootRestore
+            if (previousBoot && !retryAcrossBoot && !interruptedRestore) {
                 log("$event previous boot close unconfirmed, clearing owner")
                 return io.writeOwner(null)
             }
@@ -124,7 +127,7 @@ internal object DiLink5InstrumentFullSession {
                 if (previousBoot) log("$event waiting for authoritative ACC on after reboot")
                 return false
             }
-            if (owner.savedOffPending) return finishSavedOff(owner)
+            if (owner.savedOffPending) return finishSavedOff(owner, previousBoot)
             val mode = io.readMode()
             if (previousBoot) {
                 log("$event recovering previous boot owner closeNotSent=${owner.closeNotSent} mode=$mode")
@@ -151,7 +154,7 @@ internal object DiLink5InstrumentFullSession {
                 "result=${reply.name()} sent=${reply.sent}/$expected")
             if (complete) {
                 val pending = closing.copy(savedOffPending = true)
-                return io.writeOwner(pending) && finishSavedOff(pending)
+                return io.writeOwner(pending) && finishSavedOff(pending, previousBoot = false)
             }
             if (complete || superseded) return io.writeOwner(null)
             if (retryAcrossBoot && selectionAllowsRetry && knownUnsent &&
@@ -164,10 +167,11 @@ internal object DiLink5InstrumentFullSession {
 
         // The mode goes back through the Android setting, whose observer updates QNX and
         // the car's navigation. Verified separately, so a retry need not resend the batch.
-        private fun finishSavedOff(owner: Owner): Boolean {
+        private fun finishSavedOff(owner: Owner, previousBoot: Boolean): Boolean {
             if (io.readOwner() != owner || !io.accOn()) return false
             var before = io.readMode()
-            if (!owner.rebootRestore && before == OFF) {
+            // After a reboot the cluster service reloads the setting from QNX, so Off is final.
+            if (!owner.rebootRestore && !previousBoot && before == OFF) {
                 // This boot's open left the setting at Off. The observer only acts on a
                 // change, so step it to Full first and then back to Off.
                 val raised = io.raiseSavedOffToFull()
