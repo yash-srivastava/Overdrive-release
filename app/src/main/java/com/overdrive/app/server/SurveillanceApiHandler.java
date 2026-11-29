@@ -43,10 +43,15 @@ public class SurveillanceApiHandler {
             return true;
         }
         if (cleanPath.equals("/api/surveillance/impact/status") && method.equals("POST")) {
-            JSONObject report = new JSONObject(body == null ? "{}" : body);
-            com.overdrive.app.surveillance.impact.ParkedImpactController.onSensorStatus(
-                    report.optString("state", ""), report.optLong("samples", 0L),
-                    report.optString("sensor", ""));
+            try {
+                JSONObject report = new JSONObject(body == null ? "{}" : body);
+                com.overdrive.app.surveillance.impact.ParkedImpactController.onSensorStatus(
+                        report.optString("state", ""), report.optLong("samples", 0L),
+                        report.optString("sensor", ""));
+            } catch (Exception e) {
+                HttpResponse.sendJsonError(out, "Invalid JSON");
+                return true;
+            }
             HttpResponse.sendJsonSuccess(out);
             return true;
         }

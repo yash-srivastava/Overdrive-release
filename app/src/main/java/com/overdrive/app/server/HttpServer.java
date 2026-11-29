@@ -1290,6 +1290,11 @@ public class HttpServer {
             }
         } catch (Exception e) {
             CameraDaemon.log("HTTP error: " + e.getMessage());
+            if (out != null && (marked == null || marked.status() < 0)) {
+                try {
+                    HttpResponse.sendJsonError(out, "Internal server error");
+                } catch (Exception ignored) { /* peer may have disconnected */ }
+            }
         } finally {
             if (routinePoll != RoutinePollLog.NONE) {
                 try { RoutinePollLog.onResponse(routinePoll, routineLine, marked != null ? marked.status() : -1); }
