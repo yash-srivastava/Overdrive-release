@@ -29,9 +29,11 @@ class DiLink5InstrumentFullSessionTest {
         assertEquals(1, io.mode)
         assertTrue(lifecycle.release(owner.generation, owner.bootId))
         assertEquals(listOf(owner, owner.copy(closing = true)), io.commands)
-        assertEquals(io.commands + listOf(null), io.writes)
+        assertEquals(io.commands + listOf(owner.copy(closing = true, savedOffPending = true), null), io.writes)
         assertNull(io.marker)
         assertEquals(1, io.mode)
+        assertEquals(1, io.raiseAttempts)
+        assertEquals(1, io.savedOffAttempts)
     }
 
     @Test
@@ -104,7 +106,7 @@ class DiLink5InstrumentFullSessionTest {
             val io = FakeIo().apply { nextReply = reply }
             assertFalse(Lifecycle(io).start(owner.generation, owner.bootId) { true })
             assertEquals(owner, io.marker)
-            io.nextReply = answered(RESULT_SENT, 4)
+            io.nextReply = null
             assertTrue(Lifecycle(io).release(null, owner.bootId))
             assertEquals(listOf(owner, owner.copy(closing = true)), io.commands)
             assertNull(io.marker)
@@ -121,7 +123,7 @@ class DiLink5InstrumentFullSessionTest {
             assertFalse(lifecycle.release(owner.generation, owner.bootId))
             assertEquals(owner.copy(closing = true), io.marker)
 
-            io.nextReply = answered(RESULT_SENT, 4)
+            io.nextReply = null
             assertTrue(lifecycle.release(owner.generation, owner.bootId))
             assertNull(io.marker)
         }
@@ -186,8 +188,8 @@ class DiLink5InstrumentFullSessionTest {
             assertTrue(io.commands.isEmpty())
 
             io.canWrite = true
-            val expectedCount = if (legacy) 5 else 4
-            io.nextReply = answered(RESULT_SENT, expectedCount - 1)
+            val expectedCount = if (legacy) 1 else 0
+            io.nextReply = answered(RESULT_SENT, expectedCount + 1)
             assertFalse(lifecycle.release(null, "next-boot"))
             assertEquals(closing, io.marker)
             io.marker = Owner.decode(closing.encode())
@@ -234,7 +236,7 @@ class DiLink5InstrumentFullSessionTest {
 
         io.acc = true
         io.mode = 4
-        io.nextReply = answered(RESULT_SENT, 4)
+        io.nextReply = null
         assertTrue(Lifecycle(io).release(null, "new-boot"))
         assertTrue(Lifecycle(io).release(null, "new-boot"))
         val restore = owner.copy(bootId = "new-boot", closing = true, rebootRestore = true)
@@ -331,7 +333,7 @@ class DiLink5InstrumentFullSessionTest {
                 writeAllowed = { candidate -> candidate != null }
             }
             assertFalse(Lifecycle(io).release(null, owner.bootId))
-            assertEquals(owner.copy(closing = true), io.marker)
+            assertEquals(owner.copy(closing = true, savedOffPending = !driverSelectedFull), io.marker)
             io.mode = 4
             io.writeAllowed = { true }
             assertTrue(Lifecycle(io).release(null, "new-boot"))
@@ -403,14 +405,15 @@ class DiLink5InstrumentFullSessionTest {
         assertFalse(Owner.decode(owner.encode()) == close)
         assertNull(Owner.decode(owner.copy(rebootRestore = true).encode()))
         assertNull(Owner.decode(owner.copy(closeNotSent = true).encode()))
-        assertNull(Owner.decode(close.copy(savedOffPending = true).encode()))
+        assertEquals(close.copy(savedOffPending = true), Owner.decode(close.copy(savedOffPending = true).encode()))
+        assertNull(Owner.decode(owner.copy(savedOffPending = true).encode()))
         assertNull(Owner.decode(close.copy(rebootRestore = true, savedOffPending = true, closeNotSent = true).encode()))
         assertEquals(close, Owner.decode("""{"generation":42,"bootId":"boot-id","closing":true,"legacyMapFocus":false}"""))
         assertNull(Owner.decode("""{"generation":42,"bootId":"boot-id"}"""))
     }
 
     @Test
-    fun sameBootRecoveryRetainsLegacyMapFocusCleanupUntilAllFiveCommandsAreSent() {
+    fun sameBootRecoveryRetainsLegacyMapFocusCleanupUntilItsCommandIsSent() {
         for (closing in listOf(false, true)) {
             val legacy = Owner.decode("""{"generation":42,"bootId":"boot-id","closing":$closing}""")
             assertEquals(owner.copy(closing = closing, legacyMapFocus = true), legacy)
@@ -418,10 +421,11 @@ class DiLink5InstrumentFullSessionTest {
             val lifecycle = Lifecycle(io)
             val expectedClose = owner.copy(closing = true, legacyMapFocus = true)
 
+            io.nextReply = Reply(true, false, -1, "", 0, "app_unavailable")
             assertFalse(lifecycle.release(null, owner.bootId))
             assertEquals(expectedClose, io.marker)
             assertEquals(expectedClose, Owner.decode(expectedClose.encode()))
-            io.nextReply = answered(RESULT_SENT, 5)
+            io.nextReply = answered(RESULT_SENT, 1)
             assertTrue(lifecycle.release(null, owner.bootId))
             assertEquals(listOf(expectedClose, expectedClose), io.commands)
             assertNull(io.marker)
@@ -433,12 +437,15 @@ class DiLink5InstrumentFullSessionTest {
         var mode = 1
         var modeReads = 0
         var savedOffAttempts = 0
+        var raiseAttempts = 0
         var modeAfterPut = 1
+        var modeAfterRaise = 4
         var acc = true
         var canWrite = true
         var writeAllowed: (Owner?) -> Boolean = { true }
         var observedModeAtDispatch: Int? = null
-        var nextReply = answered(RESULT_SENT, 4)
+        // Null answers with the full batch for the dispatched phase.
+        var nextReply: Reply? = null
         val writes = mutableListOf<Owner?>()
         val commands = mutableListOf<Owner>()
 
@@ -456,6 +463,15 @@ class DiLink5InstrumentFullSessionTest {
             return shellMode?.invoke() ?: mode
         }
 
+        override fun raiseSavedOffToFull(): Boolean {
+            assertEquals(true, marker?.savedOffPending)
+            assertEquals(false, marker?.rebootRestore)
+            assertEquals(1, mode)
+            raiseAttempts++
+            mode = modeAfterRaise
+            return true
+        }
+
         override fun restoreSavedOffIfFull(): Boolean {
             assertEquals(true, marker?.savedOffPending)
             assertEquals(4, mode)
@@ -470,9 +486,10 @@ class DiLink5InstrumentFullSessionTest {
             assertEquals(marker, owner)
             commands += owner
             observedModeAtDispatch?.let { mode = it }
-            if (!nextReply.dispatched) return nextReply
+            val reply = nextReply ?: answered(RESULT_SENT, owner.expectedCommandCount)
+            if (!reply.dispatched) return reply
             val declined = DiLink5InstrumentFullSession.savedModeDisposition(mode, owner)
-            return if (declined != null) answered(declined) else nextReply
+            return if (declined != null) answered(declined) else reply
         }
     }
 
