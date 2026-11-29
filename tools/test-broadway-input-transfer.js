@@ -1,5 +1,5 @@
 // Node.js 18+: node tools/test-broadway-input-transfer.js
-// Exercise actual Player and socket handlers with real ArrayBuffer transfer semantics.
+// Exercise the active live-view stream and Player socket handlers with real ArrayBuffer transfer semantics.
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -45,42 +45,45 @@ async function main() {
         BYD: { i18n: { t: key => key } }
     });
     context.window = context;
-    for (const name of ['Player.js', 'stream.js', 'pip.js']) {
+    for (const name of ['Player.js', 'stream.js']) {
         vm.runInContext(fs.readFileSync(path.join(shared, name), 'utf8'), context, { filename: name });
     }
+
+    const stream = context.BYD.stream;
+    assert.equal(await stream.initBroadway(), true);
+    stream.connectWebSocket();
+    assert.equal(stream.ws.binaryType, 'arraybuffer');
+    const worker = workers.at(-1);
+    assert.equal(stream.broadwayPlayer._config.reuseMemory, true);
+
     let totalBytes = 0;
-    for (const module of [context.BYD.stream, context.BYD.pip]) {
-        assert.equal(await module.initBroadway(), true);
-        if (module === context.BYD.stream) module.connectWebSocket();
-        assert.equal(module.ws.binaryType, 'arraybuffer');
-        const worker = workers.at(-1);
-        assert.equal(module.broadwayPlayer._config.reuseMemory, true);
-        for (let i = 0; i < 120; i++) {
-            const data = Uint8Array.from({ length: 1 + (i * 7919) % 65536 }, (_, j) => (i + j) & 255);
-            const expected = data.slice();
-            const buffer = data.buffer;
-            module.ws.onmessage({ data: buffer });
-            const packet = worker.packets.at(-1);
-            assert.equal(packet.original, buffer, 'worker must receive original socket buffer');
-            assert.equal(buffer.byteLength, 0, 'socket buffer should be detached');
-            assert.equal(packet.received.offset, 0);
-            assert.equal(packet.received.length, expected.length);
-            assert.deepEqual(new Uint8Array(packet.received.buf), expected);
-            totalBytes += expected.length;
-        }
-        assert.equal(worker.packets.length, 120);
-        if (module === context.BYD.stream) assert.equal(module.frameCount, 120);
-        // MSE still receives the original, undetached packet without posting to the worker.
-        module.decoderMode = 'jmuxer';
-        let fed;
-        module.jmuxer = { feed: value => { fed = value.video; } };
-        const mse = Uint8Array.of(0, 0, 1, 0x65, 42);
-        module.ws.onmessage({ data: mse.buffer });
-        assert.equal(fed.buffer, mse.buffer);
-        assert.deepEqual(fed, mse);
-        assert.equal(mse.byteLength, 5);
-        assert.equal(worker.packets.length, 120);
+    for (let i = 0; i < 120; i++) {
+        const data = Uint8Array.from({ length: 1 + (i * 7919) % 65536 }, (_, j) => (i + j) & 255);
+        const expected = data.slice();
+        const buffer = data.buffer;
+        stream.ws.onmessage({ data: buffer });
+        const packet = worker.packets.at(-1);
+        assert.equal(packet.original, buffer, 'worker must receive original socket buffer');
+        assert.equal(buffer.byteLength, 0, 'socket buffer should be detached');
+        assert.equal(packet.received.offset, 0);
+        assert.equal(packet.received.length, expected.length);
+        assert.deepEqual(new Uint8Array(packet.received.buf), expected);
+        totalBytes += expected.length;
     }
+    assert.equal(worker.packets.length, 120);
+    assert.equal(stream.frameCount, 120);
+
+    // MSE still receives the original, undetached packet without posting to the worker.
+    stream.decoderMode = 'jmuxer';
+    let fed;
+    stream.jmuxer = { feed: value => { fed = value.video; } };
+    const mse = Uint8Array.of(0, 0, 1, 0x65, 42);
+    stream.ws.onmessage({ data: mse.buffer });
+    assert.equal(fed.buffer, mse.buffer);
+    assert.deepEqual(fed, mse);
+    assert.equal(mse.byteLength, 5);
+    assert.equal(worker.packets.length, 120);
+
     // Generic Player users still get the default copy path for potentially shared input.
     const defaultPlayer = new context.Player({ useWorker: true, webgl: true, render: false });
     const source = Uint8Array.of(9, 8, 7, 6, 5);
@@ -89,6 +92,6 @@ async function main() {
     assert.notEqual(copied.original, source.buffer);
     assert.equal(source.byteLength, 5);
     assert.deepEqual(new Uint8Array(copied.received.buf), Uint8Array.of(8, 7, 6));
-    console.log(`PASS: 240 transferred packets (${totalBytes} bytes), MSE and default copy path`);
+    console.log(`PASS: 120 transferred packets (${totalBytes} bytes), MSE and default copy path`);
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
