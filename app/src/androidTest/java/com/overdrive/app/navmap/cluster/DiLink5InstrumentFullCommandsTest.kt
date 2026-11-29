@@ -12,14 +12,17 @@ class DiLink5InstrumentFullCommandsTest {
 
     @Test
     fun temporaryFullOpensDirectlyAndClosesWithoutMessages() {
-        assertCommands(
-            owner,
-            message(31, "subtype" to 3, "mode" to 4),
-            message(31, "subtype" to 15, "mapType" to 1, "state" to 6),
-            message(35, "subtype" to 2, "mapType" to 1, "naviState" to 0),
-            message(31, "subtype" to 14, "mapType" to 1),
-        )
-        assertCommands(owner.copy(closing = true))
+        for (savedFullWake in listOf(false, true)) {
+            val open = owner.copy(savedFullWake = savedFullWake)
+            assertCommands(
+                open,
+                message(31, "subtype" to 3, "mode" to 4),
+                message(31, "subtype" to 15, "mapType" to 1, "state" to 6),
+                message(35, "subtype" to 2, "mapType" to 1, "naviState" to 0),
+                message(31, "subtype" to 14, "mapType" to 1),
+            )
+            assertCommands(open.copy(closing = true))
+        }
     }
 
     @Test
