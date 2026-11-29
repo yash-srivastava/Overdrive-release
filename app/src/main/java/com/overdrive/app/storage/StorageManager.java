@@ -13841,11 +13841,10 @@ public class StorageManager {
         try {
             return encoderWritingProbe.getAsBoolean();
         } catch (Exception e) {
-            // A buggy probe must never block cleanup forever — fail open on
-            // recoverable exceptions. Errors (OOM, StackOverflow, LinkageError)
-            // propagate; "treat the JVM as healthy and run a delete burst" is
-            // the wrong default response to a process that's already broken.
-            return false;
+            // A probe fault while the encoder may be active must defer cleanup,
+            // not run a destructive delete burst on a false idle signal.
+            // Errors (OOM, StackOverflow, LinkageError) still propagate.
+            return true;
         }
     }
 
