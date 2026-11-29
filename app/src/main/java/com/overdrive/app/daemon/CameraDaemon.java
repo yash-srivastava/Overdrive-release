@@ -8311,10 +8311,19 @@ public class CameraDaemon {
     }
 
     public static void onSentryAccStateChanged(boolean accIsOff, long edgeElapsedMs) {
-        onAccStateChanged(accIsOff, 0L, edgeElapsedMs);
+        onSentryAccStateChanged(accIsOff, edgeElapsedMs, false);
+    }
+
+    public static boolean onSentryAccStateChanged(boolean accIsOff, long edgeElapsedMs, boolean heldStateReplay) {
+        return onAccStateChanged(accIsOff, 0L, edgeElapsedMs, heldStateReplay);
     }
 
     private static void onAccStateChanged(boolean accIsOff, long requiredGeneration, long edgeElapsedMs) {
+        onAccStateChanged(accIsOff, requiredGeneration, edgeElapsedMs, false);
+    }
+
+    private static boolean onAccStateChanged(
+            boolean accIsOff, long requiredGeneration, long edgeElapsedMs, boolean heldStateReplay) {
         if (!accIsOff) com.overdrive.app.surveillance.CameraLoadProbe.recordingStarting("acc_on");
         final long transitionGeneration;
         synchronized (parkTerminateLock) {
@@ -8324,7 +8333,16 @@ public class CameraDaemon {
                         || latestAccIsOff.booleanValue() != accIsOff)) {
                 log("Skipping stale pending ACC " + (accIsOff ? "OFF" : "ON")
                     + " replay gen=" + requiredGeneration);
-                return;
+                return false;
+            }
+            if (requiredGeneration == 0L && heldStateReplay && accIsOff && edgeElapsedMs > 0L
+                    && com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+                long newerOn = AccMonitor.newerDiLink5IgnitionOnAfter(edgeElapsedMs);
+                if (newerOn > 0L) {
+                    log("Ignoring stale held ACC OFF replay (edgeElapsedMs=" + edgeElapsedMs
+                        + " < admitted ON " + newerOn + ")");
+                    return false;
+                }
             }
             trustedAccHardwareRecoveryRequested = false;
 
@@ -8356,6 +8374,7 @@ public class CameraDaemon {
             transitionGeneration = accTransitionGeneration;
         }
         runAdmittedAccTransition(accIsOff, transitionGeneration);
+        return true;
     }
 
     /**
