@@ -127,7 +127,7 @@ public class AppUpdaterRestartSafetyContractTest {
         assertTrue(stopStart > detachedEnd);
         assertTrue(stopEnd > stopStart);
 
-        String cameraKill = "psAwkKillLine(\"cam_daemon\")";
+        String cameraKill = "ShellProcessScripts.psAwkKillLine(\"cam_daemon\")";
         int count = 0;
         int from = 0;
         int position;
@@ -179,9 +179,9 @@ public class AppUpdaterRestartSafetyContractTest {
                 "private boolean runDetachedInstall(",
                 "private void cleanup(String path)");
         int detachedCameraKill = detached.indexOf(
-                "psAwkKillLine(\"cam_daemon\")");
+                "ShellProcessScripts.psAwkKillLine(\"cam_daemon\")");
         int detachedAccKill = detached.indexOf(
-                "psAwkKillLine(\"acc_sentry\")");
+                "ShellProcessScripts.psAwkKillLine(\"acc_sentry\")");
         assertTrue(detachedCameraKill >= 0);
         assertTrue(detachedAccKill >= 0);
         assertTrue(detached.indexOf(cameraLock, detachedCameraKill)
@@ -196,9 +196,9 @@ public class AppUpdaterRestartSafetyContractTest {
                 "private boolean stopAllDaemons()",
                 "private static final java.util.regex.Pattern VALID_ALPHA_TAG");
         int firstCameraKill = stop.indexOf(
-                "psAwkKillLine(\"cam_daemon\")");
+                "ShellProcessScripts.psAwkKillLine(\"cam_daemon\")");
         int firstAccKill = stop.indexOf(
-                "psAwkKillLine(\"acc_sentry\")");
+                "ShellProcessScripts.psAwkKillLine(\"acc_sentry\")");
         assertTrue(stop.indexOf(cameraLock, firstCameraKill)
                 > firstCameraKill);
         assertTrue(stop.indexOf(accLock, firstAccKill)
@@ -207,9 +207,9 @@ public class AppUpdaterRestartSafetyContractTest {
         assertTrue(stop.contains("rm -rf " + accLock));
 
         int finalCameraKill = stop.lastIndexOf(
-                "psAwkKillLine(\"cam_daemon\")");
+                "ShellProcessScripts.psAwkKillLine(\"cam_daemon\")");
         int finalAccKill = stop.lastIndexOf(
-                "psAwkKillLine(\"acc_sentry\")");
+                "ShellProcessScripts.psAwkKillLine(\"acc_sentry\")");
         int finalSettle = stop.indexOf("\"sleep 1\\n\"", finalCameraKill);
         assertTrue(finalSettle > finalCameraKill);
         assertTrue(finalSettle > finalAccKill);
@@ -219,9 +219,9 @@ public class AppUpdaterRestartSafetyContractTest {
         int lifecycleReset = lifecycle.indexOf(
                 "public static void hardResetDaemons");
         int lifecycleCameraKill = lifecycle.indexOf(
-                "psAwkKillLine(\"start_cam_daemon\")", lifecycleReset);
+                "ShellProcessScripts.psAwkKillLine(\"start_cam_daemon\")", lifecycleReset);
         int lifecycleAccKill = lifecycle.indexOf(
-                "psAwkKillLine(\"start_acc_sentry\")", lifecycleReset);
+                "ShellProcessScripts.psAwkKillLine(\"start_acc_sentry\")", lifecycleReset);
         int lifecycleSettle = lifecycle.indexOf(
                 "\"sleep 1\\n\"", lifecycleCameraKill);
         assertTrue(lifecycleSettle > lifecycleCameraKill);
@@ -281,33 +281,30 @@ public class AppUpdaterRestartSafetyContractTest {
         assertTrue(backend.contains(
                 "\"--cams\", cameraIds"));
 
-        String updaterKill = methodBody(
-                updater,
-                "private static String diLink5CaptureKillScript()",
-                "private static String diLink5CaptureVerificationScript()");
-        assertTrue(updaterKill.contains(
-                "if (!isDiLink5ModeSelected()) return \"\";"));
-        assertTrue(updaterKill.contains(
-                "psAwkKillLine(\"fast_cam_capture\")"));
-        assertTrue(updaterKill.contains(
-                "psAwkKillLine(\"qcarcam_test\")"));
-        String updaterVerify = methodBody(
-                updater,
-                "private static String diLink5CaptureVerificationScript()",
-                "private static final String POST_UPDATE_FILE");
-        assertTrue(updaterVerify.contains(
-                "if (!isDiLink5ModeSelected()) return \"\";"));
-        assertTrue(updaterVerify.contains(
+        String captureStop = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/camera/dilink5/"
+                        + "DiLink5CaptureStop.java");
+        assertTrue(updater.contains(
+                "DiLink5CaptureStop\n                .updateKillScriptIfSelected()"));
+        assertTrue(updater.contains(
+                "DiLink5CaptureStop\n                        .updateVerificationScriptIfSelected()"));
+        assertTrue(lifecycle.contains(
+                "DiLink5CaptureStop\n                .updateKillScriptIfSelected()"));
+        assertTrue(captureStop.contains(
+                "public static String updateKillScriptIfSelected()"));
+        assertTrue(captureStop.contains("ShellProcessScripts.psAwkKillLine(\"fast_cam_capture\")"));
+        assertTrue(captureStop.contains("ShellProcessScripts.psAwkKillLine(\"qcarcam_test\")"));
+        assertTrue(captureStop.contains(
+                "public static String updateVerificationScriptIfSelected()"));
+        assertTrue(captureStop.contains(
                 "CAPTURE_PIDS=$(ps -A -o PID,ARGS"));
-
-        String lifecycleKill = methodBody(
-                lifecycle,
-                "private static String diLink5CaptureKillScript()",
-                "public static final String UPDATE_IN_PROGRESS_FILE");
-        assertTrue(lifecycleKill.contains(
-                "DiLink5Platform\n                    .isSelected()"));
-        assertTrue(lifecycleKill.contains(
-                "psAwkKillLine(\"fast_cam_capture\")"));
+        assertTrue(captureStop.contains(
+                "DiLink5Platform.refreshActiveMode()"));
+        String processScripts = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/util/ShellProcessScripts.java");
+        assertTrue(processScripts.contains("public static String psAwkKill(String pattern)"));
+        assertTrue(processScripts.contains("public static String psAwkKillLine(String pattern)"));
+        assertTrue(processScripts.contains("grep -F '\" + pattern + \"'"));
 
         int commonProcesses = controller.indexOf(
                 "private val RELATED_PROCESSES");
