@@ -1363,7 +1363,7 @@
                 </div>
 
                 <!-- Parked impact watch (opt-in). Reads the head unit's accelerometer only while
-                     the car is off and sentry is armed; sends a notification on a knock or bump. -->
+                     the car is off and sentry is armed; impact events are saved to the Notifications Log. -->
                 <div class="card" data-tab="general">
                     <div class="card-header">
                         <div class="card-title">
@@ -1375,7 +1375,7 @@
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.impact_enable">Detect knocks and bumps while parked</div>
-                                <div class="setting-desc" data-i18n="surveillance.impact_enable_desc">Uses the head unit's motion sensor while the car is off and sentry is armed, and sends a notification when the car is knocked. Experimental: not every vehicle keeps the sensor powered while parked.</div>
+                                <div class="setting-desc" data-i18n="surveillance.impact_enable_desc">Uses the head unit's motion sensor while the car is off and sentry is armed. Confirmed impacts are recorded in Notifications → Log without requiring external notification delivery. Experimental: not every vehicle keeps the sensor powered while parked.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -1384,7 +1384,8 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="setting-desc" style="margin: 0 0 12px 16px;" data-i18n="surveillance.impact_notify_only">Impact detections currently send a notification only; they do not create a recording or an event clip.</div>
+                        <div class="setting-desc" style="margin: 0 0 6px 16px;" data-i18n="surveillance.impact_notify_only">Use the category filter to find Parked impact. This is a history entry, not an immediate alert, and it does not create a camera recording or event clip.</div>
+                        <div style="margin: 0 0 12px 16px;"><a href="/notifications.html#log" style="color:var(--accent); text-decoration:underline;" data-i18n="surveillance.impact_history_link">Open Notifications Log →</a></div>
                         <div class="setting-row" id="impactSensorStatusRow">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.impact_sensor_status">Motion sensor status</div>
