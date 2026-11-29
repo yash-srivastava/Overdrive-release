@@ -8179,8 +8179,8 @@ public class SurveillanceEngineGpu {
 
     /**
      * ACC on and disarmed: drop the heap scratch (first tick, >=60 s), close the interpreter
-     * once ACC has been on for YOLO_IDLE_RELEASE_MS. Armed or parked: keep it
-     * (disable() re-arms the check). Under stateTransitionLock so it can never
+     * once ACC has been on for YOLO_IDLE_RELEASE_MS. Parked and disarmed: close it once
+     * unused for YOLO_IDLE_RELEASE_MS. Armed: keep it (disable() re-arms the check). Under stateTransitionLock so it can never
      * close the detector between enable()'s reload and active=true.
      */
     private void yoloIdleCheckTick() {
@@ -12781,7 +12781,10 @@ public class SurveillanceEngineGpu {
 
     private void disableLocked() {
         synchronized (yoloLifecycleLock) {
-            yoloIdleSinceMs = android.os.SystemClock.elapsedRealtime();
+            // A real disarm, or the first stamp; a repeated disable() keeps the window.
+            if (active || yoloIdleSinceMs == 0L) {
+                yoloIdleSinceMs = android.os.SystemClock.elapsedRealtime();
+            }
         }
         // ACC-on disarm: drop YOLO scratch within a minute, unload it after the drive delay.
         // Parked disarm: unload it after the same delay.

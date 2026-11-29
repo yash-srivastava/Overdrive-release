@@ -36,8 +36,12 @@ public class ParkedYoloReleaseTest {
     @Test
     public void disarmStampsArmClearsAndTheParkedCloseUsesTheArmReload() throws IOException {
         String src = read();
-        String disable = after(src, "private void disableLocked() {", 400);
+        String disable = after(src, "private void disableLocked() {", 500);
+        assertTrue(disable.contains("if (active || yoloIdleSinceMs == 0L) {"));
         assertTrue(disable.contains("yoloIdleSinceMs = android.os.SystemClock.elapsedRealtime();"));
+        // A detector loaded at boot while parked (sentry never armed) starts its idle window here.
+        String schedule = after(src, "private void scheduleYoloIdleCheck(long delayMs) {", 500);
+        assertTrue(schedule.contains("if (!active && yoloIdleSinceMs == 0L) {"));
         String arm = after(src, "private void ensureYoloForArm(boolean preloadTried) {", 300);
         assertTrue(arm.contains("yoloIdleSinceMs = 0L;"));
         String tick = after(src, "private void yoloIdleCheckTick() {", 3000);
