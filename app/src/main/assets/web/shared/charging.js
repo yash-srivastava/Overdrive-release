@@ -439,8 +439,14 @@ var CHARGING = {
             }
             // Both payloads were parsed and generation-checked before either is
             // published, so one browser task installs one coherent live view.
-            self._applySummary(summary, periodKey);
-            self._applySessions(sessions, 0);
+            try {
+                self._applySummary(summary, periodKey);
+                self._applySessions(sessions, 0);
+            } catch (renderErr) {
+                if (typeof console !== 'undefined' && console.warn) {
+                    console.warn('[charging] overview render failed:', renderErr);
+                }
+            }
             return true;
         }).catch(function () {
             if (generation !== self._liveLoadGeneration

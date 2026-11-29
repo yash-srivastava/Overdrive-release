@@ -52,14 +52,27 @@ function createEnvironment() {
         addEventListener: function () {},
         createElement: function (tag) { return fakeElement(tag); }
     };
+    const BYD = {
+        i18n: {
+            t: function (key, fallback) { return fallback != null ? fallback : key; },
+            plural: function (key, count) { return String(count); }
+        },
+        units: {
+            dist: function (km) { return Math.round(km) + ' km'; },
+            minuteSuffix: function (short) { return short ? 'm' : ' min'; },
+            hourSuffix: function (short) { return short ? 'h' : ' h'; }
+        },
+        core: { toast: function () {} }
+    };
     const window = {
-        BYD: null,
+        BYD: BYD,
         devicePixelRatio: 1,
         confirm: function () { return true; },
         open: function () {}
     };
     const context = {
         console: console,
+        BYD: BYD,
         document: document,
         window: window,
         fetch: function (url, options) {
