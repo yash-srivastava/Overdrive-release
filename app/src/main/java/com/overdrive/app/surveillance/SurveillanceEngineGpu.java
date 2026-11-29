@@ -1235,8 +1235,8 @@ public class SurveillanceEngineGpu {
     //     if no result yet (caller falls back to mosaic for THIS tick).
     //   - AiLaneGl: on its shared EGL context, calls
     //     serviceFoveatedRequestsOnGlThread() under the camera-texture lifetime
-    //     lock. The crop is submitted there; its borrowed CPU result is copied
-    //     and published after the lock is released, then the request is cleared.
+    //     lock. A ready PBO result is packed into caller-owned storage allocated
+    //     before the lock; an immediate first result keeps the borrowed-copy fallback.
     //
     // Cost: foveated results lag the requesting AI tick by ~1 motion cycle
     // (~100ms at V2's 10Hz). At 30 fps that's 3 frames behind — well below
@@ -1259,7 +1259,7 @@ public class SurveillanceEngineGpu {
             foveatedSlots[i] = new java.util.concurrent.atomic.AtomicReference<>(null);
         }
     }
-    /** Slot result is the deep-copied crop bytes plus the timestamp it was
+    /** Slot result is the owned crop bytes plus the timestamp it was
      *  produced at (System.nanoTime() at publish). Consumers can compare the
      *  timestamp against frame time to decide whether the result is fresh
      *  enough to use; older than ~500ms = treat as stale. */
@@ -2135,15 +2135,49 @@ public class SurveillanceEngineGpu {
     public static final class FoveatedServiceResult {
         public final boolean attempted;
         private final FoveatedCropper.Result result;
+        private final boolean resultOwned;
 
         public FoveatedServiceResult(boolean attempted, FoveatedCropper.Result result) {
+            this(attempted, result, false);
+        }
+
+        private FoveatedServiceResult(boolean attempted, FoveatedCropper.Result result,
+                                      boolean resultOwned) {
             this.attempted = attempted;
             this.result = result;
+            this.resultOwned = resultOwned;
         }
     }
 
-    /** Returns null when no crop was attempted; otherwise returns the borrowed result. */
+    /** True when the GL lane has a queued crop request to service. */
+    public boolean hasPendingFoveatedRequests() {
+        synchronized (foveatedRequestLock) {
+            for (boolean requested : foveatedRequested) {
+                if (requested) return true;
+            }
+        }
+        return false;
+    }
+
+    /** GL-thread-only hint used to allocate an output buffer before the camera lock. */
+    public boolean hasPendingFoveatedReadback() {
+        if (System.nanoTime() - lastFoveatedServiceNs < FOVEATED_SERVICE_INTERVAL_NS) {
+            return false;
+        }
+        FoveatedCropper cropper = this.foveatedCropper;
+        return cropper != null && cropper.isInitialized() && cropper.hasPendingReadback();
+    }
+
+    /** Returns null when no crop was attempted; otherwise returns the result. */
     public FoveatedServiceResult serviceFoveatedRequestsOnGlThread() {
+        return serviceFoveatedRequestsOnGlThread(null);
+    }
+
+    /**
+     * Service one request, optionally packing a completed PBO result directly
+     * into caller-owned RGB storage allocated before cameraTextureLock.
+     */
+    public FoveatedServiceResult serviceFoveatedRequestsOnGlThread(byte[] outputRgb) {
         FoveatedCropper cropper = this.foveatedCropper;
         int texId = this.cameraTextureId;
         if (cropper == null || texId < 0 || !cropper.isInitialized()) return null;
@@ -2182,7 +2216,9 @@ public class SurveillanceEngineGpu {
             // returns the PREVIOUS quadrant's bytes (which the GPU has already
             // finished). The result's quadrant field tells us which slot to
             // publish to. The very first call returns null — by design.
-            result = cropper.crop(texId, qToServe, cx, cy);
+            result = outputRgb == null
+                    ? cropper.crop(texId, qToServe, cx, cy)
+                    : cropper.crop(texId, qToServe, cx, cy, outputRgb);
         } catch (Throwable t) {
             logger.warn("Foveated crop (GL inline) failed: " + t.getMessage());
             return new FoveatedServiceResult(true, null); // A draw may already be queued.
@@ -2191,24 +2227,30 @@ public class SurveillanceEngineGpu {
                 || result.quadrant >= FOVEATED_NUM_QUADRANTS) {
             return new FoveatedServiceResult(true, null); // Async crop may have queued GPU work.
         }
-        // Do not copy or publish here: the caller may still hold the camera
-        // texture lifetime lock. The borrowed bytes remain stable until the
-        // next crop() call, which is serialized on the same AI GL handler.
-        return new FoveatedServiceResult(true, result);
+        // Do not publish here: the caller may still hold the camera texture
+        // lifetime lock. Output-backed results are caller-owned; the legacy
+        // first-readback path remains borrowed until the next crop() call.
+        return new FoveatedServiceResult(true, result, outputRgb != null);
     }
 
-    /** Copy and publish a completed crop after the camera-texture lock is released. */
+    /** Publish a completed crop after the camera-texture lock is released. */
     public void publishFoveatedResult(FoveatedServiceResult pending) {
         if (pending == null || pending.result == null) return;
         FoveatedCropper.Result result = pending.result;
-        // Deep-copy: cropper.rgb is borrowed internal storage and the next
-        // service call overwrites it. Keep the copy outside cameraTextureLock
-        // so a 1.2 MB CPU memcpy cannot delay SurfaceTexture buffer turnover.
-        byte[] copy = new byte[result.rgb.length];
-        System.arraycopy(result.rgb, 0, copy, 0, result.rgb.length);
+        if (result.rgb == null || result.rgb.length != FoveatedCropper.RGB_BYTES
+                || result.quadrant < 0 || result.quadrant >= FOVEATED_NUM_QUADRANTS) return;
+
+        // The normal PBO path was packed directly into this caller-owned array
+        // before the camera lock was released. Keep the legacy borrowed path's
+        // copy as a fallback for an immediately-signaled first readback.
+        byte[] publishedRgb = result.rgb;
+        if (!pending.resultOwned) {
+            publishedRgb = new byte[result.rgb.length];
+            System.arraycopy(result.rgb, 0, publishedRgb, 0, result.rgb.length);
+        }
         // Publish pixels and their affine in one immutable slot swap.
         foveatedSlots[result.quadrant].set(new FoveatedSlot(
-                copy, System.nanoTime(),
+                publishedRgb, System.nanoTime(),
                 result.width, result.height,
                 result.mapAx, result.mapBx, result.mapAy, result.mapBy,
                 result.hasAffine(), result.captureNanos));
@@ -5687,7 +5729,12 @@ public class SurveillanceEngineGpu {
         // Capture mosaic quadrant crop for the texture tracker (always 320×240).
         // The tracker needs the mosaic-scale image regardless of whether YOLO used foveated.
         final byte[] mosaicQuadCrop;
-        {
+        if (!usedFoveated) {
+            // cropData is already the private 320×240 dispatch snapshot in
+            // mosaic mode. Tracker and thumbnail consumers only read it, so
+            // share it instead of allocating and copying the same crop again.
+            mosaicQuadCrop = cropData;
+        } else {
             int mqW = THUMBNAIL_WIDTH / 2;
             int mqH = THUMBNAIL_HEIGHT / 2;
             byte[] tmp = cropFromMosaic(mosaicRgb, quadrant, mqW, mqH);

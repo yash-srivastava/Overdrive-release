@@ -335,6 +335,20 @@ public final class AiLaneGl {
         // isCameraTextureValid() INSIDE the lock: a teardown that began before we
         // acquired it will have cleared the flag, and once we hold the lock the
         // encoder cannot start a new teardown until we release.
+        // Allocate the foveated output before taking cameraTextureLock. When
+        // a previous PBO readback is pending, the cropper can pack directly
+        // into this array and publish it without a second 1.2 MB memcpy.
+        byte[] foveatedOutput = null;
+        if (sentry != null && sentry.isActive()
+                && sentry.hasPendingFoveatedRequests()
+                && sentry.hasPendingFoveatedReadback()) {
+            try {
+                foveatedOutput = new byte[FoveatedCropper.RGB_BYTES];
+            } catch (OutOfMemoryError oom) {
+                logger.warn("Foveated output allocation failed; using borrowed readback path");
+            }
+        }
+
         final Object camLock = cameraState.cameraTextureLock();
         byte[] frameForWorker = null;
         SurveillanceEngineGpu.FoveatedServiceResult pendingFoveated = null;
@@ -388,10 +402,10 @@ public final class AiLaneGl {
                 }
             }
 
-            // PASS B — only the GL crop submission stays under the lifetime
-            // lock. Its borrowed CPU result is copied/published after the GPU
-            // barrier and lock release.
-            pendingFoveated = serviceFoveated(textureId);
+            // PASS B — the normal PBO result is packed into the preallocated
+            // output array; legacy/first-readback results remain borrowed and
+            // are copied only after the GPU barrier and lock release.
+            pendingFoveated = serviceFoveated(foveatedOutput);
             sampledCameraTexture |= pendingFoveated != null && pendingFoveated.attempted;
 
             // Java lock serializes command issuance; the GPU fence guarantees
@@ -458,10 +472,10 @@ public final class AiLaneGl {
         }
     }
 
-    private SurveillanceEngineGpu.FoveatedServiceResult serviceFoveated(int textureId) {
+    private SurveillanceEngineGpu.FoveatedServiceResult serviceFoveated(byte[] outputRgb) {
         if (sentry == null || !sentry.isActive()) return null;
         try {
-            return sentry.serviceFoveatedRequestsOnGlThread();
+            return sentry.serviceFoveatedRequestsOnGlThread(outputRgb);
         } catch (Throwable t) {
             logger.warn("Foveated service error: " + t.getMessage());
             // Conservatively preserve the GPU lifetime barrier when a crop

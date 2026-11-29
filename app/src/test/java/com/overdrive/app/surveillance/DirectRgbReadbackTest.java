@@ -72,6 +72,91 @@ public class DirectRgbReadbackTest {
         }
     }
 
+    @Test public void callerOwnedOutputAvoidsPublishingThroughTheInternalSwapBuffers() {
+        for (DirectRgbReadback.Mode mode : DirectRgbReadback.Mode.values()) {
+            DirectRgbReadback readback = new DirectRgbReadback(1, 1, mode,
+                    DirectRgbReadbackTest::nativeCopy);
+            readback.prepare(rgba(10));
+            byte[] previous = readback.finish(true);
+
+            byte[] output = new byte[3];
+            readback.prepareInto(rgba(20), output);
+            assertSame(output, readback.finishInto(true, output));
+            assertArrayEquals(new byte[]{20, 2, 3}, output);
+            if (mode == DirectRgbReadback.Mode.JAVA) {
+                assertFalse(readback.lastNative());
+                assertFalse(readback.lastCompared());
+            } else {
+                assertTrue(readback.lastNative());
+                assertTrue(readback.lastCompared());
+            }
+            assertArrayEquals(new byte[]{10, 2, 3}, previous);
+
+            readback.prepare(rgba(30));
+            assertArrayEquals(new byte[]{30, 2, 3}, readback.finish(true));
+        }
+    }
+
+    @Test public void callerOwnedOutputUsesReferenceBytesOnNativeMismatch() {
+        DirectRgbReadback readback = new DirectRgbReadback(1, 1,
+                DirectRgbReadback.Mode.VERIFY,
+                (source, target) -> { Arrays.fill(target, (byte) 99); return true; });
+        byte[] output = new byte[3];
+        readback.prepareInto(rgba(10), output);
+        assertSame(output, readback.finishInto(true, output));
+        assertArrayEquals(new byte[]{10, 2, 3}, output);
+        assertTrue(readback.lastNative());
+        assertTrue(readback.lastCompared());
+        assertTrue(readback.lastMismatch());
+
+        readback.prepareInto(rgba(20), output);
+        assertSame(output, readback.finishInto(true, output));
+        assertArrayEquals(new byte[]{20, 2, 3}, output);
+        assertFalse(readback.lastNative());
+        assertFalse(readback.lastCompared());
+    }
+
+    @Test public void callerOwnedPostWarmupFallbackPacksRowsDirectly() {
+        int width = 17, height = 3;
+        RgbaReadback reference = new RgbaReadback(width, height);
+        boolean[] available = {true};
+        DirectRgbReadback readback = new DirectRgbReadback(width, height,
+                DirectRgbReadback.Mode.NATIVE, (source, target) ->
+                        available[0] && reference.pack(source, target));
+        byte[] sourceBytes = new byte[width * height * 4];
+        byte[] expected = new byte[width * height * 3];
+        byte[] output = new byte[width * height * 3];
+        ByteBuffer source = ByteBuffer.allocateDirect(sourceBytes.length);
+
+        for (int i = 0; i < DirectRgbReadback.NATIVE_SELF_CHECK_FRAMES; i++) {
+            Arrays.fill(sourceBytes, (byte) (i + 1));
+            source.clear();
+            source.put(sourceBytes).flip();
+            readback.prepareInto(source, output);
+            assertSame(output, readback.finishInto(true, output));
+        }
+
+        available[0] = false;
+        Arrays.fill(sourceBytes, (byte) 73);
+        source.clear();
+        source.put(sourceBytes).flip();
+        assertTrue(reference.pack(source, expected));
+        readback.prepareInto(source, output);
+        assertSame(output, readback.finishInto(true, output));
+        assertArrayEquals(expected, output);
+        assertFalse(readback.lastNative());
+        assertFalse(readback.lastCompared());
+    }
+
+    @Test public void invalidCallerOwnedReadbackCannotBePublished() {
+        DirectRgbReadback readback = new DirectRgbReadback(1, 1,
+                DirectRgbReadback.Mode.JAVA);
+        byte[] output = new byte[]{7, 8, 9};
+        readback.prepareInto(rgba(10), output);
+        assertNull(readback.finishInto(false, output));
+        assertNull(readback.finishInto(true, output));
+    }
+
     @Test public void successfulVerificationCountsActualNativeComparison() {
         DirectRgbReadback readback = new DirectRgbReadback(1, 1, DirectRgbReadback.Mode.VERIFY,
                 DirectRgbReadbackTest::nativeCopy);

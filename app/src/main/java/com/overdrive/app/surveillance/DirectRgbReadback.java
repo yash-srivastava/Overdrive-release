@@ -19,7 +19,7 @@ final class DirectRgbReadback {
     private final Mode mode;
     private byte[] published;
     private byte[] staging;
-    // Native mode can fall back without allocating or retaining a full RGBA frame.
+    // One row of scratch is enough for direct Java packing into caller-owned output.
     private final byte[] fallbackRow;
     private boolean packedFallback;
     private boolean copied;
@@ -43,7 +43,7 @@ final class DirectRgbReadback {
         published = new byte[width * height * 3];
         packer.reserveScratch();
         if (this.mode != Mode.JAVA) staging = new byte[published.length];
-        fallbackRow = this.mode == Mode.NATIVE ? new byte[width * 4] : null;
+        fallbackRow = new byte[width * 4];
     }
 
     void prepare(ByteBuffer rgba) {
@@ -59,12 +59,85 @@ final class DirectRgbReadback {
         }
         if (!packed && !copied) {
             if (mode == Mode.NATIVE && !nativeDisabled && selfCheckFrames == 0) {
-                // The full scratch was released after warmup. Only the rare fallback
-                // packs while mapped; stage it so a failed unmap cannot publish it.
+                // The full scratch was released after warmup. Stage the rare
+                // fallback so a failed unmap cannot publish it.
                 packedFallback = packer.packRows(rgba, staging, fallbackRow);
             } else {
                 copied = packer.copyRgba(rgba);
             }
+        }
+    }
+
+    /**
+     * Pack into a caller-owned, unpublished RGB buffer. The caller can allocate
+     * this buffer before taking a camera-texture lock, avoiding the extra full
+     * RGB copy that would otherwise be needed to detach the published frame.
+     */
+    void prepareInto(ByteBuffer rgba, byte[] output) {
+        copied = false;
+        packed = false;
+        packedFallback = false;
+        if (output == null || output.length != published.length) return;
+
+        // Java mode can convert directly from the mapped rows into unpublished
+        // output. This avoids copying a full RGBA frame into scratch first.
+        if (mode == Mode.JAVA || nativeDisabled) {
+            packedFallback = packer.packRows(rgba, output, fallbackRow);
+            return;
+        }
+
+        packed = nativePacker.pack(rgba, output);
+        if (packed && (mode == Mode.VERIFY || selfCheckFrames > 0)) {
+            // Keep the Java reference only when native packing actually succeeded.
+            rgba.position(0);
+            copied = packer.copyRgba(rgba);
+            if (!copied) {
+                packed = false;
+                nativeDisabled = true;
+                rgba.position(0);
+                packedFallback = packer.packRows(rgba, output, fallbackRow);
+            }
+        }
+        if (!packed && !packedFallback) {
+            // Native unavailable/failed: pack directly into the unpublished target.
+            rgba.position(0);
+            packedFallback = packer.packRows(rgba, output, fallbackRow);
+        }
+    }
+
+    /** Complete a caller-owned pack only after the GL mapping is valid. */
+    byte[] finishInto(boolean valid, byte[] output) {
+        lastNative = false;
+        lastCompared = false;
+        lastMismatch = false;
+        try {
+            if (!valid || output == null || output.length != published.length
+                    || (!packed && !copied && !packedFallback)) return null;
+            if (packed || packedFallback) {
+                lastNative = packed;
+                if (packed && copied) {
+                    packer.packCopied(staging);
+                    lastCompared = true;
+                    if (selfCheckFrames > 0) selfCheckFrames--;
+                    if (!Arrays.equals(staging, output)) {
+                        // Publish the reference, not the bad native result.
+                        lastMismatch = true;
+                        nativeDisabled = true;
+                        System.arraycopy(staging, 0, output, 0, staging.length);
+                        staging = null;
+                        return output;
+                    }
+                    // Only release after a successful comparison and valid unmap.
+                    if (mode == Mode.NATIVE && selfCheckFrames == 0) packer.clear();
+                }
+            } else {
+                packer.packCopied(output);
+            }
+            return output;
+        } finally {
+            packed = false;
+            packedFallback = false;
+            copied = false;
         }
     }
 

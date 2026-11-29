@@ -48,6 +48,7 @@ public class FoveatedCropper {
     private static final DaemonLogger logger = DaemonLogger.getInstance("FoveatedCrop");
 
     public static final int CROP_SIZE = 640;
+    public static final int RGB_BYTES = CROP_SIZE * CROP_SIZE * 3;
 
     // Source strip dimensions (runtime-resolved per camera profile).
     // Seal = 5120x960, Tang = 5120x720. Per-camera tile is stripWidth/4.
@@ -495,7 +496,18 @@ public class FoveatedCropper {
      * the active layout.
      */
     public Result crop(int cameraTextureId, int quadrant, float centroidX, float centroidY) {
+        return crop(cameraTextureId, quadrant, centroidX, centroidY, null);
+    }
+
+    /**
+     * Submit a crop and optionally pack its completed readback directly into
+     * caller-owned RGB storage. Supplying the destination avoids a second
+     * 640×640 RGB copy when the result is published to the AI mailbox.
+     */
+    public Result crop(int cameraTextureId, int quadrant, float centroidX, float centroidY,
+                       byte[] outputRgb) {
         if (!initialized || quadrant < 0 || quadrant >= 4) return null;
+        if (outputRgb != null && outputRgb.length != RGB_BYTES) return null;
 
         float quadPixelX = (centroidX + 0.5f) * 32.0f;
         float quadPixelY = (centroidY + 0.5f) * 32.0f;
@@ -692,7 +704,7 @@ public class FoveatedCropper {
             GLES20.glReadPixels(0, 0, CROP_SIZE, CROP_SIZE,
                     GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, fallbackReadBuffer);
             fallbackReadBuffer.rewind();
-            byte[] dst = packSynchronous();
+            byte[] dst = outputRgb == null ? packSynchronous() : packSynchronous(outputRgb);
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
             GLES20.glViewport(savedViewport[0], savedViewport[1], savedViewport[2], savedViewport[3]);
             // Synchronous path: the bytes ARE this call's window, so the affine
@@ -752,7 +764,8 @@ public class FoveatedCropper {
             if (signaled || waitFailed) {
                 try {
                     if (signaled) {
-                        byte[] rgb = packMappedSlot();
+                        byte[] rgb = outputRgb == null
+                                ? packMappedSlot() : packMappedSlot(outputRgb);
                         if (rgb != null) {
                             float[] affine = ringCropAffine[ringTail];
                             result = new Result(rgb, pboQuadrant[ringTail], CROP_SIZE, CROP_SIZE,
@@ -790,19 +803,32 @@ public class FoveatedCropper {
         return result;
     }
 
-    /** The returned RGB array is borrowed until the next crop, as before. */
+    /** The returned RGB array is borrowed until the next crop when no output is supplied. */
     private byte[] packSynchronous() {
+        return packSynchronous(null);
+    }
+
+    private byte[] packSynchronous(byte[] outputRgb) {
         try {
-            readback.prepare(fallbackReadBuffer);
-            return finishReadback(true);
+            if (outputRgb == null) {
+                readback.prepare(fallbackReadBuffer);
+                return finishReadback(true);
+            }
+            readback.prepareInto(fallbackReadBuffer, outputRgb);
+            return finishReadback(true, outputRgb);
         } catch (RuntimeException | OutOfMemoryError e) {
-            readback.finish(false);
+            if (outputRgb == null) readback.finish(false);
+            else readback.finishInto(false, outputRgb);
             logger.warn("Foveated synchronous RGB pack failed: " + e.getMessage());
             return null;
         }
     }
 
     private byte[] packMappedSlot() {
+        return packMappedSlot(null);
+    }
+
+    private byte[] packMappedSlot(byte[] outputRgb) {
         Buffer mapped = null;
         boolean prepared = false;
         boolean mappingValid = false;
@@ -813,9 +839,12 @@ public class FoveatedCropper {
             if (mapped instanceof ByteBuffer) {
                 ByteBuffer bb = (ByteBuffer) mapped;
                 bb.rewind();
-                // Native mode packs directly from the signalled PBO into staging RGB.
-                // Java/verification mode copies while mapped, then packs after unmap.
-                readback.prepare(bb);
+                if (outputRgb == null) {
+                    // Legacy borrowed path retains the internal swap-buffer contract.
+                    readback.prepare(bb);
+                } else {
+                    readback.prepareInto(bb, outputRgb);
+                }
                 prepared = true;
             }
         } catch (RuntimeException | OutOfMemoryError e) {
@@ -831,7 +860,9 @@ public class FoveatedCropper {
                 GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0);
             }
         }
-        byte[] rgb = finishReadback(prepared && mappingValid);
+        byte[] rgb = outputRgb == null
+                ? finishReadback(prepared && mappingValid)
+                : finishReadback(prepared && mappingValid, outputRgb);
         if (rgb == null) logger.warn("Discarding invalid foveated PBO contents");
         return rgb;
     }
@@ -844,8 +875,22 @@ public class FoveatedCropper {
         return rgb;
     }
 
+    private byte[] finishReadback(boolean valid, byte[] outputRgb) {
+        byte[] rgb = readback.finishInto(valid, outputRgb);
+        if (rgb != null && readback.lastMismatch()) {
+            logger.warn("Foveated RGB mismatch; using Java reference and disabling native for this lane");
+        }
+        return rgb;
+    }
+
     public boolean isInitialized() {
         return initialized;
+    }
+
+    /** GL-thread-only hint: whether the next crop call can drain a prior PBO result. */
+    public boolean hasPendingReadback() {
+        if (!initialized) return false;
+        return !gles3Available || (ringTail != ringHead && fenceSyncs[ringTail] != 0L);
     }
 
     /**
