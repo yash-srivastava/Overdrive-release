@@ -1416,6 +1416,15 @@ public class HardwareEventRecorderGpu {
     private volatile boolean drainerRunning = false;
     private Thread drainerThread;
     private static final int DRAIN_INTERVAL_MS = 16;  // ~60Hz cadence, matches frame arrival rate
+    // Drainer thread: block in the codec for up to 50 ms (under one frame at 15 fps),
+    // so an idle wait is one codec round trip instead of 10 ms polls plus sleeps.
+    // It also bounds how long a stop waits for an idle drainer: the native dequeue
+    // is not interruptible, and camera close stops both drainers in turn.
+    static final long DRAINER_DEQUEUE_TIMEOUT_US = 50_000L;
+    // Synchronous final drain in closeEventRecording keeps its short wait.
+    static final long SYNC_DRAIN_DEQUEUE_TIMEOUT_US = 10_000L;
+    // Set by each drainEncoderInternal pass, read by its caller (same thread).
+    private boolean lastDrainPassWaitedInCodec;
     // Set by release() before its final stopDrainerThread() so any nested
     // close path (closeEventRecording → startDrainerThread) skips the
     // restart. Without this, release() and closeEventRecording fight: close
@@ -6047,9 +6056,9 @@ public class HardwareEventRecorderGpu {
             // drainEncoderInternal() now wakes us the instant a packet is
             // ready — no idle time, no polling.
             //
-            // FIX H1: adaptive empty-drain backoff. The 10 ms blocking
-            // dequeue inside drainEncoderInternal() ALREADY paces idle
-            // ticks; an unconditional 4 ms sleep on top of it just stacks
+            // FIX H1: adaptive empty-drain backoff. The blocking dequeue
+            // inside drainEncoderInternal() (DRAINER_DEQUEUE_TIMEOUT_US) paces
+            // idle ticks; an unconditional 4 ms sleep on top of it just stacks
             // wakeups (~250 wakeups/s when the encoder is idle, e.g. when
             // recording is paused but the pipeline is still running). When
             // frames flow we want zero added sleep so the next iteration's
@@ -6058,21 +6067,28 @@ public class HardwareEventRecorderGpu {
             // to 16 ms — at idle we converge to ~50 wakeups/s instead of
             // ~250, halving CPU at idle while preserving sub-frame
             // responsiveness when the encoder restarts producing.
+            //
+            // The first dequeue now blocks up to DRAINER_DEQUEUE_TIMEOUT_US,
+            // so a pass that waited that long in the codec needs no sleep on
+            // top. The backoff stays for passes that returned without waiting
+            // (no encoder, codec error, writer abort, format change) so those
+            // cannot hot-spin.
             long emptyDrainSleepMs = 4L;
             final long minEmptySleepMs = 4L;
             final long maxEmptySleepMs = 16L;
             while (drainerRunning) {
                 try {
-                    int drained = drainEncoderInternal();
+                    int drained = drainEncoderInternal(DRAINER_DEQUEUE_TIMEOUT_US);
                     if (drained > 0) {
                         // Real work flowed — reset backoff and skip sleep.
-                        // Next iteration's 10 ms blocking dequeue paces us.
+                        // Next iteration's blocking dequeue paces us.
+                        emptyDrainSleepMs = minEmptySleepMs;
+                    } else if (lastDrainPassWaitedInCodec) {
+                        // The codec wait was the idle pacing; go straight back.
                         emptyDrainSleepMs = minEmptySleepMs;
                     } else {
-                        // No frames — back off. The 10 ms blocking dequeue
-                        // already absorbed up to 10 ms idle, so adding
-                        // (4..16) ms here keeps the upper-bound responsiveness
-                        // at ≈26 ms — well under one frame at 30 fps.
+                        // Returned without waiting in the codec — back off
+                        // (4..16) ms so this path cannot spin.
                         Thread.sleep(emptyDrainSleepMs);
                         emptyDrainSleepMs = Math.min(maxEmptySleepMs,
                                 emptyDrainSleepMs * 2L);
@@ -6729,6 +6745,23 @@ public class HardwareEventRecorderGpu {
      *         not new frames produced by the encoder this tick).
      */
     private int drainEncoderInternal() {
+        return drainEncoderInternal(SYNC_DRAIN_DEQUEUE_TIMEOUT_US);
+    }
+
+    /**
+     * True when a pass's first, blocking dequeue really waited in the codec:
+     * it timed out with nothing to hand back after most of its timeout. A codec
+     * that answers "try again" early does not count, so the drainer keeps its
+     * backoff sleep instead of spinning on it.
+     */
+    static boolean drainPassWaitedInCodec(int firstResult, long timeoutUs, long waitedNs) {
+        return firstResult == MediaCodec.INFO_TRY_AGAIN_LATER
+            && timeoutUs > 0
+            && waitedNs >= timeoutUs * 1000L / 2L;
+    }
+
+    private int drainEncoderInternal(long firstDequeueTimeoutUs) {
+        lastDrainPassWaitedInCodec = false;
         if (encoder == null) {
             return 0;
         }
@@ -6882,8 +6915,13 @@ public class HardwareEventRecorderGpu {
         while (true) {
             int outputBufferIndex;
             try {
-                long dequeueTimeoutUs = firstDequeue ? 10_000L : 0L;
+                long dequeueTimeoutUs = firstDequeue ? firstDequeueTimeoutUs : 0L;
+                long waitStartNs = firstDequeue ? System.nanoTime() : 0L;
                 outputBufferIndex = encoder.dequeueOutputBuffer(bufferInfo, dequeueTimeoutUs);
+                if (firstDequeue) {
+                    lastDrainPassWaitedInCodec = drainPassWaitedInCodec(outputBufferIndex,
+                        dequeueTimeoutUs, System.nanoTime() - waitStartNs);
+                }
                 firstDequeue = false;
             } catch (Exception e) {
                 // Encoder may have been released
