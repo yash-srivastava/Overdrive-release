@@ -7486,8 +7486,12 @@ public class AccSentryDaemon {
             SentryTransitionState latest =
                     latestSentryTransition;
             if (latest.sentryMode && !isAccOff && holdOnEdgeDuringDeterrentActuation(level)) return;
+            heldStateRepublishGeneration = 0L;
             if (sourceElapsedMs > 0L) {
                 com.overdrive.app.monitor.AccMonitor.noteDiLink5IgnitionAdmission(!isAccOff, sourceElapsedMs);
+            } else if (latest.sentryMode != isAccOff) {
+                com.overdrive.app.monitor.AccMonitor.noteDiLink5IgnitionAdmission(
+                        !isAccOff, android.os.SystemClock.elapsedRealtime());
             }
             if (latest.sentryMode != isAccOff) {
                 log("ACC heartbeat: HAL state disagrees with "
@@ -7728,6 +7732,8 @@ public class AccSentryDaemon {
         accHeartbeatThread.start();
     }
 
+    private static volatile long heldStateRepublishGeneration = 0L;
+
     /**
      * Re-deliver the last state admitted by AccSentry while the current DiLink
      * 5 observation is ambiguous. This is state replication, not transition
@@ -7748,6 +7754,7 @@ public class AccSentryDaemon {
             return false;
         }
 
+        heldStateRepublishGeneration = observedState.generation;
         notifyAccState(
                 observedState.generation,
                 observedState.sentryMode,
@@ -7820,10 +7827,15 @@ public class AccSentryDaemon {
             cmd.put("command", "SET_CONFIG");
             JSONObject config = new JSONObject();
             config.put("accOff", accOff);
-            if (isDilink5CameraMode()
-                    && com.overdrive.app.launcher.dilink5.cluster.Sealion7HdmiProjection.isIgnitionEvidenceEnabled()) {
+            boolean heldStateReplay = accOff && heldStateRepublishGeneration == transitionGeneration;
+            boolean sealion7Ignition = isDilink5CameraMode()
+                    && com.overdrive.app.launcher.dilink5.cluster.Sealion7HdmiProjection.isIgnitionEvidenceEnabled();
+            long admittedEdgeElapsedMs = sealion7Ignition
+                    ? com.overdrive.app.monitor.AccMonitor.diLink5IgnitionSince(!accOff) : 0L;
+            if (sealion7Ignition) {
                 // A held-state replay after a camera restart still belongs to the original edge.
-                config.put("accEdgeElapsedMs", com.overdrive.app.monitor.AccMonitor.diLink5IgnitionSince(!accOff));
+                config.put("accEdgeElapsedMs", admittedEdgeElapsedMs);
+                if (heldStateReplay) config.put("heldStateReplay", true);
             }
             cmd.put("config", config);
 
@@ -7852,6 +7864,20 @@ public class AccSentryDaemon {
                         + response.optString("error", "<no-error-field>")
                         + ") — heartbeat will retry");
                 return false;
+            }
+
+            long newerOnElapsedMs = heldStateReplay ? response.optLong("newerAccOnElapsedMs", 0L) : 0L;
+            if (sealion7Ignition && com.overdrive.app.monitor.AccMonitor.shouldReconcileHeldOffToNewerOn(
+                    heldStateReplay, accOff, newerOnElapsedMs, admittedEdgeElapsedMs,
+                    android.os.SystemClock.elapsedRealtime())) {
+                heldStateRepublishGeneration = 0L;
+                log("ACC state IPC: CameraDaemon holds newer admitted ACC ON (edge="
+                        + newerOnElapsedMs + " > off=" + admittedEdgeElapsedMs
+                        + "); reconciling out of sentry");
+                com.overdrive.app.monitor.AccMonitor.noteDiLink5IgnitionAdmission(true, newerOnElapsedMs);
+                lastPowerLevel = POWER_LEVEL_ON;
+                exitSentryMode();
+                return true;
             }
 
             synchronized (heartbeatPublishLock) {

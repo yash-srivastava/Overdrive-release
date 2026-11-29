@@ -14,8 +14,9 @@ public final class DiLink5IgnitionEvidence {
             "[ \\t]*event count:[ \\t]*([0-9]+),[ \\t]*lastEvent:Property:0x2140(?:500f|5065|5091|3a05),"
             + "status:[ \\t]*0,timestamp:[ \\t]*([0-9]+),zone:0x0,"
             + "floatValues:[ \\t]*\\[\\],int32Values:[ \\t]*\\[([0-3])\\](?:,.*)?");
-    // Two five-second heartbeat polls plus the bounded car_service dump time.
-    static final long BRAKE_WINDOW_MS = 15_000L;
+    // Covers two five-second heartbeat polls plus an expired car_service dump during wakeup.
+    static final long BRAKE_WINDOW_MS = 30_000L;
+    static final long READY_BRAKE_CORROBORATION_MS = 30_000L;
     private static final History HISTORY = new History();
 
     private DiLink5IgnitionEvidence() {}
@@ -69,8 +70,7 @@ public final class DiLink5IgnitionEvidence {
         }
 
         long brakeEvidenceAfter(long parkedAtElapsedMs) {
-            if (brakeActionNanos <= 0 || brakeActionNanos > sampledAtNanos
-                    || sampledAtNanos - brakeActionNanos > BRAKE_WINDOW_MS * 1_000_000L) {
+            if (brakeActionNanos <= 0 || brakeActionNanos > sampledAtNanos) {
                 return 0L;
             }
             long brakeAtElapsedMs = brakeActionNanos / 1_000_000L;
@@ -79,7 +79,14 @@ public final class DiLink5IgnitionEvidence {
             if (brakeAtElapsedMs <= parkedAtElapsedMs || brakeBaselineElapsedMs < parkedAtElapsedMs) {
                 return 0L;
             }
-            return brakeAtElapsedMs;
+            boolean recent = sampledAtNanos - brakeActionNanos <= BRAKE_WINDOW_MS * 1_000_000L;
+            // With a confirmed OFF boundary, a post-OFF brake that coincides with this post-OFF
+            // READY rise still proves a driver start even if a daemon's poll was delayed.
+            long readyNanos = Math.max(events[1].timestamp, events[2].timestamp);
+            boolean matchesReady = parkedAtElapsedMs > 0L
+                    && readyNanos / 1_000_000L > parkedAtElapsedMs
+                    && Math.abs(brakeActionNanos - readyNanos) <= READY_BRAKE_CORROBORATION_MS * 1_000_000L;
+            return (recent || matchesReady) ? brakeAtElapsedMs : 0L;
         }
     }
 
@@ -205,6 +212,11 @@ public final class DiLink5IgnitionEvidence {
                 if (brake.value == 1) {
                     lastBrakeActionNanos = brake.timestamp;
                     lastBrakeBaselineMs = brake.timestamp / 1_000_000L;
+                } else if (prior != null && prior.value == 1) {
+                    // Observed press followed by release: refresh the action time so a held pedal
+                    // does not expire before READY arrives, while keeping the press baseline.
+                    lastBrakeActionNanos = brake.timestamp;
+                    if (lastBrakeBaselineMs <= 0L) lastBrakeBaselineMs = prior.timestamp / 1_000_000L;
                 } else if (prior != null && prior.value == 0) {
                     // This on-change row can hide a press and release between polls.
                     long countAdvance = brake.count - prior.count;
