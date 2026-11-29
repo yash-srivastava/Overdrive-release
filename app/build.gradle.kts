@@ -751,18 +751,15 @@ dependencies {
 
     // MapLibre Native Android — GPU-accelerated vector map renderer (BSD, no key).
     // RoadSense map view: route search + hazard-icon plotting over OpenFreeMap tiles.
-    // Pinned to the conservative 11.x line (minSdk 21 << our 28); ships an arm64-v8a
-    // .so that rides the existing arm64-only split + useLegacyPackaging path.
+    // Current stable 13.x line; ships an arm64-v8a .so that rides the existing
+    // arm64-only split + useLegacyPackaging path.
     implementation(libs.maplibre.android.sdk)
 
     // NOTE: ferrostar:core was evaluated for turn-by-turn guidance and REJECTED —
-    // 0.51.0 is compiled with Kotlin 2.3.0 (+ drags kotlin-stdlib 2.3.20, newer
-    // okhttp/okio) which is incompatible with this project's Kotlin 2.0.21, and it
-    // also requires core-library desugaring + a JNA/Rust .so per ABI. Bumping the
-    // app-wide Kotlin toolchain for one feature is an unacceptable regression risk.
-    // Instead the guidance state machine (Valhalla route parse, off-route detection,
-    // step advancement, ETA) is implemented natively in com.overdrive.app.navmap.nav
-    // against the Valhalla JSON — no heavy native dep, no toolchain change.
+    // 0.51.0 adds core-library desugaring and a JNA/Rust .so per ABI, plus its own
+    // networking stack. The guidance state machine (Valhalla route parse, off-route
+    // detection, step advancement, ETA) remains implemented in navmap.nav against
+    // Valhalla JSON, without another native dependency.
     
     // RTMP streaming client for pushing to MediaMTX
     implementation(libs.rtmp.client)
@@ -772,7 +769,7 @@ dependencies {
     implementation(libs.bouncycastle.bcpkix)
     
     // WebSocket server for zero-latency H.264 streaming
-    implementation("org.java-websocket:Java-WebSocket:1.5.4")
+    implementation("org.java-websocket:Java-WebSocket:1.6.0")
     
 
     
@@ -790,26 +787,27 @@ dependencies {
     implementation("com.google.ai.edge.litert:litert:1.4.2")
     if (hasPrivateOverlay) {
         // Custom Layouts (private overlay): one-time bake of the user's car into cached sprites.
-        implementation("com.google.android.filament:filament-android:1.75.1")
-        implementation("com.google.android.filament:gltfio-android:1.75.1")
+        implementation("com.google.android.filament:filament-android:1.81.0")
+        implementation("com.google.android.filament:gltfio-android:1.81.0")
     }
     implementation("com.google.ai.edge.litert:litert-support:1.4.2")
     
     // OkHttp for Telegram HTTP client with proxy support
-    implementation("com.squareup.okhttp3:okhttp:4.12.1")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
     
-    // Encrypted SharedPreferences for secure token/owner storage
-    implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    // Final stable release; AndroidX deprecated these APIs in 1.1.0 in favor of
+    // platform Android Keystore APIs. Keep while callers are migrated separately.
+    implementation("androidx.security:security-crypto:1.1.0")
 
     // SafeKeep SFTP destination (pure Java, BSD-style licence, no mandatory dependencies).
-    implementation("com.github.mwiede:jsch:2.28.7")
-    // SafeKeep age encryption uses Tink's X25519/HKDF. Already on the runtime classpath at this
-    // exact version via security-crypto; declared so it is visible at compile time.
-    implementation("com.google.crypto.tink:tink-android:1.8.0")
+    implementation("com.github.mwiede:jsch:2.28.8")
+    // Explicit dependency for SafeKeep age X25519/HKDF primitives; do not inherit the
+    // version indirectly from AndroidX Security Crypto.
+    implementation("com.google.crypto.tink:tink-android:1.24.0")
     
     // H2 Database - Pure Java embedded SQL (no native dependencies, no .so files)
     // Works for UID 2000 because it's 100% Java bytecode - no Android framework needed
-    implementation("com.h2database:h2:2.2.224")
+    implementation("com.h2database:h2:2.5.252")
 
     // Eclipse Paho MQTT - Pure Java MQTT client (no native dependencies)
     // mqttv3 used by HA/Mosquitto publish path (MqttPublisherService).
@@ -822,7 +820,7 @@ dependencies {
 
     testImplementation(libs.junit)
     // Android's mockable org.json stubs throw in local JVM tests.
-    testImplementation("org.json:json:20231013")
+    testImplementation("org.json:json:20260814")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
 
