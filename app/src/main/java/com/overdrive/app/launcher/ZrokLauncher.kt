@@ -220,7 +220,7 @@ class ZrokLauncher(
          * Must be lowercase alphanumeric only, 4-32 chars (zrok requirement).
          * Returns a NEW random value each time called.
          */
-        fun generateUniqueName(context: Context): String {
+        fun generateUniqueName(): String {
             // Generate random 6-char alphanumeric string (lowercase only, no hyphens)
             val chars = "abcdefghijklmnopqrstuvwxyz0123456789"
             val random = java.util.Random()
@@ -888,7 +888,7 @@ class ZrokLauncher(
                 logManager.info(TAG, "Loaded saved unique name: $uniqueName")
             } else {
                 // Generate new unique name for this device
-                uniqueName = generateUniqueName(context)
+                uniqueName = generateUniqueName()
                 logManager.info(TAG, "Generated unique name: $uniqueName")
                 saveUniqueName(uniqueName)
             }
@@ -1113,7 +1113,7 @@ class ZrokLauncher(
                         // Name already taken - generate new name and retry
                         logManager.warn(TAG, "Name '$uniqueName' already taken, generating new name...")
                         callback.onLog("⚠️ Name taken, trying new name...")
-                        uniqueName = generateUniqueName(context)
+                        uniqueName = generateUniqueName()
                         saveUniqueName(uniqueName)
                         executeAutoReserve(useProxy, callback, 0) // Reset retry count for new name
                     } else if (output.contains("error") || output.contains("failed") || output.contains("ERROR")) {
