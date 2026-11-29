@@ -2326,11 +2326,13 @@ public final class ClusterProjectionController {
      * {@code service call}.
      */
     private LegacyCommandResult sendInfoResult(int op) {
-        return sendLegacyInfo(AUTO_CONTAINER_SERVICE, op);
+        return sendInfoStaticResult(op);
     }
 
+    /** Every legacy opcode logs which display each task is on around it (stranded-task evidence). */
     private static LegacyCommandResult sendInfoStaticResult(int op) {
-        return sendLegacyInfo(AUTO_CONTAINER_SERVICE, op);
+        return com.overdrive.app.launcher.ClusterTaskSnapshot.aroundOpcode(
+                op, () -> sendLegacyInfo(AUTO_CONTAINER_SERVICE, op));
     }
 
     private static LegacyCommandResult sendLegacyInfo(
