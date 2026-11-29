@@ -77,6 +77,7 @@ Enable your preferred tunnel (Zrok, Cloudflared or Tailscale).
 - **Advanced Sentry Mode** — 24/7 surveillance with motion detection and AI object recognition
 - **Real-time Performance Monitor** — CPU, GPU, memory usage, and battery voltage dashboard
 - **Tyre telemetry** — Dashboard shows each wheel's pressure in the selected unit and temperature in °C when available.
+- **Climate preconditioning presets** — Create named dashboard Quick Controls for a target cabin temperature, airflow direction and run time, with optional driver and passenger seat heating.
 - **ISP Blocklist Bypass** — Browse via BYD's built-in SIM card without a dedicated hotspot
 - **ADB Shell Runner** — Built-in terminal for running commands, checking processes, and viewing logs
 - **Telegram Notifications** — Instant alerts for motion detection, recording events, and low battery
