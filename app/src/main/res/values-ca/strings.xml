@@ -1623,7 +1623,6 @@
     <string name="recording_distance_mid">Interval mitjà</string>
     <string name="recording_distance_far">Lluny</string>
     <string name="cd_recording_more_actions">Més accions d\'enregistrament</string>
-    <string name="dashboard_modern_vehicle_status">Estat del vehicle</string>
     <string name="vehicle_dialog_detection">Detecció: %1$s</string>
     <string name="vehicle_dialog_detection_auto">Automàtica</string>
     <string name="vehicle_dialog_detection_manual">Manual</string>

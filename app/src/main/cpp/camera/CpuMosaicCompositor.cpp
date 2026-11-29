@@ -171,11 +171,30 @@ int composeGrid(const Planes& s, int srcW, int srcH, const Planes& d, int dstW, 
 
 // Table layout: int32 header[4] {magic, w, h, ready}, int32 spansY[h][2],
 // int32 spansC[h/2][2], uint16 tabY[h][w][2] {a*Y*256, 256-a*256},
-// uint16 tabC[h/2][w/2][3] {a*U*256, a*V*256, 256-a*256}.
+// uint16 tabC[h/2][w/2][3] {a*U*256, a*V*256, 256-a*256},
+// then the baked opaque rows: uint8 bakedY[h][w], uint8 bakedC[h/2][w/2][2] {U, V},
+// uint8 opaqueY[h], uint8 opaqueC[h/2] (1: that row's span blends to its baked bytes).
 size_t overlayBytes(int w, int h) {
     if (w <= 0 || h <= 0 || (w & 1) || (h & 1) || w > 8192 || h > 2048) return 0;
     const size_t wc = (size_t) w / 2, hc = (size_t) h / 2;
-    return 16 + (size_t) h * 8 + hc * 8 + (size_t) w * h * 4 + wc * hc * 6;
+    return 16 + (size_t) h * 8 + hc * 8 + (size_t) w * h * 4 + wc * hc * 6
+            + (size_t) w * h + wc * hc * 2 + (size_t) h + hc;
+}
+
+// Pointers into a table laid out as above.
+struct OverlayBaked {
+    uint8_t* y;
+    uint8_t* c;
+    uint8_t* opaqueY;
+    uint8_t* opaqueC;
+};
+
+static OverlayBaked overlayBaked(uint8_t* table, int w, int h) {
+    const size_t wc = (size_t) w / 2, hc = (size_t) h / 2;
+    uint8_t* y = table + 16 + (size_t) h * 8 + hc * 8 + (size_t) w * h * 4 + wc * hc * 6;
+    uint8_t* c = y + (size_t) w * h;
+    uint8_t* opaqueY = c + wc * hc * 2;
+    return {y, c, opaqueY, opaqueY + h};
 }
 
 static inline uint16_t clampU16(double v) {
@@ -345,6 +364,28 @@ static void overlaySpan(const uint16_t* inv, int n, int step, int32_t* span) {
     span[1] = last + 1;
 }
 
+static inline uint8_t mix(uint32_t premul, uint32_t inv, uint32_t dst) {
+    uint32_t v = (premul + inv * dst + 128u) >> 8;
+    return (uint8_t) (v > 255u ? 255u : v);
+}
+
+// A row whose whole span has inverse alpha 0 blends to mix(premul, 0, any) = the
+// same bytes over every frame: store them so blendOverlay copies the row instead.
+// t holds n entries of `step` uint16, each {premul[0..ch), inv}. The whole baked
+// row is written (zero where unused) so a partial rebuild matches a full one.
+static void overlayBake(const uint16_t* t, int n, int step, int ch, const int32_t* span,
+                        uint8_t* baked, uint8_t* opaque) {
+    const int x0 = span[0], x1 = span[1];
+    bool all = x1 > x0;
+    for (int x = x0; all && x < x1; x++) all = t[(size_t) x * step + ch] == 0;
+    *opaque = all ? 1 : 0;
+    memset(baked, 0, (size_t) n * ch);
+    if (!all) return;
+    for (int x = x0; x < x1; x++) {
+        for (int c = 0; c < ch; c++) baked[(size_t) x * ch + c] = mix(t[(size_t) x * step + c], 0, 0);
+    }
+}
+
 bool prepareOverlay(const uint8_t* rgba, size_t rgbaCap, int bw, int bh, int rowBytes,
                     uint8_t* out, size_t outCap, int w, int h) {
     const size_t need = overlayBytes(w, h);
@@ -377,6 +418,7 @@ bool prepareOverlay(const uint8_t* rgba, size_t rgbaCap, int bw, int bh, int row
         return false;
     }
     overlayColumns(columns, bw, w);
+    const OverlayBaked baked = overlayBaked(out, w, h);
 
     OverlayMemo memo;
     for (int yc = 0; yc < h / 2; yc++) {
@@ -386,10 +428,12 @@ bool prepareOverlay(const uint8_t* rgba, size_t rgbaCap, int bw, int bh, int row
             uint16_t* ty = tabY + (size_t) y * w * 2;
             overlayLumaRun(row, columns, 0, w, ty, rowA[k], rowU[k], rowV[k], memo);
             overlaySpan(ty + 1, w, 2, spansY + (size_t) y * 2);
+            overlayBake(ty, w, 2, 1, spansY + (size_t) y * 2, baked.y + (size_t) y * w, baked.opaqueY + y);
         }
         uint16_t* tc = tabC + (size_t) yc * wc * 3;
         overlayChromaRun(rowA, rowU, rowV, 0, wc, tc);
         overlaySpan(tc + 2, wc, 3, spansC + (size_t) yc * 2);
+        overlayBake(tc, wc, 3, 2, spansC + (size_t) yc * 2, baked.c + (size_t) yc * w, baked.opaqueC + yc);
     }
     delete[] columns;
     delete[] scratch;
@@ -489,6 +533,7 @@ int updateOverlay(const uint8_t* prev, size_t prevCap, const uint8_t* rgba, size
     int32_t* spansC = spansY + (size_t) h * 2;
     uint16_t* tabY = (uint16_t*) (spansC + (size_t) hc * 2);
     uint16_t* tabC = tabY + (size_t) w * h * 2;
+    const OverlayBaked baked = overlayBaked(out, w, h);
     OverlayMemo memo;
     int cells = 0;
     for (int yc = 0; yc < hc; yc++) {
@@ -517,20 +562,18 @@ int updateOverlay(const uint8_t* prev, size_t prevCap, const uint8_t* rgba, size
         if (!touched) continue;
         for (int k = 0; k < 2; k++) {
             const int y = yc * 2 + k;
-            overlaySpan(tabY + (size_t) y * w * 2 + 1, w, 2, spansY + (size_t) y * 2);
+            uint16_t* ty = tabY + (size_t) y * w * 2;
+            overlaySpan(ty + 1, w, 2, spansY + (size_t) y * 2);
+            overlayBake(ty, w, 2, 1, spansY + (size_t) y * 2, baked.y + (size_t) y * w, baked.opaqueY + y);
         }
         overlaySpan(tc + 2, wc, 3, spansC + (size_t) yc * 2);
+        overlayBake(tc, wc, 3, 2, spansC + (size_t) yc * 2, baked.c + (size_t) yc * w, baked.opaqueC + yc);
     }
     delete[] columns;
     delete[] scratch;
     delete[] tileChanged;
     delete[] counts;
     return cells;
-}
-
-static inline uint8_t mix(uint32_t premul, uint32_t inv, uint32_t dst) {
-    uint32_t v = (premul + inv * dst + 128u) >> 8;
-    return (uint8_t) (v > 255u ? 255u : v);
 }
 
 #ifdef OD_CPU_MOSAIC_NEON
@@ -545,6 +588,55 @@ static inline uint8x8_t mix8(uint16x8_t premul, uint16x8_t inv, uint8x8_t dst) {
     return vqmovn_u16(vcombine_u16(vqrshrn_n_u32(lo, 8), vqrshrn_n_u32(hi, 8)));
 }
 #endif
+
+// Blend n luma pixels; t and row point at the span start. Out of line and
+// pointer-stepped so the baked-row branch in blendOverlay cannot change this loop.
+__attribute__((noinline))
+static void mixRowY(const uint16_t* t, uint8_t* row, int n) {
+#ifdef OD_CPU_MOSAIC_NEON
+    for (; n >= 8; n -= 8, t += 16, row += 8) {
+        const uint16x8x2_t weights = vld2q_u16(t);
+        vst1_u8(row, mix8(weights.val[0], weights.val[1], vld1_u8(row)));
+    }
+#endif
+    for (; n > 0; n--, t += 2, row++) *row = mix(t[0], t[1], *row);
+}
+
+// Chroma counterpart of mixRowY: n {U, V} samples, ur/vr at the span start,
+// dc = chromaOf(ur, vr, pixUV).
+__attribute__((noinline))
+static void mixRowC(const uint16_t* t, uint8_t* ur, uint8_t* vr, int pixUV, Chroma dc, int n) {
+#ifdef OD_CPU_MOSAIC_NEON
+    if (pixUV == 1) {
+        for (; n >= 8; n -= 8, t += 24, ur += 8, vr += 8) {
+            const uint16x8x3_t weights = vld3q_u16(t);
+            vst1_u8(ur, mix8(weights.val[0], weights.val[2], vld1_u8(ur)));
+            vst1_u8(vr, mix8(weights.val[1], weights.val[2], vld1_u8(vr)));
+        }
+    } else if (dc != kStrided) {
+        uint8_t* dst = dc == kNv12 ? ur : vr;
+        const int uIndex = dc == kNv12 ? 0 : 1;
+        const int vIndex = 1 - uIndex;
+        const int blocks = n / 8;
+        for (int i = 0; i < blocks; i++, t += 24, dst += 16) {
+            const uint16x8x3_t weights = vld3q_u16(t);
+            uint8x8x2_t pair = vld2_u8(dst);
+            pair.val[uIndex] = mix8(weights.val[0], weights.val[2], pair.val[uIndex]);
+            pair.val[vIndex] = mix8(weights.val[1], weights.val[2], pair.val[vIndex]);
+            vst2_u8(dst, pair);
+        }
+        n -= blocks * 8;
+        ur += (size_t) blocks * 16;
+        vr += (size_t) blocks * 16;
+    }
+#else
+    (void) dc;
+#endif
+    for (; n > 0; n--, t += 3, ur += pixUV, vr += pixUV) {
+        *ur = mix(t[0], t[2], *ur);
+        *vr = mix(t[1], t[2], *vr);
+    }
+}
 
 // 0 = blended, 1 = no overlay table yet, negative = rejected.
 int blendOverlay(const uint8_t* table, size_t tableCap, const Planes& d, int dstW, int dstH) {
@@ -565,58 +657,36 @@ int blendOverlay(const uint8_t* table, size_t tableCap, const Planes& d, int dst
     const uint16_t* tabY = (const uint16_t*) (spansC + (size_t) (h / 2) * 2);
     const uint16_t* tabC = tabY + (size_t) w * h * 2;
     const int wc = w / 2;
+    const OverlayBaked baked = overlayBaked(const_cast<uint8_t*>(table), w, h);
     for (int y = 0; y < h; y++) {
         int x0 = spansY[y * 2], x1 = spansY[y * 2 + 1];
         x0 = std::max(0, std::min(x0, w));
         x1 = std::max(0, std::min(x1, w));
         uint8_t* row = d.y + (size_t) y * d.rowY;
-        const uint16_t* t = tabY + (size_t) y * w * 2;
-        int x = x0;
-#ifdef OD_CPU_MOSAIC_NEON
-        for (; x + 8 <= x1; x += 8) {
-            const uint16x8x2_t weights = vld2q_u16(t + x * 2);
-            vst1_u8(row + x, mix8(weights.val[0], weights.val[1], vld1_u8(row + x)));
-        }
-#endif
-        for (; x < x1; x++) row[x] = mix(t[x * 2], t[x * 2 + 1], row[x]);
+        if (x1 <= x0) continue;
+        if (!baked.opaqueY[y]) mixRowY(tabY + (size_t) y * w * 2 + (size_t) x0 * 2, row + x0, x1 - x0);
+        else memcpy(row + x0, baked.y + (size_t) y * w + x0, (size_t) (x1 - x0));
     }
-#ifdef OD_CPU_MOSAIC_NEON
     const Chroma dc = chromaOf(d.u, d.v, d.pixUV);
-#endif
     for (int yc = 0; yc < h / 2; yc++) {
         int x0 = spansC[yc * 2], x1 = spansC[yc * 2 + 1];
         x0 = std::max(0, std::min(x0, wc));
         x1 = std::max(0, std::min(x1, wc));
         uint8_t* ur = d.u + (size_t) yc * d.rowUV;
         uint8_t* vr = d.v + (size_t) yc * d.rowUV;
-        const uint16_t* t = tabC + (size_t) yc * wc * 3;
-        int xc = x0;
-#ifdef OD_CPU_MOSAIC_NEON
-        if (d.pixUV == 1) {
-            for (; xc + 8 <= x1; xc += 8) {
-                const uint16x8x3_t weights = vld3q_u16(t + xc * 3);
-                vst1_u8(ur + xc, mix8(weights.val[0], weights.val[2], vld1_u8(ur + xc)));
-                vst1_u8(vr + xc, mix8(weights.val[1], weights.val[2], vld1_u8(vr + xc)));
-            }
-        } else if (dc != kStrided) {
-            uint8_t* base = dc == kNv12 ? ur : vr;
-            const int uIndex = dc == kNv12 ? 0 : 1;
-            const int vIndex = 1 - uIndex;
-            for (; xc + 8 <= x1; xc += 8) {
-                const uint16x8x3_t weights = vld3q_u16(t + xc * 3);
-                uint8_t* dst = base + (size_t) xc * 2;
-                uint8x8x2_t pair = vld2_u8(dst);
-                pair.val[uIndex] = mix8(weights.val[0], weights.val[2], pair.val[uIndex]);
-                pair.val[vIndex] = mix8(weights.val[1], weights.val[2], pair.val[vIndex]);
-                vst2_u8(dst, pair);
-            }
+        const int n = x1 - x0;
+        if (n <= 0) continue;
+        if (!baked.opaqueC[yc]) {
+            mixRowC(tabC + ((size_t) yc * wc + x0) * 3, ur + (size_t) x0 * d.pixUV,
+                    vr + (size_t) x0 * d.pixUV, d.pixUV, dc, n);
+            continue;
         }
-#endif
-        for (; xc < x1; xc++) {
-            const size_t o = (size_t) xc * d.pixUV;
-            ur[o] = mix(t[xc * 3], t[xc * 3 + 2], ur[o]);
-            vr[o] = mix(t[xc * 3 + 1], t[xc * 3 + 2], vr[o]);
-        }
+        // Baked chroma is NV12-ordered {U, V} pairs.
+        const uint8_t* src = baked.c + (size_t) yc * w + (size_t) x0 * 2;
+        if (dc == kNv12) memcpy(ur + (size_t) x0 * 2, src, (size_t) n * 2);
+        else if (dc == kNv21) swapPairs(vr + (size_t) x0 * 2, src, n * 2);
+        else copyChromaRow(src, src + 1, 2, kNv12, ur + (size_t) x0 * d.pixUV,
+                           vr + (size_t) x0 * d.pixUV, d.pixUV, dc, n);
     }
     return 0;
 }

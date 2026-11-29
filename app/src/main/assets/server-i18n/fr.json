@@ -1547,7 +1547,15 @@
     "wireless_charging_right": "Chargeur sans fil (droit)",
     "wireless_charging_right_description": "Active ou désactive le socle de recharge sans fil droit. (Uniquement sur les voitures à deux socles.)",
     "apply_seat_position": "Appliquer la position siège et rétroviseurs",
-    "apply_seat_position_description": "Déplace le siège conducteur et les deux rétroviseurs extérieurs vers une position enregistrée dans OverDrive. Les positions sont capturées depuis les mémoires de la voiture en maintenant un bouton de position dans la voiture, ou enregistrées sur la page Positions de siège. La voiture doit être allumée."
+    "apply_seat_position_description": "Déplace le siège conducteur et les deux rétroviseurs extérieurs vers une position enregistrée dans OverDrive. Les positions sont capturées depuis les mémoires de la voiture en maintenant un bouton de position dans la voiture, ou enregistrées sur la page Positions de siège. La voiture doit être allumée.",
+    "set_vent_mode": "Régler le mode des aérateurs avant",
+    "set_vent_mode_description": "Règle les aérateurs avant conducteur ou passager sur balayage, libre, ciblé (souffle vers la personne), évitement (souffle à l'écart de la personne) ou fermé. Nécessite des aérateurs électriques.",
+    "vent_mode": "Mode des aérateurs",
+    "vent_mode_swing": "Balayage",
+    "vent_mode_free": "Libre (balayage désactivé)",
+    "vent_mode_focus": "Ciblé sur la personne",
+    "vent_mode_avoid": "Éviter la personne",
+    "vent_mode_off": "Fermé"
   },
   "messages": {
     "logged_out": "Déconnecté",

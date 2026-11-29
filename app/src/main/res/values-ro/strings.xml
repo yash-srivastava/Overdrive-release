@@ -762,7 +762,6 @@
          greeting) — pairs with the OVERDRIVE overline above and the live
          status row of chips below. Locale catalogs auto-translate. -->
     <string name="dashboard_hero_headline">Pe ceas</string>
-    <string name="dashboard_modern_vehicle_status">Starea vehiculului</string>
     <string name="dashboard_subtitle_all_systems">Toate sistemele online</string>
     <string name="dashboard_subtitle_some_offline">%1$d din serviciile %2$d online</string>
     <string name="dashboard_subtitle_no_tunnel">Acces offline la distanță</string>

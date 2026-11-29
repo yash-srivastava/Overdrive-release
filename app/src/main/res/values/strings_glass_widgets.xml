@@ -75,6 +75,8 @@
     <string name="glass_dyn_brake">BRAKE</string>
     <string name="glass_dyn_gforce">G-FORCE</string>
     <string name="glass_dyn_live_note">Live while you drive</string>
+    <string name="glass_dyn_slowing">slowing</string>
+    <string name="glass_dyn_speeding_up">speeding up</string>
     <string name="glass_picker_failed">Couldn\'t load automations</string>
     <string name="glass_picker_loading">Loading automations…</string>
     <string name="glass_picker_hint">Tap one to put it on this key</string>
@@ -143,4 +145,15 @@
     <string name="glass_last_seen_min">Last seen %1$d min ago</string>
     <string name="glass_last_seen_h">Last seen %1$d h ago</string>
     <string name="glass_drive_5min_ago">5 min ago</string>
+    <string name="glass_seats_empty">No saved seat positions yet</string>
+    <string name="glass_seats_empty_hint">Save them on the Seat Positions page</string>
+    <string name="glass_seats_waiting">Waiting for the car</string>
+    <string name="glass_seats_park">Park to change seats</string>
+    <string name="glass_seats_unnamed">Seat position</string>
+    <string name="glass_seats_position_n">Position %1$d</string>
+    <string name="glass_seats_car_off">Turn the car on first</string>
+    <string name="glass_seats_unreachable">Couldn\'t reach the car</string>
+    <string name="glass_seats_not_moved">Seat didn\'t move</string>
+    <string name="glass_seats_confirm">Confirm on the Seat Positions page</string>
+    <string name="glass_seats_pick_hint">Tap one to move the seat</string>
 </resources>

@@ -142,4 +142,17 @@
     <string name="glass_last_seen_min">Vu il y a %1$d min</string>
     <string name="glass_last_seen_h">Vu il y a %1$d h</string>
     <string name="glass_drive_5min_ago">Il y a 5 min</string>
+    <string name="glass_dyn_slowing">freinage</string>
+    <string name="glass_dyn_speeding_up">accélération</string>
+    <string name="glass_seats_empty">Aucune position de siège enregistrée</string>
+    <string name="glass_seats_empty_hint">Enregistrez-les sur la page Positions des sièges</string>
+    <string name="glass_seats_waiting">En attente de la voiture</string>
+    <string name="glass_seats_park">Passez en P pour régler les sièges</string>
+    <string name="glass_seats_unnamed">Position de siège</string>
+    <string name="glass_seats_position_n">Position %1$d</string>
+    <string name="glass_seats_car_off">Allumez d\'abord la voiture</string>
+    <string name="glass_seats_unreachable">Voiture injoignable</string>
+    <string name="glass_seats_not_moved">Le siège n\'a pas bougé</string>
+    <string name="glass_seats_confirm">Confirmez sur la page Positions des sièges</string>
+    <string name="glass_seats_pick_hint">Touchez-en une pour régler le siège</string>
 </resources>
