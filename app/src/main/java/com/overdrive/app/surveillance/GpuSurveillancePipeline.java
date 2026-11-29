@@ -11159,7 +11159,9 @@ public class GpuSurveillancePipeline {
             // GpuMosaicRecorder.setRecordingLayout early-returns when unchanged.
             recorder.setRecordingLayout(layout);
         }
-        applyWindshieldToCamera(useWindshield);
+        // Only the Dashcam layout (1) composes the windshield frame; the 2x2 grid
+        // would open the camera and drop every frame. A layout change re-applies this.
+        applyWindshieldToCamera(useWindshield && layout == 1);
     }
 
     /**
