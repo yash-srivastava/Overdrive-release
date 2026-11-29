@@ -138,7 +138,7 @@ public final class QuickControlsApiHandler {
 
         JSONObject section = new JSONObject();
         section.put("buttons", clean);
-        if (!StepUpGate.requireBundle("config", "Change quick controls", out)) return true;
+        if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_quick_controls"), out)) return true;
         boolean ok = UnifiedConfigManager.setQuickControls(section);
         if (!ok) {
             HttpResponse.sendJsonError(out, "Failed to persist quick controls");

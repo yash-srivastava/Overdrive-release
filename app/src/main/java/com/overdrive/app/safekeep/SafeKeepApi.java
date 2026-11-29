@@ -139,7 +139,7 @@ public final class SafeKeepApi {
                 case "restore/settings":
                     if (post && restoreAppliesSettings(body)
                             && !com.overdrive.app.server.StepUpGate.requireBundle(
-                                    "config", "Restore a backup", out)) return true;
+                                    "config", com.overdrive.app.server.Messages.get("stepup.restore_a_backup"), out)) return true;
                     return post && restoreSettings(e, body, out);
                 case "keys/check":
                     return post && checkKey(body, out);

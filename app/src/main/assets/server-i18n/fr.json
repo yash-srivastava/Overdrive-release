@@ -1795,5 +1795,37 @@
   },
   "ipc": {
     "surveillance_stopped": "Surveillance arrêtée"
+  },
+  "stepup": {
+    "change_action_groups": "Modifier les groupes d'actions",
+    "change_automatic_updates": "Modifier les mises à jour automatiques",
+    "change_automations": "Modifier les automatisations",
+    "change_key_mapping": "Modifier les raccourcis de touches",
+    "change_lock": "Modifier le verrouillage par Face ID ou empreinte",
+    "change_mqtt_connections": "Modifier les connexions MQTT",
+    "change_proximity_settings": "Modifier les réglages de proximité",
+    "change_quick_controls": "Modifier les commandes rapides",
+    "change_safety_settings": "Modifier les réglages de sécurité",
+    "change_settings": "Modifier les paramètres",
+    "change_telegram": "Modifier Telegram",
+    "change_the_update_channel": "Changer le canal de mise à jour",
+    "change_wireguard": "Modifier WireGuard",
+    "confirm_action": "Confirmer cette action",
+    "control_the_car_screen": "Contrôler l'écran de la voiture",
+    "control_the_cluster_screen": "Contrôler l'écran du combiné",
+    "install_an_update": "Installer une mise à jour",
+    "open_trunk": "Ouvrir le coffre",
+    "play_sound_in_the_car": "Jouer un son dans la voiture",
+    "power_off": "Éteindre la voiture",
+    "power_on": "Allumer la voiture",
+    "remove_a_phone": "Retirer un téléphone",
+    "restore_a_backup": "Restaurer une sauvegarde",
+    "run_an_automation": "Lancer une automatisation",
+    "run_named": "Lancer {0}",
+    "save_an_automation": "Enregistrer une automatisation",
+    "send_key_to_screen": "Envoyer une touche à l'écran de la voiture",
+    "show_app_on_cluster": "Afficher une application sur le combiné",
+    "speak_in_the_car": "Parler dans la voiture",
+    "unlock_car": "Déverrouiller la voiture"
   }
 }

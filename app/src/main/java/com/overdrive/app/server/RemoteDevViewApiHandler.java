@@ -70,7 +70,7 @@ public final class RemoteDevViewApiHandler {
                     .toString());
                 return true;
             }
-            if (!StepUpGate.requireBundle("screenControl", "Control the car screen", out)) {
+            if (!StepUpGate.requireBundle("screenControl", Messages.get("stepup.control_the_car_screen"), out)) {
                 return true;
             }
             RemoteDevViewBridgeClient.Response launch = BRIDGE.start(true);

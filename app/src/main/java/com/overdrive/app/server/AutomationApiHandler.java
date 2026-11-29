@@ -165,7 +165,7 @@ public final class AutomationApiHandler {
         if (path.startsWith("/api/action-groups/") && method.equals("DELETE")) {
             String id = decodeId(path.substring("/api/action-groups/".length()));
             if (isBlankId(id)) return rejectBlankId(out);
-            if (!StepUpGate.requireBundle("config", "Change action groups", out)) return true;
+            if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_action_groups"), out)) return true;
             com.overdrive.app.automation.ActionGroups.SaveResult removed =
                     com.overdrive.app.automation.ActionGroups.deleteWithResult(id);
             if (!removed.isValid()) {
@@ -188,7 +188,7 @@ public final class AutomationApiHandler {
         JSONObject json;
         try { json = new JSONObject(body); }
         catch (JSONException e) { HttpResponse.sendError(out, 400, "Malformed JSON body."); return true; }
-        if (!StepUpGate.requireBundle("config", "Change action groups", out)) return true;
+        if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_action_groups"), out)) return true;
         com.overdrive.app.automation.ActionGroups.SaveResult saved =
                 com.overdrive.app.automation.ActionGroups.saveWithResult(id, json);
         if (saved.isValid()) {
@@ -264,7 +264,7 @@ public final class AutomationApiHandler {
         JSONObject map = json.optJSONObject("automations");
         boolean replace = json.optBoolean("replace", false);
         if (map == null) map = json; // bare map (no wrapper) → merge
-        if (!StepUpGate.requireBundle("config", "Change automations", out)) return true;
+        if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_automations"), out)) return true;
         int count = Automations.importAutomations(map, replace);
         JSONObject resp = new JSONObject();
         resp.put("success", count > 0);
@@ -308,7 +308,7 @@ public final class AutomationApiHandler {
         JSONObject map = json.optJSONObject("actionGroups");
         boolean replace = json.optBoolean("replace", false);
         if (map == null) map = json; // bare map (no wrapper) → merge
-        if (!StepUpGate.requireBundle("config", "Change action groups", out)) return true;
+        if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_action_groups"), out)) return true;
         int count = com.overdrive.app.automation.ActionGroups.importGroups(map, replace);
         // -1 = parsed but NOT persisted. Answer 500 rather than confirming a save that would
         // vanish at the next daemon restart (Invariant 7).
@@ -464,7 +464,7 @@ public final class AutomationApiHandler {
             }
         }
 
-        if (!StepUpGate.requireBundle("config", "Change safety settings", out)) return true;
+        if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_safety_settings"), out)) return true;
         boolean ok = allowShell == null
                 || com.overdrive.app.config.UnifiedConfigManager
                         .setAutomationShellAllowed(allowShell.booleanValue());
@@ -626,7 +626,7 @@ public final class AutomationApiHandler {
             HttpResponse.sendError(out, 400, Automations.MQTT_CHANNEL_ERROR);
             return true;
         }
-        if (!StepUpGate.requireBundle("config", "Change automations", out)) return true;
+        if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_automations"), out)) return true;
         if (Automations.updateAutomation(id, parsed)) {
             HttpResponse.sendJsonSuccess(out);
         } else {
@@ -644,7 +644,7 @@ public final class AutomationApiHandler {
      * @return true so the router treats the request as handled
      */
     private static boolean deleteAutomation(String id, OutputStream out) throws Exception {
-        if (!StepUpGate.requireBundle("config", "Change automations", out)) return true;
+        if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_automations"), out)) return true;
         if (Automations.deleteAutomation(id)) {
             HttpResponse.sendJsonSuccess(out);
         } else {
@@ -695,7 +695,7 @@ public final class AutomationApiHandler {
             return true;
         }
         if (StepUpGate.anyGated() && !StepUpGate.callerExempt()
-                && !StepUpGate.requireBundle("run", "Run " + automationName(id), out)) {
+                && !StepUpGate.requireBundle("run", Messages.get("stepup.run_named", automationName(id)), out)) {
             return true;
         }
         // Fire off-thread; triggerExplicitActions already wraps action execution in
@@ -745,7 +745,7 @@ public final class AutomationApiHandler {
             return true;
         }
         if (StepUpGate.anyGated() && !StepUpGate.callerExempt()
-                && !StepUpGate.requireBundle("run", "Run " + groupName(id), out)) {
+                && !StepUpGate.requireBundle("run", Messages.get("stepup.run_named", groupName(id)), out)) {
             return true;
         }
         TEST_EXECUTOR.submit(() -> {
@@ -789,7 +789,7 @@ public final class AutomationApiHandler {
             HttpResponse.sendError(out, 400, "Body must contain a boolean \"disabled\" field.");
             return true;
         }
-        if (!StepUpGate.requireBundle("config", "Change automations", out)) return true;
+        if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_automations"), out)) return true;
         if (Automations.disableAutomation(id, json.getBoolean("disabled"))) {
             HttpResponse.sendJsonSuccess(out);
         } else {
@@ -821,7 +821,7 @@ public final class AutomationApiHandler {
                     "Body must contain mode \"automatic\", \"manual\", or \"disabled\".");
             return true;
         }
-        if (!StepUpGate.requireBundle("config", "Change automations", out)) return true;
+        if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_automations"), out)) return true;
         if (Automations.setAutomationMode(id, (String) rawMode)) {
             HttpResponse.sendJsonSuccess(out);
         } else {

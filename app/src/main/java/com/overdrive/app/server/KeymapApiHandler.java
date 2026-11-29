@@ -521,7 +521,7 @@ public final class KeymapApiHandler {
                 HttpResponse.sendJson(out, resp.toString());
                 return;
             }
-            if (!StepUpGate.requireBundle("keyInject", "Send a key to the car screen", out)) return;
+            if (!StepUpGate.requireBundle("keyInject", Messages.get("stepup.send_key_to_screen"), out)) return;
             // Fire-and-forget shell, exactly like the UI-nav keyevents in
             // VehicleControlApiHandler.handleSystem. The int is range-checked above.
             Runtime.getRuntime().exec(new String[]{"sh", "-c", com.overdrive.app.util.ScratchRoot.remap("input keyevent " + keycode)});
@@ -704,7 +704,7 @@ public final class KeymapApiHandler {
         // above (and again at fire time) because a malformed action would still
         // consume its physical key while doing nothing.
         section.put("bindings", bindings);
-        if (!StepUpGate.requireBundle("config", "Change key mapping", out)) return;
+        if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_key_mapping"), out)) return;
 
         boolean ok = com.overdrive.app.config.UnifiedConfigManager.setKeymap(section);
         boolean restartRequired = false;
@@ -1211,7 +1211,7 @@ public final class KeymapApiHandler {
         String gate = stepUpNeed(action, STEP_UP_MAX_DEPTH);
         if (gate == null) return true;
         return STEP_UP_RUN.equals(gate)
-                ? StepUpGate.requireBundle(STEP_UP_RUN, "Run " + name, out)
+                ? StepUpGate.requireBundle(STEP_UP_RUN, Messages.get("stepup.run_named", name), out)
                 : StepUpGate.require(gate, out);
     }
 

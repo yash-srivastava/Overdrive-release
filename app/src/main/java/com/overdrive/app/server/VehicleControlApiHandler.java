@@ -454,7 +454,7 @@ public class VehicleControlApiHandler {
         if (cleanPath.equals("/api/vehicle/play-audio") && method.equals("POST")) {
             // Sound in the cabin could be heard by the car's own voice assistant.
             if (isRemoteCaller()
-                    && !StepUpGate.requireBundle("cabinAudio", "Play sound in the car", out)) return true;
+                    && !StepUpGate.requireBundle("cabinAudio", Messages.get("stepup.play_sound_in_the_car"), out)) return true;
             handlePlayAudio(out, body);
             return true;
         }
@@ -470,7 +470,7 @@ public class VehicleControlApiHandler {
         // same bridge as play-audio; the daemon can't run TTS). Body { text, channel? }.
         if (cleanPath.equals("/api/vehicle/speak") && method.equals("POST")) {
             if (isRemoteCaller()
-                    && !StepUpGate.requireBundle("cabinAudio", "Speak in the car", out)) return true;
+                    && !StepUpGate.requireBundle("cabinAudio", Messages.get("stepup.speak_in_the_car"), out)) return true;
             handleSpeak(out, body);
             return true;
         }
@@ -561,7 +561,7 @@ public class VehicleControlApiHandler {
         }
         // POST /api/vehicle/cluster-cast — cast a package onto the cluster
         if (cleanPath.equals("/api/vehicle/cluster-cast") && method.equals("POST")) {
-            if (!StepUpGate.requireBundle("screenControl", "Show an app on the cluster screen", out)) return true;
+            if (!StepUpGate.requireBundle("screenControl", Messages.get("stepup.show_app_on_cluster"), out)) return true;
             handleClusterCast(out, body);
             return true;
         }
@@ -633,7 +633,7 @@ public class VehicleControlApiHandler {
         // POST /api/vehicle/cluster-touch — { type: tap|swipe, sx,sy[,sx2,sy2,ms] } in
         // mirror-SURFACE px (NOT normalized); the relay inverts them to cluster px.
         if (cleanPath.equals("/api/vehicle/cluster-touch") && method.equals("POST")) {
-            if (!StepUpGate.requireBundle("screenControl", "Control the cluster screen", out)) return true;
+            if (!StepUpGate.requireBundle("screenControl", Messages.get("stepup.control_the_cluster_screen"), out)) return true;
             handleClusterTouch(out, body);
             return true;
         }
@@ -3829,7 +3829,7 @@ public class VehicleControlApiHandler {
                     String pkg = req.optString("package", "");
                     int display = req.optInt("display", 0);
                     if (display == 1 && !StepUpGate.requireBundle(
-                            "screenControl", "Show an app on the cluster screen", out)) return;
+                            "screenControl", Messages.get("stepup.show_app_on_cluster"), out)) return;
                     boolean moved;
                     if (display == 1) {
                         // Driver cluster: the fission display doesn't exist until the OEM

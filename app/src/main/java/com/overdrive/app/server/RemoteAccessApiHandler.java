@@ -366,7 +366,7 @@ public final class RemoteAccessApiHandler {
             JSONObject patch = new JSONObject(body);
             JSONObject current = RemoteAccessSettings.read();
             JSONObject next = RemoteAccessSettings.merge(current, patch);
-            if (!StepUpGate.requireBundle("config", "Change proximity settings", out)) return;
+            if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_proximity_settings"), out)) return;
             if (patch.length() == 1 && patch.has("keepBluetoothOn")) {
                 boolean keepBluetoothOn = next.getBoolean("keepBluetoothOn");
                 synchronized (ACTION) {
