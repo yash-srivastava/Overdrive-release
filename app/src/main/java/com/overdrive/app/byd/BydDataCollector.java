@@ -455,6 +455,9 @@ public class BydDataCollector {
     // Volatile so requestDiLink5CarSvcLockBurst can enqueue on it without the collector monitor.
     private volatile java.util.concurrent.ScheduledExecutorService diLink5CarSvcChargingPoller;
     private volatile Sealion7DisplayPower diLink5DisplayPower;
+    // Daemon: bridged Sealion 7 getEnginePower() samples. App: the poller that produces them.
+    private final Sealion7EnginePower sealion7EnginePower = new Sealion7EnginePower();
+    private Sealion7EnginePowerPoller sealion7PowerPoller;
     // carsvc lock rail state (daemon). Burst deadline and settings mirror are volatile, written on
     // the "DI5CarSvcCharging" thread (deadline also by requestDiLink5CarSvcLockBurst callers).
     private volatile long diLink5CarSvcLockBurstUntilElapsedMs;
@@ -1014,6 +1017,7 @@ public class BydDataCollector {
     }
 
     private synchronized void stopDiLink5CarSvcChargingPoll() {
+        if (isDiLink5Vehicle()) sealion7EnginePower.invalidate();
         if (diLink5DisplayPower != null) {
             com.overdrive.app.config.UnifiedConfigManager.removeListener(diLink5DisplayPower);
             diLink5DisplayPower = null;
@@ -1658,6 +1662,8 @@ public class BydDataCollector {
                 com.overdrive.app.automation.condition.BydEvent
                         .publishDriverOccupancy(value);
                 return true;
+            case com.overdrive.app.byd.dilink5.Dilink5TelemetryBridge.POWER_EVENT:
+                return sealion7EnginePower.accept(value, sampleElapsed);
             case com.overdrive.app.byd.dilink5.Dilink5RadarBridge.EVENT:
                 return com.overdrive.app.byd.dilink5.Dilink5RadarBridge.accept(
                         area, value, sourceEpoch, sequence, remainingMs);
@@ -2907,6 +2913,15 @@ public class BydDataCollector {
         diLink5BridgeConsumer = bridgeConsumer;
         diLink5ProducerActive = isDiLink5ProducerProcess();
         this.context = context;
+        if (diLink5ProducerActive && sealion7PowerPoller == null) {
+            sealion7PowerPoller = new Sealion7EnginePowerPoller(context,
+                    () -> accIsOn && isDiLink5ProducerActive(),
+                    kw -> {
+                        com.overdrive.app.byd.dilink5.Dilink5TelemetryBridge.publishPower(kw);
+                        return kotlin.Unit.INSTANCE;
+                    });
+            sealion7PowerPoller.start();
+        }
         closeDriveModeMonitor();
         if (!isDiLink5Vehicle()) driveModeReportMonitor = new DriveModeReportMonitor(context);
         if (bridgeConsumer) startDiLink5CarSvcChargingPoll();
@@ -4295,10 +4310,16 @@ public class BydDataCollector {
         return out;
     }
 
-    /** Signed power for displays, with a Sealion 7 gauge fallback when the pack is unreadable. */
+    /**
+     * Signed power for displays. Without a pack reading a Sealion 7 uses getEnginePower() (fresh
+     * within 3 s), then the gauge.
+     */
     public double displayPackPowerKw(double packKw) {
         Sealion7DisplayPower fallback = diLink5DisplayPower;
         if (fallback == null || !accIsOn || !isDiLink5Vehicle()) return packKw;
+        if (!Double.isNaN(packKw)) return packKw;
+        double sdk = sealion7EnginePower.current();
+        if (!Double.isNaN(sdk)) return sdk;
         return fallback.resolve(packKw);
     }
 
@@ -5360,6 +5381,11 @@ public class BydDataCollector {
         deactivateCallbackPublication();
         diLink5ProducerActive = false;
         diLink5BridgeConsumer = false;
+        if (sealion7PowerPoller != null) {
+            sealion7PowerPoller.stop();
+            sealion7PowerPoller = null;
+        }
+        if (isDiLink5Vehicle()) sealion7EnginePower.invalidate();
         closeDriveModeMonitor();
         if (resetDiLink5State) {
             diLink5BridgeReceivedAtElapsedMs = 0L;
@@ -5828,6 +5854,9 @@ public class BydDataCollector {
 
         if (wasOn != isOn) {
             if (diLink5DisplayPower != null) diLink5DisplayPower.invalidate();
+            if (isDiLink5Vehicle()) sealion7EnginePower.invalidate();
+            Sealion7EnginePowerPoller poller = sealion7PowerPoller;
+            if (poller != null) poller.resetNeighbours();
             clearDriveModeReadings();
             updateDriveModeMonitorPower();
             clusterWarnings.reset();

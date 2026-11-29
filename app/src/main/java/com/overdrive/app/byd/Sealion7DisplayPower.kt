@@ -1,29 +1,23 @@
 package com.overdrive.app.byd
 
 import android.os.SystemClock
-import com.overdrive.app.camera.dilink5.DiLink5Platform
 import com.overdrive.app.config.UnifiedConfigManager
 import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 
-/** Demand-driven display fallback in the DiLink 5 daemon. The existing collector worker owns all I/O. */
+/** Demand-driven gauge fallback behind the SDK power in the DiLink 5 daemon. The existing collector worker owns all I/O. */
 internal class Sealion7DisplayPower(
     private val worker: Executor,
     private val eligible: () -> Boolean,
     private val readDump: () -> CarSvcTelemetry.CachedDump?,
     private val elapsedNanos: () -> Long,
 ) : UnifiedConfigManager.ConfigChangeListener {
-    constructor(worker: Executor) : this(worker, ::eligibleSealion7, {
+    constructor(worker: Executor) : this(worker, ::isSealion7DiLink5, {
         // Peer writes are reloaded off the display thread before touching the property.
         UnifiedConfigManager.loadConfig()
-        if (eligibleSealion7()) CarSvcTelemetry.readFreshDump() else null
+        if (isSealion7DiLink5()) CarSvcTelemetry.readFreshDump() else null
     }, SystemClock::elapsedRealtimeNanos)
-
-    private companion object {
-        fun eligibleSealion7() = DiLink5Platform.isSelected() &&
-            UnifiedConfigManager.cachedUserSelectedVehicleModelIs("sealion7")
-    }
 
     private data class Reading(val kw: Int, val eventNs: Long, val observedNs: Long)
 
