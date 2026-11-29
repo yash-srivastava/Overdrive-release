@@ -1,29 +1,23 @@
 package com.overdrive.app.byd
 
 import android.os.SystemClock
-import com.overdrive.app.camera.dilink5.DiLink5Platform
 import com.overdrive.app.config.UnifiedConfigManager
 import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 
-/** Demand-driven display fallback in the DiLink 5 daemon. The existing collector worker owns all I/O. */
+/** Demand-driven gauge fallback behind the SDK power in the DiLink 5 daemon. The existing collector worker owns all I/O. */
 internal class Sealion7DisplayPower(
     private val worker: Executor,
     private val eligible: () -> Boolean,
     private val readDump: () -> CarSvcTelemetry.CachedDump?,
     private val elapsedNanos: () -> Long,
 ) : UnifiedConfigManager.ConfigChangeListener {
-    constructor(worker: Executor) : this(worker, ::eligibleSealion7, {
+    constructor(worker: Executor) : this(worker, ::isSealion7DiLink5, {
         // Peer writes are reloaded off the display thread before touching the property.
         UnifiedConfigManager.loadConfig()
-        if (eligibleSealion7()) CarSvcTelemetry.readFreshDump() else null
+        if (isSealion7DiLink5()) CarSvcTelemetry.readFreshDump() else null
     }, SystemClock::elapsedRealtimeNanos)
-
-    private companion object {
-        fun eligibleSealion7() = DiLink5Platform.isSelected() &&
-            UnifiedConfigManager.cachedUserSelectedVehicleModelIs("sealion7")
-    }
 
     private data class Reading(val kw: Int, val eventNs: Long, val observedNs: Long)
 
@@ -79,11 +73,15 @@ internal class Sealion7DisplayPower(
                     val previous = reading
                     val now = elapsedNanos()
                     reading = result?.takeIf { sample ->
-                        // The gauge reports changes. A new healthy dump can confirm a steady value.
+                        val fresh = sample.eventNs > boundary && now - sample.observedNs in 0..maxAgeNs
+                        // The gauge only reports changes, so a steady parked value keeps an old event.
+                        // After an ACC edge (the boundary), anything it reported since is current.
+                        if (boundary >= 0L) return@takeIf fresh
+                        // No edge seen since this daemon started: the event may predate this ignition,
+                        // so require a recent event, or a fresh dump confirming the accepted one.
                         val continuous = previous != null && sample.eventNs == previous.eventNs &&
                             sample.kw == previous.kw && sample.observedNs - previous.observedNs in 0..maxAgeNs
-                        sample.eventNs > boundary && now - sample.observedNs in 0..maxAgeNs &&
-                            (now - sample.eventNs in 0..maxAgeNs || continuous)
+                        fresh && (now - sample.eventNs in 0..maxAgeNs || continuous)
                     }
                     nextRefreshNs = (reading?.observedNs ?: now) +
                         TimeUnit.MILLISECONDS.toNanos(CarSvcTelemetry.DUMP_TTL_MS)
