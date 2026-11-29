@@ -375,6 +375,7 @@
     "fullscreen": "Fullscreen",
     "exitFullscreen": "Exit fullscreen",
     "share": "Share segment",
+    "volumeTitle": "Volume",
     "shareUnavailable": "No clip to share",
     "shareCopied": "Download link copied",
     "shareFailed": "Couldn't share this clip",
