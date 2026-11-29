@@ -4963,6 +4963,14 @@ public class BydDataCollector {
         return readLegacyInt(instrumentDevice, "getAccCruisingSpeedValue", 0, 250);
     }
 
+    /**
+     * ACC set-speed display status ({@code getAccCruisingSpeed}): 1 shown, 0 hidden, or UNAVAILABLE. BYD's cluster
+     * draws the set speed exactly while its status reads "display"; the raw values are unverified while cruising.
+     */
+    public int readAccSetSpeedShownNow() {
+        return normalizeInstrumentLamp(readLegacyInt(instrumentDevice, "getAccCruisingSpeed", 0, 15));
+    }
+
     /** Plain cruise-control lamp: 1 lit, 0 off, or UNAVAILABLE. */
     public int readCruiseLampNow() {
         return normalizeInstrumentLamp(readLegacyInt(instrumentDevice, "getCruiseCtrlIndicatorState", 0, 15));
