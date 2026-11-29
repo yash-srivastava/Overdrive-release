@@ -45,7 +45,8 @@ public class WindshieldCameraLayoutGateContractTest {
         for (String setter : new String[] {
                 "public void setRecordingLayout(int layout) {",
                 "public void setSurveillanceRecordingLayout(int layout) {",
-                "public void setDashcamUseWindshield(boolean useWindshield) {"}) {
+                "public void setDashcamUseWindshield(boolean useWindshield) {",
+                "public void setSurveillanceUseWindshield(boolean useWindshield) {"}) {
             int i = pipeline.indexOf(setter);
             assertTrue("missing " + setter, i >= 0);
             assertTrue(pipeline.substring(i, i + 300).contains("applyActiveLayoutProfile();"));
