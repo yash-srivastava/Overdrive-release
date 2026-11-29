@@ -177,6 +177,74 @@ static int checkBlend(const uint8_t* table, size_t bytes, uint32_t seed) {
     return rows;
 }
 
+// composeGrid skipping the rows overlayCoveredTop reports, then blendOverlay, writes the
+// same frame as the full compose then blendOverlay, with the skipped rows scrambled
+// first. Returns the covered luma and chroma rows of the last layout.
+static std::pair<int, int> checkComposeSkip(const uint8_t* table, size_t bytes, uint32_t seed,
+                                            bool halfHeightTiles) {
+    const int32_t* hdr = (const int32_t*) table;
+    const int w = hdr[1], h = hdr[2];
+    const int camW = (w / 2) & ~1;
+    const int camH = std::max(2, (halfHeightTiles ? h / 2 : h) & ~1);
+    if (camW < 2) return {-1, -1};
+    const int srcW = 4 * camW + 2, dw = w + 6, dh = std::max(2 * camH, h) + 4;
+    const int srcX[4] = {0, camW, 2 * camW, 3 * camW};
+    std::mt19937 rng(seed);
+    std::vector<uint8_t> sy((size_t) srcW * camH), sc((size_t) srcW * (camH / 2));
+    for (auto& b : sy) b = (uint8_t) rng();
+    for (auto& b : sc) b = (uint8_t) rng();
+    // NV21 camera strip.
+    const odcpu::Planes src{sy.data(), sc.data() + 1, sc.data(), sy.size(), sc.size() - 1,
+                            sc.size(), srcW, srcW, 2};
+    std::pair<int, int> covered{0, 0};
+    for (int layout = 0; layout < 4; ++layout) {
+        const int pix = layout < 2 ? 2 : layout == 2 ? 1 : 3;
+        const int rowUV = layout < 2 ? dw : (dw / 2) * pix;
+        std::vector<uint8_t> y((size_t) dw * dh), c((size_t) rowUV * (dh / 2) * (layout == 2 ? 2 : 1));
+        for (auto& b : y) b = (uint8_t) rng();
+        for (auto& b : c) b = (uint8_t) rng();
+        auto planes = [&](std::vector<uint8_t>& py, std::vector<uint8_t>& pc) {
+            uint8_t* u = pc.data() + (layout == 1 ? 1 : 0);
+            uint8_t* v = layout == 2 ? pc.data() + pc.size() / 2 : pc.data() + (layout == 1 ? 0 : 1);
+            const size_t cap = layout == 2 ? pc.size() / 2 : pc.size() - 1;
+            return odcpu::Planes{py.data(), u, v, py.size(), cap, cap, dw, rowUV, pix};
+        };
+        auto wantY = y, wantC = c;
+        const odcpu::Planes want = planes(wantY, wantC);
+        assert(odcpu::composeGrid(src, srcW, camH, want, dw, dh, srcX, camW, camH) == 0);
+        assert(odcpu::blendOverlay(table, bytes, want, dw, dh) == 0);
+
+        const odcpu::Planes got = planes(y, c);
+        int rowsY = -1, rowsC = -1;
+        odcpu::overlayCoveredTop(table, bytes, got, dw, dh, 2 * camW, &rowsY, &rowsC);
+        assert(rowsY >= 0 && rowsY <= h && rowsC >= 0 && rowsC <= h / 2);
+        for (int r = 0; r < rowsY; ++r) for (int x = 0; x < 2 * camW; ++x) got.y[(size_t) r * dw + x] ^= 0x5a;
+        for (int r = 0; r < rowsC; ++r) for (int x = 0; x < camW; ++x) {
+            got.u[(size_t) r * rowUV + (size_t) x * pix] ^= 0x3c;
+            got.v[(size_t) r * rowUV + (size_t) x * pix] ^= 0x69;
+        }
+        assert(odcpu::composeGrid(src, srcW, camH, got, dw, dh, srcX, camW, camH, rowsY, rowsC) == 0);
+        assert(odcpu::blendOverlay(table, bytes, got, dw, dh) == 0);
+        assert(y == wantY && c == wantC);
+        covered = {rowsY, rowsC};
+    }
+    // A table that is not ready, a band narrower than the grid, or one the blend
+    // would reject covers nothing.
+    std::vector<uint8_t> copy(table, table + bytes);
+    std::vector<uint8_t> py((size_t) dw * dh), pc((size_t) dw * (dh / 2));
+    const odcpu::Planes p{py.data(), pc.data(), pc.data() + 1, py.size(), pc.size() - 1,
+                          pc.size() - 1, dw, dw, 2};
+    int ry = -1, rc = -1;
+    reinterpret_cast<int32_t*>(copy.data())[3] = 0;
+    odcpu::overlayCoveredTop(copy.data(), bytes, p, dw, dh, 2 * camW, &ry, &rc);
+    assert(ry == 0 && rc == 0);
+    odcpu::overlayCoveredTop(table, bytes, p, dw, dh, w + 2, &ry, &rc);
+    assert(ry == 0 && rc == 0);
+    odcpu::overlayCoveredTop(table, bytes, p, w - 1, dh, 2 * camW, &ry, &rc);
+    assert(ry == 0 && rc == 0);
+    return covered;
+}
+
 static void check(int bw, int bh, int w, int h, int pad, int mode) {
     const int stride = bw * 4 + pad;
     std::vector<uint8_t> rgba((bh - 1) * stride + bw * 4, 0xa5);
@@ -227,6 +295,13 @@ static void check(int bw, int bh, int w, int h, int pad, int mode) {
     if (mode == 0 || mode == 3) assert(baked == 0);
     if (mode == 1) assert(baked == h + h / 2);
     if (mode == 6 && h >= 8) assert(baked > 0 && baked < h + h / 2);
+    for (bool half : {false, true}) {
+        const auto covered = checkComposeSkip(raw, bytes, 500 + mode, half);
+        if (covered.first < 0) continue;
+        if (mode == 0 || mode == 3) assert(covered.first == 0 && covered.second == 0);
+        if (mode == 1) assert(covered.first == h && covered.second == h / 2);
+        if (mode == 6 && h >= 8) assert(covered.first > 0 && covered.first < h);
+    }
 }
 
 // Partial rebuilds must leave exactly the table a full build writes, whatever changed.
@@ -288,6 +363,7 @@ static void checkUpdate(int bw, int bh, int w, int h, int pad, uint32_t seed, bo
         if (kind == 5) assert(cells == (w / 2) * (h / 2));
         assert(table == full);
         checkBlend(out, bytes, seed + step);
+        checkComposeSkip(out, bytes, seed + step, step % 2 == 0);
         prev = cur;
     }
     // Another geometry than the table's is refused.

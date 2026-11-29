@@ -2822,6 +2822,9 @@ public class GpuMosaicRecorder {
                 return false;
             }
             int layout = j.layout;
+            // Read once: compose skips the rows this table overwrites, so the same
+            // table is blended below whenever the compose succeeds.
+            java.nio.ByteBuffer table = overlayTable;
             long rc;
             // 2x2 grid clips are raw tiles (lens correction runs in the player);
             // dashcam clips are dewarped here.
@@ -2831,7 +2834,7 @@ public class GpuMosaicRecorder {
                     sy, su, sv, sRowY, sRowUV, sPixUV, srcW, srcH,
                     dy, du, dv, d[0].getRowStride(), d[1].getRowStride(), d[1].getPixelStride(),
                     dstW, dstH, cpuSrcX[0], cpuSrcX[1], cpuSrcX[2], cpuSrcX[3],
-                    viewportWidth / 2, viewportHeight / 2);
+                    viewportWidth / 2, viewportHeight / 2, table);
             } else {
                 float[] o = quadrantStripOffsetX;
                 rc = CpuMosaicCompositor.nativeRemap(
@@ -2854,7 +2857,6 @@ public class GpuMosaicRecorder {
                 return false;
             }
             composeNs = rc;
-            java.nio.ByteBuffer table = overlayTable;
             if (table != null) {
                 long t0 = System.nanoTime();
                 int orc = CpuMosaicCompositor.nativeBlendOverlay(table, dy, du, dv,

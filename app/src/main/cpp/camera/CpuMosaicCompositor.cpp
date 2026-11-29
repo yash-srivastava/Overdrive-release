@@ -116,8 +116,10 @@ static void copyChromaRow(const uint8_t* su, const uint8_t* sv, int sPix, Chroma
 }
 
 // Quadrants: 0=TL, 1=TR, 2=BL, 3=BR; srcX[q] is the tile's left column in the strip.
+// skipY / skipC: leading destination luma / chroma rows not written, because the
+// overlay blend overwrites them whole (overlayCoveredTop).
 int composeGrid(const Planes& s, int srcW, int srcH, const Planes& d, int dstW, int dstH,
-                const int srcX[4], int camW, int camH) {
+                const int srcX[4], int camW, int camH, int skipY = 0, int skipC = 0) {
     if (camW <= 0 || camH <= 0 || (camW & 1) || (camH & 1)) return -10;
     if (dstW < 2 * camW || dstH < 2 * camH || srcH < camH) return -11;
     for (int q = 0; q < 4; q++) {
@@ -145,11 +147,11 @@ int composeGrid(const Planes& s, int srcW, int srcH, const Planes& d, int dstW, 
         const int ox = (q & 1) * camW;
         const int oy = (q >> 1) * camH;
         const int sx = srcX[q];
-        for (int r = 0; r < camH; r++) {
+        for (int r = std::max(0, skipY - oy); r < camH; r++) {
             memcpy(d.y + (size_t) (oy + r) * d.rowY + ox, s.y + (size_t) r * s.rowY + sx,
                    (size_t) camW);
         }
-        for (int r = 0; r < halfH; r++) {
+        for (int r = std::max(0, skipC - oy / 2); r < halfH; r++) {
             const size_t sRow = (size_t) r * s.rowUV;
             const size_t dRow = (size_t) (oy / 2 + r) * d.rowUV;
             if (interleaved) {
@@ -638,8 +640,8 @@ static void mixRowC(const uint16_t* t, uint8_t* ur, uint8_t* vr, int pixUV, Chro
     }
 }
 
-// 0 = blended, 1 = no overlay table yet, negative = rejected.
-int blendOverlay(const uint8_t* table, size_t tableCap, const Planes& d, int dstW, int dstH) {
+// blendOverlay's checks: 0 = it will blend, 1 = no overlay table yet, negative = rejected.
+static int overlayCheck(const uint8_t* table, size_t tableCap, const Planes& d, int dstW, int dstH) {
     if (!table || tableCap < 16 || ((uintptr_t) table & 3u) != 0) return -30;
     const int32_t* hdr = (const int32_t*) table;
     if (hdr[0] != kOverlayMagic) return -31;
@@ -652,6 +654,38 @@ int blendOverlay(const uint8_t* table, size_t tableCap, const Planes& d, int dst
     if (!fits(d.capY, h, d.rowY, w, 1)) return -35;
     if (!fits(d.capU, h / 2, d.rowUV, w / 2, d.pixUV)
             || !fits(d.capV, h / 2, d.rowUV, w / 2, d.pixUV)) return -36;
+    return 0;
+}
+
+// Leading rows that blendOverlay(table, d) will overwrite whole over columns
+// [0, coverW): baked opaque rows whose span starts at 0 and reaches coverW.
+// 0 when the table will not blend.
+void overlayCoveredTop(const uint8_t* table, size_t tableCap, const Planes& d, int dstW, int dstH,
+                       int coverW, int* rowsY, int* rowsC) {
+    *rowsY = 0;
+    *rowsC = 0;
+    if (coverW <= 0 || (coverW & 1) || overlayCheck(table, tableCap, d, dstW, dstH) != 0) return;
+    const int32_t* hdr = (const int32_t*) table;
+    const int w = hdr[1], h = hdr[2];
+    if (w < coverW) return;
+    const int32_t* spansY = hdr + 4;
+    const int32_t* spansC = spansY + (size_t) h * 2;
+    const OverlayBaked baked = overlayBaked(const_cast<uint8_t*>(table), w, h);
+    int y = 0;
+    while (y < h && baked.opaqueY[y] && spansY[y * 2] <= 0 && spansY[y * 2 + 1] >= coverW) y++;
+    int yc = 0;
+    while (yc < h / 2 && baked.opaqueC[yc] && spansC[yc * 2] <= 0
+            && spansC[yc * 2 + 1] >= coverW / 2) yc++;
+    *rowsY = y;
+    *rowsC = yc;
+}
+
+// 0 = blended, 1 = no overlay table yet, negative = rejected.
+int blendOverlay(const uint8_t* table, size_t tableCap, const Planes& d, int dstW, int dstH) {
+    const int check = overlayCheck(table, tableCap, d, dstW, dstH);
+    if (check != 0) return check;
+    const int32_t* hdr = (const int32_t*) table;
+    const int w = hdr[1], h = hdr[2];
     const int32_t* spansY = hdr + 4;
     const int32_t* spansC = spansY + (size_t) h * 2;
     const uint16_t* tabY = (const uint16_t*) (spansC + (size_t) (h / 2) * 2);
@@ -2033,13 +2067,22 @@ Java_com_overdrive_app_surveillance_CpuMosaicCompositor_nativeCompose(
         jint srcW, jint srcH,
         jobject dy, jobject du, jobject dv, jint dRowY, jint dRowUV, jint dPixUV,
         jint dstW, jint dstH,
-        jint x0, jint x1, jint x2, jint x3, jint camW, jint camH) {
+        jint x0, jint x1, jint x2, jint x3, jint camW, jint camH, jobject overlay) {
     odcpu::Planes s, d;
     if (!planesFrom(env, sy, su, sv, sRowY, sRowUV, sPixUV, &s)) return -1;
     if (!planesFrom(env, dy, du, dv, dRowY, dRowUV, dPixUV, &d)) return -2;
     const int xs[4] = {x0, x1, x2, x3};
     const int64_t t0 = odcpu::nowNs();
-    const int rc = odcpu::composeGrid(s, srcW, srcH, d, dstW, dstH, xs, camW, camH);
+    // Rows the overlay blend that follows will overwrite whole are not copied.
+    int skipY = 0, skipC = 0;
+    if (overlay) {
+        const uint8_t* t = (const uint8_t*) env->GetDirectBufferAddress(overlay);
+        const jlong cap = env->GetDirectBufferCapacity(overlay);
+        if (t && cap > 0) {
+            odcpu::overlayCoveredTop(t, (size_t) cap, d, dstW, dstH, 2 * camW, &skipY, &skipC);
+        }
+    }
+    const int rc = odcpu::composeGrid(s, srcW, srcH, d, dstW, dstH, xs, camW, camH, skipY, skipC);
     if (rc != 0) return rc;
     return (jlong) (odcpu::nowNs() - t0);
 }
