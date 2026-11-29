@@ -138,6 +138,8 @@ object UnifiedConfigManager {
     private const val IPC_RECONCILE_ATTEMPTS = 4
     private const val IPC_RECONCILE_DELAY_MS = 75L
     private const val CACHE_REVALIDATE_MS = 1000L
+    // Longest one parse is reused by content revalidation before a full reparse.
+    private const val CONTENT_REVALIDATE_MAX_MS = 5_000L
     // Upper bound on any wait for the config locks; the app main thread never waits.
     private const val LOCK_WAIT_MS = 10_000L
     private const val LOCK_POLL_MAX_MS = 50L
@@ -155,6 +157,17 @@ object UnifiedConfigManager {
     private var cachedConfig: JSONObject? = null
     private val lastModified = AtomicLong(0)
     private val lastFreshnessCheckNanos = AtomicLong(0)
+    private val freshnessGeneration = AtomicLong(0)
+
+    /** The exact text [config] was parsed from, recorded only where nothing was applied on top. */
+    private class CacheSource(
+        val generation: Long,
+        val config: JSONObject,
+        val text: String,
+        val parsedAtNanos: Long
+    )
+    @Volatile
+    private var cacheSource: CacheSource? = null
     @Volatile
     private var pendingRootPromotion: JSONObject? = null
     private val appPrivateBackupMonitor = Any()
@@ -163,11 +176,35 @@ object UnifiedConfigManager {
      * Record the freshness key (the file mtime) for the bytes now cached. Call
      * everywhere the cache is (re)populated. 0 = "force re-read next time".
      */
-    private fun stampFreshness(mtime: Long) {
+    private fun stampFreshness(mtime: Long): Long {
+        val generation = freshnessGeneration.incrementAndGet()
+        cacheSource = null
         lastModified.set(mtime)
         lastFreshnessCheckNanos.set(
             if (mtime > 0L) System.nanoTime() else 0L
         )
+        return generation
+    }
+
+    /**
+     * After the 1 s TTL, keep the cache when the file still holds exactly the text it was
+     * parsed from: the reparse would rebuild the same object. Same mtime and same-second
+     * guard as [isCacheFresh]; any difference, a newer stamp, a corruption latch or more
+     * than [CONTENT_REVALIDATE_MAX_MS] since the parse falls back to the full reload.
+     */
+    private fun revalidateCacheByContent(configFile: File, cached: JSONObject): Boolean {
+        val source = cacheSource ?: return false
+        if (source.config !== cached || corruptionDetected) return false
+        val stamped = lastModified.get()
+        if (stamped <= 0L || configFile.lastModified() != stamped) return false
+        if ((System.currentTimeMillis() / 1000L) <= (stamped / 1000L)) return false
+        val readStartNanos = System.nanoTime()
+        if (readStartNanos - source.parsedAtNanos >= java.util.concurrent.TimeUnit.MILLISECONDS
+                .toNanos(CONTENT_REVALIDATE_MAX_MS)) return false
+        val text = try { configFile.readText() } catch (e: Exception) { return false }
+        if (text != source.text || freshnessGeneration.get() != source.generation) return false
+        lastFreshnessCheckNanos.set(readStartNanos)
+        return true
     }
 
     /**
@@ -1347,6 +1384,10 @@ object UnifiedConfigManager {
             if (isCacheFresh(configFile)) {
                 return cached
             }
+            if (android.os.Process.myUid() == SHELL_DAEMON_UID
+                    && revalidateCacheByContent(configFile, cached)) {
+                return cached
+            }
         }
         
         val loaded = try {
@@ -1444,7 +1485,10 @@ object UnifiedConfigManager {
                     corruptionDetected = false
 
                     cachedConfig = config
-                    stampFreshness(configFile.lastModified())
+                    val publishedGeneration = stampFreshness(configFile.lastModified())
+                    if (!migrationNeeded) {
+                        cacheSource = CacheSource(publishedGeneration, config, content, System.nanoTime())
+                    }
                     // DEBUG-only: this fires on every genuine reparse (the mtime
                     // early-return above gates unchanged loads), so a 2-3Hz writer
                     // makes it the dominant logcat line. Each Log.d is a synchronous
