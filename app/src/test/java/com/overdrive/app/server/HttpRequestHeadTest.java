@@ -190,6 +190,9 @@ public class HttpRequestHeadTest {
         assertNull(chunked("0\r\n\r\n", 0));
         assertEquals("abc", chunked("3\nabc\n0\n\n", 3));
         failsWith(413, () -> chunked("2\r\nab\r\n2\r\ncd\r\n0\r\n\r\n", 3));
+        failsWith(413, () -> chunked("10000000000000000\r\n\r\n", 4));
+        failsWith(413, () -> chunked("ffffffffffffffff\r\n\r\n", 4));
+        failsWith(413, () -> chunked("7fffffffffffffff\r\n\r\n", 4));
         failsWith(400, () -> chunked("2\r\na", 4));
         failsWith(400, () -> chunked("1\r\naX\r\n0\r\n\r\n", 4));
         failsWith(400, () -> chunked("1\r\na\r\n0\r\nX: \rX\r\n\r\n", 4));

@@ -133,6 +133,7 @@ final class HttpRequestHead {
      * empty body, as {@link #readUtf8Body} does for Content-Length 0.
      */
     static String readChunkedUtf8Body(InputStream input, int maxBytes) throws IOException {
+        if (maxBytes < 0) throw new IllegalArgumentException("maxBytes");
         RequestBuffer body = null;
         LineBuffer line = new LineBuffer(16);
         byte[] buffer = null;
@@ -147,8 +148,13 @@ final class HttpRequestHead {
             for (int i = 0; i < hex.length(); i++) {
                 int digit = Character.digit(hex.charAt(i), 16);
                 if (digit < 0) throw new HeadException(400, "Invalid chunk size");
+                // Check before multiplying: an oversized hexadecimal length can
+                // otherwise wrap long and be mistaken for an empty/small chunk.
+                if (size > (Long.MAX_VALUE - digit) / 16L) {
+                    throw new HeadException(413, "Payload too large");
+                }
                 size = size * 16 + digit;
-                if (total + size > maxBytes) throw new HeadException(413, "Payload too large");
+                if (size > maxBytes - total) throw new HeadException(413, "Payload too large");
             }
             if (size == 0) break;
             // Tunnels can send body-less POSTs as chunked requests. Do not
