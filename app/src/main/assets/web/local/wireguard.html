@@ -76,11 +76,18 @@
                 <!-- Dashboard exposure preference (applied by wgproxy on restart) -->
                 <div class="card" style="margin-bottom:12px;">
                     <div class="card-body">
-                        <label>
-                            <input type="checkbox" id="wgExpose" disabled onchange="WG.setExpose(this)"
-                                   aria-describedby="wgExposeWarning wgExposeRestart">
-                            <span data-i18n="wireguard.expose_label">Dashboard reachable over WireGuard</span>
-                        </label>
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <label class="setting-name" for="wgExpose" data-i18n="wireguard.expose_label">Dashboard reachable over WireGuard</label>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="wgExpose" disabled onchange="WG.setExpose(this)"
+                                           aria-describedby="wgExposeWarning wgExposeRestart">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
                         <div class="hint" id="wgExposeWarning" data-i18n="wireguard.expose_warning">Every peer that can reach the car's tunnel address can open the login page. Restrict access on the WireGuard server.</div>
                         <div class="hint" id="wgExposeRestart" data-i18n="wireguard.expose_restart">This is the saved preference, not live reachability. Restart WireGuard on the car to apply changes.</div>
                     </div>

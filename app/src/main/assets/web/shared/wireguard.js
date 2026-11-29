@@ -148,7 +148,7 @@ var WG = {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ enabled: enabled })
         }).then(function (resp) {
-            return resp.json().then(function (result) {
+            return resp.json().catch(function () { return null; }).then(function (result) {
                 if (!resp.ok || !result || !result.success || result.expose_dashboard !== enabled) {
                     throw new Error((result && result.error) || self.T('errors.save_failed', 'Save failed'));
                 }
