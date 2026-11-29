@@ -152,6 +152,7 @@
         a.id = 'navUpdateLink';
         // aria-label doubles as the tooltip text in collapsed-rail variants.
         a.setAttribute('aria-label', 'Check for Updates');
+        a.setAttribute('data-i18n-attr', 'aria-label:update.check_for_updates');
         a.innerHTML =
             '<svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
             '<polyline points="23 4 23 10 17 10"/>' +
