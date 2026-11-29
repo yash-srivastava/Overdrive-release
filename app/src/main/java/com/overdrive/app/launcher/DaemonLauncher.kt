@@ -3,6 +3,7 @@ package com.overdrive.app.launcher
 import android.content.Context
 import android.provider.Settings
 import com.overdrive.app.logging.LogManager
+import com.overdrive.app.util.ShellProcessScripts
 
 /**
  * Launches daemon processes via ADB shell using app_process.
@@ -151,12 +152,11 @@ class DaemonLauncher(
          *         it can concatenate cleanly into a one-line payload.
          */
         fun psAwkKill(pattern: String): String =
-            "MY_PID=\$\$; ps -A -o PID,ARGS | grep -F '$pattern' | grep -v grep " +
-            "| awk '{print \$1}' | while read pid; do " +
-            "if [ \"\$pid\" != \"\$MY_PID\" ]; then kill -9 \$pid 2>/dev/null; fi; done"
+            ShellProcessScripts.psAwkKill(pattern)
 
         /** Newline-terminated form for use inside `buildString` script bodies. */
-        fun psAwkKillLine(pattern: String): String = psAwkKill(pattern) + "\n"
+        fun psAwkKillLine(pattern: String): String =
+            ShellProcessScripts.psAwkKillLine(pattern)
 
         const val CLOUDFLARED_STOPPED = "CLOUDFLARED_STOPPED"
         const val CLOUDFLARED_STILL_RUNNING = "CLOUDFLARED_STILL_RUNNING"
