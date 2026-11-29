@@ -288,6 +288,24 @@ public class Actions {
                         new Label("5", "automation.airflow_windscreen"),
                         new Label("6", "automation.airflow_face_feet_windscreen"),
                         new Label("7", "automation.airflow_face_windscreen"))));
+        // Front electric vent mode, per side (issue #1482: remote pre-heat from the BYD app turns
+        // swing on for both sides; a "power on" rule can now turn it off for the driver only).
+        // Same vent_mode command as the climate page; cars without electric vents refuse it.
+        addAction(new ApiAction(
+                new Label("ventMode", "automation.set_vent_mode"),
+                "automation.set_vent_mode_description",
+                "POST",
+                "/api/vehicle/climate",
+                "{\"action\":\"vent_mode\",\"side\":\"${side}\",\"mode\":\"${mode}\"}",
+                new EnumType(new Label("side", "automation.area"),
+                        new Label("driver", "automation.driver"),
+                        new Label("passenger", "automation.passenger")),
+                new EnumType(new Label("mode", "automation.vent_mode"),
+                        new Label("swing", "automation.vent_mode_swing"),
+                        new Label("free", "automation.vent_mode_free"),
+                        new Label("focus", "automation.vent_mode_focus"),
+                        new Label("avoid", "automation.vent_mode_avoid"),
+                        new Label("off", "automation.vent_mode_off"))));
         // ── Lighting breadth: welcome / reading / ambient-music (on/off), headlight level ──
         // Lights use target + enable(bool); the enum value maps to true/false in the body.
         addAction(new ApiAction(

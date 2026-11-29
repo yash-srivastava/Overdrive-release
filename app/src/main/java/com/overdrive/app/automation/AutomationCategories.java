@@ -66,7 +66,7 @@ public final class AutomationCategories {
                 "seat", "seatClimate", "seat_heat_driver", "seat_heat_passenger",
                 "seat_vent_driver", "seat_vent_passenger",
                 "acAuto", "acSync", "acAutoOff", "fanOnly", "steeringHeat", "recirculation", "airflow",
-                "frontDefrost", "rearDefrost", "maxCool", "airPurify", "acFanLevel");
+                "ventMode", "frontDefrost", "rearDefrost", "maxCool", "airPurify", "acFanLevel");
         // ── Windows / body / openings ──
         put(WINDOWS_BODY, "windows", "windowsAll", "windowsPreset", "windowState",
                 "windowOpenPercent", "sunroof", "sunshade", "sunshadeState", "tailgate", "mirror_fold",
