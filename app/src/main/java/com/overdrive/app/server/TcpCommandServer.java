@@ -16,6 +16,10 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * TCP Command Server - handles JSON commands from CameraDaemonClient.
@@ -29,6 +33,21 @@ public class TcpCommandServer {
 
     /** Consecutive bind failures, reset on a successful bind. */
     private int bindFailures;
+
+    private static final int TCP_CLIENT_THREADS = 16;
+    private static final int TCP_CLIENT_QUEUE = 32;
+    private final ExecutorService clientPool = new ThreadPoolExecutor(
+            TCP_CLIENT_THREADS,
+            TCP_CLIENT_THREADS,
+            0L,
+            TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(TCP_CLIENT_QUEUE),
+            r -> {
+                Thread t = new Thread(r, "TcpClient");
+                t.setDaemon(true);
+                return t;
+            },
+            new ThreadPoolExecutor.AbortPolicy());
 
     public TcpCommandServer(int port) {
         this.port = port;
@@ -54,7 +73,12 @@ public class TcpCommandServer {
                     try {
                         Socket client = serverSocket.accept();
                         CameraDaemon.log("TCP client connected: " + client.getRemoteSocketAddress());
-                        new Thread(() -> handleClient(client), "TcpClient-" + System.currentTimeMillis()).start();
+                        try {
+                            clientPool.execute(() -> handleClient(client));
+                        } catch (java.util.concurrent.RejectedExecutionException saturated) {
+                            CameraDaemon.log("WARN: TCP client pool saturated — closing peer");
+                            try { client.close(); } catch (Exception ignored) {}
+                        }
                     } catch (java.net.SocketException e) {
                         if (running) {
                             CameraDaemon.log("WARN: TCP socket error: " + e.getMessage());
@@ -63,9 +87,9 @@ public class TcpCommandServer {
                     }
                 }
                 
-                if (running) {
+                if (running && !interrupted()) {
                     CameraDaemon.log("TCP server restarting...");
-                    Thread.sleep(2000);
+                    sleepQuietly(2000);
                 }
                 
             } catch (java.net.BindException e) {
@@ -75,11 +99,12 @@ public class TcpCommandServer {
                     CameraDaemon.log("ERROR: TCP port " + port + " held by "
                             + PortOwner.describe(port));
                 }
-                try { Thread.sleep(5000); } catch (InterruptedException ie) {}
+                if (interrupted()) break;
+                sleepQuietly(5000);
             } catch (Exception e) {
                 CameraDaemon.log("ERROR: TCP server error: " + e.getMessage());
-                if (running) {
-                    try { Thread.sleep(3000); } catch (InterruptedException ie) {}
+                if (running && !interrupted()) {
+                    sleepQuietly(3000);
                 }
             }
         }
@@ -92,6 +117,23 @@ public class TcpCommandServer {
         try {
             if (serverSocket != null) serverSocket.close();
         } catch (Exception e) {}
+        clientPool.shutdownNow();
+    }
+
+    private static boolean interrupted() {
+        if (Thread.currentThread().isInterrupted()) {
+            Thread.currentThread().interrupt();
+            return true;
+        }
+        return false;
+    }
+
+    private static void sleepQuietly(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private void handleClient(Socket client) {

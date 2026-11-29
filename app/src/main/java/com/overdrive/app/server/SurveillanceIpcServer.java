@@ -18,8 +18,10 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * IPC server for surveillance configuration.
@@ -48,16 +50,24 @@ public class SurveillanceIpcServer implements Runnable {
     /** Consecutive bind failures, reset on a successful bind. */
     private int bindFailures;
 
-    // Cached thread pool (not fixed): persistent clients (IMU + GPS sidecars,
-    // peer daemons) now hold a worker blocked in readLine() for the life of
-    // their connection, so a fixed-8 pool could be saturated by a handful of
-    // long-lived holders + a burst of one-shot callers, starving the accept
-    // dispatch. A cached pool grows on demand and reaps idle threads after 60s,
-    // so steady state is ~one thread per live persistent connection plus
-    // transient threads for one-shot commands — no artificial ceiling, no idle
-    // cost when nothing is connected. Localhost JSON traffic, so thread count
-    // stays small in practice (a few persistent + brief one-shots).
-    private final ExecutorService threadPool = Executors.newCachedThreadPool();
+    // Persistent IPC clients block a worker for their connection lifetime, but an
+    // unbounded cached pool can still grow without limit under a connect burst.
+    // A bounded pool plus queue caps steady-state threads and pending accepts;
+    // saturation rejects with an explicit close+log rather than silent growth.
+    private static final int IPC_CLIENT_THREADS = 24;
+    private static final int IPC_CLIENT_QUEUE = 48;
+    private final ExecutorService threadPool = new ThreadPoolExecutor(
+            IPC_CLIENT_THREADS,
+            IPC_CLIENT_THREADS,
+            60L,
+            TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(IPC_CLIENT_QUEUE),
+            r -> {
+                Thread t = new Thread(r, "SurveillanceIpcClient");
+                t.setDaemon(true);
+                return t;
+            },
+            new ThreadPoolExecutor.AbortPolicy());
 
     // ABRP integration references (set by CameraDaemon)
     private static volatile com.overdrive.app.abrp.AbrpConfig abrpConfig;
@@ -187,6 +197,7 @@ public class SurveillanceIpcServer implements Runnable {
                         try {
                             threadPool.execute(() -> handleClient(client));
                         } catch (java.util.concurrent.RejectedExecutionException rej) {
+                            logger.warn("IPC client pool saturated — closing peer");
                             try { client.close(); } catch (Exception ignored) {}
                         }
                     } catch (java.net.SocketException se) {

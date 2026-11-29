@@ -1038,33 +1038,39 @@ public class TelegramBotDaemon {
      * The chosen processing lane owns the socket lifecycle (writes the response
      * and closes). All daemon threads so they don't pin shutdown.
      */
+    private static java.util.concurrent.ExecutorService boundedIpcPool(
+            String name, int threads, int queueDepth) {
+        return new java.util.concurrent.ThreadPoolExecutor(
+                threads,
+                threads,
+                0L,
+                java.util.concurrent.TimeUnit.MILLISECONDS,
+                new java.util.concurrent.ArrayBlockingQueue<>(queueDepth),
+                r -> {
+                    Thread t = new Thread(r, name);
+                    t.setDaemon(true);
+                    return t;
+                },
+                (r, pool) -> {
+                    log("IPC lane saturated — running inline: " + name
+                            + " (queue=" + queueDepth + ")");
+                    if (!pool.isShutdown()) {
+                        r.run();
+                    }
+                });
+    }
+
     private static final java.util.concurrent.ExecutorService IPC_WORKERS =
-            java.util.concurrent.Executors.newFixedThreadPool(2, r -> {
-                Thread t = new Thread(r, "TelegramIPCWorker");
-                t.setDaemon(true);
-                return t;
-            });
+            boundedIpcPool("TelegramIPCWorker", 2, 32);
 
     private static final java.util.concurrent.ExecutorService IPC_TEXT_WORKERS =
-            java.util.concurrent.Executors.newFixedThreadPool(3, r -> {
-                Thread t = new Thread(r, "TelegramIPCText");
-                t.setDaemon(true);
-                return t;
-            });
+            boundedIpcPool("TelegramIPCText", 3, 64);
 
     private static final java.util.concurrent.ExecutorService IPC_PHOTO_WORKERS =
-            java.util.concurrent.Executors.newFixedThreadPool(2, r -> {
-                Thread t = new Thread(r, "TelegramIPCPhoto");
-                t.setDaemon(true);
-                return t;
-            });
+            boundedIpcPool("TelegramIPCPhoto", 2, 32);
 
     private static final java.util.concurrent.ExecutorService IPC_MEDIA_WORKERS =
-            java.util.concurrent.Executors.newFixedThreadPool(2, r -> {
-                Thread t = new Thread(r, "TelegramIPCMedia");
-                t.setDaemon(true);
-                return t;
-            });
+            boundedIpcPool("TelegramIPCMedia", 2, 16);
 
     /** Heavy file uploads (clip/document) — the slow lane. */
     private static boolean isMediaIpcCommand(String action) {
@@ -1162,6 +1168,15 @@ public class TelegramBotDaemon {
             action = cmd.optString("cmd", "");
         } catch (Exception e) {
             log("IPC parse error: " + e.getMessage());
+            try {
+                PrintWriter writer = new PrintWriter(client.getOutputStream(), true);
+                JSONObject error = new JSONObject();
+                error.put("status", "error");
+                error.put("message", "Invalid JSON");
+                writer.println(error.toString());
+            } catch (Exception replyErr) {
+                log("IPC parse error reply failed: " + replyErr.getMessage());
+            }
             try { client.close(); } catch (Exception ignored) {}
             return;
         }
