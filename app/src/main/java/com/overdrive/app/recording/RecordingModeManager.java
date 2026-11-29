@@ -3744,7 +3744,7 @@ public class RecordingModeManager {
     
     private void persistMode(Mode mode) {
         try {
-            JSONObject recording = UnifiedConfigManager.getRecording();
+            JSONObject recording = new JSONObject(UnifiedConfigManager.getRecording().toString());
             recording.put("mode", mode.name());
             UnifiedConfigManager.setRecording(recording);
             logger.debug("Persisted mode: " + mode);
