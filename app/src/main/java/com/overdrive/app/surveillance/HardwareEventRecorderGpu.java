@@ -2465,7 +2465,7 @@ public class HardwareEventRecorderGpu {
                 preRecordBuffer = sharedPreRecordBuffer;
                 if (preRecordBuffer != null && !holdsSharedRing) {
                     holdsSharedRing = true;
-                    sharedRingUsers++;
+                    noteSharedRingAttached();
                 }
             }
         } else {
@@ -2707,12 +2707,31 @@ public class HardwareEventRecorderGpu {
         }
     }
 
-    /** An encoder let go of the shared ring; schedule the idle check when none holds it. */
-    private static void onSharedRingDetached(long nowMs) {
+    /** An encoder attached to the shared ring. Package-visible for tests. */
+    static void noteSharedRingAttached() {
+        synchronized (bufferLock) {
+            sharedRingUsers++;
+        }
+    }
+
+    /**
+     * Bookkeeping for an encoder letting go of the shared ring. Package-visible for tests.
+     *
+     * @return true when no encoder holds the ring any more and the idle release is due.
+     */
+    static boolean noteSharedRingDetached(long nowMs) {
         synchronized (bufferLock) {
             if (sharedRingUsers > 0) sharedRingUsers--;
-            if (sharedRingUsers > 0 || sharedPreRecordBuffer == null) return;
+            if (sharedRingUsers > 0 || sharedPreRecordBuffer == null) return false;
             sharedRingIdleSinceMs = nowMs;
+            return true;
+        }
+    }
+
+    /** An encoder let go of the shared ring; schedule the idle check when none holds it. */
+    private static void onSharedRingDetached(long nowMs) {
+        if (!noteSharedRingDetached(nowMs)) return;
+        synchronized (bufferLock) {
             try {
                 if (sharedRingReleaser == null) {
                     sharedRingReleaser = new java.util.concurrent.ScheduledThreadPoolExecutor(1, r -> {
@@ -2723,9 +2742,13 @@ public class HardwareEventRecorderGpu {
                     sharedRingReleaser.setKeepAliveTime(10, java.util.concurrent.TimeUnit.SECONDS);
                     sharedRingReleaser.allowCoreThreadTimeOut(true);
                 }
-                sharedRingReleaser.schedule(
-                        () -> releaseIdleSharedRing(android.os.SystemClock.elapsedRealtime()),
-                        SHARED_RING_IDLE_RELEASE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+                sharedRingReleaser.schedule(() -> {
+                    // Return the arena now: the cameras have been off for 2 minutes, and an
+                    // uncollected ring would still count against the next init's heap check.
+                    if (releaseIdleSharedRing(android.os.SystemClock.elapsedRealtime())) {
+                        Runtime.getRuntime().gc();
+                    }
+                }, SHARED_RING_IDLE_RELEASE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
             } catch (RuntimeException e) {
                 logger.warn("Pre-record ring idle release not scheduled: " + e.getMessage());
             }

@@ -77,12 +77,40 @@ public class HardwareEventRecorderGpuSharedRingIdleReleaseTest {
     }
 
     @Test
-    public void encodersAreCountedOnceAndUncountedOnRelease() throws IOException {
+    public void theLastDetachStartsTheIdlePeriod() throws Exception {
+        install();
+        HardwareEventRecorderGpu.noteSharedRingAttached();
+        HardwareEventRecorderGpu.noteSharedRingAttached();
+
+        assertFalse(HardwareEventRecorderGpu.noteSharedRingDetached(5_000L));
+        assertEquals(1, staticField("sharedRingUsers"));
+        assertTrue(HardwareEventRecorderGpu.noteSharedRingDetached(6_000L));
+        assertEquals(0, staticField("sharedRingUsers"));
+        assertEquals(6_000L, staticField("sharedRingIdleSinceMs"));
+        // A stray detach never underflows.
+        HardwareEventRecorderGpu.noteSharedRingDetached(7_000L);
+        assertEquals(0, staticField("sharedRingUsers"));
+    }
+
+    @Test
+    public void aRestartDuringTheIdlePeriodKeepsTheRing() throws Exception {
+        H264ByteRingBuffer ring = install();
+        HardwareEventRecorderGpu.noteSharedRingAttached();
+        assertTrue(HardwareEventRecorderGpu.noteSharedRingDetached(IDLE_SINCE));
+        HardwareEventRecorderGpu.noteSharedRingAttached();  // cameras back before the deadline
+
+        long due = IDLE_SINCE + HardwareEventRecorderGpu.SHARED_RING_IDLE_RELEASE_MS;
+        assertFalse(HardwareEventRecorderGpu.releaseIdleSharedRing(due));
+        assertSame(ring, staticField("sharedPreRecordBuffer"));
+
+        // Stopped again later: the earlier deadline no longer applies.
+        assertTrue(HardwareEventRecorderGpu.noteSharedRingDetached(due - 1_000L));
+        assertFalse(HardwareEventRecorderGpu.releaseIdleSharedRing(due));
+    }
+
+    @Test
+    public void releaseDetachesTheEncoderFromTheCount() throws IOException {
         String src = readRepositoryFile(ENCODER);
-        assertTrue(src.contains("preRecordBuffer = sharedPreRecordBuffer;\n"
-                + "                if (preRecordBuffer != null && !holdsSharedRing) {\n"
-                + "                    holdsSharedRing = true;\n"
-                + "                    sharedRingUsers++;"));
         assertTrue(src.contains("if (holdsSharedRing) {\n"
                 + "            holdsSharedRing = false;\n"
                 + "            onSharedRingDetached("));
