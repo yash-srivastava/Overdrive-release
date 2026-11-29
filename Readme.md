@@ -483,7 +483,7 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 The latest release in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
 
-### v66.0: Rebuilt Voice Assistant, Sealion 7 HDMI Projection, Dashcam View on the Timeline, Lower CPU Use & 160+ Improvements
+### v66.1: Rebuilt Voice Assistant, Sealion 7 HDMI Projection, Dashcam View on the Timeline, Lower CPU Use & 160+ Improvements
 
 #### ✨ New
 
@@ -496,11 +496,12 @@ The latest release in full, then earlier highlights. APKs and per-release notes 
 - **Custom Layouts** — The car's Trip A, Trip B and odometer on every layout, a bigger battery gauge and more readings in the builder.
 - **Automations** — Set target SOC accepts variables and live signals.
 - **Parked Bluetooth** — Turns off in a safe zone when locking is restricted there.
-- **Events** — A separate skip option for powered-on DVR clips in back-to-back playback, and fully played short clips count as watched.
+- **Events** — A separate skip option for powered-on DVR clips in back-to-back playback, fully played short clips count as watched, and the Timeline has a volume slider.
 - **Translations** — French is complete, and Traditional Chinese is 93% done.
 
 #### ⚡ Optimizations
 
+- **Half the Sentry AI CPU** — The object detector moves to a newer runtime that runs its main layers on the fast path: about half the CPU under constant motion on DiLink 3, with the same detections.
 - **Lighter dashcam recording** — The CPU dashcam compositor does 10–60% less work per frame in benchmarks, with identical output, and the factory dashcam follows the recording frame rate.
 - **Faster motion detection** — Parked motion analysis checks candidates in parallel and reuses its buffers.
 - **Less memory and storage wear** — The AI detector is freed while you drive, and the history databases save at clear points instead of writing 20 times a second.
@@ -515,6 +516,8 @@ The latest release in full, then earlier highlights. APKs and per-release notes 
 - **Trips** — Exports skip invalid GPS fixes, invalid electricity and fuel prices are refused before they're saved, and odd readings no longer cut a trip record short.
 - **Navigation map** — Invalid coordinates from search, saved places and routes are rejected instead of ending up at 0,0. Offline search accepts padded Plus Codes, and distances follow your number format.
 - **Automations** — Action-group backups survive a damaged settings file.
+- **Recordings player** — Clips start with your saved sound setting instead of unmuting late.
+- **Network** — An invalid hotspot data limit no longer removes the limit, the WireGuard dashboard setting can be changed from the web, and zero-padded MTU and keepalive values are accepted.
 - **Battery hold** — Works on firmware that can't report its current state.
 - **Dashboard** — Wi-Fi status refreshes before a network switch, and truncated network names are ignored.
 - **SafeKeep** — Trip CSV exports use the final trip energy and handle line breaks in text fields.
