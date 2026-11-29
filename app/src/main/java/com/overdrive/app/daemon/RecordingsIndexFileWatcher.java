@@ -41,7 +41,7 @@ import java.util.concurrent.Executors;
  *       finalised mp4 lands here. Upserts an index row.
  *   <li>{@code DELETE} / {@code MOVED_FROM} on {@code .mp4} — storage
  *       cleanup or external host PC delete. Drops the row.
- *   <li>{@code MODIFY}, {@code CLOSE_WRITE}, or {@code MOVED_TO} on
+ *   <li>{@code CLOSE_WRITE} or {@code MOVED_TO} on
  *       {@code .json} — sidecar updates after the MP4 has been indexed.
  *       SidecarGeoUpdater writes geo into the JSON; the index
  *       row created at mp4-close time has no place_short yet, so we re-upsert
@@ -75,11 +75,13 @@ public final class RecordingsIndexFileWatcher {
 
     private static final int MAX_PENDING_PATHS = 512;
 
+    // No MODIFY: it fires on every write of the clip being recorded (.mp4.tmp)
+    // and of every sidecar, and nothing here acts on it. Sidecars publish with
+    // CLOSE_WRITE (direct write) or MOVED_TO (atomic rename).
     private static final int EVENT_MASK =
             FileObserver.MOVED_TO
             | FileObserver.DELETE
             | FileObserver.MOVED_FROM
-            | FileObserver.MODIFY
             | FileObserver.CLOSE_WRITE;
 
     private static volatile RecordingsIndexFileWatcher INSTANCE;
@@ -323,8 +325,7 @@ public final class RecordingsIndexFileWatcher {
                         RecordingIndexEventQueue.Change.REFRESH);
             }
         } else if (path.endsWith(".json")
-                && (action & (FileObserver.MODIFY | FileObserver.CLOSE_WRITE
-                    | FileObserver.MOVED_TO)) != 0) {
+                && (action & (FileObserver.CLOSE_WRITE | FileObserver.MOVED_TO)) != 0) {
             // MOVED_TO is required for sidecars published via atomic rename.
             // Refresh the matching mp4 after the metadata writer closes it.
             String mp4Name = path.substring(0, path.length() - ".json".length()) + ".mp4";
