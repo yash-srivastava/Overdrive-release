@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dashboard_modern_vehicle_status">État du véhicule</string>
+    <string name="dashboard_modern_updating">Mise à jour de l\'état du véhicule</string>
+    <string name="dashboard_modern_vehicle_unavailable">Données du véhicule indisponibles</string>
+    <string name="dashboard_modern_vehicle_connected">Véhicule connecté</string>
+    <string name="dashboard_modern_battery">Batterie</string>
+    <string name="dashboard_modern_range">Autonomie estimée</string>
+    <string name="dashboard_modern_personalized_range">Autonomie personnalisée</string>
+    <string name="dashboard_modern_vehicle_range">Estimation du véhicule</string>
+    <string name="dashboard_modern_breakdown_ev">Électrique %1$d %2$s</string>
+    <string name="dashboard_modern_breakdown_fuel">Carburant %1$d %2$s</string>
+    <string name="dashboard_modern_breakdown_fuel_pct">Carburant %1$d %2$s (%3$.0f %%)</string>
+    <string name="dashboard_modern_percent">%1$.0f %%</string>
+    <string name="dashboard_modern_distance">%1$d %2$s</string>
+    <string name="dashboard_modern_charging">En recharge</string>
+    <string name="dashboard_modern_plugged_in">Branché</string>
+    <string name="dashboard_modern_charge_complete">Recharge terminée</string>
+    <string name="dashboard_modern_charge_fault">La recharge nécessite votre attention</string>
+    <string name="dashboard_modern_charge_power">%1$.1f kW</string>
+    <string name="dashboard_modern_charge_power_estimated">~%1$.1f kW</string>
+    <string name="dashboard_modern_charge_power_label">Puissance</string>
+    <string name="dashboard_modern_charge_eta_label">Temps restant</string>
+    <string name="dashboard_modern_charge_session_label">Cette session</string>
+    <string name="dashboard_modern_charge_session">%1$.1f kWh</string>
+    <string name="dashboard_modern_minutes">%1$d min</string>
+    <string name="dashboard_modern_hours_minutes">%1$d h %2$d min</string>
+    <string name="dashboard_modern_storage_summary">%1$s utilisés · %2$s libres</string>
+    <string name="dashboard_modern_storage_unavailable">Stockage indisponible</string>
+    <string name="dashboard_modern_clips_today">%1$d clips aujourd\'hui</string>
+    <string name="dashboard_modern_recordings_unavailable">Enregistrements indisponibles</string>
+    <string name="dashboard_modern_recent_activity">Activité récente</string>
+    <string name="dashboard_modern_activity_loading">Chargement de l\'activité récente</string>
+    <string name="dashboard_modern_no_activity">Aucune activité récente</string>
+    <string name="dashboard_modern_activity_unavailable">Activité récente indisponible</string>
+    <string name="dashboard_ai_insight_kicker">Analyse IA</string>
+    <string name="dashboard_ai_insight_default_title">Résumé du véhicule</string>
+    <string name="dashboard_ai_insight_open">Afficher l\'analyse IA complète</string>
+    <string name="dashboard_ai_insight_collapse">Réduire l\'analyse IA</string>
+    <string name="dashboard_modern_quick_actions">Actions rapides</string>
+    <string name="dashboard_modern_remote_details">Détails de connexion</string>
+    <string name="dashboard_modern_expand_remote">Afficher les détails de l\'accès à distance</string>
+    <string name="dashboard_modern_collapse_remote">Masquer les détails de l\'accès à distance</string>
+</resources>

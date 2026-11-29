@@ -62,7 +62,10 @@ def flat(d, pre=''):
 
 def android_files():
     d = os.path.join(ROOT, 'res', 'values')
-    return sorted(f for f in os.listdir(d) if f.endswith('.xml') and (f.startswith('strings') or f.endswith('_strings.xml')))
+    def has_strings(f):  # strings kept next to other resources, e.g. dashboard_modern_resources.xml
+        with open(os.path.join(d, f), encoding='utf-8') as fh:
+            return re.search(r'<(string|plurals)\s', fh.read()) is not None
+    return sorted(f for f in os.listdir(d) if f.endswith('.xml') and (f.startswith('strings') or f.endswith('_strings.xml') or has_strings(f)))
 
 
 def adir(lang):

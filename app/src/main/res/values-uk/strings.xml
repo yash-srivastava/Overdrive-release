@@ -765,7 +765,6 @@
          greeting) — pairs with the OVERDRIVE overline above and the live
          status row of chips below. Locale catalogs auto-translate. -->
     <string name="dashboard_hero_headline">На годиннику</string>
-    <string name="dashboard_modern_vehicle_status">Стан автомобіля</string>
     <string name="dashboard_subtitle_all_systems">Всі системи онлайн</string>
     <string name="dashboard_subtitle_some_offline">%1$d of %2$d services online</string>
     <string name="dashboard_subtitle_no_tunnel">Дистанційний доступ офлайн</string>

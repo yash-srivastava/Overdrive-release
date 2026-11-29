@@ -1387,7 +1387,6 @@ Questa azione non puo essere annullata.</string>
     <string name="projection_preset_right">Metà destra</string>
     <string name="projection_preset_center">Centro</string>
     <string name="projection_lock_aspect">Mantieni l\'aspetto del cluster</string>
-    <string name="dashboard_modern_vehicle_status">Stato del veicolo</string>
     <string name="vehicle_dialog_detection">Rilevamento: %1$s</string>
     <string name="vehicle_dialog_detection_auto">Automatico</string>
     <string name="vehicle_dialog_detection_manual">Manuale</string>
