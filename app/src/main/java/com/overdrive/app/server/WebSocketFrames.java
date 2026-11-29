@@ -134,6 +134,8 @@ final class WebSocketFrames {
         byte[] text = reason == null
                 ? new byte[0] : reason.getBytes(StandardCharsets.UTF_8);
         int length = Math.min(123, text.length);
+        // Reasons are localized: cut on a character boundary, browsers reject invalid UTF-8.
+        while (length > 0 && length < text.length && (text[length] & 0xC0) == 0x80) length--;
         byte[] payload = new byte[2 + length];
         payload[0] = (byte) ((code >>> 8) & 0xFF);
         payload[1] = (byte) (code & 0xFF);
