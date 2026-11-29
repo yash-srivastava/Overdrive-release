@@ -871,7 +871,7 @@ var VC = {
         // Sanity check — if Three.js failed to load (e.g. local extraction failed),
         // bail with a clear message instead of throwing in the loader constructor.
         if (typeof THREE === 'undefined' || !THREE.GLTFLoader) {
-            this._showModelError('3D engine failed to load. Tap Retry to reload.');
+            this._showModelError(BYD.i18n.t('vehicle.engine_load_failed_retry'));
             return;
         }
 
@@ -908,7 +908,7 @@ var VC = {
         if (this._modelLoadTimeout) clearTimeout(this._modelLoadTimeout);
         this._modelLoadTimeout = setTimeout(function() {
             if (!self._modelLoadComplete) {
-                self._showModelError('Model load timed out. Tap Retry.');
+                self._showModelError(BYD.i18n.t('vehicle.model_load_timeout'));
             }
         }, 60000);  // 60s — generous enough to cover a ~2MB download on slow head-unit LTE
 

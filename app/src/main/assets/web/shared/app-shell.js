@@ -180,7 +180,7 @@
             +       '<span class="brand-version" id="appVersion"></span>'
             +     '</div>'
             +   '</a>'
-            +   '<button class="sidebar-close" type="button" aria-label="Close menu">'
+            +   '<button class="sidebar-close" type="button" aria-label="Close menu" data-i18n-attr="aria-label:nav.close_menu">'
             +     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">'
             +       '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>'
             +     '</svg>'
@@ -433,7 +433,7 @@
         header.className = 'mobile-header';
         header.setAttribute('data-auto-mobile-header', '1');
         header.innerHTML =
-            '<button class="menu-toggle" type="button" aria-label="Open menu" aria-expanded="false">' +
+            '<button class="menu-toggle" type="button" aria-label="Open menu" data-i18n-attr="aria-label:dashboard.aria_open_menu" aria-expanded="false">' +
               '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">' +
                 '<line x1="4" x2="20" y1="12" y2="12"/>' +
                 '<line x1="4" x2="20" y1="6" y2="6"/>' +

@@ -607,7 +607,7 @@ window.SK = (function () {
 
     function syncNow() {
         api('POST', '/api/safekeep/run', {}).then(function (r) {
-            toast(r.success ? t('safekeep.syncing', 'Checking for uploads now') : (r.message || 'Error'), r.success ? 'success' : 'error');
+            toast(r.success ? t('safekeep.syncing', 'Checking for uploads now') : (r.message || t('common.error', 'Error')), r.success ? 'success' : 'error');
             setTimeout(refreshStatus, 800);
         });
     }
@@ -1022,7 +1022,7 @@ window.SK = (function () {
 
     function saveNewDest(m, payload) {
         api('POST', '/api/safekeep/dest/add', payload).then(function (r) {
-            if (!r.success) { toast(r.message || r.error || 'Error', 'error'); return; }
+            if (!r.success) { toast(r.message || r.error || t('common.error', 'Error'), 'error'); return; }
             m.close();
             load().then(function () { testDest(r.id); });
         });
@@ -1172,7 +1172,7 @@ window.SK = (function () {
                         var sec = collectCredentials(d);
                         if (sec) patch.secrets = sec;
                         api('POST', '/api/safekeep/dest/update', patch).then(function (r) {
-                            if (!r.success) { toast(r.message || r.error || 'Error', 'error'); return; }
+                            if (!r.success) { toast(r.message || r.error || t('common.error', 'Error'), 'error'); return; }
                             mm.close();
                             toast(t('safekeep.saved', 'Saved'), 'success');
                             load();
@@ -1214,7 +1214,7 @@ window.SK = (function () {
     /** Recovery kit: the secret key is shown once and never stored on the car. */
     function generateKey(onRecipient) {
         api('POST', '/api/safekeep/keys/generate', {}).then(function (r) {
-            if (!r.success) { toast(r.message || 'Error', 'error'); return; }
+            if (!r.success) { toast(r.message || t('common.error', 'Error'), 'error'); return; }
             // In the car app the kit leaves as a QR scan or a copy: a file would stay on the car.
             var inCar = typeof window.AndroidBridge !== 'undefined'
                 || document.documentElement.getAttribute('data-android-embed') === '1';
@@ -1264,7 +1264,7 @@ window.SK = (function () {
             t('safekeep.remove', 'Remove'), true).then(function (yes) {
             if (!yes) return;
             api('POST', '/api/safekeep/dest/remove', { id: id }).then(function (r) {
-                toast(r.success ? t('safekeep.removed', 'Removed') : (r.message || 'Error'), r.success ? 'success' : 'error');
+                toast(r.success ? t('safekeep.removed', 'Removed') : (r.message || t('common.error', 'Error')), r.success ? 'success' : 'error');
                 load();
             });
         });
@@ -1493,7 +1493,7 @@ window.SK = (function () {
         });
         api('POST', '/api/safekeep/config', { routes: routes }).then(function (r) {
             if (!r.success) {
-                toast(r.error === 'bad_conditions' ? t('safekeep.err_conditions', 'One of the conditions is incomplete') : (r.message || r.error || 'Error'), 'error');
+                toast(r.error === 'bad_conditions' ? t('safekeep.err_conditions', 'One of the conditions is incomplete') : (r.message || r.error || t('common.error', 'Error')), 'error');
                 return;
             }
             toast(t('safekeep.saved', 'Saved'), 'success');
@@ -1627,7 +1627,7 @@ window.SK = (function () {
         };
         var notify = { needsAuth: checked('skNotifyAuth'), quota: checked('skNotifyQuota'), mobileCap: checked('skNotifyMobile'), evidenceSaved: checked('skNotifySaved') };
         api('POST', '/api/safekeep/config', { limits: limits, notify: notify, vehicleName: val('skVehicleName').trim() || 'My Car', webhooks: state.webhooks }).then(function (r) {
-            toast(r.success ? t('safekeep.saved', 'Saved') : (r.message || r.error || 'Error'), r.success ? 'success' : 'error');
+            toast(r.success ? t('safekeep.saved', 'Saved') : (r.message || r.error || t('common.error', 'Error')), r.success ? 'success' : 'error');
             if (r.success) load();
         });
     }
@@ -1745,7 +1745,7 @@ window.SK = (function () {
                     if (!yes) return;
                     return api('POST', '/api/safekeep/restore/settings', { dest: dest, ref: f.ref, name: f.name, identity: identity, apply: true }).then(function (a) {
                         setv('skRestoreIdentity', '');
-                        out.innerHTML = esc(a.message || (a.success ? t('safekeep.saved', 'Saved') : 'Error')) + (a.restartRequired ? ' ' + esc(t('safekeep.restart_needed', 'Restart OverDrive to finish.')) : '');
+                        out.innerHTML = esc(a.message || (a.success ? t('safekeep.saved', 'Saved') : t('common.error', 'Error'))) + (a.restartRequired ? ' ' + esc(t('safekeep.restart_needed', 'Restart OverDrive to finish.')) : '');
                     });
                 });
             });
@@ -1755,7 +1755,7 @@ window.SK = (function () {
     function backfillTrips() {
         if (!requireOn()) return;
         api('POST', '/api/safekeep/backfill/trips', { days: parseInt(val('skBackfillDays'), 10) || 0 }).then(function (r) {
-            toast(r.success ? t('safekeep.trips_queued', 'Past trips are being queued') : (r.message || 'Error'), r.success ? 'success' : 'error');
+            toast(r.success ? t('safekeep.trips_queued', 'Past trips are being queued') : (r.message || t('common.error', 'Error')), r.success ? 'success' : 'error');
         });
     }
 
