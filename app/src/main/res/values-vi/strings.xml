@@ -1569,7 +1569,6 @@
     <string name="network_warn_body">Màn hình này chỉ có một ăng-ten WiFi, nên không thể vừa phát điểm truy cập vừa ở trên một mạng WiFi cùng lúc. Khi điểm phát bật, xe ngắt kết nối WiFi và dùng dữ liệu di động của SIM tích hợp cho chính nó và cho mọi thiết bị đã kết nối. WiFi sẽ trở lại khi bạn tắt điểm phát.</string>
     <string name="network_warn_continue">Bật điểm phát</string>
     <string name="network_warn_cancel">Hủy</string>
-    <string name="dashboard_modern_vehicle_status">Trạng thái xe</string>
     <string name="vehicle_dialog_detection">Phát hiện: %1$s</string>
     <string name="vehicle_dialog_detection_auto">Tự động</string>
     <string name="vehicle_dialog_detection_manual">Thủ công</string>

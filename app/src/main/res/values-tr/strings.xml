@@ -1356,7 +1356,6 @@
     <string name="projection_status_mirror_unavailable">Yansıma kullanılamıyor</string>
     <string name="projection_fullscreen_enter">Tam ekran</string>
     <string name="projection_fullscreen_exit">Tam ekrandan çık</string>
-    <string name="dashboard_modern_vehicle_status">Araç durumu</string>
     <string name="vehicle_dialog_detection">Algılama: %1$s</string>
     <string name="vehicle_dialog_detection_auto">Otomatik</string>
     <string name="vehicle_dialog_detection_manual">Manuel</string>

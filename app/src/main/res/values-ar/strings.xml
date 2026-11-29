@@ -1418,7 +1418,6 @@
     <string name="projection_autostart_need_app">قم بإسقاط تطبيق أولا، ثم قم بتشغيل هذا.</string>
     <string name="projection_autostart_conflict_confirm">استخدم هذا التطبيق</string>
     <string name="projection_app_uninstalled">لم يعد هذا التطبيق مثبّتا.</string>
-    <string name="dashboard_modern_vehicle_status">حالة السيارة</string>
     <string name="vehicle_dialog_detection">الكشف: %1$s</string>
     <string name="vehicle_dialog_detection_auto">تلقائي</string>
     <string name="vehicle_dialog_detection_manual">يدوي</string>

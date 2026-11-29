@@ -1346,7 +1346,6 @@
     <string name="projection_status_mirror_unavailable">ภาพสะท้อนไม่พร้อมใช้งาน</string>
     <string name="projection_fullscreen_enter">เต็มหน้าจอ</string>
     <string name="projection_fullscreen_exit">ออกจากโหมดเต็มหน้าจอ</string>
-    <string name="dashboard_modern_vehicle_status">สถานะรถ</string>
     <string name="vehicle_dialog_detection">การตรวจจับ: %1$s</string>
     <string name="vehicle_dialog_detection_auto">อัตโนมัติ</string>
     <string name="vehicle_dialog_detection_manual">กำหนดเอง</string>

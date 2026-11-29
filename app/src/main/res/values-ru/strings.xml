@@ -1405,7 +1405,6 @@
     <string name="projection_preset_right">Правая половина</string>
     <string name="projection_preset_center">По центру</string>
     <string name="projection_lock_aspect">Сохранять аспект кластера</string>
-    <string name="dashboard_modern_vehicle_status">Состояние автомобиля</string>
     <string name="vehicle_dialog_detection">Определение: %1$s</string>
     <string name="vehicle_dialog_detection_auto">Автоматически</string>
     <string name="vehicle_dialog_detection_manual">Вручную</string>

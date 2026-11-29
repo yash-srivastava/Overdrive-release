@@ -1346,7 +1346,6 @@
     <string name="projection_status_mirror_unavailable">미러를 사용할 수 없음</string>
     <string name="projection_fullscreen_enter">전체 화면</string>
     <string name="projection_fullscreen_exit">전체 화면 종료</string>
-    <string name="dashboard_modern_vehicle_status">차량 상태</string>
     <string name="vehicle_dialog_detection">감지: %1$s</string>
     <string name="vehicle_dialog_detection_auto">자동</string>
     <string name="vehicle_dialog_detection_manual">수동</string>
