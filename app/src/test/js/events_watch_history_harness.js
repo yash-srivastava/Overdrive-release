@@ -11,7 +11,9 @@ const source = fs.readFileSync(path.resolve(__dirname,
 function setup() {
     const requests = [];
     const timers = new Map();
+    const intervals = new Map();
     let nextTimer = 0;
+    let nextInterval = 0;
     const listeners = {};
     const list = { innerHTML: 'existing cards' };
     const card = { dataset: { recordingKey: 'clip' }, classList: { add() {} } };
@@ -28,6 +30,12 @@ function setup() {
         console: { error() {}, warn() {} },
         setTimeout(callback) { const id = ++nextTimer; timers.set(id, callback); return id; },
         clearTimeout(id) { timers.delete(id); },
+        setInterval(callback, delay) {
+            const id = ++nextInterval;
+            intervals.set(id, { callback, delay });
+            return id;
+        },
+        clearInterval(id) { intervals.delete(id); },
         fetch(url, options) {
             return new Promise((resolve, reject) => requests.push({ url, options, resolve, reject }));
         }
@@ -43,7 +51,7 @@ function setup() {
     events.updatePagination = events._refreshRecordingNav = () => {};
     let renders = 0;
     events.renderRecordings = () => { renders++; };
-    return { events, document, list, clip, requests, timers, listeners, renders: () => renders };
+    return { events, document, list, clip, requests, timers, intervals, listeners, renders: () => renders };
 }
 
 function reply(request, recordings) {
@@ -221,6 +229,46 @@ async function run() {
         events._refreshAfterReconnect();
         assert.strictEqual(requests.length, 2);
         reply(requests[1], [{ ...clip, watched: true }]);
+    }
+    // An already-open list periodically reconciles watched state from the daemon.
+    {
+        const { events, document, clip, requests, intervals } = setup();
+        events._startWatchHistorySync();
+        assert.strictEqual(intervals.size, 1);
+        const poll = Array.from(intervals.values())[0];
+        assert.strictEqual(poll.delay, 30000);
+        document.hidden = true;
+        await poll.callback();
+        assert.strictEqual(requests.length, 0, 'hidden tabs do not poll');
+        document.hidden = false;
+        events._listHidden = () => true;
+        await poll.callback();
+        assert.strictEqual(requests.length, 0, 'Timeline mode does not poll the hidden list');
+        events._listHidden = () => false;
+        const refresh = poll.callback();
+        assert.strictEqual(requests.length, 1);
+        reply(requests[0], [{ ...clip, watched: true }]);
+        await refresh;
+        assert.strictEqual(events.recordings[0].watched, true);
+        events._stopWatchHistorySync();
+        assert.strictEqual(intervals.size, 0);
+    }
+    // A transient watched-write failure is retried before the clip is left unwatched.
+    {
+        const { events, clip, requests, timers } = setup();
+        events._watchActiveKey = clip.id;
+        const write = events._persistWatched(clip, clip.id);
+        assert.strictEqual(requests.length, 1);
+        requests[0].reject(new Error('connection reset'));
+        await new Promise(resolve => setImmediate(resolve));
+        assert.strictEqual(timers.size, 1);
+        const retry = Array.from(timers.values())[0];
+        timers.clear();
+        retry();
+        assert.strictEqual(requests.length, 2);
+        requests[1].resolve({ ok: true, json: async () => ({ success: true }) });
+        await write;
+        assert.strictEqual(clip.watched, true);
     }
     console.log('events_watch_history_harness: all scenarios passed');
 }

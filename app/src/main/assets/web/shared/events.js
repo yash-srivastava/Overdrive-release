@@ -21,8 +21,10 @@ BYD.events = {
     // Mark after 2.5 seconds of playback, or completion of a shorter clip.
     // The server fingerprints the file so replacements stay unwatched.
     _WATCHED_AFTER_MS: 2500,
+    _WATCH_SYNC_INTERVAL_MS: 30000,
     _watchActiveKey: null,
     _watchTimer: null,
+    _watchSyncTimer: null,
     _watchShortPlayback: false,
     _watchWrites: new Set(),
     _watchListenersReady: false,
@@ -949,19 +951,23 @@ BYD.events = {
         });
         observer.observe(calendarPopup, { attributes: true, attributeFilter: ['class'] });
 
-        // Stop inflight polling when the page is unloaded or hidden — without
-        // this, setInterval keeps firing in the background after the user
-        // navigates away (BFCache visit, swipe-to-back PWA gesture, etc.).
-        // visibilitychange covers tab-hidden too, since the platform may not
-        // run setInterval reliably while hidden anyway.
-        const stopOnExit = () => this.stopInflightPolling();
+        // Stop page polling when it is unloaded or hidden. visibilitychange
+        // covers tab-hidden too, since background timers are not reliable.
+        const stopOnExit = () => {
+            this.stopInflightPolling();
+            this._stopWatchHistorySync();
+        };
         window.addEventListener('pagehide', stopOnExit);
         window.addEventListener('beforeunload', stopOnExit);
         window.addEventListener('pageshow', (event) => {
-            if (event.persisted) this._refreshWatchHistory();
+            if (event.persisted) {
+                this._startWatchHistorySync();
+                this._refreshWatchHistory();
+            }
         });
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'hidden') { stopOnExit(); return; }
+            this._startWatchHistorySync();
             // Coming back to the foreground: the index-down retry is a ONE-SHOT
             // timer, so stopOnExit() above didn't just pause it — it destroyed
             // the only thing that would ever recover the page. (The inflight
@@ -973,6 +979,22 @@ BYD.events = {
             }
             this._refreshWatchHistory();
         });
+        this._startWatchHistorySync();
+    },
+
+    // Keep an already-open list in step with other phones, browsers and access paths.
+    _startWatchHistorySync() {
+        if (this._watchSyncTimer !== null) return;
+        this._watchSyncTimer = setInterval(() => {
+            if (document.hidden || this._listHidden() || this._listPending || this._indexDown) return;
+            return this._refreshWatchHistory();
+        }, this._WATCH_SYNC_INTERVAL_MS);
+    },
+
+    _stopWatchHistorySync() {
+        if (this._watchSyncTimer === null) return;
+        clearInterval(this._watchSyncTimer);
+        this._watchSyncTimer = null;
     },
 
     // LAN and tunnel URLs have separate page instances. Re-read daemon state
@@ -2462,38 +2484,58 @@ BYD.events = {
     },
 
     async _writeWatched(rec, key) {
-        try {
-            const response = await fetch('/api/recordings/id/' + encodeURIComponent(rec.id)
-                    + '/watched', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ sizeBytes: rec.size, mp4Mtime: rec.mp4Mtime })
-            });
-            if (!response.ok) throw new Error('HTTP ' + response.status);
-            const result = await response.json();
-            if (!result.success) throw new Error('Watched status not saved');
-            rec.watched = true;
-            this._watchRevision++;
-            // The list may have been reloaded while the POST was in flight.
-            const current = this.findRecording(key);
-            if (this._activeRecording && this._activeRecording.id === rec.id
-                    && this._activeRecording.size === rec.size
-                    && this._activeRecording.mp4Mtime === rec.mp4Mtime) {
-                this._activeRecording.watched = true;
-            }
-            if (current && current.id === rec.id && current.size === rec.size
-                    && current.mp4Mtime === rec.mp4Mtime) current.watched = true;
-            if (current && current.id === rec.id && current.size === rec.size
-                    && current.mp4Mtime === rec.mp4Mtime) {
-                document.querySelectorAll('.recording-card[data-recording-key]').forEach(card => {
-                    if (card.dataset.recordingKey === key) card.classList.add('watched');
+        const retryDelays = [1000, 2000, 4000];
+        let lastError = null;
+        for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+            try {
+                const response = await fetch('/api/recordings/id/' + encodeURIComponent(rec.id)
+                        + '/watched', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ sizeBytes: rec.size, mp4Mtime: rec.mp4Mtime })
                 });
+                if (!response.ok) {
+                    const retryable = response.status === 404 || response.status === 408
+                        || response.status === 429 || response.status >= 500;
+                    if (!retryable || attempt === retryDelays.length) {
+                        lastError = new Error('HTTP ' + response.status);
+                        break;
+                    }
+                } else {
+                    const result = await response.json();
+                    if (result && result.success) {
+                        rec.watched = true;
+                        this._watchRevision++;
+                        // The list may have been reloaded while the POST was in flight.
+                        const current = this.findRecording(key);
+                        if (this._activeRecording && this._activeRecording.id === rec.id
+                                && this._activeRecording.size === rec.size
+                                && this._activeRecording.mp4Mtime === rec.mp4Mtime) {
+                            this._activeRecording.watched = true;
+                        }
+                        if (current && current.id === rec.id && current.size === rec.size
+                                && current.mp4Mtime === rec.mp4Mtime) current.watched = true;
+                        if (current && current.id === rec.id && current.size === rec.size
+                                && current.mp4Mtime === rec.mp4Mtime) {
+                            document.querySelectorAll('.recording-card[data-recording-key]').forEach(card => {
+                                if (card.dataset.recordingKey === key) card.classList.add('watched');
+                            });
+                        }
+                        return true;
+                    }
+                    lastError = new Error('Watched status not saved');
+                    if (attempt === retryDelays.length) break;
+                }
+            } catch (error) {
+                lastError = error;
+                if (attempt === retryDelays.length) break;
             }
-        } catch (error) {
-            // Keep the card unwatched on write failure. Reopening the clip
-            // can retry; never claim persistence that did not succeed.
-            console.warn('[events] Unable to persist watched state:', error);
+            await new Promise(resolve => setTimeout(resolve, retryDelays[attempt]));
         }
+        // Keep the card unwatched on failure; a later playback can retry.
+        console.warn('[events] Unable to persist watched state:', lastError);
+        return false;
     },
 
     playVideo(recordingKey) {
