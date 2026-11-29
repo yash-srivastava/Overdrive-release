@@ -1211,7 +1211,7 @@ public class SurveillanceApiHandler {
                     com.overdrive.app.camera.camera2.Camera2AvmBackend.CONFIG_SLICE_ORDER_KEY)) {
                 if (!com.overdrive.app.camera.camera2.Camera2Platform.isSelected()) {
                     HttpResponse.sendJsonError(out,
-                        "The 360 camera order is only available in Camera2 360 mode");
+                        Messages.get("errors.surveillance_camera_order_camera2_only"));
                     return;
                 }
                 String normalized = com.overdrive.app.camera.camera2.Camera2AvmBackend
@@ -1220,7 +1220,7 @@ public class SurveillanceApiHandler {
                             .CONFIG_SLICE_ORDER_KEY, ""));
                 if (normalized == null) {
                     HttpResponse.sendJsonError(out,
-                        "The 360 camera order must name F, R, L and B once each, e.g. B;L;R;F");
+                        Messages.get("errors.surveillance_camera_order_invalid"));
                     return;
                 }
                 org.json.JSONObject camCfg = new org.json.JSONObject();
@@ -1229,7 +1229,7 @@ public class SurveillanceApiHandler {
                     normalized);
                 if (!com.overdrive.app.config.UnifiedConfigManager
                         .updateSection("camera", camCfg)) {
-                    HttpResponse.sendJsonError(out, "Could not persist the 360 camera order");
+                    HttpResponse.sendJsonError(out, Messages.get("errors.surveillance_camera_order_persist_failed"));
                     return;
                 }
                 CameraDaemon.log(normalized.isEmpty()
@@ -2339,7 +2339,7 @@ public class SurveillanceApiHandler {
             if (configJson.has("manualCameraId")) {
                 if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
                     HttpResponse.sendJsonError(out,
-                        "Manual camera IDs are unavailable in DiLink 5 mode");
+                        Messages.get("errors.surveillance_manual_camera_id_dilink5"));
                     return;
                 }
                 int camId = configJson.optInt("manualCameraId", -1);
@@ -2372,7 +2372,7 @@ public class SurveillanceApiHandler {
                         CameraDaemon.log("Failed to persist manual camera ID " + camId
                             + " — UnifiedConfigManager.updateSection returned false");
                         HttpResponse.sendJsonError(out,
-                            "Could not persist camera config (filesystem permission?)");
+                            Messages.get("errors.surveillance_camera_config_persist_failed"));
                         return;
                     }
                     CameraDaemon.log("Manual camera ID set: " + camId
@@ -2401,7 +2401,7 @@ public class SurveillanceApiHandler {
                         + laneEnabled
                         + " — UnifiedConfigManager.updateSection returned false");
                     HttpResponse.sendJsonError(out,
-                        "Could not persist camera config (filesystem permission?)");
+                        Messages.get("errors.surveillance_camera_config_persist_failed"));
                     return;
                 }
                 CameraDaemon.log("decoupledEncoderLane set to " + laneEnabled
@@ -2416,7 +2416,7 @@ public class SurveillanceApiHandler {
                 if (!com.overdrive.app.camera.CameraConfigResolver.saveRecordingEngineMode(engine)) {
                     CameraDaemon.log("Failed to persist recordingEngine=" + engine);
                     HttpResponse.sendJsonError(out,
-                        "Could not persist camera config (filesystem permission?)");
+                        Messages.get("errors.surveillance_camera_config_persist_failed"));
                     return;
                 }
                 CameraDaemon.log("recordingEngine set to " + (engine.isEmpty() ? "auto" : engine)
@@ -2427,7 +2427,7 @@ public class SurveillanceApiHandler {
                     && configJson.optBoolean("clearManualCameraId", false)) {
                 if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
                     HttpResponse.sendJsonError(out,
-                        "Manual camera IDs are unavailable in DiLink 5 mode");
+                        Messages.get("errors.surveillance_manual_camera_id_dilink5"));
                     return;
                 }
                 com.overdrive.app.camera.ResolvedCameraConfig resolvedCamera =
@@ -2451,7 +2451,7 @@ public class SurveillanceApiHandler {
                     CameraDaemon.log("Failed to clear manual camera ID — "
                         + "UnifiedConfigManager.updateSection returned false");
                     HttpResponse.sendJsonError(out,
-                        "Could not persist camera config (filesystem permission?)");
+                        Messages.get("errors.surveillance_camera_config_persist_failed"));
                     return;
                 }
                 CameraDaemon.log("Manual camera ID cleared — will auto-detect on next pipeline init");
@@ -2486,7 +2486,7 @@ public class SurveillanceApiHandler {
                     .updateSection("camera", camCfg);
                 if (!saved) {
                     HttpResponse.sendJsonError(out,
-                        "Could not persist DiLink 4 compatibility options");
+                        Messages.get("errors.surveillance_dilink4_options_persist_failed"));
                     return;
                 }
                 CameraDaemon.log("DiLink 4 compatibility options updated: " + camCfg);
@@ -2538,7 +2538,7 @@ public class SurveillanceApiHandler {
                     CameraDaemon.log("Failed to persist cameraMode=" + mode
                         + " — UnifiedConfigManager.updateSection returned false");
                     HttpResponse.sendJsonError(out,
-                        "Could not persist camera mode (filesystem permission?)");
+                        Messages.get("errors.surveillance_camera_mode_persist_failed"));
                     return;
                 }
                 CameraDaemon.log("Camera ingestion mode set: " + mode
