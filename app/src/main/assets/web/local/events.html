@@ -2045,7 +2045,7 @@
     <script src="../shared/safekeep-badges.js?v=5"></script>
     <script src="../shared/dashcam-export.js?v=4"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/events.js?v=revamp36"></script>
+    <script src="../shared/events.js?v=revamp37"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
@@ -2057,7 +2057,7 @@
         // ?file= first; if they fail to load, the List shows and works as before.
         (function () {
             var html = document.documentElement, root = document.getElementById('tlvRoot');
-            var SRC = ['../shared/timeline-strip.js?v=5', '../shared/dashcam-view.js?v=1', '../shared/timeline-player.js?v=5', '../shared/timeline-view.js?v=6'];
+            var SRC = ['../shared/timeline-strip.js?v=5', '../shared/dashcam-view.js?v=1', '../shared/timeline-player.js?v=6', '../shared/timeline-view.js?v=6'];
             var loaded = {}, wait = null, chosen = null, first = html.classList.contains('tlv-on'), listReady = !first, waiters = [];
             function view() { return window.BYD && BYD.tlview && BYD.tlview.setMode ? BYD.tlview : null; }
             function paint(mode) {
