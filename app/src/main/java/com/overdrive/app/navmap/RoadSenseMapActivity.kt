@@ -5190,7 +5190,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                 val m = state.currentManeuver
                 if (m != null) {
                     // Bucketed turn distance (stable "50 m", not jittery "47 m").
-                    val dist = com.overdrive.app.navmap.nav.MapNetworking.formatTurnDistance(state.distanceToManeuverM)
+                    val dist = com.overdrive.app.navmap.nav.MapNetworking.formatTurnDistance(state.distanceToManeuverM, getString(R.string.roadsense_map_turn_now))
                     // Roundabout: append the exit ordinal when Valhalla gave one and
                     // the on-screen instruction doesn't already say it.
                     val instr = m.instruction + roundaboutExitSuffix(m)

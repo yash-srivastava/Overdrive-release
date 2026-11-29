@@ -44,6 +44,13 @@ import java.util.concurrent.Executors
 class VideoPlayerFragment : Fragment() {
 
     companion object {
+        private val LEGEND_PLURALS = listOf(
+            "person" to R.plurals.video_player_legend_person,
+            "car" to R.plurals.video_player_legend_car,
+            "bike" to R.plurals.video_player_legend_bike,
+            "animal" to R.plurals.video_player_legend_animal,
+            "motion" to R.plurals.video_player_legend_motion,
+        )
         const val ARG_VIDEO_PATH = "video_path"
         const val ARG_VIDEO_TITLE = "video_title"
         /**
@@ -971,13 +978,12 @@ class VideoPlayerFragment : Fragment() {
         val lens = com.overdrive.app.ui.view.PlaybackDewarp.specFor(json)
         val stats = json.optJSONObject("stats")
         val legend = buildString {
-            if (stats != null) {
+            val res = context?.resources
+            if (stats != null && res != null) {
                 val parts = mutableListOf<String>()
-                stats.optInt("person", 0).takeIf { it > 0 }?.let { parts.add("$it person") }
-                stats.optInt("car", 0).takeIf { it > 0 }?.let { parts.add("$it car") }
-                stats.optInt("bike", 0).takeIf { it > 0 }?.let { parts.add("$it bike") }
-                stats.optInt("animal", 0).takeIf { it > 0 }?.let { parts.add("$it animal") }
-                stats.optInt("motion", 0).takeIf { it > 0 }?.let { parts.add("$it motion") }
+                for ((key, id) in LEGEND_PLURALS) {
+                    stats.optInt(key, 0).takeIf { it > 0 }?.let { parts.add(res.getQuantityString(id, it, it)) }
+                }
                 append(parts.joinToString(" · "))
             }
         }

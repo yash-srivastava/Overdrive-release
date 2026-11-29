@@ -2143,4 +2143,25 @@
         <item quantity="one">%1$d animal</item>
         <item quantity="other">%1$d animaux</item>
     </plurals>
+    <string name="roadsense_map_turn_now">Maintenant</string>
+    <plurals name="video_player_legend_person">
+        <item quantity="one">%1$d personne</item>
+        <item quantity="other">%1$d personnes</item>
+    </plurals>
+    <plurals name="video_player_legend_car">
+        <item quantity="one">%1$d voiture</item>
+        <item quantity="other">%1$d voitures</item>
+    </plurals>
+    <plurals name="video_player_legend_bike">
+        <item quantity="one">%1$d vélo</item>
+        <item quantity="other">%1$d vélos</item>
+    </plurals>
+    <plurals name="video_player_legend_animal">
+        <item quantity="one">%1$d animal</item>
+        <item quantity="other">%1$d animaux</item>
+    </plurals>
+    <plurals name="video_player_legend_motion">
+        <item quantity="one">%1$d mouvement</item>
+        <item quantity="other">%1$d mouvements</item>
+    </plurals>
 </resources>
