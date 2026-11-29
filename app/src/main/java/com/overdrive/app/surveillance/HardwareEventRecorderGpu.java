@@ -1459,6 +1459,12 @@ public class HardwareEventRecorderGpu {
     // drainerRestartSuppressed (release()'s permanent-stop latch).
     private volatile boolean drainerSuppressedForCameraClose = false;
 
+    // Set before init() by the pipeline's own encoder. The daemon builds it at
+    // boot whatever the mode, and nothing can feed it before the pipeline starts,
+    // so init() leaves the drainer (and the disk writer it starts) to
+    // startDeferredDrainer() instead of polling an idle codec until then.
+    private volatile boolean deferDrainerStart = false;
+
     // TERMINAL latch (audit follow-up): set when EITHER worker (codec drainer,
     // disk writer) fails its verified stop. A wedged worker cannot be recovered
     // in-process, so this instance must never accept another recording trigger:
@@ -2483,7 +2489,11 @@ public class HardwareEventRecorderGpu {
         }
 
         // SOTA: Start background drainer thread (moves SD card I/O off GL thread)
-        startDrainerThread();
+        if (deferDrainerStart) {
+            logger.info("Encoder drainer deferred until the pipeline starts");
+        } else {
+            startDrainerThread();
+        }
         cpuInputOpen = cpuFrames;
 
         logger.info("Encoder initialized successfully"
@@ -6300,6 +6310,24 @@ public class HardwareEventRecorderGpu {
         if (!drainerRunning) {
             startDrainerThread();
             logger.info("Drainer restarted after camera reopen");
+        }
+    }
+
+    /** Before init(): leave the drainer to {@link #startDeferredDrainer()}. */
+    public void setDeferDrainerStart(boolean defer) {
+        deferDrainerStart = defer;
+    }
+
+    /**
+     * Pipeline start: starts the drainer init() deferred. A no-op when it is
+     * already running. Unlike restartDrainerAfterCameraClose() it keeps the
+     * release latch, so it can never revive a released encoder.
+     */
+    public void startDeferredDrainer() {
+        if (!deferDrainerStart) return;
+        deferDrainerStart = false;
+        if (!drainerRunning) {
+            startDrainerThread();
         }
     }
     
