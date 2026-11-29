@@ -1890,26 +1890,6 @@ public class SurveillanceEngineGpu {
         new java.util.concurrent.atomic.AtomicInteger(0);
     private final Object segmentMetadataDrainLock = new Object();
     
-    /** Legacy overload retained for callers that still pass the downscaler. */
-    @Deprecated
-    public void init(File eventDir, GpuDownscaler ignored) {
-        init(eventDir, null, null);
-    }
-
-    /** Legacy overload retained for callers that still pass the downscaler. */
-    @Deprecated
-    public void init(File eventDir, GpuDownscaler ignored,
-                     android.content.res.AssetManager assetManager) {
-        init(eventDir, assetManager, null);
-    }
-
-    /** Legacy overload retained for callers that still pass the downscaler. */
-    @Deprecated
-    public void init(File eventDir, GpuDownscaler ignored,
-                     android.content.res.AssetManager assetManager, android.content.Context context) {
-        init(eventDir, assetManager, context);
-    }
-
     /**
      * Initializes the surveillance engine.
      *
