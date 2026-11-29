@@ -40,7 +40,7 @@
     const LENS_REFRESH_MS = 10000;
     // Same rule as the list and the head unit: this much continuous 1x/2x playback marks a clip watched.
     const WATCHED_AFTER_MS = 3000;
-    const WATCHED_RETRY_MS = 30000;
+    const WATCHED_RETRY_MS = 5000;
     const WATCH_GAP_MS = 500;
     const MOSAIC = 'mosaic';
     const OEM = 'oem';
@@ -1970,14 +1970,28 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ sizeBytes: seg.sizeBytes, mp4Mtime: seg.mp4Mtime })
         }).then(function (r) {
-            if (r.ok) { seg.watched = true; return; }
+            if (!r.ok) {
+                const error = new Error('HTTP ' + r.status);
+                error.status = r.status;
+                throw error;
+            }
+            return r.json();
+        }).then(function (result) {
+            if (!result || result.success !== true) {
+                const error = new Error('Watched status not saved');
+                error.status = 400;
+                throw error;
+            }
+            seg.watched = true;
+        }).catch(function (error) {
             // A 4xx is retried once later (the server answers 404 for a brief database error too), then left.
-            const once = r.status >= 400 && r.status < 500;
+            const status = error && error.status;
+            const once = status >= 400 && status < 500;
             if (!once || !self.watchedRetried.has(key)) {
                 if (once) self.watchedRetried.add(key);
                 setTimeout(function () { self.watchedPosted.delete(key); }, WATCHED_RETRY_MS);
             }
-        }, function () { setTimeout(function () { self.watchedPosted.delete(key); }, WATCHED_RETRY_MS); });
+        });
         this.watch = null;
     };
 

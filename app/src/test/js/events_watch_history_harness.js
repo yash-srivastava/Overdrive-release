@@ -210,6 +210,24 @@ async function run() {
         await refresh;
         assert.strictEqual(events.recordings[0].watched, false);
     }
+    // A transient watched-write failure is retried before the clip is left unwatched.
+    {
+        const { events, clip, requests, timers } = setup();
+        events._watchActiveKey = clip.id;
+        const write = events._persistWatched(clip, clip.id);
+        assert.strictEqual(requests.length, 1);
+        requests[0].reject(new Error('connection reset'));
+        await new Promise(resolve => setImmediate(resolve));
+        assert.strictEqual(timers.size, 1);
+        const retry = Array.from(timers.values())[0];
+        timers.clear();
+        retry();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.strictEqual(requests.length, 2);
+        requests[1].resolve({ ok: true, json: async () => ({ success: true }) });
+        await write;
+        assert.strictEqual(clip.watched, true);
+    }
     // A failed background read keeps the list and can recover on reconnect.
     {
         const { events, list, clip, requests } = setup();
