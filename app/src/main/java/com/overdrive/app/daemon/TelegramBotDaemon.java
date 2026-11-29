@@ -1162,6 +1162,15 @@ public class TelegramBotDaemon {
             action = cmd.optString("cmd", "");
         } catch (Exception e) {
             log("IPC parse error: " + e.getMessage());
+            try {
+                PrintWriter writer = new PrintWriter(client.getOutputStream(), true);
+                JSONObject error = new JSONObject();
+                error.put("status", "error");
+                error.put("message", "Invalid JSON");
+                writer.println(error.toString());
+            } catch (Exception replyErr) {
+                log("IPC parse error reply failed: " + replyErr.getMessage());
+            }
             try { client.close(); } catch (Exception ignored) {}
             return;
         }

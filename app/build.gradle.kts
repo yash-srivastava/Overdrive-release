@@ -498,8 +498,8 @@ android {
         // value (e.g. `-PoverdriveVersionName=27.4 -PoverdriveVersionCode=12`)
         // without a source edit per release; the defaults track the current
         // rolling head so a plain local build is still accurate.
-        versionCode = (project.findProperty("overdriveVersionCode") as? String)?.toIntOrNull() ?: 230
-        versionName = (project.findProperty("overdriveVersionName") as? String) ?: "65.5"
+        versionCode = (project.findProperty("overdriveVersionCode") as? String)?.toIntOrNull() ?: 231
+        versionName = (project.findProperty("overdriveVersionName") as? String) ?: "66.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
         // Note: abiFilters removed - using splits.abi instead for size optimization
@@ -784,13 +784,16 @@ dependencies {
     // producing 200–300 ms eglSwapBuffers stalls during recording. CPU
     // inference is the only physical bypass for the bandwidth contention.
     // See YoloDetector.kt for the full mechanism comment.
-    implementation("org.tensorflow:tensorflow-lite:2.14.0")
+    // LiteRT 1.x is the same runtime under its new coordinates (package org.tensorflow.lite
+    // unchanged). From this line on, XNNPACK also runs convolutions with INT8 weights and
+    // float activations, which is what the shipped yolo26n is made of.
+    implementation("com.google.ai.edge.litert:litert:1.4.2")
     if (hasPrivateOverlay) {
         // Custom Layouts (private overlay): one-time bake of the user's car into cached sprites.
         implementation("com.google.android.filament:filament-android:1.75.1")
         implementation("com.google.android.filament:gltfio-android:1.75.1")
     }
-    implementation("org.tensorflow:tensorflow-lite-support:0.4.4")
+    implementation("com.google.ai.edge.litert:litert-support:1.4.2")
     
     // OkHttp for Telegram HTTP client with proxy support
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

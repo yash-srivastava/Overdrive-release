@@ -674,6 +674,13 @@ public class SurveillanceIpcServer implements Runnable {
                     }
                     response.put("success", true);
                     response.put("message", "Config updated");
+                    if (config != null && config.optBoolean("accOff", false)
+                            && config.optBoolean("heldStateReplay", false)
+                            && com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+                        long newerOn = com.overdrive.app.monitor.AccMonitor.newerDiLink5IgnitionOnAfter(
+                                config.optLong("accEdgeElapsedMs", 0L));
+                        if (newerOn > 0L) response.put("newerAccOnElapsedMs", newerOn);
+                    }
                     break;
                 }
 
@@ -1261,8 +1268,12 @@ public class SurveillanceIpcServer implements Runnable {
             // Handle ACC state if provided
             if (config.has("accOff")) {
                 boolean accOff = config.getBoolean("accOff");
-                CameraDaemon.onSentryAccStateChanged(accOff, config.optLong("accEdgeElapsedMs", 0L));
-                logger.info("ACC state changed via IPC: " + (accOff ? "OFF" : "ON"));
+                long edgeElapsedMs = config.optLong("accEdgeElapsedMs", 0L);
+                boolean heldStateReplay = config.optBoolean("heldStateReplay", false);
+                boolean applied = CameraDaemon.onSentryAccStateChanged(accOff, edgeElapsedMs, heldStateReplay);
+                logger.info(applied
+                        ? "ACC state changed via IPC: " + (accOff ? "OFF" : "ON")
+                        : "Ignored stale held ACC OFF IPC (edgeElapsedMs=" + edgeElapsedMs + ")");
             }
             
             // Handle gear state if provided

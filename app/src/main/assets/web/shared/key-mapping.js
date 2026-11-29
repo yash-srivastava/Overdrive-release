@@ -1050,6 +1050,7 @@ window.KM = (function () {
             return a.payload ? (name + ' — ' + a.payload) : name;
         }
         if (a.kind === 'api') {
+            if (a.id === 'climate_preset') return tr('keymap.climate_preset_action');
             var ca = curatedById(a.id);
             var nm = ca ? tr(ca.i18n) : (a.path || a.id || 'api');
             // Surface the chosen value so e.g. "Surveillance — enable" reads clearly.
@@ -2004,10 +2005,7 @@ window.KM = (function () {
             toast(tr('keymap.voice_assistant_direct_only'), 'warning');
             return;
         }
-        // id is generated, never user-supplied — it is what the fire endpoint resolves.
-        var id = 'qc' + Date.now() + Math.floor(Math.random() * 1000);
-        qcButtons.push({ id: id, label: label, action: action });
-        persistQuickControls(function () {
+        saveQuickControlAction(label, action, function () {
             if (labelEl) labelEl.value = '';
             // BOTH, in this order. resetForm() ends any half-finished KEY binding session —
             // without it editIndex and the captured keycode stay armed, so the next "Save"
@@ -2015,6 +2013,59 @@ window.KM = (function () {
             // not touch the action selects, which clearActionForm() then resets.
             resetForm();
             clearActionForm();
+        });
+    }
+
+    // Shared persistence path for the regular action builder and the climate preset form.
+    function saveQuickControlAction(label, action, onOk) {
+        var id = 'qc' + Date.now() + Math.floor(Math.random() * 1000);
+        qcButtons.push({ id: id, label: label, action: action });
+        persistQuickControls(onOk);
+    }
+
+    function saveClimatePreset() {
+        if (qcBlocked()) return;
+        var nameEl = $('kmClimatePresetName');
+        var label = nameEl ? nameEl.value.trim() : '';
+        if (!label) { toast(tr('keymap.climate_preset_need_name'), 'error'); return; }
+
+        var tempText = $('kmClimatePresetTemp').value.trim();
+        var temp = Number(tempText);
+        if (!tempText || !isFinite(temp) || Math.floor(temp) !== temp || temp < 17 || temp > 31) {
+            toast(tr('keymap.climate_preset_invalid_temp'), 'error');
+            return;
+        }
+        var duration = parseInt($('kmClimatePresetDuration').value, 10);
+        if ([10, 15, 20, 25, 30].indexOf(duration) < 0) {
+            toast(tr('keymap.climate_preset_invalid_duration'), 'error');
+            return;
+        }
+        var airflow = $('kmClimatePresetAirflow').value;
+        var driverHeat = $('kmClimatePresetDriverHeat').value;
+        var passengerHeat = $('kmClimatePresetPassengerHeat').value;
+        var presetBody = {
+            temp: temp,
+            durationMinutes: duration,
+            driverHeat: driverHeat,
+            passengerHeat: passengerHeat
+        };
+        if (airflow !== 'keep') {
+            var mode = parseInt(airflow, 10);
+            if (mode < 1 || mode > 7 || isNaN(mode)) {
+                toast(tr('keymap.climate_preset_invalid_airflow'), 'error');
+                return;
+            }
+            presetBody.airflowMode = mode;
+        }
+        var action = {
+            kind: 'api',
+            id: 'climate_preset',
+            method: 'POST',
+            path: '/api/vehicle/climate-preset',
+            body: JSON.stringify(presetBody)
+        };
+        saveQuickControlAction(label, action, function () {
+            if (nameEl) nameEl.value = '';
         });
     }
 
@@ -2737,6 +2788,7 @@ window.KM = (function () {
         addBinding: addBinding,
         loadQuickControls: loadQuickControls,
         saveQuickControl: saveQuickControl,
+        saveClimatePreset: saveClimatePreset,
         toggleBinding: toggleBinding,
         goAdd: goAdd,
         openA11ySettings: openA11ySettings

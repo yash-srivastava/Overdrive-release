@@ -63,6 +63,10 @@ public class AccMonitor {
             return Boolean.TRUE.equals(lastState);
         }
 
+        synchronized long newerOnEdgeAfter(long offEdgeElapsedMs) {
+            return isOn() && offEdgeElapsedMs > 0L && onStartedMs > offEdgeElapsedMs ? onStartedMs : 0L;
+        }
+
         synchronized long opposingEdge(boolean on, boolean parkedMarkerPresent, long nowMs) {
             if (!parkedMarkerPresent) {
                 parkMarkerFloorMs = 0L;
@@ -92,6 +96,20 @@ public class AccMonitor {
 
     public static long diLink5IgnitionSince(boolean on) {
         return ignitionEdges.since(on);
+    }
+
+    /** Returns our admitted ON edge when it is strictly newer than an incoming OFF edge, else 0. */
+    public static long newerDiLink5IgnitionOnAfter(long offEdgeElapsedMs) {
+        return Sealion7HdmiProjection.isTestedFirmware()
+                ? ignitionEdges.newerOnEdgeAfter(offEdgeElapsedMs) : 0L;
+    }
+
+    /** True when a held OFF replay learns CameraDaemon already admitted a newer ON edge. */
+    public static boolean shouldReconcileHeldOffToNewerOn(
+            boolean heldStateReplay, boolean accOff, long newerOnElapsedMs,
+            long admittedOffElapsedMs, long nowElapsedMs) {
+        return heldStateReplay && accOff && admittedOffElapsedMs > 0L
+                && newerOnElapsedMs > admittedOffElapsedMs && newerOnElapsedMs <= nowElapsedMs;
     }
 
     private static volatile long lastAccOnEdgeElapsedMs;

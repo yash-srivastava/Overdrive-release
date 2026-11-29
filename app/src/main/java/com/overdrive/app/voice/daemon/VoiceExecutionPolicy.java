@@ -66,7 +66,7 @@ public final class VoiceExecutionPolicy {
      */
     static final Set<String> ALLOWLIST = new HashSet<>(Arrays.asList(
             "setAc", "setAcTemp", "stepAcTemp", "setAcFan", "stepAcFan", "recirculation", "airflow", "maxCool",
-            "acAuto", "frontDefrost", "rearDefrost",
+            "ventMode", "acAuto", "frontDefrost", "rearDefrost",
             "seat", "steeringHeat",
             "sunshade", "windowsVent", TYPE_WINDOWS_ALL,
             "ambientPower", "manualClip",

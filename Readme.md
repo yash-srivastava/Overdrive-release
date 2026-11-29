@@ -77,10 +77,11 @@ Enable your preferred tunnel (Zrok, Cloudflared or Tailscale).
 - **Advanced Sentry Mode** — 24/7 surveillance with motion detection and AI object recognition
 - **Real-time Performance Monitor** — CPU, GPU, memory usage, and battery voltage dashboard
 - **Tyre telemetry** — Dashboard shows each wheel's pressure in the selected unit and temperature in °C when available.
+- **Climate preconditioning presets** — Create named dashboard Quick Controls for a target cabin temperature, airflow direction and run time, with optional driver and passenger seat heating.
 - **ISP Blocklist Bypass** — Browse via BYD's built-in SIM card without a dedicated hotspot
 - **ADB Shell Runner** — Built-in terminal for running commands, checking processes, and viewing logs
 - **Telegram Notifications** — Instant alerts for motion detection, recording events, and low battery
-- **Recording Library** — Calendar view for browsing and managing recordings. Clips are marked watched after 2.5 seconds of playback or when a shorter clip is played through. Watched badges are saved on the car and refreshed when returning to the Events list, including when switching between LAN and remote access. In List view, the player can continue to newer or older clips after each one ends (off by default). Playlist settings can independently skip powered-on `dvr_*`, powered-off `dvr_p*`, `event_*`, `cam_*`, or watched clips without hiding them from the list. Resume unwatched starts at the oldest matching unwatched clip when reviewing newer clips (the newest when reviewing older clips), across all pages of the active filters.
+- **Recording Library** — Calendar view for browsing and managing recordings. Clips are marked watched after 2.5 seconds of playback or when a shorter clip is played through. Watched badges are saved on the car and refreshed when the Events list becomes visible again, when a page is restored, or after a reconnect, including when switching between LAN and remote access. In List view, the player can continue to newer or older clips after each one ends (off by default). Playlist settings can independently skip powered-on `dvr_*`, powered-off `dvr_p*`, `event_*`, `cam_*`, or watched clips without hiding them from the list. Resume unwatched starts at the oldest matching unwatched clip when reviewing newer clips (the newest when reviewing older clips), across all pages of the active filters.
 
 ### Combined Live View (All + DVR)
 
@@ -164,7 +165,7 @@ Only addresses in `AllowedIPs` go through the tunnel. Everything else, including
 - `PersistentKeepalive` defaults to 25 seconds when the config leaves it out. Without it, the mobile carrier's NAT drops the mapping and commands from Home Assistant stop reaching the car.
 - Saving a new config while the tunnel runs applies it within a few seconds.
 - If the Tailscale proxy runs as well, MQTT goes through Tailscale.
-- **Dashboard reachable over WireGuard** (settings dialog, off by default): serves the dashboard on the car's tunnel address, for example `http://10.8.0.2:8080`, so a device on your home network can open it through the WireGuard server like it would over Tailscale. Requests that arrive this way are treated as remote and must log in; only on-device callers skip the login. Switching it restarts the tunnel. Every peer that can reach the car's tunnel IP can reach the login page, so limit the car's address to trusted peers in the firewall rules of your WireGuard server (for example allow only your admin devices to reach it) and keep a strong dashboard password.
+- **Dashboard reachable over WireGuard** (settings dialog or WireGuard dashboard page, off by default): serves the dashboard on the car's tunnel address, for example `http://10.8.0.2:8080`, so a device on your home network can open it through the WireGuard server like it would over Tailscale. Requests that arrive this way are treated as remote and must log in; only on-device callers skip the login. Switching it in the car settings restarts the tunnel. The dashboard page saves the preference only; restart WireGuard on the car to apply it. Every peer that can reach the car's tunnel IP can reach the login page, so limit the car's address to trusted peers in the firewall rules of your WireGuard server (for example allow only your admin devices to reach it) and keep a strong dashboard password.
 - The config, including the private key, is readable only by OverDrive's daemon user and is not part of config backups.
 
 ## Home Assistant Integration
@@ -483,38 +484,49 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 The latest release in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
 
-### v65.5: Continuous Playback, Smoother DiLink 5 Layouts & 120+ Improvements
+### v66.1: Rebuilt Voice Assistant, Sealion 7 HDMI Projection, Dashcam View on the Timeline, Lower CPU Use & 160+ Improvements
 
 #### ✨ New
 
-- **Back-to-back playback** — Events → List can play recordings one after another, newer or older first, and remembers your direction and skip choices.
-- **Live trip cost on glass widgets** — Trip cost now updates while you drive, as it already did on Custom Layouts.
-- **Map notice** — Maps say when tiles can't load instead of staying blank.
-- **Keyboard and screen reader support** — Date pickers, the map's Follow button, collapsible cards and dialogs now work with a keyboard and are read out properly.
-- **Hebrew** — The Hebrew translation is complete again.
+- **Rebuilt voice assistant** — The wake word was retrained and no longer fires on song lyrics, and the assistant keeps up with the microphone instead of dropping audio. Voice match learns how each enrolled driver says the wake word. Gemini answers reliably while music plays, and a new Response patience setting controls how long it waits after you stop talking.
+- **Dashcam view on the Timeline** — Recordings play back in the dashcam layout in the browser and the app, and "Save as one video" can export that view.
+- **New Projection screen** — Apps appear as tiles with a long-press menu, settings shared by every app move to a side panel, and Back, Home and Volume buttons sit under the mirror.
+- **Full HDMI projection on the Sealion 7** — Optional: project an app across the whole navigation area of the cluster (on the tested firmware).
+- **Sealion 7 power readout** — Live power and regeneration now show on the Sealion 7, and Sentry stays on during remote heater wakes.
+- **DiLink 100** — An optional drive-mode window keeps OverDrive usable out of Park, OverDrive gives way to the car's own camera view, and formatting the SD card works there.
+- **Custom Layouts** — The car's Trip A, Trip B and odometer on every layout, a bigger battery gauge and more readings in the builder.
+- **Automations** — Set target SOC accepts variables and live signals.
+- **Parked Bluetooth** — Turns off in a safe zone when locking is restricted there.
+- **Events** — A separate skip option for powered-on DVR clips in back-to-back playback, fully played short clips count as watched, and the Timeline has a volume slider.
+- **Translations** — French is complete, and Traditional Chinese is 93% done.
 
 #### ⚡ Optimizations
 
-- **Smoother Custom Layouts on DiLink 5** — Speed, gear and turn signals reach the cluster in about 25–50 ms instead of freezing for about 0.4 s every 2 s (measured on a Sealion 7).
-- **Lighter guarding and recording** — The parked motion detector, the CPU dashcam compositor and preview de-warping do less work per frame.
-- **Faster Timeline and Trips** — The timeline strip, playlist planning and video buffers are reused instead of rebuilt, and trip maps draw fewer layers.
-- **Leaner streaming** — Voice and AI chat send far fewer tiny network packets, and the browser's live view keeps its decode backlog bounded.
-- **Cleaner code** — Around 100 changes merge duplicated code and remove dead code, with no change in behaviour.
+- **Half the Sentry AI CPU** — The object detector moves to a newer runtime that runs its main layers on the fast path: about half the CPU under constant motion on DiLink 3, with the same detections.
+- **Lighter dashcam recording** — The CPU dashcam compositor does 10–60% less work per frame in benchmarks, with identical output, and the factory dashcam follows the recording frame rate.
+- **Faster motion detection** — Parked motion analysis checks candidates in parallel and reuses its buffers.
+- **Less memory and storage wear** — The AI detector is freed while you drive, and the history databases save at clear points instead of writing 20 times a second.
+- **Lighter head-unit screens** — Fewer frames and timers when a screen isn't visible, DiLink 3/4 vehicle readings shared between features, and RoadSense overlays served from memory.
+- **Faster recordings library** — Thumbnails and timeline stills are made at their final size, and SD card libraries need fewer lookups to stay in sync.
+- **Cleaner code** — Around 70 changes remove dead code, with no change in behaviour.
 
 #### 🛠️ Fixes
 
-- **DiLink 100 (Atto 2 DM-i)** — OverDrive no longer fights the car's own 360°/reverse view after the car restarts.
-- **SD card errors** — When the card starts failing writes, OverDrive can remount it again. This was blocked on every car.
-- **Custom Layouts** — No more bars on 8.8" DiLink 3 clusters, and a running layout moves to the full panel as soon as it's ready.
-- **Telegram proximity messages** — 🔒 and 🔓 appear only when the car confirmed the lock or unlock, and ⚠️ otherwise. Unlock confirmations now say "unlock" instead of "lock state".
-- **Auto-start** — Delayed resets of the BYD auto-start restriction are fixed, and settings show its last verified state.
-- **Timeline sharing** — A successful share no longer also copies a link or downloads the clip, and fallbacks use the clip you tapped.
-- **No more stuck pages** — The Notification Log shows load errors with a retry instead of an empty list. Parking history, Community Automations, the SoC history chart, hotspot status, search and SafeKeep badges no longer get stuck on old or failed answers. Backups no longer report success when the download failed.
-- **Security** — The MQTT settings pages can no longer be used to run other daemon commands.
-- **And more** — The dashboard's recording chip stays in sync with the camera, Recent activity follows the app's language, and fixes to the language picker, themes in embedded pages, duplicate Community Widgets and the layout of the parked-audio setting.
+- **Recordings index** — A lost index entry is repaired instead of slowing down every delete.
+- **Dates and sizes** — Recording dates no longer depend on the language setting, "Yesterday" stays right across daylight-saving changes, and file sizes follow your number format.
+- **Trips** — Exports skip invalid GPS fixes, invalid electricity and fuel prices are refused before they're saved, and odd readings no longer cut a trip record short.
+- **Navigation map** — Invalid coordinates from search, saved places and routes are rejected instead of ending up at 0,0. Offline search accepts padded Plus Codes, and distances follow your number format.
+- **Automations** — Action-group backups survive a damaged settings file.
+- **Recordings player** — Clips start with your saved sound setting instead of unmuting late.
+- **Network** — An invalid hotspot data limit no longer removes the limit, the WireGuard dashboard setting can be changed from the web, and zero-padded MTU and keepalive values are accepted.
+- **Battery hold** — Works on firmware that can't report its current state.
+- **Dashboard** — Wi-Fi status refreshes before a network switch, and truncated network names are ignored.
+- **SafeKeep** — Trip CSV exports use the final trip energy and handle line breaks in text fields.
+- **And more** — The phone layout of nested automation steps and the sidebar fuel card, parked motion history, and daily briefing places.
 
 ### Earlier releases
 
+- **v65.5** — Continuous Playback, Smoother DiLink 5 Layouts & 120+ Improvements
 - **v65.4** — Calls Stay on Your Phone, Richer Custom Layouts & 80+ Fixes
 - **v65.2** — Lighter Surveillance, Smoother Live View & 60+ Fixes
 - **v65.0** — Take Control of Your Full Driver Cluster + Face ID Lock

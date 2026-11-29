@@ -133,4 +133,63 @@ public class Sealion7SentryBrakeTest {
         assertParked(NORMAL_READY, row(BRAKE, 56, 5345600000000L, 1), 5_508_000);
         assertParked(NORMAL_READY, row(BRAKE, 1, 5507325029095L, 0), 5_508_001);
     }
+
+    @Test public void delayedPollAfterExpiredDumpStillAdmitsPostOffBrakeMatchingReady() {
+        admit(false, PARKED, NORMAL_RELEASED_BASELINE, 5_346_000);
+        assertParked(row(POWER, 8, 5423432654752L, 3)
+                + row(READY, 9, 5344349769001L, 0) + row(EV_READY, 7, 5345793543375L, 0),
+                NORMAL_RELEASED_BASELINE, 5_495_000);
+        // Car_service dump expired during wakeup; AccSentry's first valid poll arrives 38 s after release.
+        admit(true, NORMAL_READY, NORMAL_RELEASE, 5_545_000);
+    }
+
+    @Test public void heldBrakeReleasedAfterReadyRefreshesActionTime() {
+        admit(false, PARKED, NORMAL_RELEASED_BASELINE, 5_346_000);
+        String settling = row(POWER, 8, 5423432654752L, 3)
+                + row(READY, 9, 5344349769001L, 0) + row(EV_READY, 7, 5345793543375L, 0);
+        // Press observed while READY is still 0; pedal held for 18 s before release.
+        assertParked(settling, row(BRAKE, 56, 5_501_000_000_000L, 1), 5_501_500);
+        admit(true, NORMAL_READY, row(BRAKE, 57, 5_519_000_000_000L, 0), 5_540_000);
+    }
+
+    @Test public void earlierPostOffBrakeDoesNotCorroborateMuchLaterRemoteHeater() {
+        admit(false, PARKED, NORMAL_RELEASED_BASELINE, 5_346_000);
+        // Driver taps brake while parked without starting, then leaves.
+        admit(false, PARKED, row(BRAKE, 56, 5_360_000_000_000L, 1), 5_360_500);
+        admit(false, PARKED, row(BRAKE, 57, 5_362_000_000_000L, 0), 5_365_000);
+        // Five minutes later, remote seat heat raises READY without any new brake event.
+        String laterHeat = row(POWER, 8, 5_660_000_000_000L, 3)
+                + row(READY, 10, 5_660_500_000_000L, 1) + row(EV_READY, 8, 5_660_800_000_000L, 1);
+        assertParked(laterHeat, row(BRAKE, 57, 5_362_000_000_000L, 0), 5_665_000);
+    }
+
+    @Test public void newerOnEdgeIdentifiesStaleHeldOffReplayWithoutBlockingFreshOffOrColdStart() {
+        // Cold CameraDaemon has no admitted ON edge, so a held OFF replay converges it to OFF.
+        assertEquals(0L, edges.newerOnEdgeAfter(5_345_793L));
+        admit(false, PARKED, NORMAL_RELEASED_BASELINE, 5_346_000);
+        admit(true, NORMAL_READY, NORMAL_RELEASE, 5_508_000);
+        long admittedOn = edges.since(true);
+        assertTrue(admittedOn > 5_345_793L);
+        // AccSentry's stale held-OFF replay carries the old OFF timestamp and must be rejected.
+        assertEquals(admittedOn, edges.newerOnEdgeAfter(5_345_793L));
+        // A newer OFF edge or missing timestamp is not stale.
+        assertEquals(0L, edges.newerOnEdgeAfter(admittedOn));
+        assertEquals(0L, edges.newerOnEdgeAfter(admittedOn + 1L));
+        assertEquals(0L, edges.newerOnEdgeAfter(0L));
+    }
+
+    @Test public void heldOffReplayReconcilesOnlyWhenCameraHoldsValidNewerOn() {
+        assertTrue(AccMonitor.shouldReconcileHeldOffToNewerOn(
+                true, true, 151_322_785L, 151_295_000L, 151_345_000L));
+        assertFalse(AccMonitor.shouldReconcileHeldOffToNewerOn(
+                false, true, 151_322_785L, 151_295_000L, 151_345_000L));
+        assertFalse(AccMonitor.shouldReconcileHeldOffToNewerOn(
+                true, false, 151_322_785L, 151_295_000L, 151_345_000L));
+        assertFalse(AccMonitor.shouldReconcileHeldOffToNewerOn(
+                true, true, 151_295_000L, 151_295_000L, 151_345_000L));
+        assertFalse(AccMonitor.shouldReconcileHeldOffToNewerOn(
+                true, true, 151_322_785L, 0L, 151_345_000L));
+        assertFalse(AccMonitor.shouldReconcileHeldOffToNewerOn(
+                true, true, 151_350_000L, 151_295_000L, 151_345_000L));
+    }
 }

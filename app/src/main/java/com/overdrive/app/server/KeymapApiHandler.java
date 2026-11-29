@@ -1258,7 +1258,7 @@ public final class KeymapApiHandler {
         }
     }
 
-    /** Only the /api/vehicle routes that unlock, open the trunk, or switch the car on/off ask. */
+    /** Elevated vehicle actuation and preconditioning routes require the matching step-up gate. */
     private static String vehicleApiStepUp(String path, String body) {
         int q = path.indexOf('?');
         String route = (q >= 0 ? path.substring(0, q) : path).substring("/api/vehicle/".length());
@@ -1272,6 +1272,7 @@ public final class KeymapApiHandler {
             case "trunk": gate = sub == null || "open".equals(sub) ? StepUpGate.TRUNK_OPEN : null; break;
             case "climate": gate = sub == null || "power_on".equals(sub) || "set_temp".equals(sub)
                     ? StepUpGate.POWER_ON : null; break;
+            case "climate-preset": gate = StepUpGate.POWER_ON; break;
             case "climate-schedule": gate = "delete".equals(sub) ? null : StepUpGate.POWER_ON; break;
             case "cluster-cast":
             case "cluster-touch": return STEP_UP_RUN;

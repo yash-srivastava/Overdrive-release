@@ -43,10 +43,15 @@ public class SurveillanceApiHandler {
             return true;
         }
         if (cleanPath.equals("/api/surveillance/impact/status") && method.equals("POST")) {
-            JSONObject report = new JSONObject(body == null ? "{}" : body);
-            com.overdrive.app.surveillance.impact.ParkedImpactController.onSensorStatus(
-                    report.optString("state", ""), report.optLong("samples", 0L),
-                    report.optString("sensor", ""));
+            try {
+                JSONObject report = new JSONObject(body == null ? "{}" : body);
+                com.overdrive.app.surveillance.impact.ParkedImpactController.onSensorStatus(
+                        report.optString("state", ""), report.optLong("samples", 0L),
+                        report.optString("sensor", ""));
+            } catch (Exception e) {
+                HttpResponse.sendJsonError(out, "Invalid JSON");
+                return true;
+            }
             HttpResponse.sendJsonSuccess(out);
             return true;
         }
@@ -2146,8 +2151,8 @@ public class SurveillanceApiHandler {
                                 }
                                 sentryConfig.setRoiPolygon(q, polygon);
                                 // Per-quadrant versions preserve saved polygon rasterization.
-                                org.json.JSONObject survCfg =
-                                        com.overdrive.app.config.UnifiedConfigManager.getSurveillance();
+                                org.json.JSONObject survCfg = new org.json.JSONObject(
+                                        com.overdrive.app.config.UnifiedConfigManager.getSurveillance().toString());
                                 String gridVersionKey = "roiGridVersion_" + quadrantKeys[q];
                                 survCfg.put(gridVersionKey, configJson.optInt(gridVersionKey,
                                         configJson.optInt("roiGridVersion", 1)));
@@ -2193,8 +2198,8 @@ public class SurveillanceApiHandler {
                             sentryConfig.setRoiEnabled(q, false);
                             if (sentry != null) sentry.clearQuadrantRoi(q);
                             try {
-                                org.json.JSONObject survCfg =
-                                    com.overdrive.app.config.UnifiedConfigManager.getSurveillance();
+                                org.json.JSONObject survCfg = new org.json.JSONObject(
+                                    com.overdrive.app.config.UnifiedConfigManager.getSurveillance().toString());
                                 survCfg.put(enabledKey, false);
                                 com.overdrive.app.config.UnifiedConfigManager.setSurveillance(survCfg);
                             } catch (Exception e) {
@@ -2242,7 +2247,8 @@ public class SurveillanceApiHandler {
                             }
                             // Persist the block array in unified config
                             try {
-                                org.json.JSONObject survCfg = com.overdrive.app.config.UnifiedConfigManager.getSurveillance();
+                                org.json.JSONObject survCfg = new org.json.JSONObject(
+                                        com.overdrive.app.config.UnifiedConfigManager.getSurveillance().toString());
                                 survCfg.put(blocksKey, MotionPipelineV2.roiMaskToJson(blockMask));
                                 survCfg.put("roiEnabled_" + quadrantKeys[q], anyActive);
                                 com.overdrive.app.config.UnifiedConfigManager.setSurveillance(survCfg);
@@ -2272,7 +2278,8 @@ public class SurveillanceApiHandler {
                         }
                     }
                     // Persist schedule to unified config
-                    org.json.JSONObject survConfig = com.overdrive.app.config.UnifiedConfigManager.getSurveillance();
+                    org.json.JSONObject survConfig = new org.json.JSONObject(
+                            com.overdrive.app.config.UnifiedConfigManager.getSurveillance().toString());
                     org.json.JSONObject scheduleJson = schedule.toJson();
                     survConfig.put("scheduleEnabled", scheduleJson.optBoolean("scheduleEnabled", false));
                     survConfig.put("scheduleRules", scheduleJson.optJSONArray("scheduleRules"));
@@ -2565,7 +2572,8 @@ public class SurveillanceApiHandler {
             boolean recordingChanged = false;
             if (configJson.has("recordingQuality") || configJson.has("recordingBitrate") || configJson.has("recordingCodec")) {
                 try {
-                    JSONObject recording = com.overdrive.app.config.UnifiedConfigManager.getRecording();
+                    JSONObject recording = new JSONObject(
+                            com.overdrive.app.config.UnifiedConfigManager.getRecording().toString());
                     String appliedTier = null;
                     if (configJson.has("recordingQuality")) {
                         appliedTier = configJson.optString("recordingQuality", "STANDARD");

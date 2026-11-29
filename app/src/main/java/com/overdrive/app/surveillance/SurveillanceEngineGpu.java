@@ -584,8 +584,6 @@ public class SurveillanceEngineGpu {
     private byte[] roiMask = null;
     private int roiPixelCount = 0;  // Number of pixels in ROI (for normalization)
     
-    // Reference to downscaler for buffer recycling
-    private GpuDownscaler downscaler;
     
     // Reference to mosaic recorder for triggering recording
     private GpuMosaicRecorder recorder;
@@ -706,10 +704,15 @@ public class SurveillanceEngineGpu {
     private boolean yoloReleased = false;
     // Drive-time unload: YOLO only runs while armed with ACC off, so after
     // YOLO_IDLE_RELEASE_MS of ACC on (disarmed) the interpreter is closed and
-    // enable() reloads it before arming. Both guarded by yoloLifecycleLock.
+    // enable() reloads it before arming. The same applies when the car is parked
+    // with sentry disarmed (a safe location, sentry off) for YOLO_IDLE_RELEASE_MS.
+    // All guarded by yoloLifecycleLock.
     private static final long YOLO_IDLE_RELEASE_MS = 5 * 60_000L;
     private java.util.concurrent.ScheduledFuture<?> yoloIdleCheck = null;
     private boolean yoloClosedForDrive = false;
+    // elapsedRealtime since when the loaded detector has been unused (engine
+    // disarmed); 0 while armed.
+    private long yoloIdleSinceMs = 0L;
     
     // Object detection filters (SOTA: Quadrant-relative height filter in YoloDetector)
     private float minObjectSize = 0.12f;  // 12% of QUADRANT height (~8m for person in 2x2 grid)
@@ -1194,6 +1197,20 @@ public class SurveillanceEngineGpu {
     private boolean aiQuadrantQueueIsEmpty() {
         synchronized (aiQuadrantQueueLock) {
             return aiQuadrantQueue.isEmpty();
+        }
+    }
+
+    // Night block diagnostic, logged with the V2 stats; off for good if the
+    // loaded native library predates it.
+    private boolean nightBlockDiagUnavailable = false;
+
+    private String drainNightBlockDiag(int q) {
+        if (nightBlockDiagUnavailable) return null;
+        try {
+            return NativeMotion.drainNightBlockDiag(q);
+        } catch (UnsatisfiedLinkError e) {
+            nightBlockDiagUnavailable = true;
+            return null;
         }
     }
     
@@ -1880,36 +1897,14 @@ public class SurveillanceEngineGpu {
     
     /**
      * Initializes the surveillance engine.
-     * 
+     *
      * @param eventDir Directory for saving event recordings
-     * @param downscaler GPU downscaler reference for buffer recycling
-     */
-    public void init(File eventDir, GpuDownscaler downscaler) {
-        init(eventDir, downscaler, null, null);
-    }
-    
-    /**
-     * Initializes the surveillance engine with optional AssetManager for YOLO loading.
-     * 
-     * @param eventDir Directory for saving event recordings
-     * @param downscaler GPU downscaler reference for buffer recycling
      * @param assetManager Android AssetManager for loading YOLO model (null = skip YOLO)
-     */
-    public void init(File eventDir, GpuDownscaler downscaler, android.content.res.AssetManager assetManager) {
-        init(eventDir, downscaler, assetManager, null);
-    }
-    
-    /**
-     * Initializes the surveillance engine with Context for Java TFLite.
-     * 
-     * @param eventDir Directory for saving event recordings
-     * @param downscaler GPU downscaler reference for buffer recycling
-     * @param assetManager Android AssetManager (unused, kept for compatibility)
      * @param context Android Context for TFLite initialization
      */
-    public void init(File eventDir, GpuDownscaler downscaler, android.content.res.AssetManager assetManager, android.content.Context context) {
+    public void init(File eventDir, android.content.res.AssetManager assetManager,
+                     android.content.Context context) {
         this.eventOutputDir = eventDir;
-        this.downscaler = downscaler;
         // Retain for lazy YOLO re-init (Bug B fix path)
         this.yoloContext = context;
         this.yoloAssetManager = assetManager;
@@ -2278,15 +2273,12 @@ public class SurveillanceEngineGpu {
     
     /**
      * Processes a frame from the GPU downscaler.
-     * 
+     *
      * This is called at 2 FPS during idle mode. When motion is detected,
-     * it can be called at 5 FPS for more responsive AI.
-     * 
-     * CRITICAL: This method receives a BORROWED buffer from the pool.
-     * The buffer MUST be recycled in a finally block to prevent pool exhaustion.
-     * If async AI is needed, the data must be copied before recycling.
-     * 
-     * @param smallRgbFrame 320x240 RGB frame from GPU (borrowed from pool)
+     * it can be called at 5 FPS for more responsive AI. The downscaler owns
+     * and reuses its readback arrays, so this method must not retain the frame.
+     *
+     * @param smallRgbFrame 320x240 RGB frame from GPU (borrowed readback array)
      */
     public void processFrame(byte[] smallRgbFrame) {
         // ADMISSION PROTOCOL (audit R13-3 / ExtE-4): increment the in-flight
@@ -2303,10 +2295,6 @@ public class SurveillanceEngineGpu {
         motionFramesInFlight.incrementAndGet();
         if (!active) {
             motionFramesInFlight.decrementAndGet();
-            // Still need to recycle even if not active
-            if (downscaler != null) {
-                downscaler.recycleBuffer(smallRgbFrame);
-            }
             return;
         }
 
@@ -2321,13 +2309,9 @@ public class SurveillanceEngineGpu {
 
         // Continuous mode: encoder is fed by the GL→encoder surface chain
         // independently of this method, so skip every CPU-side stage
-        // (mosaic snapshot, motion throttle, V2 pipeline, YOLO). Still
-        // recycle the borrowed buffer or the downscaler pool starves.
+        // (mosaic snapshot, motion throttle, V2 pipeline, YOLO).
         if (continuousMode) {
             motionFramesInFlight.decrementAndGet();
-            if (downscaler != null) {
-                downscaler.recycleBuffer(smallRgbFrame);
-            }
             return;
         }
 
@@ -2340,18 +2324,12 @@ public class SurveillanceEngineGpu {
             // drain doesn't count this thread's own admission (audit R13-3).
             motionFramesInFlight.decrementAndGet();
             disable();
-            if (downscaler != null) {
-                downscaler.recycleBuffer(smallRgbFrame);
-            }
             return;
         }
         
         if (smallRgbFrame == null || smallRgbFrame.length != FRAME_SIZE) {
             logger.warn( "Invalid frame size: " + (smallRgbFrame != null ? smallRgbFrame.length : 0));
             motionFramesInFlight.decrementAndGet();
-            if (downscaler != null && smallRgbFrame != null) {
-                downscaler.recycleBuffer(smallRgbFrame);
-            }
             return;
         }
         
@@ -2431,11 +2409,6 @@ public class SurveillanceEngineGpu {
             
         } finally {
             motionFramesInFlight.decrementAndGet(); // audit R11-6 / ExtD-6
-            // CRITICAL: Always recycle buffer back to pool
-            // This MUST happen in finally block to prevent pool exhaustion
-            if (downscaler != null) {
-                downscaler.recycleBuffer(smallRgbFrame);
-            }
         }
     }
     
@@ -5209,6 +5182,11 @@ public class SurveillanceEngineGpu {
                 logger.info(String.format("  Q%d[%s]: %s active=%d confirmed=%d component=%d luma=%.0f",
                         q, MotionPipelineV2.QUADRANT_NAMES[q], status,
                         r.activeBlocks, r.confirmedBlocks, r.componentSize, r.meanLuma));
+                String night = drainNightBlockDiag(q);
+                if (night != null) {
+                    logger.info(String.format("  Q%d[%s] night blocks: %s",
+                            q, MotionPipelineV2.QUADRANT_NAMES[q], night));
+                }
             }
             
             // SOTA: Auto day/night mode switch based on ambient light.
@@ -8187,6 +8165,9 @@ public class SurveillanceEngineGpu {
             if (yoloIdleCheck != null) yoloIdleCheck.cancel(false);
             yoloIdleCheck = null;
             if (yoloReleased || yoloDetector == null) return;
+            if (!active && yoloIdleSinceMs == 0L) {
+                yoloIdleSinceMs = android.os.SystemClock.elapsedRealtime();
+            }
             try {
                 yoloIdleCheck = aiScheduler.schedule(this::yoloIdleCheckTick,
                         Math.max(60_000L, delayMs), java.util.concurrent.TimeUnit.MILLISECONDS);
@@ -8198,8 +8179,8 @@ public class SurveillanceEngineGpu {
 
     /**
      * ACC on and disarmed: drop the heap scratch (first tick, >=60 s), close the interpreter
-     * once ACC has been on for YOLO_IDLE_RELEASE_MS. Armed or parked: keep it
-     * (disable() re-arms the check). Under stateTransitionLock so it can never
+     * once ACC has been on for YOLO_IDLE_RELEASE_MS. Parked and disarmed: close it once
+     * unused for YOLO_IDLE_RELEASE_MS. Armed: keep it (disable() re-arms the check). Under stateTransitionLock so it can never
      * close the detector between enable()'s reload and active=true.
      */
     private void yoloIdleCheckTick() {
@@ -8231,10 +8212,33 @@ public class SurveillanceEngineGpu {
                         logger.warn("YOLO scratch release failed: " + t.getMessage());
                     }
                     if (onSince > 0) nextDelay = YOLO_IDLE_RELEASE_MS - onFor;
+                } else {
+                    // Parked and disarmed: nothing runs YOLO until the next arm, which
+                    // reloads it (preloadYoloForArm / ensureYoloForArm).
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    long idleFor = yoloIdleSinceMs > 0L ? now - yoloIdleSinceMs : 0L;
+                    if (parkedYoloIdleExpired(yoloIdleSinceMs, now)) {
+                        try {
+                            det.close();
+                        } catch (Throwable t) {
+                            logger.warn("YoloDetector close failed: " + t.getMessage());
+                        }
+                        yoloDetector = null;
+                        yoloClosedForDrive = true;
+                        logger.info("YOLO detector closed: parked with sentry disarmed for "
+                                + (idleFor / 1000) + " s (reloaded before next arm)");
+                        return;
+                    }
+                    if (yoloIdleSinceMs > 0L) nextDelay = YOLO_IDLE_RELEASE_MS - idleFor;
                 }
                 scheduleYoloIdleCheck(nextDelay);
             }
         }
+    }
+
+    /** True once a parked, disarmed engine has left YOLO unused for YOLO_IDLE_RELEASE_MS. */
+    static boolean parkedYoloIdleExpired(long idleSinceMs, long nowMs) {
+        return idleSinceMs > 0L && nowMs - idleSinceMs >= YOLO_IDLE_RELEASE_MS;
     }
 
     private boolean yoloNeedsArmReload() {
@@ -8275,6 +8279,7 @@ public class SurveillanceEngineGpu {
         synchronized (yoloLifecycleLock) {
             if (yoloIdleCheck != null) yoloIdleCheck.cancel(false);
             yoloIdleCheck = null;
+            yoloIdleSinceMs = 0L;
         }
         if (continuousMode || !aiEnabled || !yoloNeedsArmReload()) return;
         if (!preloadTried) {
@@ -12775,7 +12780,14 @@ public class SurveillanceEngineGpu {
     }
 
     private void disableLocked() {
+        synchronized (yoloLifecycleLock) {
+            // A real disarm, or the first stamp; a repeated disable() keeps the window.
+            if (active || yoloIdleSinceMs == 0L) {
+                yoloIdleSinceMs = android.os.SystemClock.elapsedRealtime();
+            }
+        }
         // ACC-on disarm: drop YOLO scratch within a minute, unload it after the drive delay.
+        // Parked disarm: unload it after the same delay.
         scheduleYoloIdleCheck(com.overdrive.app.monitor.AccMonitor.isAccOn() ? 0 : YOLO_IDLE_RELEASE_MS);
         // Sentry disarmed → publish surveillanceArmed=off (before the continuous-mode
         // early return so both modes emit it). try/catch — never blocks teardown.
