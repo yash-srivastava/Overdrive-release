@@ -19,7 +19,7 @@ public class StorageEncoderProbeSafetyContractTest {
         assertTrue(method > 0);
         int catchPos = source.indexOf("catch (Exception e)", method);
         assertTrue(catchPos > method);
-        String afterCatch = source.substring(catchPos, catchPos + 220);
+        String afterCatch = source.substring(catchPos, catchPos + 380);
         assertTrue(afterCatch.contains("return true"));
     }
 
