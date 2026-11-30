@@ -2327,20 +2327,23 @@ public class VehicleControlApiHandler {
         }
         addClimatePresetOptionalResult(optionalResults, warnings,
                 new JSONObject().put("setting", "automatic shutoff").put("success", timerArmed),
-                "automatic shutoff timer");
+                Messages.get("vehicle_control.climate_preset_auto_off_timer"));
         invalidateClimateLiveReadbacks();
 
         if (airflowMode != null) {
             addClimatePresetOptionalResult(optionalResults, warnings,
-                    climatePresetAirflowResult(airflowMode.intValue()), "airflow direction");
+                    climatePresetAirflowResult(airflowMode.intValue()),
+                    Messages.get("vehicle_control.climate_preset_airflow"));
         }
         if (!"keep".equals(driverHeat)) {
             addClimatePresetOptionalResult(optionalResults, warnings,
-                    climatePresetSeatHeatResult(1, driverHeat), "driver seat heating");
+                    climatePresetSeatHeatResult(1, driverHeat),
+                    Messages.get("vehicle_control.climate_preset_driver_seat_heat"));
         }
         if (!"keep".equals(passengerHeat)) {
             addClimatePresetOptionalResult(optionalResults, warnings,
-                    climatePresetSeatHeatResult(2, passengerHeat), "passenger seat heating");
+                    climatePresetSeatHeatResult(2, passengerHeat),
+                    Messages.get("vehicle_control.climate_preset_passenger_seat_heat"));
         }
 
         result.put("temp", suppliedTemp.doubleValue());
@@ -2348,8 +2351,8 @@ public class VehicleControlApiHandler {
         result.put("optionalResults", optionalResults);
         result.put("partial", !warnings.isEmpty());
         if (!warnings.isEmpty()) {
-            result.put("message", "Climate started, but these preset settings could not be applied: "
-                    + String.join(", ", warnings) + ".");
+            result.put("message", Messages.get("vehicle_control.climate_preset_partial",
+                    String.join(", ", warnings)));
         }
         HttpResponse.sendJson(out, result.toString());
     }
@@ -2365,7 +2368,7 @@ public class VehicleControlApiHandler {
             int modeCount = BydDataCollector.getInstance().readAcWindModeCountNow();
             if (!com.overdrive.app.byd.AcVentControl.isValidWindMode(mode, modeCount)) {
                 return new JSONObject().put("setting", "airflow").put("success", false)
-                        .put("error", "Airflow mode is not supported by this vehicle");
+                        .put("error", Messages.get("vehicle_control.airflow_mode_unsupported"));
             }
             CommandResult result = VehicleCommandRouter.getInstance().execute(
                     new VehicleCommandRouter.AcAirflowCommand(mode));
@@ -4026,7 +4029,7 @@ public class VehicleControlApiHandler {
             java.io.File resolvedFile = new java.io.File(resolved);
             if (!resolvedFile.isFile() || resolvedFile.length() == 0) {
                 response.put("success", false);
-                response.put("error", "sound not found (deleted, or never picked): " + resolved);
+                response.put("error", Messages.get("errors.vehicle_play_audio_not_found_with_path", resolved));
                 response.put("path", resolved);
                 HttpResponse.sendJson(out, response.toString());
                 return;
@@ -4037,7 +4040,7 @@ public class VehicleControlApiHandler {
             response.put("success", ok);
             response.put("path", resolved);
             response.put("channel", channel);
-            if (!ok) response.put("error", "could not play (missing/unreadable file, or playback unavailable)");
+            if (!ok) response.put("error", Messages.get("errors.vehicle_play_audio_failed"));
             HttpResponse.sendJson(out, response.toString());
         } catch (Exception e) {
             logger.warn("play-audio failed: " + e.getMessage());

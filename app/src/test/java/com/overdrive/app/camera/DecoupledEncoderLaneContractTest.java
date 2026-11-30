@@ -358,7 +358,7 @@ public class DecoupledEncoderLaneContractTest {
         assertOrdered(api,
                 "configJson.has(\"decoupledEncoderLane\")",
                 "saveDecoupledEncoderLane(laneEnabled)",
-                "Could not persist camera config",
+                "errors.surveillance_camera_config_persist_failed",
                 "configChanged = true;");
     }
 

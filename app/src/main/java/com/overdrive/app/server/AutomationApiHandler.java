@@ -65,7 +65,7 @@ public final class AutomationApiHandler {
             // silently creating a new automation under a caller-chosen id (creation is POST, which mints
             // a UUID). Keeps the route consistent with DELETE/test/disable, which already 404 on unknown.
             if (!Automations.exists(id)) {
-                HttpResponse.sendError(out, 404, "Automation not found.");
+                HttpResponse.sendError(out, 404, Messages.get("errors.automation_not_found"));
                 return true;
             }
             return addOrUpdateAutomation(id, body, out);
@@ -169,11 +169,10 @@ public final class AutomationApiHandler {
             com.overdrive.app.automation.ActionGroups.SaveResult removed =
                     com.overdrive.app.automation.ActionGroups.deleteWithResult(id);
             if (!removed.isValid()) {
-                HttpResponse.sendError(out, 404, "Action group not found.");
+                HttpResponse.sendError(out, 404, Messages.get("errors.action_group_not_found"));
             } else if (!removed.persisted) {
                 HttpResponse.sendJsonError(out,
-                        "Action group was removed but the change could not be saved to disk - "
-                                + "it would come back on restart. Check storage and try again.");
+                        Messages.get("errors.action_group_delete_persist_failed"));
             } else {
                 HttpResponse.sendJsonSuccess(out);
             }
@@ -200,8 +199,7 @@ public final class AutomationApiHandler {
                 // puts the text in the HTTP STATUS LINE with a text/plain body, so the frontend's
                 // resp.json() rejects and the user gets a generic toast instead of this reason.
                 HttpResponse.sendJsonError(out,
-                        "Action group could not be saved to disk. It is active now but would be "
-                                + "lost on restart — check storage and try again.");
+                        Messages.get("errors.action_group_persist_failed"));
                 return true;
             }
             JSONObject resp = new JSONObject();
@@ -314,8 +312,7 @@ public final class AutomationApiHandler {
         // vanish at the next daemon restart (Invariant 7).
         if (count < 0) {
             HttpResponse.sendJsonError(out,
-                    "Action groups could not be saved to disk. They are active now but would be "
-                            + "lost on restart - check storage and try again.");
+                    Messages.get("errors.action_groups_import_persist_failed"));
             return true;
         }
         JSONObject resp = new JSONObject();
@@ -619,18 +616,18 @@ public final class AutomationApiHandler {
         com.overdrive.app.automation.Automation parsed =
                 com.overdrive.app.automation.Automation.fromJson(json);
         if (parsed == null) {
-            HttpResponse.sendError(out, 400, "Invalid automation provided. Check the automation follows the schema");
+            HttpResponse.sendError(out, 400, Messages.get("errors.automation_invalid"));
             return true;
         }
         if (Automations.hasInvalidMqttChannel(parsed)) {
-            HttpResponse.sendError(out, 400, Automations.MQTT_CHANNEL_ERROR);
+            HttpResponse.sendError(out, 400, Messages.get("errors.automation_mqtt_channel_invalid"));
             return true;
         }
         if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_automations"), out)) return true;
         if (Automations.updateAutomation(id, parsed)) {
             HttpResponse.sendJsonSuccess(out);
         } else {
-            HttpResponse.sendError(out, 500, "Saved in memory but could not be written to storage — check free space.");
+            HttpResponse.sendError(out, 500, Messages.get("errors.automation_persist_failed"));
         }
         return true;
     }
@@ -648,7 +645,7 @@ public final class AutomationApiHandler {
         if (Automations.deleteAutomation(id)) {
             HttpResponse.sendJsonSuccess(out);
         } else {
-            HttpResponse.sendError(out, 404, "Automation not found.");
+            HttpResponse.sendError(out, 404, Messages.get("errors.automation_not_found"));
         }
         return true;
     }
@@ -686,12 +683,12 @@ public final class AutomationApiHandler {
         if (Automations.isServiceModeDisabled()) {
             HttpResponse.sendJson(out, 403, new JSONObject()
                     .put("success", false)
-                    .put("error", "Automation execution is paused by Service Mode.")
+                    .put("error", Messages.get("errors.automation_run_paused_service_mode"))
                     .toString());
             return true;
         }
         if (!Automations.exists(id)) {
-            HttpResponse.sendError(out, 404, "Automation not found.");
+            HttpResponse.sendError(out, 404, Messages.get("errors.automation_not_found"));
             return true;
         }
         if (StepUpGate.anyGated() && !StepUpGate.callerExempt()
@@ -736,12 +733,12 @@ public final class AutomationApiHandler {
         if (Automations.isServiceModeDisabled()) {
             HttpResponse.sendJson(out, 403, new JSONObject()
                     .put("success", false)
-                    .put("error", "Action-group execution is paused by Service Mode.")
+                    .put("error", Messages.get("errors.action_group_run_paused_service_mode"))
                     .toString());
             return true;
         }
         if (!com.overdrive.app.automation.ActionGroups.exists(id)) {
-            HttpResponse.sendError(out, 404, "Action group not found.");
+            HttpResponse.sendError(out, 404, Messages.get("errors.action_group_not_found"));
             return true;
         }
         if (StepUpGate.anyGated() && !StepUpGate.callerExempt()
@@ -793,7 +790,7 @@ public final class AutomationApiHandler {
         if (Automations.disableAutomation(id, json.getBoolean("disabled"))) {
             HttpResponse.sendJsonSuccess(out);
         } else {
-            HttpResponse.sendError(out, 404, "Automation not found.");
+            HttpResponse.sendError(out, 404, Messages.get("errors.automation_not_found"));
         }
         return true;
     }
@@ -825,7 +822,7 @@ public final class AutomationApiHandler {
         if (Automations.setAutomationMode(id, (String) rawMode)) {
             HttpResponse.sendJsonSuccess(out);
         } else {
-            HttpResponse.sendError(out, 404, "Automation not found.");
+            HttpResponse.sendError(out, 404, Messages.get("errors.automation_not_found"));
         }
         return true;
     }

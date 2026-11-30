@@ -30,12 +30,21 @@ public class HttpResponse {
             "X-Content-Type-Options: nosniff\r\n";
 
     public static void sendError(OutputStream out, int code, String message) throws Exception {
-        String response = "HTTP/1.1 " + code + " " + message + "\r\n" +
-                         "Content-Type: text/plain\r\n" +
-                         "Connection: close\r\n\r\n" +
-                         message;
-        out.write(response.getBytes());
+        String text = message == null ? "" : message;
+        // The body carries the (possibly translated) text in UTF-8. The status line stays one
+        // ASCII line: Android's WebResourceResponse rejects a non-ASCII reason phrase, which made
+        // the in-car WebView replace a translated error with a generic 503.
+        String headers = "HTTP/1.1 " + code + " " + reasonPhrase(text) + "\r\n" +
+                         "Content-Type: text/plain; charset=utf-8\r\n" +
+                         "Connection: close\r\n\r\n";
+        out.write(headers.getBytes(StandardCharsets.US_ASCII));
+        out.write(text.getBytes(StandardCharsets.UTF_8));
         out.flush();
+    }
+
+    static String reasonPhrase(String message) {
+        String ascii = message.replaceAll("[\\r\\n\\t]+", " ").replaceAll("[^\\x20-\\x7E]", "?").trim();
+        return ascii.isEmpty() ? "Error" : ascii;
     }
 
     public static void sendHtml(OutputStream out, String html) throws Exception {
