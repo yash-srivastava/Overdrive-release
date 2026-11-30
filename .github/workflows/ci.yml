@@ -62,6 +62,8 @@ jobs:
         run: node tools/tests/remote-view-localized-clear/run.cjs
       - name: Vehicle state hydration
         run: node tools/tests/vehicle-state-hydration/run.cjs
+      - name: Climate preset editing
+        run: node tools/tests/climate-preset-edit/run.cjs
 
   build:
     name: OSS build

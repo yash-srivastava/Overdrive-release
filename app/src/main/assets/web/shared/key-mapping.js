@@ -736,6 +736,10 @@ window.KM = (function () {
         return true;
     }
     function qcBlocked() {
+        if (qcSaves) {
+            toast(tr('keymap.qc_saving'), 'info');
+            return true;
+        }
         if (qcLoaded) return false;
         notLoadedToast('keymap.qc_not_loaded', 'Could not read the saved quick controls — reload the page before changing them.');
         return true;
@@ -1911,6 +1915,7 @@ window.KM = (function () {
     // The daemon fires both through one executor, so a button can never do more than a key.
 
     var qcButtons = [];
+    var climateEditId = null;
 
     function loadQuickControls() {
         var seq = ++qcSeq, saves = qcSaveVersion, copied = false;
@@ -1950,6 +1955,17 @@ window.KM = (function () {
             // textContent, never innerHTML — the label is user-authored free text.
             label.textContent = (b.label || b.id) + ' — ' + describeAction(b.action);
             row.appendChild(label);
+            if (isClimatePreset(b.action)) {
+                var edit = document.createElement('button');
+                edit.className = 'btn btn-secondary btn-sm';
+                edit.type = 'button';
+                edit.textContent = tr('common.edit');
+                edit.setAttribute('data-qc-id', b.id);
+                edit.addEventListener('click', function () {
+                    editClimatePreset(this.getAttribute('data-qc-id'));
+                });
+                row.appendChild(edit);
+            }
             var del = document.createElement('button');
             del.className = 'btn btn-danger btn-sm';
             del.type = 'button';
@@ -2023,6 +2039,72 @@ window.KM = (function () {
         persistQuickControls(onOk);
     }
 
+    function isClimatePreset(action) {
+        return action && action.kind === 'api' && action.id === 'climate_preset'
+            && action.method === 'POST' && action.path === '/api/vehicle/climate-preset';
+    }
+
+    function climatePresetIndex(id) {
+        for (var i = 0; i < qcButtons.length; i++) {
+            if (qcButtons[i] && qcButtons[i].id === id && isClimatePreset(qcButtons[i].action)) return i;
+        }
+        return -1;
+    }
+
+    function setClimatePresetMode() {
+        var editing = climateEditId !== null;
+        var title = $('kmClimatePresetTitle');
+        var label = $('kmClimatePresetSaveLabel');
+        var titleKey = editing ? 'keymap.climate_preset_edit' : 'keymap.climate_preset_title';
+        var saveKey = editing ? 'keymap.save_changes' : 'keymap.climate_preset_save';
+        title.setAttribute('data-i18n', titleKey);
+        title.textContent = tr(titleKey);
+        label.setAttribute('data-i18n', saveKey);
+        label.textContent = tr(saveKey);
+        $('kmClimatePresetCancelBtn').style.display = editing ? '' : 'none';
+    }
+
+    function editClimatePreset(id) {
+        if (qcBlocked()) return;
+        var index = climatePresetIndex(id);
+        if (index < 0) return;
+        var button = qcButtons[index];
+        var body;
+        try {
+            body = JSON.parse(button.action.body);
+            if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('invalid preset');
+        } catch (e) {
+            toast(tr('keymap.climate_preset_edit_invalid'), 'error');
+            return;
+        }
+        climateEditId = id;
+        $('kmClimatePresetName').value = button.label || '';
+        $('kmClimatePresetTemp').value = body.temp == null ? '' : String(body.temp);
+        $('kmClimatePresetDuration').value = String(body.durationMinutes);
+        $('kmClimatePresetAirflow').value = body.airflowMode == null ? 'keep' : String(body.airflowMode);
+        $('kmClimatePresetFanSpeed').value = body.fanLevel == null ? 'keep' : String(body.fanLevel);
+        $('kmClimatePresetDriverHeat').value = body.driverHeat == null ? 'keep' : body.driverHeat;
+        $('kmClimatePresetPassengerHeat').value = body.passengerHeat == null ? 'keep' : body.passengerHeat;
+        setClimatePresetMode();
+        $('kmClimatePresetTitle').scrollIntoView();
+    }
+
+    function resetClimatePresetEditor() {
+        climateEditId = null;
+        $('kmClimatePresetName').value = '';
+        $('kmClimatePresetTemp').value = '22';
+        $('kmClimatePresetDuration').value = '20';
+        $('kmClimatePresetAirflow').value = '2';
+        $('kmClimatePresetFanSpeed').value = 'keep';
+        $('kmClimatePresetDriverHeat').value = 'keep';
+        $('kmClimatePresetPassengerHeat').value = 'keep';
+        setClimatePresetMode();
+    }
+
+    function cancelClimatePresetEdit() {
+        if (!qcSaves) resetClimatePresetEditor();
+    }
+
     function saveClimatePreset() {
         if (qcBlocked()) return;
         var nameEl = $('kmClimatePresetName');
@@ -2044,6 +2126,11 @@ window.KM = (function () {
         var fanSpeed = $('kmClimatePresetFanSpeed').value;
         var driverHeat = $('kmClimatePresetDriverHeat').value;
         var passengerHeat = $('kmClimatePresetPassengerHeat').value;
+        if (['keep', 'off', 'low', 'high'].indexOf(driverHeat) < 0
+                || ['keep', 'off', 'low', 'high'].indexOf(passengerHeat) < 0) {
+            toast(tr('keymap.climate_preset_invalid_seat_heat'), 'error');
+            return;
+        }
         var presetBody = {
             temp: temp,
             durationMinutes: duration,
@@ -2073,6 +2160,19 @@ window.KM = (function () {
             path: '/api/vehicle/climate-preset',
             body: JSON.stringify(presetBody)
         };
+        if (climateEditId !== null) {
+            var index = climatePresetIndex(climateEditId);
+            if (index < 0) {
+                toast(tr('keymap.climate_preset_edit_missing'), 'error');
+                return;
+            }
+            // Keep the ID, position and icon; do not change the working list until the save succeeds.
+            var buttons = qcButtons.slice();
+            var updated = Object.assign({}, buttons[index], { label: label, action: action });
+            buttons[index] = updated;
+            persistQuickControls(resetClimatePresetEditor, buttons);
+            return;
+        }
         saveQuickControlAction(label, action, function () {
             if (nameEl) nameEl.value = '';
         });
@@ -2102,6 +2202,7 @@ window.KM = (function () {
         }
         if (index < 0) return;
         function doDelete() {
+            if (qcBlocked()) return;
             // Re-resolve by id: the confirm modal is async, so the array may have changed
             // (another delete landed, or the daemon echo re-rendered) since it opened.
             for (var j = 0; j < qcButtons.length; j++) {
@@ -2132,7 +2233,7 @@ window.KM = (function () {
     // Wholesale replace, mirroring the keymap section: a removed button must actually
     // disappear rather than linger from a key-merge. Re-render from the daemon's echo so
     // the list always shows what was really persisted (labels are clamped server-side).
-    function persistQuickControls(onOk) {
+    function persistQuickControls(onOk, buttons) {
         if (qcBlocked()) return;
         qcSaveVersion++;
         qcSaves++;
@@ -2146,7 +2247,7 @@ window.KM = (function () {
         fetch('/api/quick-controls', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ buttons: qcButtons })
+            body: JSON.stringify({ buttons: buttons || qcButtons })
         }).then(function (r) { return r.json(); }).then(function (j) {
             settled();
             if (!j || !j.success) {
@@ -2154,7 +2255,7 @@ window.KM = (function () {
                 loadQuickControls();
                 return;
             }
-            qcButtons = j.buttons || qcButtons;
+            qcButtons = j.buttons || buttons || qcButtons;
             renderQuickControls();
             toast(tr('keymap.qc_saved'), 'success');
             if (onOk) onOk();
@@ -2684,6 +2785,7 @@ window.KM = (function () {
         updateClipWindowLabels();
         renderList();
         renderQuickControls();
+        setClimatePresetMode();
         renderSteps();
         setFormMode(editIndex >= 0);
         formDirty = wasDirty;
@@ -2798,6 +2900,7 @@ window.KM = (function () {
         loadQuickControls: loadQuickControls,
         saveQuickControl: saveQuickControl,
         saveClimatePreset: saveClimatePreset,
+        cancelClimatePresetEdit: cancelClimatePresetEdit,
         toggleBinding: toggleBinding,
         goAdd: goAdd,
         openA11ySettings: openA11ySettings

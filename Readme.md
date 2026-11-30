@@ -78,7 +78,7 @@ Enable your preferred tunnel (Zrok, Cloudflared or Tailscale).
 - **Parked Impact Detection** — Confirmed accelerometer impacts can start or extend a sentry event recording (or be captured in continuous mode), with optional BYD Cloud flash-lights or horn-and-lights deterrence.
 - **Real-time Performance Monitor** — CPU, GPU, memory usage, and battery voltage dashboard
 - **Tyre telemetry** — Dashboard shows each wheel's pressure in the selected unit and temperature in °C when available.
-- **Climate preconditioning presets** — Create named dashboard Quick Controls for a target cabin temperature, airflow direction and run time, with optional driver and passenger seat heating.
+- **Climate preconditioning presets** — Create named dashboard Quick Controls for a target cabin temperature, airflow direction, fan speed and run time, with optional driver and passenger seat heating. Edit saved climate presets in Key Mapping without deleting the dashboard button.
 - **ISP Blocklist Bypass** — Browse via BYD's built-in SIM card without a dedicated hotspot
 - **ADB Shell Runner** — Built-in terminal for running commands, checking processes, and viewing logs
 - **Telegram Notifications** — Instant alerts for motion detection, recording events, and low battery
