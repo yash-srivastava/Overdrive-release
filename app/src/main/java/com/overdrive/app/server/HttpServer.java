@@ -1874,7 +1874,7 @@ public class HttpServer {
                     return true;
                 }
             } else {
-                HttpResponse.sendJsonError(out, "Trip analytics not initialized");
+                HttpResponse.sendJsonError(out, Messages.get("errors.trips_analytics_not_initialized"));
                 return true;
             }
         }
