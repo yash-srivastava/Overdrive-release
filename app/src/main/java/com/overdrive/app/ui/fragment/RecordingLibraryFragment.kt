@@ -20,7 +20,6 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.overdrive.app.ui.adapter.RecordingAdapter
 import com.overdrive.app.ui.model.RecordingFile
-import com.overdrive.app.ui.util.RecordingDateSelection
 import com.overdrive.app.ui.util.RecordingScanner
 import com.overdrive.app.ui.util.RecordingSectionHeaderDecoration
 import com.overdrive.app.ui.util.RecordingLibraryFilterState
@@ -28,37 +27,16 @@ import com.overdrive.app.ui.util.RecordingsApiClient
 import com.overdrive.app.ui.util.SafeKeepClipClient
 import com.overdrive.app.ui.widget.AppToast
 import com.overdrive.app.ui.widget.Skeleton
-import com.google.android.material.bottomsheet.BottomSheetDialog
-import com.google.android.material.button.MaterialButton
-import com.google.android.material.card.MaterialCardView
-import com.google.android.material.chip.Chip
-import com.google.android.material.chip.ChipGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.overdrive.app.R
 import java.io.File
-import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * Fragment for browsing recorded videos with a slim, list-first UI.
- *
- * v4 redesign (item: SOTA recording library):
- *  - Replaced the 3-stack calendar (header + week strip + month grid) with a
- *    single tappable date row that opens a MaterialDatePicker, plus ◀/▶
- *    one-day jumps.
- *  - Replaced the always-visible Actor + Severity chip rows with a slim
- *    "Filter" pill + bottom sheet. Active filters surface as inline,
- *    individually-dismissable chips.
- *  - Added sticky time-of-day section headers via RecordingSectionHeaderDecoration.
- *  - When embedded inside RecordingsFragment (ARG_HIDE_INTERNAL_FILTERS=true),
- *    the entire filter bar collapses too — the parent's segmented control
- *    drives the source filter, and the bottom-sheet's actor/severity controls
- *    are still reachable if the parent ever flips the flag back.
- */
+/** Recording list hosted by RecordingsFragment, which owns date and filter controls. */
 class RecordingLibraryFragment : Fragment() {
 
     companion object {
@@ -100,39 +78,7 @@ class RecordingLibraryFragment : Fragment() {
         /** Portrait list width per column before a second column is added. */
         private const val PORTRAIT_MIN_ROW_WIDTH_DP = 340
         private const val DISABLED_ACTION_ALPHA = 0.38f
-
-        /** When true, the fragment hides its internal filter bar — used when a
-         *  parent (RecordingsFragment) drives the filter via its own segmented
-         *  control. */
-        const val ARG_HIDE_INTERNAL_FILTERS = "hide_internal_filters"
-
-        /** When true, the fragment hides its internal date row (parent owns
-         *  date selection). Embedded mode in [RecordingsFragment] sets both
-         *  flags so the entire chrome lives in the parent header. */
-        const val ARG_HIDE_INTERNAL_DATE = "hide_internal_date"
-
-        /** Convenience factory for embedded use. */
-        fun newInstanceEmbedded(): RecordingLibraryFragment =
-            RecordingLibraryFragment().apply {
-                arguments = Bundle().apply {
-                    putBoolean(ARG_HIDE_INTERNAL_FILTERS, true)
-                    putBoolean(ARG_HIDE_INTERNAL_DATE, true)
-                }
-            }
     }
-
-    // -------- Date row (may be GONE if parent owns date selection) --------
-    private var tvSelectedDate: TextView? = null
-    private var tvDayClipCount: TextView? = null
-    private var cardDateJump: MaterialCardView? = null
-    private var btnPrevDay: MaterialButton? = null
-    private var btnNextDay: MaterialButton? = null
-    private var dateRowContainer: View? = null
-
-    // -------- Filter bar --------
-    private var filterBar: View? = null
-    private var activeFiltersGroup: ChipGroup? = null
-    private var btnOpenFilters: MaterialButton? = null
 
     // -------- List + empty state --------
     private lateinit var recyclerRecordings: RecyclerView
@@ -163,18 +109,6 @@ class RecordingLibraryFragment : Fragment() {
 
     private var appToast: AppToast? = null
     private var skeleton: Skeleton? = null
-
-    // -------- Filter sheet (lazily inflated) --------
-    private var filterSheet: BottomSheetDialog? = null
-    // Refs into the inflated sheet content; null until the first open.
-    private var sheetChipActorAny: Chip? = null
-    private var sheetChipActorPerson: Chip? = null
-    private var sheetChipActorVehicle: Chip? = null
-    private var sheetChipActorBike: Chip? = null
-    private var sheetChipActorAnimal: Chip? = null
-    private var sheetChipSevAny: Chip? = null
-    private var sheetChipSevAlert: Chip? = null
-    private var sheetChipSevCritical: Chip? = null
 
     private lateinit var recordingAdapter: RecordingAdapter
     private var sectionHeaderDecoration: RecordingSectionHeaderDecoration? = null
@@ -222,8 +156,6 @@ class RecordingLibraryFragment : Fragment() {
     // volumes (default; the daemon index already spans every storage
     // location). Set by the parent fragment's storage chips via applyAll.
     private val storageFilter = mutableSetOf<String>()
-
-    private val dayHeaderFormat = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
 
     // SOTA: Background executor for scanning operations
     private var scanExecutor = Executors.newSingleThreadExecutor()
@@ -425,27 +357,10 @@ class RecordingLibraryFragment : Fragment() {
         skeleton = Skeleton(view).apply { follow(R.id.initialLoadingContainer) }
         setupRecordingsList()
         restoreSelectionState(savedInstanceState)
-        setupClickListeners()
-
-        // When the parent drives filters via its own segmented control, also
-        // hide the in-page filter bar. Actor + severity stay reachable via
-        // setSourceFilter() and (if the parent ever surfaces it) the bottom
-        // sheet — but visually the user sees just the date row and the list.
-        if (arguments?.getBoolean(ARG_HIDE_INTERNAL_FILTERS, false) == true) {
-            filterBar?.visibility = View.GONE
-        }
-        // Embedded mode: parent owns the date row too.
-        if (arguments?.getBoolean(ARG_HIDE_INTERNAL_DATE, false) == true) {
-            dateRowContainer?.visibility = View.GONE
-        }
 
         setupStorageDirectories()
 
-        // No load here: standalone mode loads in onResume, embedded mode via the
-        // parent's applyAllFiltersTo → applyAll. Loading here made both modes
-        // fetch twice, and embedded used this fragment's stale date state.
-        updateDateHeader()
-        renderActiveFilters()
+        // The host applies all filters and starts the initial load.
     }
 
     private fun restoreSelectionState(savedInstanceState: Bundle?) {
@@ -520,19 +435,6 @@ class RecordingLibraryFragment : Fragment() {
     }
 
     private fun initViews(view: View) {
-        // Date row — present in standalone layouts only.
-        tvSelectedDate = view.findViewById(R.id.tvSelectedDate)
-        tvDayClipCount = view.findViewById(R.id.tvDayClipCount)
-        cardDateJump = view.findViewById(R.id.cardDateJump)
-        btnPrevDay = view.findViewById(R.id.btnPrevDay)
-        btnNextDay = view.findViewById(R.id.btnNextDay)
-        dateRowContainer = view.findViewById(R.id.dateRowContainer)
-
-        // Filter bar
-        filterBar = view.findViewById(R.id.filterBar)
-        activeFiltersGroup = view.findViewById(R.id.activeFiltersGroup)
-        btnOpenFilters = view.findViewById(R.id.btnOpenFilters)
-
         // List
         recyclerRecordings = view.findViewById(R.id.recyclerRecordings)
         tvEmptyState = view.findViewById(R.id.tvEmptyState)
@@ -559,10 +461,7 @@ class RecordingLibraryFragment : Fragment() {
         btnCancelSelect?.setOnClickListener { exitSelectMode() }
         btnShareSelected?.setOnClickListener { shareSelectedRecordings() }
 
-        // Empty-state CTA: only meaningful when filters are narrowing the
-        // visible set. The parent owns chip/place/date state so we proxy
-        // via [onClearAllFiltersRequested]; standalone callers (no parent)
-        // get an in-fragment fallback that drops actor/severity/date.
+        // The host owns the filter controls.
         btnEmptyClearFilters?.setOnClickListener { handleClearFiltersRequested() }
         btnLoadRetry?.setOnClickListener { retryFailedLoad() }
         btnEmptyRetry?.setOnClickListener { retryFailedLoad() }
@@ -577,10 +476,7 @@ class RecordingLibraryFragment : Fragment() {
     var onClearAllFiltersRequested: (() -> Unit)? = null
 
     private fun handleClearFiltersRequested() {
-        // Always clear local state — even if a parent handler exists,
-        // the parent's clearAll covers actor/severity by re-pushing
-        // empty sets on the next applyAll. The local clear keeps the
-        // standalone case correct and avoids a redundant reload.
+        // Clear the local snapshot before the host reapplies its filters.
         actorClassFilter.clear()
         severityFilter.clear()
         placeFilter.clear()
@@ -589,14 +485,7 @@ class RecordingLibraryFragment : Fragment() {
         parkingSessionIdFilter = ""
         // Drop date narrowing too — the user's intent is "show me anything".
         dateNarrowed = false
-        renderActiveFilters()
         onClearAllFiltersRequested?.invoke()
-        // Standalone callers (no parent) need a manual reload; embedded
-        // mode reloads via the parent's applyAll() chain.
-        if (arguments?.getBoolean(ARG_HIDE_INTERNAL_FILTERS, false) != true) {
-            updateDateHeader()
-            loadRecordingsForSelectedDate()
-        }
     }
 
     /**
@@ -611,7 +500,7 @@ class RecordingLibraryFragment : Fragment() {
      *
      * Safe to call before [onViewCreated] (e.g. immediately after a child
      * fragment commit). State is captured into fields synchronously; the
-     * subsequent [onViewCreated] runs its own load with the captured state.
+     * host reapplies the filters when it resumes.
      */
     /**
      * v3 free-text place search. Passed through from the parent's
@@ -665,227 +554,7 @@ class RecordingLibraryFragment : Fragment() {
         dateNarrowed = narrowToDate
 
         if (view != null && ::recordingAdapter.isInitialized) {
-            updateDateHeader()
-            renderActiveFilters()
             loadRecordingsForSelectedDate()
-        }
-    }
-
-    // -----------------------------------------------------------------
-    // Filter sheet
-    // -----------------------------------------------------------------
-
-    private fun openFilterSheet() {
-        // Dismiss any leftover sheet from a previous open (e.g. config change).
-        filterSheet?.dismiss()
-        val ctx = context ?: return
-        val sheet = BottomSheetDialog(ctx, R.style.Theme_Overdrive_M3_BottomSheet)
-        val sheetView = LayoutInflater.from(ctx)
-            .inflate(R.layout.sheet_recording_library_filters, null, false)
-        // M3 sheets are edge-to-edge: without this the Apply button sits
-        // behind the system navigation bar on the head unit.
-        com.overdrive.app.ui.util.SheetInsets.padForNavigationBar(sheetView)
-        sheet.setContentView(sheetView)
-        // Standalone library mode only owns actor/severity filters. The host
-        // RecordingsFragment owns type/place/storage and wires those sections
-        // when it opens the same recording-specific sheet.
-        sheetView.findViewById<View>(R.id.sheetTypeSection)?.visibility = View.GONE
-        sheetView.findViewById<View>(R.id.sheetPlaceSection)?.visibility = View.GONE
-        sheetView.findViewById<View>(R.id.sheetStorageSection)?.visibility = View.GONE
-
-        sheetChipActorAny      = sheetView.findViewById(R.id.chipActorAny)
-        sheetChipActorPerson   = sheetView.findViewById(R.id.chipActorPerson)
-        sheetChipActorVehicle  = sheetView.findViewById(R.id.chipActorVehicle)
-        sheetChipActorBike     = sheetView.findViewById(R.id.chipActorBike)
-        sheetChipActorAnimal   = sheetView.findViewById(R.id.chipActorAnimal)
-        sheetChipSevAny        = sheetView.findViewById(R.id.chipSevAny)
-        sheetChipSevAlert      = sheetView.findViewById(R.id.chipSevAlert)
-        sheetChipSevCritical   = sheetView.findViewById(R.id.chipSevCritical)
-
-        // Per-row "Any" — clears that row only. Same semantics as before.
-        sheetChipActorAny?.setOnClickListener {
-            actorClassFilter.clear()
-            syncSheetChipChecks()
-        }
-        sheetChipSevAny?.setOnClickListener {
-            severityFilter.clear()
-            syncSheetChipChecks()
-        }
-        sheetChipActorPerson?.setOnClickListener  { toggleActorClass("person") }
-        sheetChipActorVehicle?.setOnClickListener { toggleActorClass("vehicle") }
-        sheetChipActorBike?.setOnClickListener    { toggleActorClass("bike") }
-        sheetChipActorAnimal?.setOnClickListener  { toggleActorClass("animal") }
-        sheetChipSevAlert?.setOnClickListener     { toggleSeverity("ALERT") }
-        sheetChipSevCritical?.setOnClickListener  { toggleSeverity("CRITICAL") }
-
-        val btnReset = sheetView.findViewById<MaterialButton>(R.id.btnFilterReset)
-        btnReset.setOnClickListener {
-            actorClassFilter.clear()
-            severityFilter.clear()
-            syncSheetChipChecks()
-        }
-
-        val btnApply = sheetView.findViewById<MaterialButton>(R.id.btnFilterApply)
-        btnApply.setOnClickListener {
-            sheet.dismiss()
-            renderActiveFilters()
-            loadRecordingsForSelectedDate()
-        }
-        sheetView.findViewById<View>(R.id.btnFilterCancel)?.setOnClickListener { sheet.dismiss() }
-
-        sheet.setOnDismissListener {
-            // Clear refs so a stale view from a now-destroyed sheet doesn't
-            // get touched on the next state change.
-            sheetChipActorAny = null
-            sheetChipActorPerson = null
-            sheetChipActorVehicle = null
-            sheetChipActorBike = null
-            sheetChipActorAnimal = null
-            sheetChipSevAny = null
-            sheetChipSevAlert = null
-            sheetChipSevCritical = null
-            // Re-render bar from the latest filter state (apply already did
-            // this; this is the cancel/dismiss-by-back path).
-            renderActiveFilters()
-            loadRecordingsForSelectedDate()
-            filterSheet = null
-        }
-
-        syncSheetChipChecks()
-        filterSheet = sheet
-        sheet.show()
-    }
-
-    private fun toggleActorClass(name: String) {
-        if (actorClassFilter.contains(name)) actorClassFilter.remove(name)
-        else actorClassFilter.add(name)
-        syncSheetChipChecks()
-    }
-
-    private fun toggleSeverity(name: String) {
-        if (severityFilter.contains(name)) severityFilter.remove(name)
-        else severityFilter.add(name)
-        syncSheetChipChecks()
-    }
-
-    private fun syncSheetChipChecks() {
-        sheetChipActorAny?.isChecked      = actorClassFilter.isEmpty()
-        sheetChipSevAny?.isChecked        = severityFilter.isEmpty()
-        sheetChipActorPerson?.isChecked   = actorClassFilter.contains("person")
-        sheetChipActorVehicle?.isChecked  = actorClassFilter.contains("vehicle")
-        sheetChipActorBike?.isChecked     = actorClassFilter.contains("bike")
-        sheetChipActorAnimal?.isChecked   = actorClassFilter.contains("animal")
-        sheetChipSevAlert?.isChecked      = severityFilter.contains("ALERT")
-        sheetChipSevCritical?.isChecked   = severityFilter.contains("CRITICAL")
-    }
-
-    /**
-     * Chips created in code can't take a style attribute, so the app's
-     * component corner size has to be applied here.
-     */
-    private fun Chip.applyAppCornerShape() {
-        shapeAppearanceModel = shapeAppearanceModel
-            .withCornerSize(resources.getDimension(R.dimen.card_radius_accent))
-    }
-
-    /**
-     * Rebuild the inline active-filter chips and update the trailing pill's
-     * label/badge to reflect the current filter state.
-     */
-    private fun renderActiveFilters() {
-        val group = activeFiltersGroup ?: return
-        val ctx = context ?: return
-
-        group.removeAllViews()
-
-        val active = mutableListOf<Pair<String, () -> Unit>>()
-        if (actorClassFilter.contains("person"))
-            active += getString(R.string.recording_lib_chip_person) to {
-                actorClassFilter.remove("person")
-            }
-        if (actorClassFilter.contains("vehicle"))
-            active += getString(R.string.recording_lib_chip_vehicle) to {
-                actorClassFilter.remove("vehicle")
-            }
-        if (actorClassFilter.contains("bike"))
-            active += getString(R.string.recording_lib_chip_bike) to {
-                actorClassFilter.remove("bike")
-            }
-        if (actorClassFilter.contains("animal"))
-            active += getString(R.string.recording_lib_chip_animal) to {
-                actorClassFilter.remove("animal")
-            }
-        if (severityFilter.contains("ALERT"))
-            active += getString(R.string.recording_lib_chip_alert) to {
-                severityFilter.remove("ALERT")
-            }
-        if (severityFilter.contains("CRITICAL"))
-            active += getString(R.string.recording_lib_chip_critical) to {
-                severityFilter.remove("CRITICAL")
-            }
-
-        for ((label, removeAction) in active) {
-            val chip = Chip(ctx).apply {
-                applyAppCornerShape()
-                setEnsureMinTouchTargetSize(false)
-                text = label
-                isCloseIconVisible = true
-                isCheckable = false
-                isClickable = true
-                contentDescription = getString(R.string.cd_clear_filter)
-                setOnCloseIconClickListener {
-                    removeAction()
-                    renderActiveFilters()
-                    loadRecordingsForSelectedDate()
-                }
-            }
-            group.addView(chip)
-        }
-
-        // Pill label updates with active count (n>0 → "Filter · 2", else "Filter")
-        btnOpenFilters?.text = if (active.isEmpty()) {
-            getString(R.string.recording_lib_filter_button)
-        } else {
-            getString(R.string.recording_lib_filter_button_active, active.size)
-        }
-    }
-
-    // -----------------------------------------------------------------
-    // Date handling
-    // -----------------------------------------------------------------
-
-    private fun setupClickListeners() {
-        cardDateJump?.setOnClickListener { showDatePicker() }
-        btnPrevDay?.setOnClickListener { shiftSelectedDay(-1) }
-        btnNextDay?.setOnClickListener { shiftSelectedDay(+1) }
-        btnOpenFilters?.setOnClickListener { openFilterSheet() }
-    }
-
-    private fun showDatePicker() {
-        RecordingDateSelection.showPicker(parentFragmentManager, calendar, selectedDay, ::selectDate)
-    }
-
-    private fun shiftSelectedDay(delta: Int) {
-        val day = RecordingDateSelection.shiftDay(calendar, selectedDay, delta) ?: return
-        selectDate(day)
-    }
-
-    private fun selectDate(day: Calendar) {
-        calendar.set(day.get(Calendar.YEAR), day.get(Calendar.MONTH), 1)
-        selectedDay = day.get(Calendar.DAY_OF_MONTH)
-        dateNarrowed = true
-        updateDateHeader()
-        loadRecordingsForSelectedDate()
-    }
-
-    private fun updateDateHeader() {
-        val header = RecordingDateSelection.dayHeader(calendar, selectedDay)
-        tvSelectedDate?.text = header.selectionLabel(dayHeaderFormat, ::getString)
-
-        // Disable forward-day button when we're already on today.
-        btnNextDay?.let {
-            it.isEnabled = header.canAdvance
-            it.alpha = if (it.isEnabled) 1f else 0.4f
         }
     }
 
@@ -1244,10 +913,6 @@ class RecordingLibraryFragment : Fragment() {
         if (::recordingAdapter.isInitialized) recordingAdapter.setActiveRecording(path)
     }
 
-    fun shareRecording(recording: RecordingFile) {
-        shareSingleRecording(recording)
-    }
-
     /**
      * Full reload entry point for delete, filter apply, date change and
      * post-resume. Routes through [resetPaging] so the paged path is the only
@@ -1592,7 +1257,6 @@ class RecordingLibraryFragment : Fragment() {
         btnEmptyClearFilters?.visibility = View.GONE
         btnEmptyRetry?.visibility = View.VISIBLE
         retryTarget = RetryTarget.FIRST_PAGE
-        tvDayClipCount?.visibility = View.GONE
     }
 
     /**
@@ -1628,8 +1292,6 @@ class RecordingLibraryFragment : Fragment() {
         }
         btnEmptyClearFilters?.visibility = View.GONE
         btnEmptyRetry?.visibility = View.GONE
-        // Reset day-clip pill — it would otherwise show the previous count.
-        tvDayClipCount?.visibility = View.GONE
     }
 
     /**
@@ -1721,23 +1383,6 @@ class RecordingLibraryFragment : Fragment() {
         onCommitted: (() -> Unit)? = null
     ) {
         currentList = recordings
-
-        // Day clip count pill on the date jump card. Only meaningful while
-        // a single day is selected — across-all-days the parent header
-        // already shows the global total, and a second pill saying e.g.
-        // "320 clips" next to "All days" is just noise.
-        tvDayClipCount?.let { pill ->
-            if (dateNarrowed && recordings.isNotEmpty()) {
-                pill.visibility = View.VISIBLE
-                pill.text = resources.getQuantityStringSafe(
-                    R.string.recording_lib_clip_count_one,
-                    R.string.recording_lib_clip_count,
-                    recordings.size
-                )
-            } else {
-                pill.visibility = View.GONE
-            }
-        }
 
         onListChanged?.invoke(recordings)
 
@@ -1867,14 +1512,6 @@ class RecordingLibraryFragment : Fragment() {
             RetryTarget.NEXT_PAGE -> loadNextPage()
             RetryTarget.FIRST_PAGE, null -> loadFirstPage()
         }
-    }
-
-    // Tiny helper: pluralized "%d clip(s)" without forcing a strings.xml plural
-    // (we already keep both forms separately for fast reuse).
-    private fun android.content.res.Resources.getQuantityStringSafe(
-        oneRes: Int, otherRes: Int, count: Int
-    ): String {
-        return if (count == 1) getString(oneRes, count) else getString(otherRes, count)
     }
 
     // -----------------------------------------------------------------
@@ -2170,12 +1807,6 @@ class RecordingLibraryFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
-        // When embedded, the parent's onResume re-applies every filter
-        // dimension atomically via applyAll(). Re-loading here using THIS
-        // fragment's own (possibly stale) date state caused a brief flash
-        // of the wrong list before the parent's apply landed.
-        val embedded = arguments?.getBoolean(ARG_HIDE_INTERNAL_FILTERS, false) == true
-        if (!embedded) loadRecordingsForSelectedDate()
         safeKeepResumed = true
         safeKeepRechecksLeft = SAFEKEEP_RECHECKS
         checkSafeKeep()
@@ -2390,11 +2021,6 @@ class RecordingLibraryFragment : Fragment() {
     }
 
     override fun onDestroyView() {
-        // Lifecycle-safe: dismiss any open sheet & clear decoration ref so
-        // the GC can collect the fragment cleanly.
-        filterSheet?.setOnDismissListener(null)
-        filterSheet?.dismiss()
-        filterSheet = null
         sectionHeaderDecoration?.let { recyclerRecordings.removeItemDecoration(it) }
         sectionHeaderDecoration = null
         if (pagingScrollListenerAttached) {

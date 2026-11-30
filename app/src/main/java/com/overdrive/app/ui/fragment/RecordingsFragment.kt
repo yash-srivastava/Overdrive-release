@@ -73,8 +73,7 @@ import com.overdrive.app.ui.timeline.TimelinePrefs
  *   • Severity chip row (Any / Alert / Critical) — additive.
  *   • Reset chip-button (visible only while filters narrow the list).
  *
- * The embedded [RecordingLibraryFragment] hosts the recyclerview only — its
- * own date row + filter bar are hidden via [RecordingLibraryFragment.newInstanceEmbedded].
+ * The embedded [RecordingLibraryFragment] hosts the list; this fragment owns date and filters.
  *
  * In landscape, taps swap the right preview pane for an inline
  * [VideoPlayerFragment]; the visible recording list (post-filter) is passed
@@ -425,7 +424,7 @@ class RecordingsFragment : Fragment() {
     private fun attachLibraryFragment() {
         val existing = childFragmentManager
             .findFragmentById(R.id.libraryContainer) as? RecordingLibraryFragment
-        val lib = existing ?: RecordingLibraryFragment.newInstanceEmbedded().also {
+        val lib = existing ?: RecordingLibraryFragment().also {
             childFragmentManager.commit {
                 replace(R.id.libraryContainer, it)
             }

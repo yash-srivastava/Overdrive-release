@@ -133,12 +133,6 @@ class RecordingAdapter(
         onSelectionChanged?.invoke(selectedItems.size)
     }
     
-    fun deselectAll() {
-        selectedItems.clear()
-        rebindAllItems()
-        onSelectionChanged?.invoke(0)
-    }
-    
     fun getSelectedRecordings(): List<RecordingFile> {
         return currentList.filter { it.path in selectedItems }
     }
