@@ -1,13 +1,133 @@
 package com.overdrive.app.trips;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.zip.GZIPOutputStream;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class TripApiHandlerTest {
+    @Rule
+    public TemporaryFolder temp = new TemporaryFolder();
+
+    @Test
+    public void idRoutesShareLookupAndPreserveMissingRecordStatus() throws Exception {
+        TrackingManager manager = new TrackingManager();
+        TripApiHandler handler = new TripApiHandler(manager);
+        String[][] routes = {
+                {"GET", ""}, {"DELETE", ""}, {"GET", "/telemetry"},
+                {"GET", "/gps"}, {"GET", "/similar"}, {"POST", "/rescore"}
+        };
+        for (String[] route : routes) {
+            manager.database = null;
+            manager.databaseReads = 0;
+            String uri = "/api/trips/0042" + route[1] + "?days=7";
+            assertStatus(handler, uri, route[0], 500);
+            assertEquals(1, manager.databaseReads);
+
+            manager.database = new TrackingDatabase();
+            manager.databaseReads = 0;
+            assertStatus(handler, uri, route[0], 404);
+            assertEquals(1, manager.databaseReads);
+            assertEquals(1, manager.database.tripReads);
+            assertEquals(42L, manager.database.lastId);
+        }
+    }
+
+    @Test
+    public void unsupportedRoutesKeepTheirStatusAndSkipDatabaseLookup() throws Exception {
+        TrackingManager manager = new TrackingManager();
+        TripApiHandler handler = new TripApiHandler(manager);
+        String[][] routes = {
+                {"POST", "/42"}, {"DELETE", "/42/telemetry"}, {"POST", "/42/gps"},
+                {"GET", "/42/rescore"}, {"POST", "/42/similar"}, {"GET", "/42/other"},
+                {"GET", "/42/"}, {"GET", "/-42"}, {"GET", "/abc"},
+                {"POST", "/bootstrap"}, {"DELETE", "/config"}, {"GET", "/recover"},
+                {"POST", "/recover/status"}, {"POST", "/"}, {"get", "/42"}
+        };
+        for (String[] route : routes) {
+            assertStatus(handler, "/api/trips" + route[1], route[0], 404);
+        }
+        assertStatus(handler, "/api/trips/range/calibration", "GET", 405);
+        assertStatus(handler, "/api/trips/42", null, 404);
+        String overflow = "/api/trips/9223372036854775808";
+        assertStatus(handler, overflow, "GET", 500);
+        assertStatus(handler, overflow, "POST", 500);
+        assertStatus(handler, overflow + "/gps", "GET", 500);
+        assertStatus(handler, overflow + "/gps", "POST", 404);
+        assertEquals(0, manager.databaseReads);
+    }
+
+    @Test
+    public void queryParametersStillMergeBeforeDispatch() throws Exception {
+        TrackingManager manager = new TrackingManager();
+        TripApiHandler handler = new TripApiHandler(manager);
+        Map<String, String> params = new HashMap<>();
+        params.put("days", "30");
+        params.put("offset", "5");
+        JSONObject response = handler.handleRequest("/api/trips/?days=7&limit=20", "GET", params, null);
+        assertEquals(500, response.getInt("_status"));
+        assertEquals("7", params.get("days"));
+        assertEquals("20", params.get("limit"));
+        assertEquals("5", params.get("offset"));
+    }
+
+    @Test
+    public void telemetryAndGpsKeepDistinctPayloadsAndMissingFileStatus() throws Exception {
+        TrackingManager manager = new TrackingManager();
+        manager.database = new TrackingDatabase();
+        TripRecord trip = new TripRecord();
+        manager.database.trip = trip;
+        TripApiHandler handler = new TripApiHandler(manager);
+        String path = "/api/trips/42";
+        for (String suffix : new String[]{"/telemetry", "/gps"}) {
+            assertStatus(handler, path + suffix, "GET", 410);
+        }
+        trip.telemetryFilePath = new File(temp.getRoot(), "missing.jsonl.gz").getPath();
+        for (String suffix : new String[]{"/telemetry", "/gps"}) {
+            assertStatus(handler, path + suffix, "GET", 410);
+        }
+        File file = temp.newFile("42.jsonl.gz");
+        try (GZIPOutputStream gzip = new GZIPOutputStream(Files.newOutputStream(file.toPath()))) {
+            gzip.write(("{\"t\":1000,\"s\":25,\"la\":47.5,\"lo\":8.5}\n"
+                    + "{\"t\":2000,\"s\":30,\"la\":0,\"lo\":0}\n").getBytes(StandardCharsets.UTF_8));
+        }
+        trip.telemetryFilePath = file.getPath();
+        JSONObject full = handler.handleRequest(path + "/telemetry", "GET", null, null);
+        assertTrue(full.getBoolean("success"));
+        assertFalse(full.has("gps"));
+        JSONArray samples = full.getJSONArray("telemetry");
+        assertEquals(2, samples.length());
+        assertEquals(25, samples.getJSONObject(0).getInt("s"));
+        assertEquals(30, samples.getJSONObject(1).getInt("s"));
+
+        JSONObject trace = handler.handleRequest(path + "/gps", "GET", null, null);
+        assertTrue(trace.getBoolean("success"));
+        assertFalse(trace.has("telemetry"));
+        JSONArray points = trace.getJSONArray("gps");
+        assertEquals(1, points.length());
+        assertEquals(47.5, points.getJSONArray(0).getDouble(0), 0);
+        assertEquals(8.5, points.getJSONArray(0).getDouble(1), 0);
+    }
+
+    private static void assertStatus(TripApiHandler handler, String uri, String method, int status)
+            throws Exception {
+        JSONObject response = handler.handleRequest(uri, method, null, null);
+        assertFalse(uri, response.getBoolean("success"));
+        assertEquals(uri, status, response.getInt("_status"));
+    }
+
     @Test
     public void invalidElectricityRatesRejectEntireUpdateBeforeMutation() throws Exception {
         TrackingManager manager = new TrackingManager();
@@ -129,6 +249,8 @@ public class TripApiHandlerTest {
     private static final class TrackingManager extends TripAnalyticsManager {
         final TrackingConfig config = new TrackingConfig();
         int enabledUpdates;
+        int databaseReads;
+        TrackingDatabase database;
 
         TrackingManager() {
             config.setEnabled(true);
@@ -136,6 +258,12 @@ public class TripApiHandlerTest {
             config.setCurrency("USD");
             config.setFuelPricePerL(1.75);
             config.setTankCapacityL(40);
+        }
+
+        @Override
+        public TripDatabase getDatabase() {
+            databaseReads++;
+            return database;
         }
 
         @Override
@@ -147,6 +275,19 @@ public class TripApiHandlerTest {
         public void onConfigChanged(boolean enabled) {
             enabledUpdates++;
             config.setEnabled(enabled);
+        }
+    }
+
+    private static final class TrackingDatabase extends TripDatabase {
+        TripRecord trip;
+        int tripReads;
+        long lastId;
+
+        @Override
+        public synchronized TripRecord getTrip(long id) {
+            tripReads++;
+            lastId = id;
+            return trip;
         }
     }
 

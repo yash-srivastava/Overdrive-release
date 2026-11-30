@@ -26,29 +26,14 @@ import java.util.regex.Pattern;
  * Standalone handler for /api/trips/* HTTP requests.
  *
  * Processes trip analytics API endpoints and returns JSONObject responses.
- * Called from HttpServer's serve() method when the URI starts with "/api/trips".
- *
- * <p><b>HttpServer wiring note:</b> To integrate this handler, add the following
- * to HttpServer.routeToHandlers():
- * <pre>
- *   // Trip Analytics API
- *   if (path.startsWith("/api/trips")) {
- *       return tripApiHandler.handle(method, path, body, out);
- *   }
- * </pre>
- * where tripApiHandler is an instance created with the TripAnalyticsManager reference.
- * The actual HttpServer modification is done in a separate task.</p>
+ * Called by HttpServer and internal analytics consumers.
  */
 public class TripApiHandler {
 
     private static final DaemonLogger logger = DaemonLogger.getInstance("TripApiHandler");
 
-    // URI patterns for extracting trip IDs
-    private static final Pattern TRIP_ID_PATTERN = Pattern.compile("^/api/trips/(\\d+)$");
-    private static final Pattern TRIP_TELEMETRY_PATTERN = Pattern.compile("^/api/trips/(\\d+)/telemetry$");
-    private static final Pattern TRIP_SIMILAR_PATTERN = Pattern.compile("^/api/trips/(\\d+)/similar$");
-    private static final Pattern TRIP_GPS_PATTERN = Pattern.compile("^/api/trips/(\\d+)/gps$");
-    private static final Pattern TRIP_RESCORE_PATTERN = Pattern.compile("^/api/trips/(\\d+)/rescore$");
+    private static final Pattern TRIP_ID_PATTERN =
+            Pattern.compile("^/api/trips/(\\d+)(?:/(telemetry|similar|rescore|gps))?$");
 
     private final TripAnalyticsManager manager;
 
@@ -68,110 +53,55 @@ public class TripApiHandler {
     public JSONObject handleRequest(String uri, String method, Map<String, String> params, String body) {
         try {
             // Strip query string from URI for path matching
-            String path = uri.contains("?") ? uri.substring(0, uri.indexOf("?")) : uri;
+            int queryStart = uri.indexOf('?');
+            String path = queryStart >= 0 ? uri.substring(0, queryStart) : uri;
 
             // Parse query params from URI if not provided externally
             if (params == null) {
                 params = new HashMap<>();
             }
-            if (uri.contains("?")) {
-                parseQueryParams(uri.substring(uri.indexOf("?") + 1), params);
+            if (queryStart >= 0) {
+                parseQueryParams(uri.substring(queryStart + 1), params);
             }
 
-            // Route: GET /api/trips/bootstrap — composite first-paint payload.
-            // Must precede the more general routes so it isn't shadowed.
-            if (path.equals("/api/trips/bootstrap") && "GET".equals(method)) {
-                return handleGetBootstrap(params);
-            }
-
-            // Route: GET /api/trips/summary
-            if (path.equals("/api/trips/summary") && "GET".equals(method)) {
-                return handleGetSummary(params);
-            }
-
-            // Route: GET /api/trips/dna
-            if (path.equals("/api/trips/dna") && "GET".equals(method)) {
-                return handleGetDna(params);
-            }
-
-            // Route: GET /api/trips/range
-            if (path.equals("/api/trips/range") && "GET".equals(method)) {
-                return handleGetRange();
-            }
-
-            // Route: POST/DELETE /api/trips/range/calibration
-            if (path.equals("/api/trips/range/calibration")) {
-                if ("POST".equals(method)) return handleSetRangeCalibration(body);
-                if ("DELETE".equals(method)) return handleClearRangeCalibration();
-                return errorResponse("Method not allowed", 405);
-            }
-
-            // Route: GET/POST /api/trips/config
-            if (path.equals("/api/trips/config")) {
-                if ("GET".equals(method)) return handleGetConfig();
-                if ("POST".equals(method)) return handlePostConfig(body);
-            }
-
-            // Route: GET/POST /api/trips/storage
-            if (path.equals("/api/trips/storage")) {
-                if ("GET".equals(method)) return handleGetStorage();
-                if ("POST".equals(method)) return handlePostStorage(body);
-            }
-
-            // Route: POST /api/trips/recover — rebuild trip rows from surviving
-            // .jsonl.gz telemetry files whose DB row was lost (e.g. the SD-drop
-            // reaper bug). User-triggered from the Trips page, NOT automatic.
-            // Runs on a background thread (the scan can take minutes on a large
-            // FUSE-bridged SD) and returns immediately; the UI polls
-            // GET /api/trips/recover/status for progress/result.
-            if (path.equals("/api/trips/recover") && "POST".equals(method)) {
-                return handleStartRecoverTrips();
-            }
-            if (path.equals("/api/trips/recover/status") && "GET".equals(method)) {
-                return handleRecoverStatus();
-            }
-
-            // Route: GET /api/trips/{id}/telemetry
-            Matcher telemetryMatcher = TRIP_TELEMETRY_PATTERN.matcher(path);
-            if (telemetryMatcher.matches() && "GET".equals(method)) {
-                long tripId = Long.parseLong(telemetryMatcher.group(1));
-                return handleGetTelemetry(tripId);
-            }
-
-            // Route: GET /api/trips/{id}/similar
-            Matcher similarMatcher = TRIP_SIMILAR_PATTERN.matcher(path);
-            if (similarMatcher.matches() && "GET".equals(method)) {
-                long tripId = Long.parseLong(similarMatcher.group(1));
-                return handleGetSimilarTrips(tripId);
-            }
-
-            // Route: POST /api/trips/{id}/rescore — recompute the DNA scores
-            // of a finalized trip from its telemetry file (rows that recovery
-            // closed before it learned to score, or after an engine change).
-            Matcher rescoreMatcher = TRIP_RESCORE_PATTERN.matcher(path);
-            if (rescoreMatcher.matches() && "POST".equals(method)) {
-                long tripId = Long.parseLong(rescoreMatcher.group(1));
-                return handleRescoreTrip(tripId);
-            }
-
-            // Route: GET /api/trips/{id}/gps
-            Matcher gpsMatcher = TRIP_GPS_PATTERN.matcher(path);
-            if (gpsMatcher.matches() && "GET".equals(method)) {
-                long tripId = Long.parseLong(gpsMatcher.group(1));
-                return handleGetGpsTrace(tripId);
-            }
-
-            // Route: GET/DELETE /api/trips/{id}
-            Matcher tripIdMatcher = TRIP_ID_PATTERN.matcher(path);
-            if (tripIdMatcher.matches()) {
-                long tripId = Long.parseLong(tripIdMatcher.group(1));
-                if ("GET".equals(method)) return handleGetTrip(tripId);
-                if ("DELETE".equals(method)) return handleDeleteTrip(tripId);
-            }
-
-            // Route: GET /api/trips (list)
-            if ((path.equals("/api/trips") || path.equals("/api/trips/")) && "GET".equals(method)) {
-                return handleListTrips(params);
+            switch (path) {
+                case "/api/trips/bootstrap":
+                    if ("GET".equals(method)) return handleGetBootstrap();
+                    break;
+                case "/api/trips/summary":
+                    if ("GET".equals(method)) return handleGetSummary(params);
+                    break;
+                case "/api/trips/dna":
+                    if ("GET".equals(method)) return handleGetDna(params);
+                    break;
+                case "/api/trips/range":
+                    if ("GET".equals(method)) return handleGetRange();
+                    break;
+                case "/api/trips/range/calibration":
+                    if ("POST".equals(method)) return handleSetRangeCalibration(body);
+                    if ("DELETE".equals(method)) return handleClearRangeCalibration();
+                    return errorResponse("Method not allowed", 405);
+                case "/api/trips/config":
+                    if ("GET".equals(method)) return handleGetConfig();
+                    if ("POST".equals(method)) return handlePostConfig(body);
+                    break;
+                case "/api/trips/storage":
+                    if ("GET".equals(method)) return handleGetStorage();
+                    if ("POST".equals(method)) return handlePostStorage(body);
+                    break;
+                case "/api/trips/recover":
+                    if ("POST".equals(method)) return handleStartRecoverTrips();
+                    break;
+                case "/api/trips/recover/status":
+                    if ("GET".equals(method)) return handleRecoverStatus();
+                    break;
+                case "/api/trips":
+                case "/api/trips/":
+                    if ("GET".equals(method)) return handleListTrips(params);
+                    break;
+                default:
+                    Matcher matcher = TRIP_ID_PATTERN.matcher(path);
+                    if (matcher.matches()) return handleTripRoute(matcher, method);
             }
 
             // No matching route
@@ -180,6 +110,39 @@ public class TripApiHandler {
         } catch (Exception e) {
             logger.error("Error handling request: " + uri, e);
             return errorResponse(Messages.get("errors.trips_internal_error_with_detail", String.valueOf(e.getMessage())), 500);
+        }
+    }
+
+    /** Dispatch ID routes after checking the verb, database and trip record. */
+    private JSONObject handleTripRoute(Matcher matcher, String method) {
+        String action = matcher.group(2);
+        if (action != null && !("rescore".equals(action) ? "POST" : "GET").equals(method)) {
+            return errorResponse("Not found", 404);
+        }
+        // The bare ID route historically parses the ID even for an unsupported verb.
+        long tripId = Long.parseLong(matcher.group(1));
+        if (action == null && !"GET".equals(method) && !"DELETE".equals(method)) {
+            return errorResponse("Not found", 404);
+        }
+
+        TripDatabase db = manager.getDatabase();
+        if (db == null) {
+            return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
+        }
+        TripRecord trip = db.getTrip(tripId);
+        if (trip == null) {
+            return errorResponse(Messages.get("errors.trips_not_found"), 404);
+        }
+
+        if (action == null) {
+            return "GET".equals(method) ? tripResponse(trip, "trip detail") : handleDeleteTrip(db, tripId, trip);
+        }
+        switch (action) {
+            case "telemetry": return handleTelemetry(trip, false);
+            case "gps": return handleTelemetry(trip, true);
+            case "similar": return handleGetSimilarTrips(db, tripId, trip);
+            case "rescore": return handleRescoreTrip(db, tripId, trip);
+            default: return errorResponse("Not found", 404);
         }
     }
 
@@ -212,7 +175,7 @@ public class TripApiHandler {
      * {@code days=7} for summary, {@code days=7&limit=20&offset=0} for the
      * trip list (matches {@code TRIPS.pageSize}).
      */
-    private JSONObject handleGetBootstrap(Map<String, String> params) {
+    private JSONObject handleGetBootstrap() {
         JSONObject bootstrap = new JSONObject();
         JSONObject response = new JSONObject();
         try {
@@ -471,15 +434,7 @@ public class TripApiHandler {
      * from its telemetry file and return the updated trip. 409 while the trip
      * is still in flight; 410 when there is no readable telemetry for it.
      */
-    private JSONObject handleRescoreTrip(long tripId) {
-        TripDatabase db = manager.getDatabase();
-        if (db == null) {
-            return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
-        }
-        TripRecord existing = db.getTrip(tripId);
-        if (existing == null) {
-            return errorResponse(Messages.get("errors.trips_not_found"), 404);
-        }
+    private JSONObject handleRescoreTrip(TripDatabase db, long tripId, TripRecord existing) {
         TripRecord active = manager.getActiveTrip();
         if (existing.endTime == 0 || (active != null && active.id == tripId)) {
             return errorResponse(Messages.get("errors.trips_still_in_progress"), 409);
@@ -493,58 +448,23 @@ public class TripApiHandler {
         if (updated == null) {
             return errorResponse(Messages.get("errors.trips_not_enough_telemetry"), 422);
         }
-        enrichTripEnergy(updated);
-        JSONObject response = new JSONObject();
-        try {
-            response.put("success", true);
-            response.put("trip", updated.toJson());
-        } catch (Exception e) {
-            logger.error("Error building rescore response", e);
-        }
-        return response;
+        return tripResponse(updated, "rescore");
     }
 
-    /**
-     * GET /api/trips/{id} — single trip with micro-moments.
-     */
-    private JSONObject handleGetTrip(long tripId) {
-        TripDatabase db = manager.getDatabase();
-        if (db == null) {
-            return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
-        }
-
-        TripRecord trip = db.getTrip(tripId);
-        if (trip == null) {
-            return errorResponse(Messages.get("errors.trips_not_found"), 404);
-        }
-
+    private JSONObject tripResponse(TripRecord trip, String label) {
         enrichTripEnergy(trip);
-
         JSONObject response = new JSONObject();
         try {
             response.put("success", true);
             response.put("trip", trip.toJson());
         } catch (Exception e) {
-            logger.error("Error building trip detail response", e);
+            logger.error("Error building " + label + " response", e);
         }
         return response;
     }
 
-    /**
-     * GET /api/trips/{id}/telemetry — decompress + return telemetry array.
-     */
-    private JSONObject handleGetTelemetry(long tripId) {
-        TripDatabase db = manager.getDatabase();
-        if (db == null) {
-            return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
-        }
-
-        TripRecord trip = db.getTrip(tripId);
-        if (trip == null) {
-            return errorResponse(Messages.get("errors.trips_not_found"), 404);
-        }
-
-        // Read telemetry file
+    /** GET /api/trips/{id}/telemetry or /gps — full samples or a GPS-only trace. */
+    private JSONObject handleTelemetry(TripRecord trip, boolean gpsOnly) {
         String filePath = trip.telemetryFilePath;
         if (filePath == null || filePath.isEmpty()) {
             return errorResponse(Messages.get("errors.trips_telemetry_unavailable"), 410);
@@ -555,18 +475,26 @@ public class TripApiHandler {
             return errorResponse(Messages.get("errors.trips_telemetry_unavailable"), 410);
         }
 
-        List<TelemetrySample> samples = TelemetryStore.readFromFile(telemetryFile);
-        JSONArray telemetryArray = new JSONArray();
-        for (TelemetrySample sample : samples) {
-            telemetryArray.put(sample.toJson());
+        JSONArray data = new JSONArray();
+        for (TelemetrySample sample : TelemetryStore.readFromFile(telemetryFile)) {
+            if (!gpsOnly) {
+                data.put(sample.toJson());
+            } else if (TelemetrySample.hasGpsFix(sample.lat, sample.lon)) {
+                try {
+                    JSONArray point = new JSONArray();
+                    point.put(sample.lat);
+                    point.put(sample.lon);
+                    data.put(point);
+                } catch (Exception ignored) {}
+            }
         }
 
         JSONObject response = new JSONObject();
         try {
             response.put("success", true);
-            response.put("telemetry", telemetryArray);
+            response.put(gpsOnly ? "gps" : "telemetry", data);
         } catch (Exception e) {
-            logger.error("Error building telemetry response", e);
+            logger.error("Error building " + (gpsOnly ? "GPS trace" : "telemetry") + " response", e);
         }
         return response;
     }
@@ -574,17 +502,7 @@ public class TripApiHandler {
     /**
      * DELETE /api/trips/{id} — delete trip record + telemetry file.
      */
-    private JSONObject handleDeleteTrip(long tripId) {
-        TripDatabase db = manager.getDatabase();
-        if (db == null) {
-            return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
-        }
-
-        TripRecord trip = db.getTrip(tripId);
-        if (trip == null) {
-            return errorResponse(Messages.get("errors.trips_not_found"), 404);
-        }
-
+    private JSONObject handleDeleteTrip(TripDatabase db, long tripId, TripRecord trip) {
         // Delete the database record FIRST, then the file. This ordering is
         // self-healing across a crash between the two steps: an orphaned FILE
         // (row gone, file left) is reaped by the storage disk-walk reaper, but an
@@ -1280,18 +1198,11 @@ public class TripApiHandler {
 
     /**
      * GET /api/trips/{id}/similar — find trips on the same route.
-     * Matches: start/end within ~1.1km (0.01°), distance ±25%.
+     * Uses the route index, or falls back to start/end within 0.01°.
      */
-    private JSONObject handleGetSimilarTrips(long tripId) {
-        TripDatabase db = manager.getDatabase();
-        if (db == null) return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
-
-        TripRecord trip = db.getTrip(tripId);
-        if (trip == null) return errorResponse(Messages.get("errors.trips_not_found"), 404);
-
+    private JSONObject handleGetSimilarTrips(TripDatabase db, long tripId, TripRecord trip) {
         double startLat = trip.startLat, startLon = trip.startLon;
         double endLat = trip.endLat, endLon = trip.endLon;
-        double dist = trip.distanceKm;
 
         if (startLat == 0 && startLon == 0) {
             return errorResponse(Messages.get("errors.trips_no_gps_data"), 400);
@@ -1376,49 +1287,6 @@ public class TripApiHandler {
             }
         } catch (Exception e) {
             logger.error("Error building similar trips response", e);
-        }
-        return response;
-    }
-
-    /**
-     * GET /api/trips/{id}/gps — lightweight GPS-only trace for map overlay.
-     * Returns [[lat,lon], ...] array — much smaller than full telemetry.
-     */
-    private JSONObject handleGetGpsTrace(long tripId) {
-        TripDatabase db = manager.getDatabase();
-        if (db == null) return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
-
-        TripRecord trip = db.getTrip(tripId);
-        if (trip == null) return errorResponse(Messages.get("errors.trips_not_found"), 404);
-
-        String filePath = trip.telemetryFilePath;
-        if (filePath == null || filePath.isEmpty()) {
-            return errorResponse(Messages.get("errors.trips_telemetry_unavailable"), 410);
-        }
-
-        File telemetryFile = new File(filePath);
-        if (!RemovableStorageFs.exists(telemetryFile)) {
-            return errorResponse(Messages.get("errors.trips_telemetry_unavailable"), 410);
-        }
-
-        List<TelemetrySample> samples = TelemetryStore.readFromFile(telemetryFile);
-        JSONArray gps = new JSONArray();
-        for (TelemetrySample s : samples) {
-            if (!TelemetrySample.hasGpsFix(s.lat, s.lon)) continue;
-            try {
-                JSONArray point = new JSONArray();
-                point.put(s.lat);
-                point.put(s.lon);
-                gps.put(point);
-            } catch (Exception ignored) {}
-        }
-
-        JSONObject response = new JSONObject();
-        try {
-            response.put("success", true);
-            response.put("gps", gps);
-        } catch (Exception e) {
-            logger.error("Error building GPS trace response", e);
         }
         return response;
     }
