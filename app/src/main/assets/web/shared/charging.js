@@ -91,11 +91,6 @@ var CHARGING = {
     _liveRefreshGeneration: 0,
     _liveLoadGeneration: 0,
     LIVE_REFRESH_INTERVAL_MS: 15000,
-    _socGeom: null,           // cached SoC-chart geometry for hover hit-testing
-    _socHoverIdx: null,       // active hovered sample index (null = no crosshair)
-    // Per-session detail-chart hover (power / ramp / temp) keeps its state on
-    // each canvas element (canvas._chgHoverSpec / _chgHoverIdx), so no shared
-    // field here — multiple detail charts hover independently.
     socHours: 168,            // SoC chart window in hours (period selector; default 7d)
     // Canvas palette — dark defaults, replaced by _refreshPalette() reading the
     // --chart-* CSS variables on theme flip (same pattern as trips.js).
@@ -655,7 +650,8 @@ var CHARGING = {
         var btns = document.querySelectorAll('#socPeriodTabs .filter-tab');
         for (var i = 0; i < btns.length; i++) btns[i].classList.remove('active');
         if (btn) btn.classList.add('active');
-        this._socHoverIdx = null;
+        var canvas = document.getElementById('socChart');
+        if (canvas) canvas._chgHoverIdx = null;
         this.loadSoc();
     },
 
@@ -2218,17 +2214,14 @@ var CHARGING = {
         this._clearDetailHoverState();
     },
 
-    // Reset the per-canvas hover index on the three detail charts so a crosshair
+    // Reset the per-canvas hover index on the detail charts so a crosshair
     // doesn't carry between sessions.
     _clearDetailHoverState: function () {
         var ids = ['detailPowerChart', 'detailTempChart'];
         for (var i = 0; i < ids.length; i++) {
             var c = document.getElementById(ids[i]);
             if (c) {
-                this._forgetHoverBase(c);
-                c._chgHoverIdx = null;
-                c._chgHoverSpec = null;
-                c._chargingHoverPainted = false;
+                this._resetHover(c);
             }
         }
     },
@@ -2868,17 +2861,8 @@ var CHARGING = {
     _clearCanvas: function (id) {
         var c = document.getElementById(id);
         if (!c) return;
-        this._forgetHoverBase(c);
+        this._resetHover(c);
         c._chargingHoverClean = true;
-        c._chargingHoverPainted = false;
-        c._chgHoverSpec = null;
-        c._chgHoverIdx = null;
-        c._barSpec = null;
-        c._barIdx = null;
-        if (this._socGeom && this._socGeom.canvas === c) {
-            this._socGeom = null;
-            this._socHoverIdx = null;
-        }
         var ctx = c.getContext('2d');
         if (ctx) ctx.clearRect(0, 0, c.width, c.height);
     },
@@ -2969,135 +2953,16 @@ var CHARGING = {
 
         this._drawTimeLabels(ctx, pts, pad, plotW, plotH);
 
-        // Cache geometry so the hover handler can map a pointer x back to the
-        // nearest sample and redraw a crosshair + tooltip without recomputing.
-        this._socGeom = {
-            canvas: canvas, list: pts.list, t0: t0, tSpan: tSpan,
-            pad: pad, plotW: plotW, plotH: plotH, w: w, h: h
-        };
-        this._setupSocHover(canvas);
-        // Repaint any active crosshair (e.g. after a theme flip re-render).
-        if (this._socHoverIdx != null) this._drawSocHover(this._socHoverIdx);
-    },
-
-    // Attach pointer handlers ONCE per canvas (idempotent via a flag) so a
-    // re-render doesn't stack listeners. Mirrors performance.js interaction.
-    _setupSocHover: function (canvas) {
-        if (!canvas || canvas._socHoverBound) return;
-        canvas._socHoverBound = true;
         var self = this;
-        var onMove = function (clientX) {
-            var g = self._socGeom;
-            if (!g) return;
-            // Refresh geometry before hit-testing, even if the old index would match.
-            if (self._hoverLayoutStale(canvas)) {
-                self._socHoverIdx = null;
-                self._finishHover(canvas, function () {
-                    if (self.socHistoryCache) self.renderSocOverTime(canvas, self.socHistoryCache);
-                });
-                g = self._socGeom;
-                if (!g || self._hoverLayoutStale(canvas)) return;
-            }
-            var rect = g.canvas.getBoundingClientRect();
-            var px = clientX - rect.left;
-            // Find nearest sample by x.
-            var best = -1, bestDx = 1e9;
-            for (var i = 0; i < g.list.length; i++) {
-                var sx = g.pad.l + ((g.list[i].t - g.t0) / g.tSpan) * g.plotW;
-                var dx = Math.abs(sx - px);
-                if (dx < bestDx) { bestDx = dx; best = i; }
-            }
-            if (best >= 0 && (self._socHoverIdx !== best || !canvas._chargingHoverPainted)) {
-                self._socHoverIdx = best;
-                self._drawSocHover(best);
-            }
-        };
-        canvas.addEventListener('mousemove', function (e) { onMove(e.clientX); });
-        var clear = function () {
-            if (self._socHoverIdx == null) return;
-            self._socHoverIdx = null;
-            self._finishHover(canvas, function () {
+        this._registerHover(canvas, {
+            samples: pts.list, t0: t0, tSpan: tSpan, pad: pad, plotW: plotW, plotH: plotH, w: w,
+            compact: true,
+            render: function () {
                 if (self.socHistoryCache) self.renderSocOverTime(canvas, self.socHistoryCache);
-            });
-        };
-        canvas.addEventListener('mouseleave', clear);
-        canvas.addEventListener('touchstart', function (e) {
-            if (e.touches && e.touches[0]) { e.preventDefault(); onMove(e.touches[0].clientX); }
-        }, { passive: false });
-        canvas.addEventListener('touchmove', function (e) {
-            if (e.touches && e.touches[0]) { e.preventDefault(); onMove(e.touches[0].clientX); }
-        }, { passive: false });
-        canvas.addEventListener('touchend', function () { setTimeout(clear, 1500); });
-        canvas.addEventListener('touchcancel', clear);
-    },
-
-    // Draw the crosshair + dot + tooltip for the sample at index `idx`.
-    // Restore clean backing pixels instead of regenerating the full chart.
-    _drawSocHover: function (idx) {
-        var g = this._socGeom;
-        if (!g || !g.list || idx == null || idx < 0 || idx >= g.list.length) return;
-        var self = this;
-        if (!this._prepareHoverBase(g.canvas, function () {
-            self._socHoverIdx = null;
-            try { self.renderSocOverTime(g.canvas, self.socHistoryCache); }
-            finally { self._socHoverIdx = idx; }
-        })) return;
-        g = this._socGeom;
-        if (!g || idx >= g.list.length) return;
-        var ctx = g.canvas.getContext('2d');
-        if (!ctx) return;
-        g.canvas._chargingHoverClean = false;
-        g.canvas._chargingHoverPainted = false;
-        var p = g.list[idx];
-        var px = g.pad.l + ((p.t - g.t0) / g.tSpan) * g.plotW;
-        var py = g.pad.t + (1 - (p.soc / 100)) * g.plotH;
-
-        // Crosshair line.
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(px, g.pad.t);
-        ctx.lineTo(px, g.pad.t + g.plotH);
-        ctx.strokeStyle = this._rgba(this.colors.text, 0.35);
-        ctx.lineWidth = 1;
-        if (this._supportsLineDash(ctx)) ctx.setLineDash([4, 4]);
-        ctx.stroke();
-        if (this._supportsLineDash(ctx)) ctx.setLineDash([]);
-
-        // Point marker.
-        ctx.beginPath();
-        ctx.arc(px, py, 3.5, 0, Math.PI * 2);
-        ctx.fillStyle = this.colors.brand;
-        ctx.fill();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = this.colors.dotStroke;
-        ctx.stroke();
-
-        // Tooltip box: time + SoC% (+ "charging" marker when applicable).
-        var socTxt = Math.round(p.soc) + '%';
-        var timeTxt = this._fmtDate(p.t);
-        ctx.font = '11px Inter, sans-serif';
-        var tw = Math.max(ctx.measureText(socTxt).width, ctx.measureText(timeTxt).width) + 16;
-        var th = 34;
-        var bx = px + 10; if (bx + tw > g.w - 4) bx = px - tw - 10;
-        if (bx < 4) bx = 4;
-        var by = g.pad.t + 4;
-        ctx.beginPath();
-        this._roundRectPath(ctx, bx, by, tw, th, 6);
-        ctx.fillStyle = this._rgba(this.colors.dotStroke, 0.95);
-        ctx.fill();
-        ctx.strokeStyle = this._rgba(this.colors.text, 0.2);
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        ctx.fillStyle = this.colors.textStrong;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'top';
-        ctx.font = '600 12px Inter, sans-serif';
-        ctx.fillText(socTxt, bx + 8, by + 5);
-        ctx.fillStyle = this.colors.textMuted;
-        ctx.font = '10px Inter, sans-serif';
-        ctx.fillText(timeTxt, bx + 8, by + 19);
-        ctx.restore();
-        g.canvas._chargingHoverPainted = true;
+            },
+            dot: function (c, p, px) { self._drawHoverDot(c, px, y(p.soc), self.colors.brand); },
+            lines: function (p) { return [Math.round(p.soc) + '%', self._fmtDate(p.t)]; }
+        });
     },
 
     // Combined per-session chart: power kW (left axis, filled line) + SoC%
@@ -3206,17 +3071,14 @@ var CHARGING = {
         // Register geometry for the shared detail-chart hover. The tooltip shows
         // power kW + SoC% + clock time at the nearest sample.
         var selfP = this;
-        this._registerDetailHover(canvas, {
-            samples: samples, t0: t0, tSpan: tSpan, pad: pad, plotW: plotW, plotH: plotH, w: w, h: h,
+        this._registerHover(canvas, {
+            samples: samples, t0: t0, tSpan: tSpan, pad: pad, plotW: plotW, plotH: plotH, w: w,
             render: function () {
                 selfP.renderPowerCurve(canvas, selfP._powerCurvePoints(selfP.samplesCache));
             },
             dot: function (c, p, px) {
                 if (p.power == null) return;
-                var py = yP(p.power);
-                c.beginPath(); c.arc(px, py, 3.5, 0, Math.PI * 2);
-                c.fillStyle = selfP.colors.brand; c.fill();
-                c.lineWidth = 2; c.strokeStyle = selfP.colors.dotStroke; c.stroke();
+                selfP._drawHoverDot(c, px, yP(p.power), selfP.colors.brand);
             },
             lines: function (p) {
                 var L = [];
@@ -3314,15 +3176,12 @@ var CHARGING = {
         this._drawClockAxis(ctx, t0, pts[pts.length - 1].t, pad, plotW, plotH);
 
         var selfT = this;
-        this._registerDetailHover(canvas, {
-            samples: pts, t0: t0, tSpan: tSpan, pad: pad, plotW: plotW, plotH: plotH, w: w, h: h,
+        this._registerHover(canvas, {
+            samples: pts, t0: t0, tSpan: tSpan, pad: pad, plotW: plotW, plotH: plotH, w: w,
             render: function () { selfT.renderTempBand(canvas, selfT.samplesCache); },
             dot: function (c, p, px) {
                 if (p.avg == null) return;
-                var py = y(p.avg);
-                c.beginPath(); c.arc(px, py, 3.5, 0, Math.PI * 2);
-                c.fillStyle = selfT.colors.amber; c.fill();
-                c.lineWidth = 2; c.strokeStyle = selfT.colors.dotStroke; c.stroke();
+                selfT._drawHoverDot(c, px, y(p.avg), selfT.colors.amber);
             },
             lines: function (p) {
                 var L = [];
@@ -3334,236 +3193,154 @@ var CHARGING = {
         });
     },
 
-    // ---- Shared detail-chart hover --------------------------------------
-    // One implementation drives the power / ramp / temp charts. `spec` carries
-    // the chart's geometry + sample array plus three callbacks: render() to
-    // repaint the base chart, dot(ctx,p,px) to mark the hovered point, and
-    // lines(p) -> [strings] for the tooltip. State lives on the canvas element
-    // so multiple detail charts hover independently.
-    _registerDetailHover: function (canvas, spec) {
-        if (!canvas) return;
+    // All charts share one per-canvas selection and backing-pixel lifecycle.
+    // The spec describes either timed samples or bar rectangles, plus repaint
+    // and tooltip callbacks. Only the marker and tooltip placement differ.
+    _resetHover: function (canvas) {
+        this._forgetHoverBase(canvas);
+        canvas._chgHoverSpec = null;
+        canvas._chgHoverIdx = null;
+        canvas._chargingHoverPainted = false;
+    },
+
+    _registerHover: function (canvas, spec) {
         canvas._chgHoverSpec = spec;
         var self = this;
-        if (canvas._chgHoverBound) {
-            // Re-paint an active crosshair after a re-render (theme flip / poll).
-            if (canvas._chgHoverIdx != null) this._drawDetailHover(canvas);
-            return;
-        }
-        canvas._chgHoverBound = true;
-        var onMove = function (clientX) {
-            var g = canvas._chgHoverSpec;
-            if (!g) return;
-            // Refresh geometry before hit-testing, even if the old index would match.
-            if (self._hoverLayoutStale(canvas)) {
+        if (!canvas._chgHoverBound) {
+            canvas._chgHoverBound = true;
+            var onMove = function (clientX) {
+                var g = canvas._chgHoverSpec;
+                if (!g) return;
+                // Rebuild stale geometry before hit-testing, even for the same index.
+                if (self._hoverLayoutStale(canvas)) {
+                    canvas._chgHoverIdx = null;
+                    self._finishHover(canvas, g.render);
+                    g = canvas._chgHoverSpec;
+                    if (!g || self._hoverLayoutStale(canvas)) return;
+                }
+                var px = clientX - canvas.getBoundingClientRect().left;
+                var items = g.rects || g.samples;
+                var best = -1, bestDx = 1e9;
+                for (var i = 0; i < items.length; i++) {
+                    var sx = self._hoverX(g, items[i]);
+                    if (sx == null) continue;
+                    var dx = Math.abs(sx - px);
+                    if (dx < bestDx) { bestDx = dx; best = i; }
+                }
+                if (best >= 0 && (canvas._chgHoverIdx !== best || !canvas._chargingHoverPainted)) {
+                    canvas._chgHoverIdx = best;
+                    self._drawHover(canvas);
+                }
+            };
+            var clear = function () {
+                if (canvas._chgHoverIdx == null) return;
                 canvas._chgHoverIdx = null;
-                self._finishHover(canvas, function () { if (g.render) g.render(); });
-                g = canvas._chgHoverSpec;
-                if (!g || self._hoverLayoutStale(canvas)) return;
-            }
-            var rect = canvas.getBoundingClientRect();
-            var px = clientX - rect.left;
-            var best = -1, bestDx = 1e9;
-            for (var i = 0; i < g.samples.length; i++) {
-                if (g.samples[i] == null || g.samples[i].t == null) continue;
-                var sx = g.pad.l + ((g.samples[i].t - g.t0) / g.tSpan) * g.plotW;
-                var dx = Math.abs(sx - px);
-                if (dx < bestDx) { bestDx = dx; best = i; }
-            }
-            if (best >= 0 && (canvas._chgHoverIdx !== best || !canvas._chargingHoverPainted)) {
-                canvas._chgHoverIdx = best;
-                self._drawDetailHover(canvas);
-            }
-        };
-        var clear = function () {
-            if (canvas._chgHoverIdx == null) return;
-            canvas._chgHoverIdx = null;
-            var g = canvas._chgHoverSpec;
-            self._finishHover(canvas, function () { if (g && g.render) g.render(); });
-        };
-        canvas.addEventListener('mousemove', function (e) { onMove(e.clientX); });
-        canvas.addEventListener('mouseleave', clear);
-        canvas.addEventListener('touchstart', function (e) {
-            if (e.touches && e.touches[0]) { e.preventDefault(); onMove(e.touches[0].clientX); }
-        }, { passive: false });
-        canvas.addEventListener('touchmove', function (e) {
-            if (e.touches && e.touches[0]) { e.preventDefault(); onMove(e.touches[0].clientX); }
-        }, { passive: false });
-        canvas.addEventListener('touchend', function () { setTimeout(clear, 1500); });
-        canvas.addEventListener('touchcancel', clear);
-        if (canvas._chgHoverIdx != null) this._drawDetailHover(canvas);
+                var g = canvas._chgHoverSpec;
+                self._finishHover(canvas, function () { if (g) g.render(); });
+            };
+            var touch = function (e) {
+                if (e.touches && e.touches[0]) { e.preventDefault(); onMove(e.touches[0].clientX); }
+            };
+            canvas.addEventListener('mousemove', function (e) { onMove(e.clientX); });
+            canvas.addEventListener('mouseleave', clear);
+            canvas.addEventListener('touchstart', touch, { passive: false });
+            canvas.addEventListener('touchmove', touch, { passive: false });
+            canvas.addEventListener('touchend', function () { setTimeout(clear, 1500); });
+            canvas.addEventListener('touchcancel', clear);
+        }
+        // Repaint a selection after an external render (theme flip / poll).
+        if (canvas._chgHoverIdx != null) this._drawHover(canvas);
     },
 
-    _drawDetailHover: function (canvas) {
+    _hoverX: function (g, item) {
+        if (g.rects) return item.bx + item.bw / 2;
+        if (item == null || item.t == null) return null;
+        return g.pad.l + ((item.t - g.t0) / g.tSpan) * g.plotW;
+    },
+
+    _drawHover: function (canvas) {
         var g = canvas._chgHoverSpec;
         var idx = canvas._chgHoverIdx;
-        if (!g || idx == null || idx < 0 || idx >= g.samples.length) return;
+        if (!g || idx == null || idx < 0 || idx >= (g.rects || g.samples).length) return;
         if (!this._prepareHoverBase(canvas, function () {
             canvas._chgHoverIdx = null;
-            try { if (g.render) g.render(); }
+            try { g.render(); }
             finally { canvas._chgHoverIdx = idx; }
         })) return;
-        // A fallback render may have replaced the samples or cleared the chart.
+        // A fallback render can replace the geometry or clear the chart.
         g = canvas._chgHoverSpec;
-        if (!g || idx >= g.samples.length) return;
-        var p = g.samples[idx];
-        if (p == null || p.t == null) return;
+        if (!g || idx >= (g.rects || g.samples).length) return;
+        var item = (g.rects || g.samples)[idx];
+        var px = this._hoverX(g, item);
+        if (px == null) return;
         var ctx = canvas.getContext('2d');
         if (!ctx) return;
         canvas._chargingHoverClean = false;
         canvas._chargingHoverPainted = false;
-        var px = g.pad.l + ((p.t - g.t0) / g.tSpan) * g.plotW;
-
         ctx.save();
         ctx.beginPath();
-        ctx.moveTo(px, g.pad.t);
-        ctx.lineTo(px, g.pad.t + g.plotH);
-        ctx.strokeStyle = this._rgba(this.colors.text, 0.35);
-        ctx.lineWidth = 1;
-        if (this._supportsLineDash(ctx)) ctx.setLineDash([4, 4]);
-        ctx.stroke();
-        if (this._supportsLineDash(ctx)) ctx.setLineDash([]);
-
-        if (g.dot) { try { g.dot(ctx, p, px); } catch (e) {} }
-
-        var lines = g.lines ? g.lines(p) : [];
-        if (lines && lines.length) {
-            ctx.font = '600 12px Inter, sans-serif';
-            var tw = 0;
-            for (var i = 0; i < lines.length; i++) tw = Math.max(tw, ctx.measureText(lines[i]).width);
-            tw += 16;
-            var th = 12 + lines.length * 15;
-            var bx = px + 10; if (bx + tw > g.w - 4) bx = px - tw - 10;
-            if (bx < 4) bx = 4;
-            var by = g.pad.t + 4;
-            ctx.beginPath();
-            this._roundRectPath(ctx, bx, by, tw, th, 6);
-            ctx.fillStyle = this._rgba(this.colors.dotStroke, 0.95);
-            ctx.fill();
-            ctx.strokeStyle = this._rgba(this.colors.text, 0.2);
-            ctx.lineWidth = 1;
+        if (g.rects) {
+            this._roundRectPath(ctx, item.bx, item.by, item.bw, item.bh, 3);
+            ctx.strokeStyle = this.colors.textStrong;
+            ctx.lineWidth = 2;
             ctx.stroke();
-            ctx.textAlign = 'left';
-            ctx.textBaseline = 'top';
-            var ty = by + 6;
-            for (var k = 0; k < lines.length; k++) {
-                ctx.fillStyle = (k === 0) ? this.colors.textStrong : this.colors.textMuted;
-                ctx.font = (k === 0) ? '600 12px Inter, sans-serif' : '10px Inter, sans-serif';
-                ctx.fillText(lines[k], bx + 8, ty);
-                ty += 15;
-            }
+        } else {
+            ctx.moveTo(px, g.pad.t);
+            ctx.lineTo(px, g.pad.t + g.plotH);
+            ctx.strokeStyle = this._rgba(this.colors.text, 0.35);
+            ctx.lineWidth = 1;
+            if (this._supportsLineDash(ctx)) ctx.setLineDash([4, 4]);
+            ctx.stroke();
+            if (this._supportsLineDash(ctx)) ctx.setLineDash([]);
+            if (g.dot) { try { g.dot(ctx, item, px); } catch (e) {} }
         }
+        this._drawHoverTooltip(ctx, g, px, item);
         ctx.restore();
         canvas._chargingHoverPainted = true;
     },
 
-    // Bar hover: nearest bar by pointer x within the plot. `spec` =
-    // { rects:[{bx,by,bw,bh,p}], w, h, pad, render(), lines(p) }. State on the
-    // canvas element so it composes with the other charts.
-    _registerBarHover: function (canvas, spec) {
-        if (!canvas) return;
-        canvas._barSpec = spec;
-        var self = this;
-        if (canvas._barBound) {
-            if (canvas._barIdx != null) this._drawBarHover(canvas);
-            return;
-        }
-        canvas._barBound = true;
-        var onMove = function (clientX) {
-            var g = canvas._barSpec;
-            if (!g) return;
-            // Refresh geometry before hit-testing, even if the old index would match.
-            if (self._hoverLayoutStale(canvas)) {
-                canvas._barIdx = null;
-                self._finishHover(canvas, function () { if (g.render) g.render(); });
-                g = canvas._barSpec;
-                if (!g || self._hoverLayoutStale(canvas)) return;
-            }
-            var rect = canvas.getBoundingClientRect();
-            var px = clientX - rect.left;
-            var best = -1, bestDx = 1e9;
-            for (var i = 0; i < g.rects.length; i++) {
-                var cx = g.rects[i].bx + g.rects[i].bw / 2;
-                var dx = Math.abs(cx - px);
-                if (dx < bestDx) { bestDx = dx; best = i; }
-            }
-            if (best >= 0 && (canvas._barIdx !== best || !canvas._chargingHoverPainted)) {
-                canvas._barIdx = best;
-                self._drawBarHover(canvas);
-            }
-        };
-        var clear = function () {
-            if (canvas._barIdx == null) return;
-            canvas._barIdx = null;
-            var g = canvas._barSpec;
-            self._finishHover(canvas, function () { if (g && g.render) g.render(); });
-        };
-        canvas.addEventListener('mousemove', function (e) { onMove(e.clientX); });
-        canvas.addEventListener('mouseleave', clear);
-        canvas.addEventListener('touchstart', function (e) {
-            if (e.touches && e.touches[0]) { e.preventDefault(); onMove(e.touches[0].clientX); }
-        }, { passive: false });
-        canvas.addEventListener('touchmove', function (e) {
-            if (e.touches && e.touches[0]) { e.preventDefault(); onMove(e.touches[0].clientX); }
-        }, { passive: false });
-        canvas.addEventListener('touchend', function () { setTimeout(clear, 1500); });
-        canvas.addEventListener('touchcancel', clear);
-        if (canvas._barIdx != null) this._drawBarHover(canvas);
-    },
-
-    _drawBarHover: function (canvas) {
-        var g = canvas._barSpec;
-        var idx = canvas._barIdx;
-        if (!g || idx == null || idx < 0 || idx >= g.rects.length) return;
-        if (!this._prepareHoverBase(canvas, function () {
-            canvas._barIdx = null;
-            try { if (g.render) g.render(); }
-            finally { canvas._barIdx = idx; }
-        })) return;
-        g = canvas._barSpec;
-        if (!g || idx >= g.rects.length) return;
-        var r = g.rects[idx];
-        var ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        canvas._chargingHoverClean = false;
-        canvas._chargingHoverPainted = false;
-        ctx.save();
-        // Highlight the hovered bar with an outline.
+    _drawHoverDot: function (ctx, x, y, color) {
         ctx.beginPath();
-        this._roundRectPath(ctx, r.bx, r.by, r.bw, r.bh, 3);
-        ctx.strokeStyle = this.colors.textStrong;
+        ctx.arc(x, y, 3.5, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
         ctx.lineWidth = 2;
+        ctx.strokeStyle = this.colors.dotStroke;
         ctx.stroke();
+    },
 
-        var lines = g.lines ? g.lines(r.p) : [];
-        if (lines && lines.length) {
-            ctx.font = '600 12px Inter, sans-serif';
-            var tw = 0;
-            for (var i = 0; i < lines.length; i++) tw = Math.max(tw, ctx.measureText(lines[i]).width);
-            tw += 16;
-            var th = 12 + lines.length * 15;
-            var cx = r.bx + r.bw / 2;
-            var bx = cx + 10; if (bx + tw > g.w - 4) bx = cx - tw - 10;
-            if (bx < 4) bx = 4;
-            var by = r.by - th - 6; if (by < g.pad.t) by = g.pad.t + 2;
-            ctx.beginPath();
-            this._roundRectPath(ctx, bx, by, tw, th, 6);
-            ctx.fillStyle = this._rgba(this.colors.dotStroke, 0.95);
-            ctx.fill();
-            ctx.strokeStyle = this._rgba(this.colors.text, 0.2);
-            ctx.lineWidth = 1;
-            ctx.stroke();
-            ctx.textAlign = 'left';
-            ctx.textBaseline = 'top';
-            var ty = by + 6;
-            for (var k = 0; k < lines.length; k++) {
-                ctx.fillStyle = (k === 0) ? this.colors.textStrong : this.colors.textMuted;
-                ctx.font = (k === 0) ? '600 12px Inter, sans-serif' : '10px Inter, sans-serif';
-                ctx.fillText(lines[k], bx + 8, ty);
-                ty += 15;
-            }
+    _drawHoverTooltip: function (ctx, g, px, item) {
+        var lines = g.lines(g.rects ? item.p : item);
+        if (!lines || !lines.length) return;
+        ctx.font = g.compact ? '11px Inter, sans-serif' : '600 12px Inter, sans-serif';
+        var tw = 0;
+        for (var i = 0; i < lines.length; i++) tw = Math.max(tw, ctx.measureText(lines[i]).width);
+        tw += 16;
+        var th = g.compact ? 34 : 12 + lines.length * 15;
+        var bx = px + 10;
+        if (bx + tw > g.w - 4) bx = px - tw - 10;
+        if (bx < 4) bx = 4;
+        var by = g.pad.t + 4;
+        if (g.rects) {
+            by = item.by - th - 6;
+            if (by < g.pad.t) by = g.pad.t + 2;
         }
-        ctx.restore();
-        canvas._chargingHoverPainted = true;
+        ctx.beginPath();
+        this._roundRectPath(ctx, bx, by, tw, th, 6);
+        ctx.fillStyle = this._rgba(this.colors.dotStroke, 0.95);
+        ctx.fill();
+        ctx.strokeStyle = this._rgba(this.colors.text, 0.2);
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        var ty = by + (g.compact ? 5 : 6);
+        for (var k = 0; k < lines.length; k++) {
+            ctx.fillStyle = k === 0 ? this.colors.textStrong : this.colors.textMuted;
+            ctx.font = k === 0 ? '600 12px Inter, sans-serif' : '10px Inter, sans-serif';
+            ctx.fillText(lines[k], bx + 8, ty);
+            ty += g.compact ? 14 : 15;
+        }
     },
 
     // Two-series legend drawn at the top-right of a chart's plot area: a solid
@@ -3672,14 +3449,11 @@ var CHARGING = {
         var selfS = this;
         var pts = [];
         for (var z = 0; z < trend.length; z++) { if (trend[z] != null) pts.push({ t: trend[z].day, soh: trend[z].soh }); }
-        this._registerDetailHover(canvas, {
-            samples: pts, t0: t0, tSpan: tSpan, pad: pad, plotW: plotW, plotH: plotH, w: w, h: h,
+        this._registerHover(canvas, {
+            samples: pts, t0: t0, tSpan: tSpan, pad: pad, plotW: plotW, plotH: plotH, w: w,
             render: function () { selfS.renderSohTrend(canvas, selfS.summaryCache ? selfS.summaryCache.sohTrend : trend); },
             dot: function (c, p, px) {
-                var py = y(p.soh);
-                c.beginPath(); c.arc(px, py, 3.5, 0, Math.PI * 2);
-                c.fillStyle = selfS.colors.good; c.fill();
-                c.lineWidth = 2; c.strokeStyle = selfS.colors.dotStroke; c.stroke();
+                selfS._drawHoverDot(c, px, y(p.soh), selfS.colors.good);
             },
             lines: function (p) { return [p.soh.toFixed(1) + '%', selfS._fmtDay(p.t)]; }
         });
@@ -3725,8 +3499,8 @@ var CHARGING = {
 
         // Bar hover → cost + energy + date.
         var selfC = this;
-        this._registerBarHover(canvas, {
-            rects: rects, w: w, h: h, pad: pad,
+        this._registerHover(canvas, {
+            rects: rects, w: w, pad: pad,
             render: function () { selfC.renderCostBars(canvas, selfC.summaryCache ? (selfC.summaryCache.daily || []) : daily); },
             lines: function (p) {
                 var approximate = (p.estimated || p.incomplete || 0) > 0;
@@ -3821,8 +3595,8 @@ var CHARGING = {
 
         // Bar hover → date + kWh (+ cost).
         var selfE = this;
-        this._registerBarHover(canvas, {
-            rects: rects, w: w, h: h, pad: pad,
+        this._registerHover(canvas, {
+            rects: rects, w: w, pad: pad,
             render: function () { selfE.renderEfficiency(canvas, selfE.sessions); },
             lines: function (p) {
                 var prefix = p.approximate ? '~' : '';
