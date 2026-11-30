@@ -8,10 +8,10 @@ import java.util.Locale;
  * GpuPipelineConfig - Configuration for GPU surveillance pipeline.
  * 
  * Supports:
- * - Recording quality (Normal/Sentry modes with different FPS/bitrate)
- * - Streaming quality (HQ/LQ with different resolutions/FPS)
- * - Configurable bitrate (2, 3, 6 Mbps)
- * - Codec selection (H.264/H.265)
+ * - Recording quality tiers with codec- and FPS-aware bitrate resolution
+ * - Streaming quality presets with independent resolution and frame-rate targets
+ * - Runtime bitrate overrides for adaptive throttling
+ * - H.264/H.265 codec selection
  * - Dynamic reconfiguration
  */
 public class GpuPipelineConfig {
@@ -59,24 +59,21 @@ public class GpuPipelineConfig {
     // perceived quality, so H.264 columns are ~1.5× the H.265 column.
     public enum RecordingQuality {
         // ~7.5 MB/min @ H.265, archival multi-day SD lifespan
-        ECONOMY (1_000_000,  1_500_000, "Economy"),
+        ECONOMY (1_000_000,  1_500_000),
         // ~15 MB/min @ H.265, daily driver default
-        STANDARD(2_000_000,  3_000_000, "Standard"),
+        STANDARD(2_000_000,  3_000_000),
         // ~30 MB/min @ H.265, fine textures readable
-        HIGH    (4_000_000,  6_000_000, "High"),
+        HIGH    (4_000_000,  6_000_000),
         // ~45 MB/min @ H.265, evidence-grade
-        PREMIUM (6_000_000,  9_000_000, "Premium"),
+        PREMIUM (6_000_000,  9_000_000),
         // ~75 MB/min @ H.265, hardware ceiling
-        MAX     (10_000_000, 15_000_000, "Max");
+        MAX     (10_000_000, 15_000_000);
 
         public final int bitrateH265;
         public final int bitrateH264;
-        public final String displayName;
-
-        RecordingQuality(int bitrateH265, int bitrateH264, String displayName) {
+        RecordingQuality(int bitrateH265, int bitrateH264) {
             this.bitrateH265 = bitrateH265;
             this.bitrateH264 = bitrateH264;
-            this.displayName = displayName;
         }
 
         /** Resolved bitrate (bps) for the given codec. */
@@ -137,17 +134,6 @@ public class GpuPipelineConfig {
             return estimateMbPerMinute(codec, fps) * 60.0;
         }
 
-        /** Display string showing tier name + bitrate for the given codec. */
-        public String getDisplayString(VideoCodec codec) {
-            int br = getBitrateForCodec(codec);
-            return displayName + " (" + formatMbps(br) + " Mbps)";
-        }
-
-        private static String formatMbps(int bps) {
-            double m = bps / 1_000_000.0;
-            return m == Math.floor(m) ? String.valueOf((int) m) : String.format("%.1f", m);
-        }
-
         public static RecordingQuality fromString(String name) {
             if (name == null) return STANDARD;
             switch (name.toUpperCase(Locale.ROOT)) {
@@ -190,56 +176,6 @@ public class GpuPipelineConfig {
         }
     }
 
-    /** @deprecated use RecordingQuality. Kept as a thin alias so older call
-     *  sites compile until they're migrated. */
-    @Deprecated
-    public enum BitratePreset {
-        LOW(RecordingQuality.ECONOMY),
-        MEDIUM(RecordingQuality.STANDARD),
-        HIGH(RecordingQuality.HIGH);
-
-        public final RecordingQuality quality;
-        public final int bitrate;
-
-        BitratePreset(RecordingQuality q) {
-            this.quality = q;
-            this.bitrate = q.bitrateH264;
-        }
-
-        public int getBitrateForCodec(VideoCodec codec) {
-            return quality.getBitrateForCodec(codec);
-        }
-
-        public String getDisplayString(VideoCodec codec) {
-            return quality.getDisplayString(codec);
-        }
-
-        public static BitratePreset fromBitrate(int bitrate) {
-            if (bitrate <= 2_500_000) return LOW;
-            if (bitrate <= 4_500_000) return MEDIUM;
-            return HIGH;
-        }
-    }
-    
-    // Recording modes (legacy - now uses BitratePreset).
-    // FPS values are *defaults per mode*; user-configurable override is
-    // honored via UnifiedConfig camera.targetFps and applyFpsChange().
-    public enum RecordingMode {
-        NORMAL(15, 6_000_000),       // 15 FPS, 6 Mbps
-        SENTRY(10, 2_000_000),       // 10 FPS, 2 Mbps (idle)
-        SENTRY_EVENT(10, 5_000_000), // 10 FPS, 5 Mbps (event)
-        HIGH_FPS(25, 6_000_000),     // 25 FPS for high-motion capture
-        MAX_FPS(30, 8_000_000);      // 30 FPS, HAL ceiling on this device
-
-        public final int fps;
-        public final int bitrate;
-
-        RecordingMode(int fps, int bitrate) {
-            this.fps = fps;
-            this.bitrate = bitrate;
-        }
-    }
-    
     // Streaming quality presets (optimized for various network conditions)
     public enum StreamingQuality {
         // Ultra Low: 400 kbps - prioritize resolution over FPS for surveillance
@@ -250,7 +186,7 @@ public class GpuPipelineConfig {
         // Low: 600 kbps - for slow connections
         LOW(640, 480, 8, 600_000, "Low (600k)"),
 
-        // Medium: 1 Mbps - balanced quality/bandwidth (default)
+        // Medium: 1 Mbps - balanced quality/bandwidth
         MEDIUM(768, 576, 10, 1_000_000, "Medium (1M)"),
         
         // High: 1.5 Mbps - good quality
@@ -264,10 +200,6 @@ public class GpuPipelineConfig {
 
         // Max: 1280×960 @ 30 fps, 5 Mbps - HAL ceiling on this device, LAN only
         MAX(1280, 960, 30, 5_000_000, "Max (5M)");
-        
-        // Legacy aliases
-        public static final StreamingQuality LQ = LOW;
-        public static final StreamingQuality HQ = HIGH;
         
         public final int width;
         public final int height;
@@ -283,6 +215,7 @@ public class GpuPipelineConfig {
             this.displayName = displayName;
         }
         
+        /** Accepts legacy LQ/HQ labels retained in saved settings. */
         public static StreamingQuality fromString(String name) {
             if (name == null) return MEDIUM;
             switch (name.toUpperCase(Locale.ROOT)) {
@@ -301,39 +234,16 @@ public class GpuPipelineConfig {
     }
     
     // Current configuration
-    private RecordingMode recordingMode = RecordingMode.NORMAL;
-    private StreamingQuality streamingQuality = StreamingQuality.HQ;
+    private StreamingQuality streamingQuality = StreamingQuality.HIGH;
     
-    // New configurable settings
+    // Recording settings
     private VideoCodec videoCodec = VideoCodec.H264;  // Default H.264 for compatibility
-    // Single user-facing quality knob (replaces legacy bitratePreset string).
+    // Single user-facing recording quality knob.
     // Resolved bitrate = recordingQuality.getBitrateForCodec(videoCodec).
     // Default STANDARD per the migration policy: existing settings reset to
     // STANDARD on first load after upgrade.
     private RecordingQuality recordingQuality = RecordingQuality.STANDARD;
-    /** @deprecated mirrors recordingQuality, kept until call sites migrate. */
-    @Deprecated
-    private BitratePreset bitratePreset = BitratePreset.MEDIUM;
     private volatile int customBitrate = 0;  // 0 = derive from recordingQuality + codec; a 15 fps value like the tiers
-    
-    // AI configuration
-    private boolean aiEnabled = true;
-    private float sadThreshold = 0.05f;
-    private boolean grayscaleAi = false;
-    
-    /**
-     * Gets the current recording mode.
-     */
-    public RecordingMode getRecordingMode() {
-        return recordingMode;
-    }
-    
-    /**
-     * Sets the recording mode.
-     */
-    public void setRecordingMode(RecordingMode mode) {
-        this.recordingMode = mode;
-    }
     
     /**
      * Gets the current streaming quality.
@@ -349,49 +259,7 @@ public class GpuPipelineConfig {
         this.streamingQuality = quality;
     }
     
-    /**
-     * Checks if AI is enabled.
-     */
-    public boolean isAiEnabled() {
-        return aiEnabled;
-    }
-    
-    /**
-     * Sets AI enabled state.
-     */
-    public void setAiEnabled(boolean enabled) {
-        this.aiEnabled = enabled;
-    }
-    
-    /**
-     * Gets the SAD threshold.
-     */
-    public float getSadThreshold() {
-        return sadThreshold;
-    }
-    
-    /**
-     * Sets the SAD threshold.
-     */
-    public void setSadThreshold(float threshold) {
-        this.sadThreshold = threshold;
-    }
-    
-    /**
-     * Checks if grayscale AI mode is enabled.
-     */
-    public boolean isGrayscaleAi() {
-        return grayscaleAi;
-    }
-    
-    /**
-     * Sets grayscale AI mode.
-     */
-    public void setGrayscaleAi(boolean enabled) {
-        this.grayscaleAi = enabled;
-    }
-    
-    // ==================== NEW CODEC/BITRATE SETTINGS ====================
+    // ==================== RECORDING QUALITY AND CODEC ====================
     
     /**
      * Gets the current video codec.
@@ -416,39 +284,12 @@ public class GpuPipelineConfig {
         return recordingQuality;
     }
 
-    /** Sets the recording quality tier and clears any custom-bitrate override
-     *  so the new tier's bitrate (resolved against the current codec) takes
-     *  effect on the next encoder reinit. */
+    /** Sets the recording quality tier and clears any custom-bitrate override. */
     public void setRecordingQuality(RecordingQuality quality) {
         this.recordingQuality = quality;
         this.customBitrate = 0;
-        // Keep legacy bitratePreset alias roughly in sync for any code that
-        // still reads it. Map ECONOMY/STANDARD → LOW/MEDIUM, the rest → HIGH.
-        switch (quality) {
-            case ECONOMY:  this.bitratePreset = BitratePreset.LOW; break;
-            case STANDARD: this.bitratePreset = BitratePreset.MEDIUM; break;
-            default:       this.bitratePreset = BitratePreset.HIGH; break;
-        }
     }
-    
-    /**
-     * Gets the current bitrate preset.
-     */
-    public BitratePreset getBitratePreset() {
-        return bitratePreset;
-    }
-    
-    /**
-     * Sets the bitrate preset.
-     * The actual bitrate will be adjusted based on the selected codec.
-     * Clears any custom bitrate so the preset takes effect.
-     */
-    public void setBitratePreset(BitratePreset preset) {
-        this.bitratePreset = preset;
-        // Set custom bitrate to the codec-aware value from the preset
-        this.customBitrate = preset.getBitrateForCodec(videoCodec);
-    }
-    
+
     /**
      * Gets the effective bitrate in bps. Order of precedence:
      *   1. customBitrate if explicitly set (>0) — used by AdaptiveBitrate

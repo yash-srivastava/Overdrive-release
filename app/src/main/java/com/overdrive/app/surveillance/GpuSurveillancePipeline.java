@@ -783,62 +783,30 @@ public class GpuSurveillancePipeline {
     }
 
     /**
-     * Sets the recording mode (Normal/Sentry).
+     * Reasserts the surveillance profile when the running pipeline is reused for sentry mode.
+     *
+     * SENTRY shares the camera and recorder with ACC-ON modes. A reused pipeline may
+     * inherit the reduced camera rate from Proximity Guard, so restore the configured
+     * surveillance profile and recorder lane before arming.
      */
-    public void setRecordingMode(GpuPipelineConfig.RecordingMode mode) {
-        config.setRecordingMode(mode);
-
-        // SENTRY shares the SAME camera + recorder as the ACC-ON modes. When the
-        // pipeline is REUSED across ACC-off (not freshly start()ed — the common
-        // case when Proximity Guard kept it warm), the camera HAL may have been
-        // left at a LOWERED rate by Proximity's monitor profile (~4 fps). A fresh
-        // start() would read the configured fps, but a reuse does not — so sentry
-        // would inherit ~4 fps and record motion/event clips at 4 fps. Re-assert
-        // the configured recording fps + the full recorder lane here so surveillance
-        // always captures at the user's real rate regardless of what the prior
-        // ACC-ON mode left the shared camera at. setCameraTargetFps is the live
-        // runtime knob (no reopen); idempotent if already at this rate. (Recorder
-        // lane is also re-enabled in case a BS-only-warm state had it off — the
-        // same by-construction guarantee startRecording() makes.)
-        if (mode == GpuPipelineConfig.RecordingMode.SENTRY) {
-            // SENTRY shares the SAME camera + recorder as the ACC-ON modes and is
-            // REUSED across ACC-off (not freshly start()ed — the common case when
-            // Proximity Guard kept it warm at ~4 fps). Re-assert the surveillance
-            // fps + bitrate + full recorder lane so sentry always captures at the
-            // user's real surveillance tier regardless of what the prior ACC-ON
-            // mode left the shared camera/encoder at. All live knobs (no reopen /
-            // no reinit); idempotent if already at this rate. Funnel the fps +
-            // bitrate through applySurveillanceProfileLocked so this shares ONE
-            // reconfigLock domain with enableSurveillance()'s arm assert and the
-            // settings-API re-apply — they can never race on the setters.
-            synchronized (reconfigLock) {
-                PanoramicCameraGpu cam = camera;
-                if (cam != null) {
-                    try {
-                        cam.setRecorderLaneEnabled(true);
-                    } catch (Throwable t) {
-                        logger.warn("setRecordingMode(SENTRY): recorder-lane re-enable failed: " + t.getMessage());
-                    }
-                }
-                if (running && !stopping) {
-                    applySurveillanceProfileLocked("SENTRY");
+    public void enableSentryMode() {
+        synchronized (reconfigLock) {
+            PanoramicCameraGpu cam = camera;
+            if (cam != null) {
+                try {
+                    cam.setRecorderLaneEnabled(true);
+                } catch (Throwable t) {
+                    logger.warn("enableSentryMode: recorder-lane re-enable failed: " + t.getMessage());
                 }
             }
-        } else if (encoder != null) {
-            // Non-SENTRY (NORMAL etc.): re-assert the user's ACC-ON recording
-            // bitrate (NOT the RecordingMode enum's legacy per-mode default),
-            // honoring an active customBitrate throttle via getEffectiveBitrate.
-            int userBitrate = getConfiguredRecordingBitrate();
-            if (bitrateController != null) {
-                bitrateController.setImmediateBitrate(userBitrate);
+            if (running && !stopping) {
+                applySurveillanceProfileLocked("SENTRY");
             }
-            logger.info(String.format("Recording mode: %s (using bitrate=%d Mbps, mode default was %d Mbps)",
-                    mode, userBitrate / 1_000_000, mode.bitrate / 1_000_000));
         }
     }
-    
+
     /**
-     * Sets the streaming quality (HQ/LQ).
+     * Sets the streaming quality.
      */
     public void setStreamingQuality(GpuPipelineConfig.StreamingQuality quality) {
         config.setStreamingQuality(quality);
@@ -5057,16 +5025,6 @@ public class GpuSurveillancePipeline {
             }
             try { cancelStorageReadyRetry(); }
             catch (Throwable t) { logger.warn("onAccOn: cancelStorageReadyRetry failed: " + t.getMessage()); }
-
-            // Reset config-side recording mode back to NORMAL so the next
-            // startRecording() doesn't apply SENTRY-tier bitrate left over
-            // from a prior surveillance session. Done before camera reopen
-            // so the transition lands in a fully consistent state.
-            try {
-                config.setRecordingMode(GpuPipelineConfig.RecordingMode.NORMAL);
-            } catch (Throwable t) {
-                logger.warn("onAccOn: config.setRecordingMode(NORMAL) failed: " + t.getMessage());
-            }
 
             // OEM-PARITY: dilink4 never closes the AVMCamera handle merely
             // because ACC turns on. oem's PanoCameraRecord stays alive across
