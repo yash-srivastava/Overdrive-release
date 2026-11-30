@@ -56,16 +56,23 @@ class OtaFrameBus internal constructor(private val sdk: Sdk) {
             current.unregister()
             registration = null
         }
+        // Published first, so an error or a frame during registration reaches the client.
+        val attachment = Attachment(keys.mapTo(HashSet()) { it.packed }, client)
+        attachments += attachment
+        publish()
         if (registration == null) {
             val next = generation + 1
             generation = next
             failed = false
-            registration = sdk.register(context) { method, args -> deliver(next, method, args) }
+            try {
+                registration = sdk.register(context) { method, args -> deliver(next, method, args) }
+            } catch (unavailable: Throwable) {
+                attachments -= attachment
+                publish()
+                throw unavailable
+            }
         }
-        Attachment(keys.mapTo(HashSet()) { it.packed }, client).also {
-            attachments += it
-            publish()
-        }
+        attachment
     }
 
     private fun detach(attachment: Attachment) = synchronized(lock) {
@@ -151,12 +158,32 @@ internal object SdkListener : OtaFrameBus.Sdk {
                 }
             }
         }
-        if (!OtaReportListeners.register(device, type, listener)) throw IOException("dynamic report listener unavailable")
+        val registered = try {
+            OtaReportListeners.register(device, type, listener)
+        } catch (failure: Throwable) {
+            removeStored(device, type, listener)
+            throw failure
+        }
+        if (!registered) {
+            removeStored(device, type, listener)
+            throw IOException("dynamic report listener unavailable")
+        }
         return OtaFrameBus.Registration {
             if (OtaReportListeners.contains(device, listener)) {
                 device.javaClass.getMethod("unregisterListener", type).invoke(device, listener)
                 if (OtaReportListeners.contains(device, listener)) throw IOException("report listener retained")
             }
+        }
+    }
+
+    // The SDK may store the proxy before failing; a leaked narrow listener would refuse every later attach.
+    private fun removeStored(device: Any, type: Class<*>, listener: Any) {
+        try {
+            if (OtaReportListeners.contains(device, listener)) {
+                device.javaClass.getMethod("unregisterListener", type).invoke(device, listener)
+            }
+        } catch (ignored: Exception) {
+            // The registration failure is the one to report.
         }
     }
 }

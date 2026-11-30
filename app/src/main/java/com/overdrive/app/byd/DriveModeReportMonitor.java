@@ -13,6 +13,7 @@ import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.List;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -100,19 +101,30 @@ final class DriveModeReportMonitor {
         }
     }
 
-    private static final class SdkConnection implements Connection {
+    static final class SdkConnection implements Connection {
         private static final List<CanKey> REPORT = Collections.singletonList(new CanKey(0x342, 0));
         private final Context context;
+        private final OtaFrameBus bus;
+        private final Supplier<Object> vehicleData;
         // The table may survive its shell-owned collector process. Reconcile only the
         // entry we added, including after losing a table acknowledgement or restarting.
-        private final File tableMarker = ScratchRoot.file("overdrive_drive_mode_table.pending");
+        private final File tableMarker;
         private Object tableDevice;
         private Method sendTable;
         private OtaFrameBus.Attachment reports;
         private boolean tablePending;
 
         SdkConnection(Context context) {
+            this(context, OtaFrameBus.shared, () -> BydDeviceHelper.getDevice(
+                    "android.hardware.bydauto.vehicledata.BYDAutoVehicleDataDevice", context),
+                    ScratchRoot.file("overdrive_drive_mode_table.pending"));
+        }
+
+        SdkConnection(Context context, OtaFrameBus bus, Supplier<Object> vehicleData, File tableMarker) {
             this.context = context;
+            this.bus = bus;
+            this.vehicleData = vehicleData;
+            this.tableMarker = tableMarker;
             tablePending = tableMarker.exists();
         }
 
@@ -120,8 +132,7 @@ final class DriveModeReportMonitor {
 
         private void openTable() throws Exception {
             if (tableDevice != null && sendTable != null) return;
-            Object device = BydDeviceHelper.getDevice(
-                    "android.hardware.bydauto.vehicledata.BYDAutoVehicleDataDevice", context);
+            Object device = vehicleData.get();
             if (device == null) throw new IOException("vehicle-data device unavailable");
             sendTable = device.getClass().getMethod("sendRegisterTable", int.class, byte[].class);
             tableDevice = device;
@@ -138,7 +149,7 @@ final class DriveModeReportMonitor {
         @Override public void subscribe(Observation sample) throws Exception {
             openTable();
             // The process shares one report listener; it hands this monitor only its own ID.
-            reports = OtaFrameBus.shared.attach(context, REPORT, new OtaFrameBus.Client() {
+            reports = bus.attach(context, REPORT, new OtaFrameBus.Client() {
                 @Override public void onFrame(byte[] frame) { sample.report(frame); }
                 @Override public void onError() { sample.fail(); }
             });
