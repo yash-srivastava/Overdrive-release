@@ -7,7 +7,6 @@ import com.overdrive.app.logging.DaemonLogger;
 import org.json.JSONObject;
 
 import java.io.File;
-import java.io.FileWriter;
 
 /**
  * Atomically merge a resolved {@link PlaceResult} into an existing v3

@@ -3,7 +3,6 @@ package com.overdrive.app.roadsense.detect
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sqrt
 
 /**
  * SOTA temporal multi-sensor evidence-fusion classifier (D-038) — the answer to "make the
