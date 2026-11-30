@@ -829,68 +829,78 @@ public final class GenAiIncidentPacks {
             }
         }
 
-        StringBuilder summary = new StringBuilder()
-                .append(capitalize(evidence.optString(
-                        "sourceType", "recording")))
-                .append(" recording");
+        // Each optional clause wraps the previous one so the report language can
+        // reorder it; detector codes become catalog words where one exists.
+        String source = codeWord(clean(evidence.optString(
+                "sourceType", "recording"), 120));
         long durationMs = evidence.optLong("durationMs", 0L);
-        if (durationMs > 0L) {
-            summary.append(" (")
-                    .append(readableDuration(durationMs))
-                    .append(')');
-        }
-        summary.append(" logged ")
-                .append(eventCount)
-                .append(" local detection interval")
-                .append(eventCount == 1 ? "" : "s");
+        String clause = durationMs > 0L
+                ? body("incident_report_summary_recording_duration",
+                        "{0} recording ({1})", source, readableDuration(durationMs))
+                : body("incident_report_summary_recording", "{0} recording", source);
+        clause = eventCount == 1
+                ? body("incident_report_summary_intervals_one",
+                        "{0} logged {1} local detection interval", clause, "1")
+                : body("incident_report_summary_intervals_many",
+                        "{0} logged {1} local detection intervals",
+                        clause, String.valueOf(eventCount));
         if (!classes.isEmpty()) {
-            summary.append(" for ")
-                    .append(joinWords(classes));
+            clause = body("incident_report_summary_classes", "{0} for {1}",
+                    clause, bodyList(classes));
         }
         if (!cameras.isEmpty()) {
-            summary.append(" on the ")
-                    .append(joinWords(cameras))
-                    .append(" camera")
-                    .append(cameras.size() == 1 ? "" : "s");
+            clause = cameras.size() == 1
+                    ? body("incident_report_summary_cameras_one",
+                            "{0} on the {1} camera", clause, bodyList(cameras))
+                    : body("incident_report_summary_cameras_many",
+                            "{0} on the {1} cameras", clause, bodyList(cameras));
         }
         if (place != null) {
             String location = approximatePlace(place);
             if (!location.isEmpty()) {
-                summary.append(" near ").append(location);
+                clause = body("incident_report_summary_place", "{0} near {1}",
+                        clause, location);
             }
         }
-        summary.append('.');
+        StringBuilder summary = new StringBuilder(capitalize(clause)).append('.');
         if (peakConfidence >= 0D) {
-            summary.append(" Peak detector confidence was ")
-                    .append(percent(peakConfidence));
-            if (peakCount > 0) {
-                summary.append(", with up to ")
-                        .append(peakCount)
-                        .append(" simultaneous detection")
-                        .append(peakCount == 1 ? "" : "s");
+            String confidence = percent(peakConfidence);
+            summary.append(' ');
+            if (peakCount <= 0) {
+                summary.append(body("incident_report_summary_confidence",
+                        "Peak detector confidence was {0}.", confidence));
+            } else if (peakCount == 1) {
+                summary.append(body("incident_report_summary_confidence_count_one",
+                        "Peak detector confidence was {0}, with up to {1} "
+                                + "simultaneous detection.", confidence, "1"));
+            } else {
+                summary.append(body("incident_report_summary_confidence_count_many",
+                        "Peak detector confidence was {0}, with up to {1} "
+                                + "simultaneous detections.",
+                        confidence, String.valueOf(peakCount)));
             }
-            summary.append('.');
         }
         if (stats != null) {
             String severity = clean(
                     stats.optString("peakSeverity", ""), 24);
             String proximity = clean(
                     stats.optString("peakProximity", ""), 24);
-            if (!severity.isEmpty() || !proximity.isEmpty()) {
-                summary.append(" Local classification");
-                if (!severity.isEmpty()) {
-                    summary.append(" was ").append(severity);
-                }
-                if (!proximity.isEmpty()) {
-                    summary.append(" at ").append(proximity)
-                            .append(" proximity");
-                }
-                summary.append('.');
+            if (!severity.isEmpty() && !proximity.isEmpty()) {
+                summary.append(' ').append(body(
+                        "incident_report_summary_severity_proximity",
+                        "Local classification was {0} at {1} proximity.",
+                        codeWord(severity), codeWord(proximity)));
+            } else if (!severity.isEmpty()) {
+                summary.append(' ').append(body("incident_report_summary_severity",
+                        "Local classification was {0}.", codeWord(severity)));
+            } else if (!proximity.isEmpty()) {
+                summary.append(' ').append(body("incident_report_summary_proximity",
+                        "Local classification at {0} proximity.", codeWord(proximity)));
             }
         }
-        summary.append(" AI provider analysis was unavailable; ")
-                .append("this report was generated deterministically ")
-                .append("from on-vehicle evidence.");
+        summary.append(' ').append(body("incident_report_summary_fallback",
+                "AI provider analysis was unavailable; this report was generated "
+                        + "deterministically from on-vehicle evidence."));
 
         JSONArray observations = new JSONArray();
         if (stats != null) {
@@ -901,21 +911,23 @@ public final class GenAiIncidentPacks {
             long peakMs = Math.max(0L,
                     stats.optLong("peakSeverityMs", 0L));
             if (!severity.isEmpty() || !proximity.isEmpty()) {
-                StringBuilder text = new StringBuilder(
-                        "The sidecar's peak classification");
-                if (!severity.isEmpty()) {
-                    text.append(" was ").append(severity);
-                }
+                String text = severity.isEmpty()
+                        ? body("incident_report_peak_class",
+                                "The sidecar's peak classification")
+                        : body("incident_report_peak_class_severity",
+                                "The sidecar's peak classification was {0}",
+                                codeWord(severity));
                 if (peakMs > 0L) {
-                    text.append(" at ").append(
-                            readableOffset(peakMs));
+                    text = body("incident_report_peak_class_time", "{0} at {1}",
+                            text, readableOffset(peakMs));
                 }
                 if (!proximity.isEmpty()) {
-                    text.append("; closest recorded proximity band was ")
-                            .append(proximity);
+                    text = body("incident_report_peak_class_proximity",
+                            "{0}; closest recorded proximity band was {1}",
+                            text, codeWord(proximity));
                 }
                 observations.put(json()
-                        .put("text", text.append('.').toString())
+                        .put("text", text + '.')
                         .put("confidence", "high")
                         .put("evidenceRefs", actorRefs(actors)));
             }
@@ -972,8 +984,8 @@ public final class GenAiIncidentPacks {
                 timeline.put(json()
                         .put("atMs", Math.max(0L,
                                 event.optLong("startMs", 0L)))
-                        .put("label", capitalize(type)
-                                + " detection")
+                        .put("label", capitalize(body("incident_report_timeline_label",
+                                "{0} detection", codeWord(type))))
                         .put("observation", eventObservation(event))
                         .put("evidenceRefs", new JSONArray()
                                 .put(event.optString(
@@ -993,80 +1005,151 @@ public final class GenAiIncidentPacks {
         String type = clean(event.optString("type", "event"), 32);
         List<String> cameras = new ArrayList<>();
         addJsonStrings(cameras, event.optJSONArray("cameras"));
-        StringBuilder text = new StringBuilder();
-        if (!cameras.isEmpty()) {
-            text.append(capitalize(joinWords(cameras))).append(" camera")
-                    .append(cameras.size() == 1 ? "" : "s")
-                    .append(" recorded ");
+        String through = readableOffset(end);
+        String duration = readableDuration(end - start);
+        String text;
+        if (cameras.isEmpty()) {
+            text = body("incident_report_event_detector",
+                    "The local detector recorded {0} activity through {1} ({2})",
+                    codeWord(type), through, duration);
+        } else if (cameras.size() == 1) {
+            text = body("incident_report_event_camera_one",
+                    "{0} camera recorded {1} activity through {2} ({3})",
+                    bodyList(cameras), codeWord(type), through, duration);
         } else {
-            text.append("The local detector recorded ");
+            text = body("incident_report_event_camera_many",
+                    "{0} cameras recorded {1} activity through {2} ({3})",
+                    bodyList(cameras), codeWord(type), through, duration);
         }
-        text.append(type).append(" activity through ")
-                .append(readableOffset(end))
-                .append(" (")
-                .append(readableDuration(end - start))
-                .append(')');
         double confidence = event.optDouble("maxConf", -1D);
         if (confidence >= 0D) {
-            text.append("; peak detector confidence ")
-                    .append(percent(confidence));
+            text = detail(text, body("incident_report_detail_confidence",
+                    "peak detector confidence {0}", percent(confidence)));
         }
         int maxCount = event.optInt("maxCount", 0);
         if (maxCount > 0) {
-            text.append("; up to ").append(maxCount)
-                    .append(" simultaneous detection")
-                    .append(maxCount == 1 ? "" : "s");
+            text = detail(text, maxCount == 1
+                    ? body("incident_report_detail_count_one",
+                            "up to {0} simultaneous detection", "1")
+                    : body("incident_report_detail_count_many",
+                            "up to {0} simultaneous detections",
+                            String.valueOf(maxCount)));
         }
-        return text.append('.').toString();
+        return capitalize(text) + '.';
     }
 
     private static String actorObservation(JSONObject actor) {
-        String label = capitalize(clean(
-                actor.optString("class", "actor"), 32)) + " track";
-        StringBuilder text = new StringBuilder(label);
+        String label = codeWord(clean(actor.optString("class", "actor"), 32));
+        String first = readableOffset(Math.max(0L, actor.optLong("firstSeenMs", 0L)));
+        String last = readableOffset(Math.max(0L, actor.optLong("lastSeenMs", 0L)));
         boolean hasFirst = actor.has("firstSeenMs");
         boolean hasLast = actor.has("lastSeenMs");
-        if (hasFirst || hasLast) {
-            text.append(" was ");
-            if (hasFirst) {
-                text.append("first seen at ")
-                        .append(readableOffset(Math.max(
-                                0L, actor.optLong("firstSeenMs", 0L))));
-                if (hasLast) text.append(" and ");
-            }
-            if (hasLast) {
-                text.append("last seen at ")
-                        .append(readableOffset(Math.max(
-                                0L, actor.optLong("lastSeenMs", 0L))));
-            }
+        String text;
+        if (hasFirst && hasLast) {
+            text = body("incident_report_actor_first_last",
+                    "{0} track was first seen at {1} and last seen at {2}",
+                    label, first, last);
+        } else if (hasFirst) {
+            text = body("incident_report_actor_first",
+                    "{0} track was first seen at {1}", label, first);
+        } else if (hasLast) {
+            text = body("incident_report_actor_last",
+                    "{0} track was last seen at {1}", label, last);
+        } else {
+            text = body("incident_report_actor_track", "{0} track", label);
         }
         double confidence = actor.optDouble(
                 "peakConfidence", -1D);
         if (confidence >= 0D) {
-            text.append("; peak detector confidence ")
-                    .append(percent(confidence));
+            text = detail(text, body("incident_report_detail_confidence",
+                    "peak detector confidence {0}", percent(confidence)));
         }
         String proximity = clean(
                 actor.optString("peakProximity", ""), 24);
         if (!proximity.isEmpty()) {
-            text.append("; peak proximity ").append(proximity);
+            text = detail(text, body("incident_report_detail_proximity",
+                    "peak proximity {0}", codeWord(proximity)));
         }
         String trend = clean(actor.optString("trend", ""), 24);
         if (!trend.isEmpty()) {
-            text.append("; proximity trend ")
-                    .append(trend.toLowerCase(Locale.US));
+            text = detail(text, body("incident_report_detail_trend",
+                    "proximity trend {0}", codeWord(trend.toLowerCase(Locale.US))));
         }
         if (actor.has("isStatic")) {
-            text.append(actor.optBoolean("isStatic", false)
-                    ? "; classified as static"
-                    : "; classified as non-static");
+            text = detail(text, actor.optBoolean("isStatic", false)
+                    ? body("incident_report_detail_static", "classified as static")
+                    : body("incident_report_detail_non_static",
+                            "classified as non-static"));
         }
         String camera = clean(
                 actor.optString("peakCamera", ""), 24);
         if (!camera.isEmpty()) {
-            text.append("; peak camera ").append(camera);
+            text = detail(text, body("incident_report_detail_camera",
+                    "peak camera {0}", codeWord(camera)));
         }
-        return text.append('.').toString();
+        return capitalize(text) + '.';
+    }
+
+    /** Appends a "; detail" clause to an observation. */
+    private static String detail(String text, String clause) {
+        return body("incident_report_detail", "{0}; {1}", text, clause);
+    }
+
+    // Body sentences, and the codes and lists inside them, stay English as before
+    // until the report language's sheet adds the body keys: no mixed sentences.
+    private static boolean bodyLocalized() {
+        try {
+            return Messages.hasOwnTranslation("genai.incident_report_summary_fallback");
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static String body(String key, String english, Object... args) {
+        return bodyLocalized() ? tr(key, english, args)
+                : com.overdrive.app.util.MessageFormatSafe.format(english, Locale.US, args);
+    }
+
+    private static String bodyList(List<String> codes) {
+        List<String> words = new ArrayList<>(codes.size());
+        for (String code : codes) words.add(codeWord(code));
+        return bodyLocalized() ? listWords(words) : joinWords(words);
+    }
+
+    /**
+     * A detector or sidecar code as a body word. Each English word is the code
+     * as printed before; a code with no catalog word stays raw.
+     */
+    private static String codeWord(String code) {
+        if (!bodyLocalized()) return code;
+        String key;
+        switch (code) {
+            case "person": case "bike": case "vehicle": case "animal": case "motion":
+                key = "telegram.recording_label." + code; break;
+            case "front": case "right": case "rear": case "left":
+                key = "telegram.motion.camera." + code; break;
+            case "car": case "object":
+                key = "genai.incident_report_class_" + code; break;
+            case "sentry": case "proximity": case "replay": case "normal":
+                key = "genai.incident_report_source_" + code; break;
+            case "oemDashcam":
+                key = "genai.incident_report_source_oem_dashcam"; break;
+            case "NOTICE": case "ALERT": case "CRITICAL":
+                key = "genai.incident_report_severity_" + code.toLowerCase(Locale.US); break;
+            case "VERY_CLOSE": case "CLOSE": case "MID": case "FAR": case "UNKNOWN":
+                key = "genai.incident_report_band_" + code.toLowerCase(Locale.US); break;
+            case "approaching": case "receding": case "stable": case "unknown":
+                key = "genai.incident_report_trend_" + code; break;
+            default:
+                return code;
+        }
+        try {
+            String value = Messages.get(key);
+            if (value != null && !value.isEmpty() && !value.equals(key)) return value;
+        } catch (Throwable ignored) {
+            // No catalog: keep the raw code.
+        }
+        return code;
     }
 
     private static JSONArray actorRefs(JSONArray actors) {
@@ -1126,11 +1209,11 @@ public final class GenAiIncidentPacks {
                 + ", and " + values.get(values.size() - 1);
     }
 
+    /** Upper-cases the first letter of a composed sentence; callers pass cleaned text. */
     private static String capitalize(String value) {
-        String cleanValue = clean(value, 120);
-        if (cleanValue.isEmpty()) return cleanValue;
-        return cleanValue.substring(0, 1).toUpperCase(Locale.US)
-                + cleanValue.substring(1);
+        if (value.isEmpty()) return value;
+        return value.substring(0, 1).toUpperCase(Locale.US)
+                + value.substring(1);
     }
 
     private static String readableDuration(long durationMs) {
@@ -1744,15 +1827,14 @@ public final class GenAiIncidentPacks {
                     .append(clean(video.optString("sha256", ""), 64))
                     .append('\n');
         }
-        String mode = generation == null
-                ? "evidence only"
+        String mode = modeWords(generation == null
+                ? "evidence_only"
                 : clean(generation.optString(
-                        "mode", "evidence_only"), 40)
-                        .replace('_', ' ');
+                        "mode", "evidence_only"), 40));
         if (generation != null
                 && !generation.optString("reason", "").isEmpty()) {
-            mode += " (" + clean(generation.optString(
-                    "reason", ""), 80).replace('_', ' ') + ')';
+            mode += " (" + modeWords(clean(generation.optString(
+                    "reason", ""), 80)) + ')';
         }
         text.append(tr("incident_report_pack_id", "Pack ID: {0}",
                         clean(metadata.optString("packId", ""), 40)))
@@ -1810,6 +1892,37 @@ public final class GenAiIncidentPacks {
                         ZIP_MANIFEST, ZIP_MANIFEST_HASH))
                 .append('\n');
         return text.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** Report mode and fallback reason codes in words; other codes keep their spaced form. */
+    private static String modeWords(String code) {
+        switch (code) {
+            case "evidence_only": return tr("incident_report_mode_evidence_only", "evidence only");
+            case "genai_unavailable":
+                return tr("incident_report_reason_genai_unavailable", "genai unavailable");
+            case "invalid_structured_response":
+                return tr("incident_report_reason_invalid_response", "invalid structured response");
+            // Provider failures that buildReport() passes on from GenAiRuntime.
+            case "genai_not_configured":
+                return tr("incident_report_reason_genai_not_configured", "genai not configured");
+            case "provider_unreachable":
+                return tr("incident_report_reason_provider_unreachable", "provider unreachable");
+            case "provider_error":
+                return tr("incident_report_reason_provider_error", "provider error");
+            case "invalid_provider_response":
+                return tr("incident_report_reason_invalid_provider_response",
+                        "invalid provider response");
+            case "empty_provider_response":
+                return tr("incident_report_reason_empty_provider_response",
+                        "empty provider response");
+            case "provider_request_failed":
+                return tr("incident_report_reason_provider_request_failed",
+                        "provider request failed");
+            case "provider_response_too_large":
+                return tr("incident_report_reason_provider_response_too_large",
+                        "provider response too large");
+            default: return code.replace('_', ' ');
+        }
     }
 
     /** A localized heading line followed by an underline of the same length. */
