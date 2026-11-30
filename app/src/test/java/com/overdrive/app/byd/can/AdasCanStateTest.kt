@@ -1,0 +1,304 @@
+package com.overdrive.app.byd.can
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicReference
+
+class AdasCanStateTest {
+    private val logs = ArrayList<String>()
+    private val state = AdasCanState { synchronized(logs) { logs += it } }
+
+    @Test
+    fun anEmptyStateHasNoFields() {
+        assertEquals(AdasCanSnapshot(5, null, null, null, null, null, null, null, emptyList(), emptySet()), state.snapshot(5))
+        assertNull(state.blindSpotLevels(5))
+        assertNull(state.accState(5))
+        assertEquals(-1, AdasCanSnapshot.EMPTY.bsdLeft)
+        assertEquals(-1, AdasCanSnapshot.EMPTY.bsdRight)
+    }
+
+    @Test
+    fun eachFieldExpiresAfterItsOwnWindow() {
+        feedEverything(at = 0)
+        val windows = mapOf<String, Long>("targets" to 1_000, "bsd" to 1_000, "lanes" to 1_500,
+            "acc" to 3_000, "ldw" to 3_000, "icc" to 3_000, "sign" to 3_000)
+        for ((field, window) in windows) {
+            assertTrue("$field fresh at its limit", present(state.snapshot(window), field))
+            assertTrue("$field stale after it", !present(state.snapshot(window + 1), field))
+        }
+        assertNotNull(state.blindSpotLevels(1_000))
+        assertNull(state.blindSpotLevels(1_001))
+        assertNotNull(state.accState(3_000))
+        assertNull(state.accState(3_001))
+    }
+
+    @Test
+    fun fieldsCarryTheirValueTimeAgeAndSource() {
+        feedEverything(at = 100)
+        val snapshot = state.snapshot(400)
+        assertEquals(Fresh(90, 100, 300, AdasCanSource.TSR), snapshot.sign)
+        assertEquals(Fresh(AccState(true, 3, 110f, 2, 2), 100, 300, AdasCanSource.ACC), snapshot.acc)
+        assertEquals(Fresh(LaneDeparture(left = true, right = false), 100, 300, AdasCanSource.LANE_STATE), snapshot.ldw)
+        assertEquals(Fresh(true, 100, 300, AdasCanSource.LANE_STATE), snapshot.iccEngaged)
+        assertEquals(LaneLineType.SOLID, snapshot.laneLeft!!.value.type)
+        assertEquals(1.75f, snapshot.laneLeft!!.value.offsetM, 1e-4f)
+        assertEquals(AdasCanSource.LANES, snapshot.laneLeft!!.source)
+        assertEquals(-1.75f, snapshot.laneRight!!.value.offsetM, 1e-4f)
+        assertEquals(Fresh(BlindSpotLevels(2, -1), 100, 300, AdasCanSource.BLIND_SPOT), snapshot.bsd)
+        assertEquals(2, snapshot.bsdLeft)
+        assertEquals(-1, snapshot.bsdRight)
+        val targets = snapshot.targets
+        assertEquals(listOf(TargetSlot.AHEAD, TargetSlot.BEHIND), targets.map { it.value.slot })
+        assertEquals(listOf(AdasCanSource.FRONT_TARGETS, AdasCanSource.REAR_TARGETS), targets.map { it.source })
+        assertEquals(TargetClass.TRUCK, targets[0].value.cls)
+        assertEquals(0.5f, targets[0].value.x, 1e-4f)
+        assertEquals(25f, targets[0].value.y, 1e-4f)
+        assertTrue(targets[0].value.primary)
+        assertEquals(300, targets[0].ageMs)
+    }
+
+    @Test
+    fun theShownTrafficSignWinsOverTheLimitReport() {
+        state.accept(frame(0x237, 0, Bits().put(38, 5, 13)), 0)
+        state.accept(frame(0x2b4, 0, Bits().put(24, 8, 19).put(5, 3, 2)), 0)
+        assertEquals(Fresh(90, 0, 10, AdasCanSource.TSR), state.snapshot(10).sign)
+
+        state.accept(frame(0x2b4, 0, Bits().put(24, 8, 19).put(5, 3, 0)), 20)
+        assertEquals(Fresh(60, 0, 30, AdasCanSource.LIMIT), state.snapshot(30).sign)
+
+        state.accept(frame(0x2b4, 0, Bits().put(24, 8, 19).put(5, 3, 1)), 40)
+        assertEquals(AdasCanSource.TSR, state.snapshot(3_040).sign!!.source)
+        assertNull(state.snapshot(3_041).sign)
+
+        state.accept(frame(0x237, 0, Bits().put(38, 5, 0)), 3_100)
+        state.accept(frame(0x2b4, 0, Bits().put(24, 8, 28).put(5, 3, 1)), 3_100)
+        assertNull(state.snapshot(3_200).sign)
+    }
+
+    @Test
+    fun legacyReportsNeverReplaceAFreshCurrentReading() {
+        state.accept(frame(0x295, 2, Bits().put(0, 8, 2).put(8, 8, 120).put(40, 11, 300).put(20, 4, 1)), 0)
+        state.accept(frame(0x374, 2, Bits().put(0, 8, 2).put(8, 8, 100).put(16, 8, 150).put(44, 4, 2)), 500)
+        val kept = state.snapshot(600).targets.single()
+        assertEquals(TargetClass.CAR, kept.value.cls)
+        assertEquals(AdasCanSource.FRONT_TARGETS, kept.source)
+
+        state.accept(frame(0x374, 2, Bits().put(0, 8, 2).put(8, 8, 100).put(16, 8, 150).put(44, 4, 2)), 1_001)
+        val legacy = state.snapshot(1_100).targets.single()
+        assertEquals(TargetClass.TRUCK, legacy.value.cls)
+        assertEquals(50f, legacy.value.y, 1e-4f)
+        assertEquals(AdasCanSource.FRONT_TARGETS_LEGACY, legacy.source)
+
+        state.accept(frame(0x297, 1, Bits().put(0, 8, 1).put(8, 2, 2).put(12, 12, 2560)), 2_000)
+        state.accept(frame(0x34b, 0, Bits().put(0, 2, 1).put(4, 12, 2048).put(2, 2, 1).put(16, 12, 1536)), 2_100)
+        val snapshot = state.snapshot(2_200)
+        assertEquals(LaneLineType.DASHED, snapshot.laneLeft!!.value.type)
+        assertEquals(AdasCanSource.LANES, snapshot.laneLeft!!.source)
+        assertEquals(AdasCanSource.LANES_LEGACY, snapshot.laneRight!!.source)
+        assertEquals(-2f, snapshot.laneRight!!.value.offsetM, 1e-4f)
+    }
+
+    @Test
+    fun emptySlotsHideTheirTargetAndUnknownClassesAreCounted() {
+        state.accept(frame(0x291, 1, Bits().put(0, 8, 1).put(8, 8, 150).put(16, 11, 120).put(48, 4, 4)), 0)
+        assertEquals(TargetSlot.REAR_LEFT, state.snapshot(10).targets.single().value.slot)
+        state.accept(frame(0x291, 1, Bits().put(0, 8, 1).put(48, 4, 0)), 20)
+        assertTrue(state.snapshot(30).targets.isEmpty())
+        state.accept(frame(0x291, 3, Bits().put(0, 8, 3).put(48, 4, 9)), 40)
+        state.accept(frame(0x291, 2, Bits().put(0, 8, 2).put(48, 4, 12)), 40)
+        assertTrue(state.snapshot(50).targets.isEmpty())
+        assertEquals((1 shl 9) or (1 shl 12), state.drainUnknownClasses())
+        assertEquals(0, state.drainUnknownClasses())
+    }
+
+    @Test
+    fun cruiseActiveAgainstAnUnlitLampDemotesCanCruiseForTheCycle() {
+        state.accept(frame(0x32d, 0, Bits().put(44, 4, 4).put(0, 9, 200)), 0)
+        for (t in longArrayOf(0, 1_000, 2_000, 3_000)) state.noteAccLamp(true, 0, t)
+        assertNotNull(state.snapshot(3_000).acc)
+        state.noteAccLamp(true, 1, 3_500)
+        for (t in longArrayOf(4_000, 5_000, 6_000, 7_000)) state.noteAccLamp(true, 0, t)
+        state.noteAccLamp(true, Int.MIN_VALUE, 7_500)
+        for (t in longArrayOf(8_000, 9_000, 12_000, 13_000, 14_000, 15_000)) state.noteAccLamp(true, 0, t)
+        assertTrue(state.demotions().isEmpty())
+        state.noteAccLamp(true, 0, 16_000)
+        state.noteAccLamp(true, 0, 17_000)
+
+        state.accept(frame(0x32d, 0, Bits().put(44, 4, 4).put(0, 9, 200)), 17_000)
+        val snapshot = state.snapshot(17_100)
+        assertNull(snapshot.acc)
+        assertNull(state.accState(17_100))
+        assertEquals(setOf(AdasCanGroup.ACC), snapshot.demoted)
+        assertEquals(1, logs.count { it.startsWith("Distrusting CAN ACC") })
+
+        state.endIgnitionCycle()
+        state.accept(frame(0x32d, 0, Bits().put(44, 4, 4).put(0, 9, 200)), 20_000)
+        assertNotNull(state.snapshot(20_100).acc)
+        assertTrue(state.snapshot(20_100).demoted.isEmpty())
+        assertEquals(1, logs.count { it.startsWith("Trust restored for CAN ACC") })
+    }
+
+    @Test
+    fun aWarningAgainstAnIdleBlindSpotStateDemotesCanBlindSpot() {
+        state.accept(frame(0x418, 0, Bits().put(8, 2, 1)), 0)
+        var t = 0L
+        while (t <= 3_000) {
+            state.noteBlindSpotAggregate(true, 1, t)
+            t += 250
+        }
+        assertNotNull(state.blindSpotLevels(900))
+        state.noteBlindSpotAggregate(true, 2, 3_100)
+        state.noteBlindSpotAggregate(true, 0, 3_200)
+        state.noteBlindSpotAggregate(false, 1, 3_300)
+        state.noteBlindSpotAggregate(true, 1, 3_400)
+        state.noteBlindSpotAggregate(true, Int.MIN_VALUE, 3_500)
+        state.noteBlindSpotAggregate(true, 1, 3_600)
+        state.noteBlindSpotAggregate(true, 1, 5_000)
+        state.noteBlindSpotAggregate(true, 1, 7_000)
+        assertTrue(state.demotions().isEmpty())
+        t = 7_000
+        while (t <= 10_500) {
+            state.noteBlindSpotAggregate(true, 0, t)
+            t += 500
+        }
+        state.accept(frame(0x418, 0, Bits().put(8, 2, 1)), 10_000)
+        assertNull(state.blindSpotLevels(10_100))
+        assertNull(state.snapshot(10_100).bsd)
+        assertEquals(setOf(AdasCanGroup.BSD), state.demotions().keys)
+        state.clearReadings()
+        state.accept(frame(0x418, 0, Bits().put(8, 2, 1)), 11_000)
+        assertNull(state.blindSpotLevels(11_100))
+    }
+
+    @Test
+    fun anOnChangeBlindSpotIsHeldForTenSecondsOnlyThroughTheReading() {
+        state.accept(frame(0x418, 0, Bits().put(8, 2, 2)), 0)
+        val levels = BlindSpotLevels(2, 0)
+        assertEquals(BlindSpotReading(levels, held = false), state.blindSpotReading(1_000, onChange = true))
+        assertEquals(BlindSpotReading(levels, held = true), state.blindSpotReading(1_001, onChange = true))
+        assertEquals(BlindSpotReading(levels, held = true), state.blindSpotReading(10_000, onChange = true))
+        assertNull(state.blindSpotReading(10_001, onChange = true))
+        assertNull(state.blindSpotReading(1_001, onChange = false))
+        assertNull(state.blindSpotLevels(1_001))
+        assertNull(state.snapshot(1_001).bsd)
+        state.demote(AdasCanGroup.BSD, "test")
+        assertNull(state.blindSpotReading(500, onChange = true))
+    }
+
+    @Test
+    fun aHeldWarningEndsWithItsOccupancyEpisodeButAHeldClearStays() {
+        state.accept(frame(0x418, 0, Bits().put(8, 2, 1)), 0)
+        state.noteBlindSpotState(2, 0)
+        assertEquals(BlindSpotReading(BlindSpotLevels(1, 0), held = true), state.blindSpotReading(2_000, onChange = true))
+        state.noteBlindSpotState(1, 3_000)
+        assertEquals(BlindSpotReading(BlindSpotLevels(-1, 0), held = true), state.blindSpotReading(3_000, onChange = true))
+        state.noteBlindSpotState(2, 4_000)
+        assertEquals(BlindSpotLevels(-1, 0), state.blindSpotReading(4_000, onChange = true)!!.levels)
+
+        state.accept(frame(0x418, 0, Bits().put(8, 2, 2).put(10, 2, 1)), 5_000)
+        assertEquals(BlindSpotReading(BlindSpotLevels(2, 1), held = false), state.blindSpotReading(5_500, onChange = true))
+        state.noteBlindSpotState(0, 6_000)
+        assertNull(state.blindSpotReading(6_001, onChange = true))
+        assertEquals(BlindSpotLevels(2, 1), state.blindSpotLevels(5_900))
+    }
+
+    @Test
+    fun aReadInFlightAcrossAFrameNeverEndsThatFramesEpisode() {
+        state.accept(frame(0x418, 0, Bits().put(8, 2, 1)), 1_000)
+        state.noteBlindSpotState(1, 990)
+        state.noteBlindSpotState(1, 1_049)
+        assertEquals(BlindSpotLevels(1, 0), state.blindSpotReading(3_000, onChange = true)!!.levels)
+        state.noteBlindSpotState(1, 1_050)
+        assertEquals(BlindSpotLevels(-1, 0), state.blindSpotReading(3_000, onChange = true)!!.levels)
+    }
+
+    @Test
+    fun aSingleUnknownReadNeverEndsAnEpisode() {
+        state.accept(frame(0x418, 0, Bits().put(8, 2, 2)), 0)
+        state.noteBlindSpotState(Int.MIN_VALUE, 100)
+        assertEquals(BlindSpotLevels(2, 0), state.blindSpotReading(2_000, onChange = true)!!.levels)
+        state.noteBlindSpotState(2, 200)
+        state.noteBlindSpotState(3, 300)
+        assertEquals(BlindSpotLevels(2, 0), state.blindSpotReading(2_000, onChange = true)!!.levels)
+        state.noteBlindSpotState(Int.MIN_VALUE, 400)
+        assertEquals(BlindSpotLevels(-1, 0), state.blindSpotReading(2_000, onChange = true)!!.levels)
+    }
+
+    @Test
+    fun snapshotsAreImmutableAndSafeAgainstConcurrentFrames() {
+        feedEverything(at = 0)
+        val snapshot = state.snapshot(10)
+        try {
+            @Suppress("UNCHECKED_CAST")
+            (snapshot.targets as MutableList<Fresh<AdasTarget>>).clear()
+            fail("targets must be read-only")
+        } catch (expected: UnsupportedOperationException) {
+        }
+        try {
+            @Suppress("UNCHECKED_CAST")
+            (snapshot.demoted as MutableSet<AdasCanGroup>).add(AdasCanGroup.SIGN)
+            fail("demotions must be read-only")
+        } catch (expected: UnsupportedOperationException) {
+        }
+        val failure = AtomicReference<Throwable>()
+        val start = CountDownLatch(1)
+        val writer = Thread {
+            start.await()
+            try {
+                for (i in 0 until 20_000) {
+                    val mux = 1 + i % 4
+                    state.accept(frame(0x295, mux, Bits().put(0, 8, mux).put(20, 4, 1).put(40, 11, i % 1600)), i.toLong())
+                }
+            } catch (t: Throwable) {
+                failure.set(t)
+            }
+        }
+        writer.start()
+        start.countDown()
+        repeat(5_000) { state.snapshot(it.toLong() * 4).targets.size }
+        writer.join()
+        assertNull(failure.get())
+        assertEquals(4, state.snapshot(20_000).targets.size)
+    }
+
+    private fun feedEverything(at: Long) {
+        state.accept(frame(0x2b4, 0, Bits().put(24, 8, 19).put(5, 3, 1)), at)
+        state.accept(frame(0x32d, 0, Bits().put(44, 4, 3).put(0, 9, 220).put(13, 3, 2)), at)
+        state.accept(frame(0x316, 0, Bits().put(4, 2, 3).put(34, 2, 0).put(36, 3, 3)), at)
+        state.accept(frame(0x297, 1, Bits().put(0, 8, 1).put(8, 2, 1).put(12, 12, 2496)), at)
+        state.accept(frame(0x297, 2, Bits().put(0, 8, 2).put(8, 2, 2).put(12, 12, 1600)), at)
+        state.accept(frame(0x418, 0, Bits().put(8, 2, 2).put(10, 2, 3)), at)
+        state.accept(frame(0x295, 2, Bits().put(0, 8, 2).put(8, 8, 125).put(40, 11, 350).put(20, 4, 2).put(19, 1, 1)), at)
+        state.accept(frame(0x291, 2, Bits().put(0, 8, 2).put(8, 8, 120).put(16, 11, 150).put(48, 4, 1)), at)
+    }
+
+    private fun present(snapshot: AdasCanSnapshot, field: String): Boolean = when (field) {
+        "targets" -> snapshot.targets.isNotEmpty()
+        "bsd" -> snapshot.bsd != null
+        "lanes" -> snapshot.laneLeft != null && snapshot.laneRight != null
+        "acc" -> snapshot.acc != null
+        "ldw" -> snapshot.ldw != null
+        "icc" -> snapshot.iccEngaged != null
+        "sign" -> snapshot.sign != null
+        else -> error(field)
+    }
+
+    private class Bits {
+        val bytes = ByteArray(8)
+        fun put(start: Int, length: Int, value: Int): Bits {
+            for (i in 0 until length) {
+                val bit = start + i
+                if ((value shr i) and 1 == 1) bytes[bit / 8] = (bytes[bit / 8].toInt() or (1 shl (bit % 8))).toByte()
+            }
+            return this
+        }
+    }
+
+    private fun frame(id: Int, mux: Int, bits: Bits): ByteArray =
+        byteArrayOf((id ushr 24).toByte(), (id ushr 16).toByte(), (id ushr 8).toByte(), id.toByte(), mux.toByte(), 0) + bits.bytes
+}
