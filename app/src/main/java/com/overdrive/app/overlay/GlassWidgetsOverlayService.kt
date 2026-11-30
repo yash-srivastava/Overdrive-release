@@ -2182,18 +2182,18 @@ class GlassWidgetsOverlayService : Service() {
     }
 
     /**
-     * The accessibility service's last activity, for when the daemon doesn't answer. A launcher's other
-     * activities count as off home only once its home activity has been seen, so a launcher whose
-     * reported class never matches keeps the widgets shown; nothing known at all shows them too.
+     * The accessibility service's last activity, for when the daemon doesn't answer. See
+     * [GlassHomeRule.accessibilityHome]: until home has been confirmed once, nothing is shown over an
+     * unknown or non-home window (#1592: the app drawer and source picker right after start).
      */
     private fun accessibilityHome(): Boolean {
-        val top = KeyMapDispatcher.topApp() ?: return true
-        val pkg = top.pkg ?: return true
-        if (pkg !in homePackages()) return false
-        val cls = top.cls ?: return true
+        val top = KeyMapDispatcher.topApp()
         val homes = homeActivities()
-        if (homes.isEmpty() || cls in homes) { homeActivitySeen = true; return true }
-        return !homeActivitySeen
+        val cls = top?.cls
+        val pkg = top?.pkg
+        if (pkg != null && cls != null && pkg in homePackages() && cls in homes) homeActivitySeen = true
+        return GlassHomeRule.accessibilityHome(
+            pkg, cls, homePackages(), homes, homeActivitySeen, daemonAnswered)
     }
 
     /** Asks the daemon which activity is on top of the main screen; the answer is kept until the next ask. */
@@ -2202,6 +2202,7 @@ class GlassWidgetsOverlayService : Service() {
         val (code, text) = http("GET", "/api/widgets/foreground", "", readTimeoutMs = PROBE_TIMEOUT_MS)
         val o = if (code == 200) try { JSONObject(text) } catch (_: Throwable) { null } else null
         probeAt = SystemClock.elapsedRealtime()
+        if (o != null && !o.isNull("pkg")) daemonAnswered = true
         probePkg = o?.let { str(it, "pkg") }
         probeCls = o?.let { str(it, "cls") }
         probeBase = o?.let { str(it, "base") }
@@ -2214,6 +2215,8 @@ class GlassWidgetsOverlayService : Service() {
     private var homeActs: Set<String>? = null
     private var homesAt = 0L
     private var homeActivitySeen = false
+    /** Set once the daemon has reported the top app; from then on its answers confirm home. */
+    private var daemonAnswered = false
 
     private fun homePackages(): Set<String> {
         resolveHomes()
