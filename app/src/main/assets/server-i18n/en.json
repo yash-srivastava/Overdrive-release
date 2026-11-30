@@ -2049,6 +2049,7 @@
     "incident_report_reason_empty_provider_response": "empty provider response",
     "incident_report_reason_provider_request_failed": "provider request failed",
     "incident_report_reason_provider_response_too_large": "provider response too large",
+    "incident_report_timeline_entry": "{0}: {1}",
     "missing_body": "Missing JSON body.",
     "invalid_json": "Malformed JSON body.",
     "message_required": "Enter a message.",
