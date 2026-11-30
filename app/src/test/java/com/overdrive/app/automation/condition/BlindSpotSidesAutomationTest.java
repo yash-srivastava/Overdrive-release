@@ -38,7 +38,8 @@ import java.util.UUID;
  * own rule does not run. A side once located stays on while the BSD state keeps warning, so its
  * "off" edge means clear or gone: a read where the BSD state answered quiet ends that at once, one
  * unknown or failed read does not but two in a row do, as do a gap of more than two polls, a clock
- * step back by more than a poll and a stopped poll. Reads are stamped when they start.
+ * step back by more than a poll and a stopped poll. Reads are stamped when they start, and a step is
+ * judged between starts, so the editor's read overlapping a poll's is none.
  */
 public class BlindSpotSidesAutomationTest {
     private static final String[] SIDES = {"left", "right", "any"};
@@ -286,6 +287,24 @@ public class BlindSpotSidesAutomationTest {
         for (long at = t + 900; at <= t + 8_000; at += 250) {
             BlindSpotEvent.applyStates(BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT, at);
             assertEquals("+" + (at - t), at < t + 5_900 ? "on" : "off", state(BydEvent.BLIND_SPOT_LEFT));
+        }
+    }
+
+    @Test
+    public void overlappingSlowReadsAreNoClockStep() throws Exception {
+        enableAutomations();
+        clear();
+        long t = clock += 1;
+        BlindSpotEvent.applyStates(BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT | BS_LEFT_BIT, t);
+        // The editor's read (HTTP thread) starts while a slow poll read is in flight, and both return late.
+        BlindSpotEvent.applyStates(BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT, t + 250, t + 1_500);
+        BlindSpotEvent.applyStates(BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT, t + 700, t + 1_600);
+        // They can also return out of order: here the read started 150 ms later returns first.
+        BlindSpotEvent.applyStates(BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT, t + 1_850, t + 1_900);
+        BlindSpotEvent.applyStates(BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT, t + 1_700, t + 2_400);
+        for (long at = t + 2_650; at <= t + 8_000; at += 250) {
+            BlindSpotEvent.applyStates(BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT, at, at + 20);
+            assertEquals("+" + (at - t), "on", state(BydEvent.BLIND_SPOT_LEFT));
         }
     }
 
