@@ -132,6 +132,64 @@ class OtaFrameBusTest {
     }
 
     @Test
+    fun anErrorOrFrameDuringRegistrationReachesTheAttachingClient() {
+        val sdk = FakeSdk()
+        val bus = OtaFrameBus(sdk)
+        val client = Recorder()
+        sdk.duringRegistration = { sink ->
+            sink("onDataEventChanged", arrayOf(OtaReportListeners.DYNAMIC_REPORT, Value(frame(0x342, 0, 0, 0x20))))
+            sink("onError", arrayOf(1, "dead"))
+        }
+        bus.attach(null, listOf(CanKey(0x342, 0)), client)
+        assertEquals(listOf(0x342), client.ids())
+        assertEquals(1, client.errors)
+    }
+
+    @Test
+    fun aFailedRegistrationRollsTheClientBack() {
+        val sdk = FakeSdk()
+        val bus = OtaFrameBus(sdk)
+        val client = Recorder()
+        sdk.duringRegistration = { sink ->
+            sink("onDataEventChanged", arrayOf(OtaReportListeners.DYNAMIC_REPORT, Value(frame(0x342, 0, 0, 0x20))))
+            throw IOException("binder died")
+        }
+        try {
+            bus.attach(null, listOf(CanKey(0x342, 0)), client)
+            fail("the registration failure must surface")
+        } catch (expected: IOException) {
+        }
+        assertEquals(1, client.frames.size)
+        sdk.lastSink!!("onDataEventChanged", arrayOf(OtaReportListeners.DYNAMIC_REPORT, Value(frame(0x342, 0, 0, 0x30))))
+        sdk.lastSink!!("onError", arrayOf(1, "dead"))
+        assertEquals(1, client.frames.size)
+        assertEquals(0, client.errors)
+
+        sdk.duringRegistration = null
+        val again = Recorder()
+        bus.attach(null, listOf(CanKey(0x342, 0)), again).close()
+        assertEquals(1, sdk.registrations)
+        assertEquals(1, sdk.unregistrations)
+    }
+
+    @Test
+    fun aProxyTheSdkStoredBeforeFailingIsRemovedSoLaterAttachesWork() {
+        val device = FakeDevice()
+        device.failAfterStoring = true
+        try {
+            SdkListener.registerOn(device) { _, _ -> }
+            fail("the SDK failure must surface")
+        } catch (expected: java.lang.reflect.InvocationTargetException) {
+        }
+        assertTrue(device.mIBYDAutoListenerMap.listeners.isEmpty())
+        device.failAfterStoring = false
+        val registration = SdkListener.registerOn(device) { _, _ -> }
+        assertEquals(1, device.mIBYDAutoListenerMap.listeners.size)
+        registration.unregister()
+        assertTrue(device.mIBYDAutoListenerMap.listeners.isEmpty())
+    }
+
+    @Test
     fun theDeviceListenerKeepsAnotherNarrowFilterAndUnregistersCleanly() {
         val device = FakeDevice()
         val received = ArrayList<String>()
@@ -193,9 +251,13 @@ class OtaFrameBusTest {
         var unregistrations = 0
         var retain = false
         var refuse = false
+        var duringRegistration: (((String, Array<out Any?>?) -> Unit) -> Unit)? = null
+        var lastSink: ((String, Array<out Any?>?) -> Unit)? = null
 
         override fun register(context: Context?, sink: (String, Array<out Any?>?) -> Unit): OtaFrameBus.Registration {
             if (refuse) throw IOException("dynamic report listener unavailable")
+            lastSink = sink
+            duringRegistration?.invoke(sink)
             registrations++
             sinks += sink
             return OtaFrameBus.Registration {
@@ -210,11 +272,13 @@ class OtaFrameBusTest {
     class FakeDevice {
         @JvmField val mIBYDAutoListenerMap = FakeListenerMap()
         var registrations = 0
+        var failAfterStoring = false
 
         fun registerListener(listener: IBYDAutoListener, ids: IntArray) {
             assertArrayEquals(intArrayOf(OtaReportListeners.DYNAMIC_REPORT), ids)
             registrations++
             mIBYDAutoListenerMap.listeners += listener
+            if (failAfterStoring) throw IllegalStateException("binder died after storing the listener")
         }
 
         fun unregisterListener(listener: IBYDAutoListener) {
