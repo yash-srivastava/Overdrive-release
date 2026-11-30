@@ -382,6 +382,26 @@ class AdasCanMonitorTest {
     }
 
     @Test
+    fun readersCanAskHowAnOwnedEntryArrives() {
+        monitor.open(null)
+        monitor.setAccOn(true)
+        monitor.demand("reader", setOf(AdasCanGroup.TARGETS))
+        val ahead = CanKey(0x295, 2)
+        val rearLeft = CanKey(0x291, 1)
+        assertEquals(CanReceiveTable.Delivery.UNKNOWN, monitor.delivery(ahead))
+        deliver(frame(0x291, 1, 0, 0, 0, 0, 0, 0, 0x10))
+        for (t in 0L..3_000L step 50) {
+            now = t
+            deliver(frame(0x295, 2, 0, 0x64))
+        }
+        deliver(frame(0x291, 1, 0, 0, 0, 0, 0, 0, 0x10))
+        assertEquals(CanReceiveTable.Delivery.PERIODIC, monitor.delivery(ahead))
+        assertEquals(CanReceiveTable.Delivery.ON_CHANGE, monitor.delivery(rearLeft))
+        // Not this monitor's entry: nothing is known about it.
+        assertEquals(CanReceiveTable.Delivery.UNKNOWN, monitor.delivery(CanKey(0x123, 0)))
+    }
+
+    @Test
     fun aPeriodicBlindSpotIsNeverHeldOrEventChecked() {
         monitor.open(null)
         monitor.setAccOn(true)
