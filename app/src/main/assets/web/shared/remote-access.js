@@ -175,8 +175,11 @@ var RemoteAccess = (function () {
         return fetch(path, options).then(function (response) {
             if (response.status === 401) { redirectAuth(); throw new Error(tr('session_expired', 'Session expired')); }
             return response.json().then(function (data) {
-                if (!response.ok || data.success === false)
-                    throw new Error(serverText(data, 'error', tr('request_failed', 'Request failed ({status})', { status: response.status })));
+                if (!response.ok || data.success === false) {
+                    var failure = new Error(serverText(data, 'error', tr('request_failed', 'Request failed ({status})', { status: response.status })));
+                    failure.status = response.status;
+                    throw failure;
+                }
                 return data;
             });
         });
@@ -1892,6 +1895,36 @@ var RemoteAccess = (function () {
         renderSignal(); drawChart(); renderEvents(data.events); renderLock(data.lastAction);
         renderSafeZoneStatus(); renderSafeZoneChoices();
     }
+    function runBleProbe() {
+        var button = el('raBleProbeBtn'), input = el('raBleProbeUuid');
+        var uuid = input.value.trim();
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(uuid)) {
+            text('raBleProbeResult', tr('ble_probe_invalid_uuid', 'Enter a full 128-bit service UUID.'));
+            return;
+        }
+        button.disabled = input.disabled = true;
+        text('raBleProbeResult', tr('ble_probe_running', 'Scanning for advertisements…'));
+        api('/ble-probe', { serviceUuid: uuid }).then(function (data) {
+            var messages = {
+                invalid_uuid: tr('ble_probe_invalid_uuid', 'Enter a full 128-bit service UUID.'),
+                monitoring_on: tr('ble_probe_monitoring_on', 'Disable saved proximity monitoring and wait for the collector to stop. Service Mode must also allow proximity.'),
+                busy: tr('ble_probe_busy', 'A scan is running or cooling down. Retry in 10 seconds.'),
+                unavailable: tr('ble_probe_unavailable', 'BLE scanner unavailable. Check Bluetooth and permissions.'),
+                no_signal: tr('ble_probe_no_signal', 'No matching advertisements received. Phone presence is unknown.'),
+                failed: tr('ble_probe_failed', 'Scan unavailable or failed. No conclusion about phone presence.')
+            };
+            text('raBleProbeResult', data.status === 'observed' ?
+                tr('ble_probe_observed', 'Last scan: {rssi} dBm · {count} matching readings (identity unverified).', { rssi: data.rssi, count: data.sampleCount }) :
+                (messages[data.status] || messages.failed));
+        }).catch(function (err) {
+            if (err && err.status === 403) {
+                text('raBleProbeResult', tr('ble_probe_local_only', 'This scan only runs from the browser on the car\'s screen.'));
+                return;
+            }
+            text('raBleProbeResult', tr('ble_probe_failed', 'Scan unavailable or failed. No conclusion about phone presence.'));
+        }).then(function () { button.disabled = input.disabled = false; });
+    }
+
     function init() {
         state.paused = !!window.OverdriveNativePaused;
         fields.forEach(function (id) {
@@ -1909,6 +1942,7 @@ var RemoteAccess = (function () {
         el('raSettingsForm').addEventListener('submit', function (event) { event.preventDefault(); save(); });
         el('raMasterToggle').addEventListener('change', toggleMaster);
         el('raRefreshBtn').addEventListener('click', refreshAll);
+        el('raBleProbeBtn').addEventListener('click', runBleProbe);
         el('raCaptureNear').addEventListener('click', function () { calibrate('near'); });
         el('raCaptureAway').addEventListener('click', function () { calibrate('away'); });
         document.addEventListener('visibilitychange', function () {

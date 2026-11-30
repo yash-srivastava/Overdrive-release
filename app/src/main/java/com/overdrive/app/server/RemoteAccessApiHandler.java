@@ -321,6 +321,20 @@ public final class RemoteAccessApiHandler {
             }
             return true;
         }
+        if ("POST".equals(method) && route.equals("/api/remote-access/ble-probe")) {
+            if (!HttpServer.isLocalSessionCaller()) {
+                HttpResponse.sendJson(out, 403, error("BLE probe is local only").toString());
+                return true;
+            }
+            JSONObject request = body == null || body.isEmpty() ? new JSONObject() : new JSONObject(body);
+            RemoteDevViewBridgeClient.Response response = new RemoteDevViewBridgeClient().send(
+                    new JSONObject().put("command", "remoteAccessBleProbe")
+                            .put("serviceUuid", request.optString("serviceUuid")));
+            if (response == null || !response.metadata.optBoolean("success"))
+                HttpResponse.sendJson(out, 503, error("BLE probe unavailable").toString());
+            else HttpResponse.sendJson(out, response.metadata.toString());
+            return true;
+        }
         if ("POST".equals(method) && route.equals("/api/remote-access/config")) {
             saveConfig(body, out);
             return true;

@@ -331,6 +331,16 @@
                     </section>
                 </form>
 
+                <section class="card ra-phone-card ra-advanced" aria-labelledby="raBleProbeTitle">
+                    <div class="ra-panel-heading"><div><h2 id="raBleProbeTitle" data-i18n="remote_access.ble_probe_title">Connectionless BLE signal (experimental)</h2></div></div>
+                    <p class="ra-radio-note" data-i18n="remote_access.ble_probe_hint">Disable and save proximity monitoring first. On your phone, advertise a custom BLE service UUID without connecting. Enter the same UUID below. This diagnostic does not lock or unlock the car.</p>
+                    <div class="ra-add-phone">
+                        <label class="ra-field"><span data-i18n="remote_access.ble_probe_uuid">Advertised service UUID (128-bit)</span><input id="raBleProbeUuid" type="text" maxlength="36" autocomplete="off" spellcheck="false"></label>
+                        <button type="button" class="btn btn-secondary" id="raBleProbeBtn" data-i18n="remote_access.ble_probe_start">Scan for 5 s</button>
+                    </div>
+                    <p class="ra-radio-note" id="raBleProbeResult" role="status" aria-live="polite" data-i18n="remote_access.ble_probe_idle">No scan requested.</p>
+                </section>
+
                 <section class="card ra-history-card" aria-labelledby="raHistoryTitle">
                     <div class="ra-panel-heading"><div><div class="ra-eyebrow" data-i18n="remote_access.eyebrow_activity">ACTIVITY</div><h2 id="raHistoryTitle" data-i18n="remote_access.history_title">Every transition, explained</h2></div><span id="raEventCount" class="ra-badge" data-i18n="remote_access.event_count_zero">0 events</span></div>
                     <div id="raEventList" class="ra-event-list"><div class="ra-history-empty" data-i18n="remote_access.history_empty">Detected transitions and action results will appear here.</div></div>
@@ -344,7 +354,7 @@
     <script src="../shared/auth.js?v=18"></script>
     <script src="../shared/core.js?v=31"></script>
     <script src="../shared/update-flow.js?v=7"></script>
-    <script src="../shared/remote-access.js?v=33"></script>
+    <script src="../shared/remote-access.js?v=34"></script>
     <script>
         function toggleSidebar() {
             var sidebar = document.getElementById('sidebar');
