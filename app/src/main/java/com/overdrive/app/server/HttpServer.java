@@ -1908,7 +1908,7 @@ public class HttpServer {
                     return true;
                 }
             } else {
-                HttpResponse.sendJsonError(out, "Charging analytics not initialized");
+                HttpResponse.sendJsonError(out, Messages.get("errors.charging_analytics_not_initialized"));
                 return true;
             }
         }
