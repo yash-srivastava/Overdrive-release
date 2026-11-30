@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.ResultReceiver
+import com.overdrive.app.R
 import com.overdrive.app.config.UnifiedConfigManager
 import com.overdrive.app.logging.LogManager
 import java.io.File
@@ -522,11 +523,11 @@ object HotspotManager {
         val capMb = try { UnifiedConfigManager.getHotspot().optLong("dataCapMb", 0L) } catch (t: Throwable) { 0L }
         val usedBytes = try { UnifiedConfigManager.getHotspot().optLong("dataUsedBytes", 0L) } catch (t: Throwable) { 0L }
         if (capMb > 0L && isOverCap(usedBytes, capMb)) {
-            synchronized(lock) { lastError = "data limit reached" }
+            synchronized(lock) { lastError = uiText(ctx, R.string.network_hotspot_err_data_limit) }
             // Publish so a web client sees the reason too — it reads the mirrored
             // state, not this in-process result callback.
             publishState()
-            onResult?.invoke(false, "data limit reached — raise or reset the limit first")
+            onResult?.invoke(false, uiText(ctx, R.string.network_hotspot_toast_data_limit))
             return
         }
 
@@ -541,9 +542,9 @@ object HotspotManager {
             false
         }
         if (!suppressed) {
-            synchronized(lock) { lastError = "could not suppress the WiFi keep-alive" }
+            synchronized(lock) { lastError = uiText(ctx, R.string.network_hotspot_err_keepalive) }
             publishState()
-            onResult?.invoke(false, "could not prepare the radio — try again")
+            onResult?.invoke(false, uiText(ctx, R.string.network_hotspot_toast_prepare_failed))
             return
         }
 
@@ -580,12 +581,12 @@ object HotspotManager {
             // since a cold failure arms no sampler and no callback to correct it.
             synchronized(lock) {
                 apState = readApState()
-                lastError = "start failed"
+                lastError = uiText(ctx, R.string.network_hotspot_err_start_failed)
             }
             // Nothing came up, so don't leave the listener thread behind.
             unregisterSoftApCallback()
             publishState()
-            onResult?.invoke(false, "could not start the hotspot")
+            onResult?.invoke(false, uiText(ctx, R.string.network_hotspot_toast_start_failed))
             return
         }
 
@@ -624,7 +625,7 @@ object HotspotManager {
         synchronized(lock) { apState = readApState() }
         publishState()
         log.info(TAG, "hotspot disabled (reason=$reason ok=$ok)")
-        onResult?.invoke(ok, if (ok) "hotspot stopped" else "stop reported a failure")
+        onResult?.invoke(ok, if (ok) "hotspot stopped" else uiText(ctx, R.string.network_hotspot_toast_stop_failed))
     }
 
     /**
@@ -800,7 +801,8 @@ object HotspotManager {
         } else if (newState == AP_DISABLED && previous == AP_ENABLED) {
             worker.execute { onApDroppedUnexpectedly() }
         } else if (newState == AP_FAILED) {
-            synchronized(lock) { lastError = "access point failed" }
+            val reason = appContext?.let { uiText(it, R.string.network_hotspot_err_ap_failed) } ?: "access point failed"
+            synchronized(lock) { lastError = reason }
             worker.execute { publishState() }
         }
     }
@@ -994,7 +996,8 @@ object HotspotManager {
         log.info(TAG, "data limit of ${capMb}MB reached — disabling hotspot")
         // Surface the reason in the status line too, not just the notification —
         // otherwise the hotspot simply appears to switch itself off.
-        synchronized(lock) { lastError = "data limit reached" }
+        val reason = appContext?.let { uiText(it, R.string.network_hotspot_err_data_limit) } ?: "data limit reached"
+        synchronized(lock) { lastError = reason }
         notifyCapReached(capMb, total)
         // disableInternal -> endSession() folds the session bytes into the
         // persisted total; persisting here too would double-count them.
@@ -1049,6 +1052,10 @@ object HotspotManager {
         if (usedBytes <= 0L) return false
         return usedBytes / (1024L * 1024L) >= capMb
     }
+
+    // Status and toast text in the in-app language (this object runs in the app process).
+    private fun uiText(ctx: Context, resId: Int, vararg args: Any): String =
+        com.overdrive.app.util.AppLocaleContext.of(ctx).getString(resId, *args)
 
     // Also runs in the app process, where Messages may have no catalog and returns the key.
     private fun text(key: String, english: String, vararg args: Any): String = try {
@@ -1641,10 +1648,12 @@ object HotspotManager {
     /** Friendly label from the MAC suffix when the client offers no hostname. */
     private fun friendlyName(mac: String): String {
         val parts = mac.split(":")
+        val ctx = appContext
         return if (parts.size >= 2) {
-            "Device ${parts[parts.size - 2]}:${parts[parts.size - 1]}"
+            val suffix = "${parts[parts.size - 2]}:${parts[parts.size - 1]}"
+            ctx?.let { uiText(it, R.string.network_client_name_fmt, suffix) } ?: "Device $suffix"
         } else {
-            "Device"
+            ctx?.let { uiText(it, R.string.network_client_name_default) } ?: "Device"
         }
     }
 
