@@ -802,7 +802,7 @@ dependencies {
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
     // SafeKeep SFTP destination (pure Java, BSD-style licence, no mandatory dependencies).
-    implementation("com.github.mwiede:jsch:2.28.7")
+    implementation("com.github.mwiede:jsch:2.28.8")
     // SafeKeep age encryption uses Tink's X25519/HKDF. Already on the runtime classpath at this
     // exact version via security-crypto; declared so it is visible at compile time.
     implementation("com.google.crypto.tink:tink-android:1.8.0")
