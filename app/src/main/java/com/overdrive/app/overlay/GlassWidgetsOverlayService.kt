@@ -324,6 +324,8 @@ class GlassWidgetsOverlayService : Service() {
     // drive dynamics shows: the live poll runs four times a second and reads the pedals too
     @Volatile private var liveDynamics = false
     @Volatile private var liveMs = LIVE_MS
+    // hidden behind another app: the poll only keeps the drive trace's samples, at its once-a-second pace
+    @Volatile private var liveTraceOnly = false
     @Volatile private var feedDriving = false
     @Volatile private var feedHidden = false
     // a shown custom widget reads the pedals (the live poll asks for them), or RoadSense (read like the widget's)
@@ -1050,13 +1052,17 @@ class GlassWidgetsOverlayService : Service() {
         setTouchable(!hidden && (if (customHost == null) ids.isNotEmpty() else ids.any { !GlassWidgets.isCustom(it) }))
         // the live poll feeds the drive trace, drive dynamics and the power widget's blind-spot zones;
         // custom widgets that read live signals get it once a second (or with whichever runs faster)
-        liveDynamics = "dynamics" in ids
-        livePedals = (need and NEED_PEDALS) != 0
-        livePower = (need and NEED_POWER) != 0
+        // while hidden the drive trace still takes its once-a-second sample, so the 5-minute window has no gap
+        // for the time another app was on top; nothing else is read or drawn then
+        liveTraceOnly = hidden && "drive" in ids
+        liveDynamics = "dynamics" in ids && !liveTraceOnly
+        livePedals = (need and NEED_PEDALS) != 0 && !liveTraceOnly
+        livePower = (need and NEED_POWER) != 0 && !liveTraceOnly
         customRoad = (need and NEED_ROAD) != 0
         val liveCustom = (need and NEED_LIVE) != 0
         liveMs = if (liveDynamics) LIVE_DYNAMICS_MS else if ("drive" in ids || (liveCustom && !("power" in ids && s.showBs))) LIVE_MS else LIVE_BS_MS
-        setWantLive(("drive" in ids || liveDynamics || ("power" in ids && s.showBs) || liveCustom) && !hidden && env.driving)
+        val liveShown = ("drive" in ids || liveDynamics || ("power" in ids && s.showBs) || liveCustom) && !hidden
+        setWantLive((liveShown || liveTraceOnly) && env.driving)
         // the seats widget's list: read as it comes on screen, then every two minutes from the feed loop
         val seatsOn = "seats" in s.widgets && !hidden
         if (seatsOn && !wantSeats) askSeats()
@@ -1346,6 +1352,7 @@ class GlassWidgetsOverlayService : Service() {
             lastDriveSampleAt = at
             sf.widget<GlassDriveView>("drive")?.addSample(at, kw, v.kmh)
         }
+        if (liveTraceOnly) return
         sf.widget<GlassDynamicsView>("dynamics")?.addSample(at, v.kmh, kw, v.accel, v.brake, v.rpm)
         if (v.hasBs) {
             val prev = freshBs()
