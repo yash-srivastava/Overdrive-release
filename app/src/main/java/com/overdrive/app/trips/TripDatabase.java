@@ -522,6 +522,24 @@ public class TripDatabase {
 
     // ==================== TRIP CRUD (Task 7.2) ====================
 
+    // One ordered column list for both full-row writes; setTripParams follows this order.
+    private static final String[] TRIP_WRITE_COLUMNS = (
+            "start_time, end_time, distance_km, duration_seconds, avg_speed_kmh, max_speed_kmh, " +
+            "soc_start, soc_end, kwh_start, kwh_end, energy_per_km, electricity_rate, currency, " +
+            "trip_cost, kinematic_state, gradient_profile, elevation_gain_m, elevation_loss_m, " +
+            "avg_gradient_pct, efficiency_soc_per_km, start_lat, start_lon, end_lat, end_lon, " +
+            "ext_temp_c, anticipation_score, smoothness_score, speed_discipline_score, " +
+            "efficiency_score, consistency_score, micro_moments_json, telemetry_file_path, " +
+            "route_id, is_phev, fuel_pct_start, fuel_pct_end, litres_used, fuel_price_per_l, " +
+            "fuel_cost, electric_cost, ice_seconds, fuel_con_start, fuel_con_end, size_bytes, " +
+            "sidecar_size_bytes, odometer_start_km, odometer_end_km, rate_source, rate_label, " +
+            "elec_con_start, elec_con_end").split(", ");
+    private static final String INSERT_TRIP_SQL = "INSERT INTO trips ("
+            + String.join(", ", TRIP_WRITE_COLUMNS) + ") VALUES ("
+            + String.join(", ", java.util.Collections.nCopies(TRIP_WRITE_COLUMNS.length, "?")) + ")";
+    private static final String UPDATE_TRIP_SQL = "UPDATE trips SET "
+            + String.join("=?, ", TRIP_WRITE_COLUMNS) + "=? WHERE id=?";
+
     /**
      * Insert a new trip record and return the auto-generated id.
      */
@@ -529,21 +547,7 @@ public class TripDatabase {
         if (!ensureConnection()) return -1;
         tripsWriteGen++;
 
-        String sql = "INSERT INTO trips (start_time, end_time, distance_km, duration_seconds, " +
-                "avg_speed_kmh, max_speed_kmh, soc_start, soc_end, kwh_start, kwh_end, energy_per_km, " +
-                "electricity_rate, currency, trip_cost, kinematic_state, " +
-                "gradient_profile, elevation_gain_m, elevation_loss_m, avg_gradient_pct, " +
-                "efficiency_soc_per_km, " +
-                "start_lat, start_lon, end_lat, end_lon, ext_temp_c, " +
-                "anticipation_score, smoothness_score, speed_discipline_score, " +
-                "efficiency_score, consistency_score, micro_moments_json, telemetry_file_path, route_id, " +
-                "is_phev, fuel_pct_start, fuel_pct_end, litres_used, fuel_price_per_l, fuel_cost, " +
-                "electric_cost, ice_seconds, fuel_con_start, fuel_con_end, size_bytes, sidecar_size_bytes, " +
-                "odometer_start_km, odometer_end_km, rate_source, rate_label, " +
-                "elec_con_start, elec_con_end) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-
-        try (PreparedStatement pstmt = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+        try (PreparedStatement pstmt = connection.prepareStatement(INSERT_TRIP_SQL, Statement.RETURN_GENERATED_KEYS)) {
             setTripParams(pstmt, trip);
             pstmt.executeUpdate();
 
@@ -574,24 +578,9 @@ public class TripDatabase {
         if (!ensureConnection()) return false;
         tripsWriteGen++;
 
-        String sql = "UPDATE trips SET start_time=?, end_time=?, distance_km=?, duration_seconds=?, " +
-                "avg_speed_kmh=?, max_speed_kmh=?, soc_start=?, soc_end=?, kwh_start=?, kwh_end=?, energy_per_km=?, " +
-                "electricity_rate=?, currency=?, trip_cost=?, kinematic_state=?, " +
-                "gradient_profile=?, elevation_gain_m=?, elevation_loss_m=?, avg_gradient_pct=?, " +
-                "efficiency_soc_per_km=?, " +
-                "start_lat=?, start_lon=?, end_lat=?, end_lon=?, ext_temp_c=?, " +
-                "anticipation_score=?, smoothness_score=?, speed_discipline_score=?, " +
-                "efficiency_score=?, consistency_score=?, micro_moments_json=?, telemetry_file_path=?, " +
-                "route_id=?, " +
-                "is_phev=?, fuel_pct_start=?, fuel_pct_end=?, litres_used=?, fuel_price_per_l=?, " +
-                "fuel_cost=?, electric_cost=?, ice_seconds=?, fuel_con_start=?, fuel_con_end=?, " +
-                "size_bytes=?, sidecar_size_bytes=?, odometer_start_km=?, odometer_end_km=?, " +
-                "rate_source=?, rate_label=?, elec_con_start=?, elec_con_end=? " +
-                "WHERE id=?";
-
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+        try (PreparedStatement pstmt = connection.prepareStatement(UPDATE_TRIP_SQL)) {
             setTripParams(pstmt, trip);
-            pstmt.setLong(52, trip.id);
+            pstmt.setLong(TRIP_WRITE_COLUMNS.length + 1, trip.id);
             int rows = pstmt.executeUpdate();
             logger.debug("Updated trip id=" + trip.id + " (rows=" + rows + ")");
             return rows > 0;
@@ -611,20 +600,9 @@ public class TripDatabase {
 
     private TripRecord getTrip(long id, boolean includeMoments) {
         if (!ensureConnection()) return null;
-
         String sql = "SELECT " + tripColumns(includeMoments) + " FROM trips WHERE id=?";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setLong(1, id);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                if (rs.next()) {
-                    return readTripFromResultSet(rs);
-                }
-            }
-        } catch (Exception e) {
-            logger.error("Failed to get trip id=" + id, e);
-            reconnect();
-        }
-        return null;
+        return readFirst(sql, pstmt -> pstmt.setLong(1, id), this::readTripFromResultSet,
+                null, "Failed to get trip id=" + id, true);
     }
 
     /**
@@ -634,19 +612,10 @@ public class TripDatabase {
      * most one row; older stragglers belong to recovery / the 24h janitor.
      */
     public synchronized List<TripRecord> getUnfinalizedTrips() {
-        List<TripRecord> trips = new ArrayList<>();
-        if (!ensureConnection()) return trips;
+        if (!ensureConnection()) return new ArrayList<>();
         String sql = "SELECT * FROM trips WHERE end_time = 0 ORDER BY start_time DESC LIMIT 10";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql);
-             ResultSet rs = pstmt.executeQuery()) {
-            while (rs.next()) {
-                trips.add(readTripFromResultSet(rs));
-            }
-        } catch (Exception e) {
-            logger.error("Failed to list unfinalized trips", e);
-            reconnect();
-        }
-        return trips;
+        return readList(sql, NO_QUERY_PARAMS, this::readTripFromResultSet,
+                "Failed to list unfinalized trips", true);
     }
 
     /**
@@ -676,31 +645,16 @@ public class TripDatabase {
     }
 
     private List<TripRecord> getTrips(int days, int limit, int offset, boolean includeMoments) {
-        List<TripRecord> trips = new ArrayList<>();
-        if (!ensureConnection()) return trips;
-        if (offset < 0) offset = 0;
-
+        if (!ensureConnection()) return new ArrayList<>();
         long cutoff = System.currentTimeMillis() - ((long) days * 86400000L);
-        // end_time > 0: rows are inserted at trip START now; a half-open row
-        // (in-flight drive, or a crash awaiting the recovery finalize pass)
-        // must not surface in the trips list as a zero-distance entry.
+        // Half-open rows must not appear as zero-distance trips in the list.
         String sql = "SELECT " + tripColumns(includeMoments) + " FROM trips WHERE start_time >= ? " +
                 "AND end_time > 0 ORDER BY start_time DESC LIMIT ? OFFSET ?";
-
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+        return readList(sql, pstmt -> {
             pstmt.setLong(1, cutoff);
             pstmt.setInt(2, limit);
-            pstmt.setInt(3, offset);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                while (rs.next()) {
-                    trips.add(readTripFromResultSet(rs));
-                }
-            }
-        } catch (Exception e) {
-            logger.error("Failed to get trips", e);
-            reconnect();
-        }
-        return trips;
+            pstmt.setInt(3, Math.max(0, offset));
+        }, this::readTripFromResultSet, "Failed to get trips", true);
     }
 
     /**
@@ -740,31 +694,22 @@ public class TripDatabase {
 
     private List<TripRecord> getTripsBetween(long fromMs, long toMs, int limit, int offset,
                                             boolean includeMoments) {
-        List<TripRecord> trips = new ArrayList<>();
-        if (!ensureConnection()) return trips;
-        if (offset < 0) offset = 0;
-        if (toMs <= 0) toMs = System.currentTimeMillis();
-        if (fromMs > toMs) { long t = fromMs; fromMs = toMs; toMs = t; }
+        if (!ensureConnection()) return new ArrayList<>();
+        long upper = toMs <= 0 ? System.currentTimeMillis() : toMs;
+        long start = Math.min(fromMs, upper);
+        long end = Math.max(fromMs, upper);
 
         // end_time > 0: exclude in-flight / not-yet-finalized rows (see getTrips).
         String sql = "SELECT " + tripColumns(includeMoments) + " FROM trips WHERE start_time >= ? " +
                 "AND start_time <= ? AND end_time > 0 ORDER BY start_time DESC LIMIT ?" +
                 (includeMoments ? " OFFSET ?" : "");
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setLong(1, fromMs);
-            pstmt.setLong(2, toMs);
+        return readList(sql, pstmt -> {
+            pstmt.setLong(1, start);
+            pstmt.setLong(2, end);
             pstmt.setInt(3, limit);
-            if (includeMoments) pstmt.setInt(4, offset);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                while (rs.next()) {
-                    trips.add(readTripFromResultSet(rs));
-                }
-            }
-        } catch (Exception e) {
-            logger.error(includeMoments ? "Failed to get trips in range" : "Failed to get trips for period totals", e);
-            reconnect();
-        }
-        return trips;
+            if (includeMoments) pstmt.setInt(4, Math.max(0, offset));
+        }, this::readTripFromResultSet,
+                includeMoments ? "Failed to get trips in range" : "Failed to get trips for period totals", true);
     }
 
     /**
@@ -961,19 +906,9 @@ public class TripDatabase {
      */
     public synchronized int getTripCount() {
         if (!ensureConnection()) return 0;
-
         // end_time > 0: don't count the in-flight drive (see getTrips).
-        String sql = "SELECT COUNT(*) FROM trips WHERE end_time > 0";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql);
-             ResultSet rs = pstmt.executeQuery()) {
-            if (rs.next()) {
-                return rs.getInt(1);
-            }
-        } catch (Exception e) {
-            logger.error("Failed to get trip count", e);
-            reconnect();
-        }
-        return 0;
+        return readFirst("SELECT COUNT(*) FROM trips WHERE end_time > 0",
+                NO_QUERY_PARAMS, rs -> rs.getInt(1), 0, "Failed to get trip count", true);
     }
 
     // ==================== ROUTE MATCHING ====================
@@ -1048,22 +983,12 @@ public class TripDatabase {
      * Get trips by route_id — O(1) indexed lookup.
      */
     public synchronized java.util.List<TripRecord> getTripsByRoute(long routeId, int limit) {
-        java.util.List<TripRecord> trips = new java.util.ArrayList<>();
-        if (!ensureConnection()) return trips;
-
+        if (!ensureConnection()) return new ArrayList<>();
         String sql = "SELECT * FROM trips WHERE route_id = ? ORDER BY start_time DESC LIMIT ?";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+        return readList(sql, pstmt -> {
             pstmt.setLong(1, routeId);
             pstmt.setInt(2, limit);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                while (rs.next()) {
-                    trips.add(readTripFromResultSet(rs));
-                }
-            }
-        } catch (Exception e) {
-            logger.error("Failed to get trips by route", e);
-        }
-        return trips;
+        }, this::readTripFromResultSet, "Failed to get trips by route", false);
     }
 
     /**
@@ -1279,21 +1204,9 @@ public class TripDatabase {
      */
     public synchronized WeeklyRollup getWeeklyRollup(int year, int week) {
         if (!ensureConnection()) return null;
-
-        String sql = "SELECT * FROM weekly_rollups WHERE \"year\"=? AND week_number=?";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setInt(1, year);
-            pstmt.setInt(2, week);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                if (rs.next()) {
-                    return readWeeklyRollupFromResultSet(rs);
-                }
-            }
-        } catch (Exception e) {
-            logger.error("Failed to get weekly rollup year=" + year + " week=" + week, e);
-            reconnect();
-        }
-        return null;
+        return getRollup("weekly_rollups", "week_number", year, week,
+                this::readWeeklyRollupFromResultSet,
+                "Failed to get weekly rollup year=" + year + " week=" + week, true);
     }
 
     /**
@@ -1312,28 +1225,21 @@ public class TripDatabase {
                 this::readMonthlyRollupFromResultSet);
     }
 
-    private interface RollupReader<T> {
-        T read(ResultSet rs) throws Exception;
+    private <T extends TripRollup> List<T> getRecentRollups(int limit, String table,
+            String periodColumn, String label, RowReader<T> reader) {
+        if (!ensureConnection()) return new ArrayList<>();
+        String sql = "SELECT * FROM " + table + " ORDER BY \"year\" DESC, " + periodColumn + " DESC LIMIT ?";
+        return readList(sql, pstmt -> pstmt.setInt(1, limit), reader,
+                "Failed to get recent " + label + " rollups", true);
     }
 
-    private <T extends TripRollup> List<T> getRecentRollups(int limit, String table,
-            String periodColumn, String label, RollupReader<T> reader) {
-        List<T> rollups = new ArrayList<>();
-        if (!ensureConnection()) return rollups;
-
-        String sql = "SELECT * FROM " + table + " ORDER BY \"year\" DESC, " + periodColumn + " DESC LIMIT ?";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setInt(1, limit);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                while (rs.next()) {
-                    rollups.add(reader.read(rs));
-                }
-            }
-        } catch (Exception e) {
-            logger.error("Failed to get recent " + label + " rollups", e);
-            reconnect();
-        }
-        return rollups;
+    private <T extends TripRollup> T getRollup(String table, String periodColumn, int year, int period,
+            RowReader<T> reader, String error, boolean reconnectOnError) {
+        String sql = "SELECT * FROM " + table + " WHERE \"year\"=? AND " + periodColumn + "=?";
+        return readFirst(sql, pstmt -> {
+            pstmt.setInt(1, year);
+            pstmt.setInt(2, period);
+        }, reader, null, error, reconnectOnError);
     }
 
     /**
@@ -1375,24 +1281,16 @@ public class TripDatabase {
                 "FROM trips WHERE start_time >= ? AND (anticipation_score > 0 OR smoothness_score > 0 " +
                 "OR speed_discipline_score > 0 OR efficiency_score > 0 OR consistency_score > 0)";
 
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setLong(1, cutoff);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                if (rs.next() && rs.getInt("cnt") > 0) {
-                    DnaScores scores = new DnaScores();
-                    scores.anticipation = (int) Math.round(rs.getDouble("avg_ant"));
-                    scores.smoothness = (int) Math.round(rs.getDouble("avg_smo"));
-                    scores.speedDiscipline = (int) Math.round(rs.getDouble("avg_spd"));
-                    scores.efficiency = (int) Math.round(rs.getDouble("avg_eff"));
-                    scores.consistency = (int) Math.round(rs.getDouble("avg_con"));
-                    return scores;
-                }
-            }
-        } catch (Exception e) {
-            logger.error("Failed to get average DNA scores", e);
-            reconnect();
-        }
-        return null;
+        return readFirst(sql, pstmt -> pstmt.setLong(1, cutoff), rs -> {
+            if (rs.getInt("cnt") <= 0) return null;
+            DnaScores scores = new DnaScores();
+            scores.anticipation = (int) Math.round(rs.getDouble("avg_ant"));
+            scores.smoothness = (int) Math.round(rs.getDouble("avg_smo"));
+            scores.speedDiscipline = (int) Math.round(rs.getDouble("avg_spd"));
+            scores.efficiency = (int) Math.round(rs.getDouble("avg_eff"));
+            scores.consistency = (int) Math.round(rs.getDouble("avg_con"));
+            return scores;
+        }, null, "Failed to get average DNA scores", true);
     }
 
     /**
@@ -2694,18 +2592,11 @@ public class TripDatabase {
         if (!ensureConnection()) return null;
         String sql = "SELECT norm_rate, picked_rate, picked_range_km, picked_soc, set_at_ms "
                 + "FROM range_calibration WHERE id = 1";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql);
-             ResultSet rs = pstmt.executeQuery()) {
-            if (rs.next()) {
-                RangeCalibration c = new RangeCalibration(rs.getDouble(1), rs.getDouble(2),
-                        rs.getDouble(3), rs.getDouble(4), rs.getLong(5));
-                return c.isUsable() ? c : null;
-            }
-        } catch (Exception e) {
-            logger.error("Failed to read range calibration", e);
-            reconnect();
-        }
-        return null;
+        return readFirst(sql, NO_QUERY_PARAMS, rs -> {
+            RangeCalibration c = new RangeCalibration(rs.getDouble(1), rs.getDouble(2),
+                    rs.getDouble(3), rs.getDouble(4), rs.getLong(5));
+            return c.isUsable() ? c : null;
+        }, null, "Failed to read range calibration", true);
     }
 
     public synchronized boolean setRangeCalibration(RangeCalibration c) {
@@ -2747,22 +2638,55 @@ public class TripDatabase {
         if (!ensureConnection()) return null;
         String sql = "SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(distance_km), 0), "
                 + "COALESCE(MAX(end_time), 0) FROM trips WHERE start_time >= ? AND end_time > 0";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setLong(1, sinceMs);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                if (rs.next()) {
-                    return rs.getLong(1) + ":" + rs.getLong(2) + ":" + rs.getDouble(3)
-                            + ":" + rs.getLong(4);
-                }
-            }
-        } catch (Exception e) {
-            logger.error("Failed to read trips fingerprint", e);
-            reconnect();
-        }
-        return null;
+        return readFirst(sql, pstmt -> pstmt.setLong(1, sinceMs),
+                rs -> rs.getLong(1) + ":" + rs.getLong(2) + ":" + rs.getDouble(3) + ":" + rs.getLong(4),
+                null, "Failed to read trips fingerprint", true);
     }
 
     // ==================== HELPERS ====================
+
+    @FunctionalInterface
+    private interface QueryBinder {
+        void bind(PreparedStatement pstmt) throws Exception;
+    }
+
+    @FunctionalInterface
+    private interface RowReader<T> {
+        T read(ResultSet rs) throws Exception;
+    }
+
+    private static final QueryBinder NO_QUERY_PARAMS = pstmt -> {};
+
+    // Callers retain their connection checks and synchronization. Some reads deliberately
+    // log without reconnecting (route lookup and the monthly rollup inside its update).
+    private <T> T readFirst(String sql, QueryBinder binder, RowReader<T> reader,
+            T fallback, String error, boolean reconnectOnError) {
+        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+            binder.bind(pstmt);
+            try (ResultSet rs = pstmt.executeQuery()) {
+                if (rs.next()) return reader.read(rs);
+            }
+        } catch (Exception e) {
+            logger.error(error, e);
+            if (reconnectOnError) reconnect();
+        }
+        return fallback;
+    }
+
+    private <T> List<T> readList(String sql, QueryBinder binder, RowReader<T> reader,
+            String error, boolean reconnectOnError) {
+        List<T> rows = new ArrayList<>();
+        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+            binder.bind(pstmt);
+            try (ResultSet rs = pstmt.executeQuery()) {
+                while (rs.next()) rows.add(reader.read(rs));
+            }
+        } catch (Exception e) {
+            logger.error(error, e);
+            if (reconnectOnError) reconnect();
+        }
+        return rows;
+    }
 
     /**
      * Read a TripRecord from a ResultSet row.
@@ -2838,7 +2762,7 @@ public class TripDatabase {
 
     /**
      * Bind all 51 trip columns in the order shared by INSERT and UPDATE.
-     * UPDATE binds the row ID separately at position 52.
+     * UPDATE binds the row ID after the shared write columns.
      */
     private void setTripParams(PreparedStatement pstmt, TripRecord trip) throws Exception {
         pstmt.setLong(1, trip.startTime);
@@ -2874,7 +2798,16 @@ public class TripDatabase {
         pstmt.setString(31, trip.microMomentsJson);
         pstmt.setString(32, trip.telemetryFilePath);
         pstmt.setObject(33, trip.routeId > 0 ? trip.routeId : null);
-        setTripFuelParams(pstmt, trip, 34);
+        pstmt.setBoolean(34, trip.isPhev);
+        pstmt.setDouble(35, trip.fuelPctStart);
+        pstmt.setDouble(36, trip.fuelPctEnd);
+        pstmt.setDouble(37, trip.litresUsed);
+        pstmt.setDouble(38, trip.fuelPricePerL);
+        pstmt.setDouble(39, trip.fuelCost);
+        pstmt.setDouble(40, trip.electricCost);
+        pstmt.setInt(41, trip.iceSeconds());
+        pstmt.setDouble(42, trip.fuelConStart);
+        pstmt.setDouble(43, trip.fuelConEnd);
         pstmt.setLong(44, trip.sizeBytes);
         pstmt.setLong(45, trip.sidecarSizeBytes);
         pstmt.setDouble(46, trip.odometerStartKm);
@@ -2883,27 +2816,6 @@ public class TripDatabase {
         pstmt.setString(49, trip.rateLabel != null ? trip.rateLabel : "");
         pstmt.setDouble(50, trip.elecConStart);
         pstmt.setDouble(51, trip.elecConEnd);
-    }
-
-    /**
-     * Bind PHEV / fuel-cost params starting at {@code firstIdx}. Pulled into
-     * its own helper so insert/update share one source of truth for the
-     * fuel column ordering. Position is intentional (matches column list in
-     * the calling SQL): is_phev, fuel_pct_start, fuel_pct_end, litres_used,
-     * fuel_price_per_l, fuel_cost, electric_cost, ice_seconds,
-     * fuel_con_start, fuel_con_end.
-     */
-    private void setTripFuelParams(PreparedStatement pstmt, TripRecord trip, int firstIdx) throws Exception {
-        pstmt.setBoolean(firstIdx,     trip.isPhev);
-        pstmt.setDouble (firstIdx + 1, trip.fuelPctStart);
-        pstmt.setDouble (firstIdx + 2, trip.fuelPctEnd);
-        pstmt.setDouble (firstIdx + 3, trip.litresUsed);
-        pstmt.setDouble (firstIdx + 4, trip.fuelPricePerL);
-        pstmt.setDouble (firstIdx + 5, trip.fuelCost);
-        pstmt.setDouble (firstIdx + 6, trip.electricCost);
-        pstmt.setInt    (firstIdx + 7, trip.iceSeconds());
-        pstmt.setDouble (firstIdx + 8, trip.fuelConStart);
-        pstmt.setDouble (firstIdx + 9, trip.fuelConEnd);
     }
 
     /**
@@ -2947,19 +2859,9 @@ public class TripDatabase {
      * Get a monthly rollup by year and month (internal helper for updateMonthlyRollup).
      */
     private MonthlyRollup getMonthlyRollup(int year, int month) {
-        String sql = "SELECT * FROM monthly_rollups WHERE \"year\"=? AND month_number=?";
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-            pstmt.setInt(1, year);
-            pstmt.setInt(2, month);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                if (rs.next()) {
-                    return readMonthlyRollupFromResultSet(rs);
-                }
-            }
-        } catch (Exception e) {
-            logger.error("Failed to get monthly rollup year=" + year + " month=" + month, e);
-        }
-        return null;
+        return getRollup("monthly_rollups", "month_number", year, month,
+                this::readMonthlyRollupFromResultSet,
+                "Failed to get monthly rollup year=" + year + " month=" + month, false);
     }
 
     /** Windows clipped to [lo, hi), sorted and merged, so no trip falls in two of them. */
@@ -3100,20 +3002,11 @@ public class TripDatabase {
      */
     public long getTotalSizeBytes() {
         if (!ensureConnection()) return 0;
-
         synchronized (this) {
             String sql = "SELECT COALESCE(SUM(size_bytes + sidecar_size_bytes), 0) FROM trips";
-            try (PreparedStatement pstmt = connection.prepareStatement(sql);
-                 ResultSet rs = pstmt.executeQuery()) {
-                if (rs.next()) {
-                    return rs.getLong(1);
-                }
-            } catch (Exception e) {
-                logger.error("Failed to compute total trips size", e);
-                reconnect();
-            }
+            return readFirst(sql, NO_QUERY_PARAMS, rs -> rs.getLong(1), 0L,
+                    "Failed to compute total trips size", true);
         }
-        return 0;
     }
 
     /**
