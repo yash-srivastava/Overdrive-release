@@ -2,6 +2,8 @@ package com.overdrive.app.surveillance;
 
 import com.overdrive.app.storage.removable.RemovableStorageFs;
 
+import android.graphics.ImageFormat;
+import android.media.ImageWriter;
 import android.media.MediaCodec;
 import com.overdrive.app.logging.DaemonLogger;
 import android.media.MediaCodecInfo;
@@ -158,6 +160,25 @@ public class HardwareEventRecorderGpu {
     private volatile boolean cpuInputOpen;
     private final java.util.concurrent.locks.ReentrantLock cpuInputLock =
         new java.util.concurrent.locks.ReentrantLock();
+
+    // ImageWriter input (API 29+): the compose writes straight into the encoder's input
+    // surface buffers, which saves media.codec a copy of each frame. That encoder tags its
+    // SPS BT.709, so the drain retags it BT.601 limited, as buffer input. Any failure
+    // falls back to buffer input for the rest of the process (writerInputBlock).
+    private static final int WRITER_IMAGES = 4;
+    private static final long WRITER_STALL_NS = 3_000_000_000L;
+    private static volatile String writerInputBlock;
+    private ImageWriter imageWriter;
+    private Surface writerSurface;
+    private android.os.HandlerThread writerReleaseThread;
+    private java.util.concurrent.atomic.AtomicInteger writerInFlight;
+    private long writerFullSinceNs;
+    private volatile boolean writerSession;
+    private volatile boolean writerFailed;
+    private boolean writerPlanesLogged;
+    private HevcVuiRewriter vuiRewriter;
+    private ByteBuffer retagBuffer;
+    private byte[] retagScratch;
 
     // Muxer
     // SOTA: All muxer operations (writeSampleData, addTrack, start, stop, release,
@@ -1929,6 +1950,11 @@ public class HardwareEventRecorderGpu {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw interrupted;
+        } catch (WriterInputRejectedException rejected) {
+            writerInputBlock = rejected.getMessage();
+            logger.warn("ImageWriter input unavailable (" + rejected.getMessage()
+                + ") — CPU engine keeps buffer input");
+            init();
         } catch (CpuInputRejectedException rejected) {
             // configure() refused YUV buffer input: this encoder records via the GPU.
             logger.warn("Encoder refused CPU frames (" + rejected.getMessage()
@@ -1949,6 +1975,7 @@ public class HardwareEventRecorderGpu {
             inputSurface = null;
             try { if (encoder != null) encoder.release(); } catch (Throwable ignored) {}
             encoder = null;
+            releaseWriterInput();
             codecMimeType = MediaFormat.MIMETYPE_VIDEO_AVC;
             initOnce();
             hevcFallback = true;
@@ -1991,7 +2018,8 @@ public class HardwareEventRecorderGpu {
     private void initOnceAfterBackgroundExport() throws Exception {
         try {
             initOnce();
-        } catch (InterruptedException | CpuInputRejectedException | EncoderInitTimeoutException e) {
+        } catch (InterruptedException | CpuInputRejectedException | WriterInputRejectedException
+                | EncoderInitTimeoutException e) {
             // Timeouts are a wedged codec stage, not a busy codec: never retried here.
             throw e;
         } catch (Exception first) {
@@ -2002,6 +2030,7 @@ public class HardwareEventRecorderGpu {
             inputSurface = null;
             try { if (encoder != null) encoder.release(); } catch (Throwable ignored) {}
             encoder = null;
+            releaseWriterInput();
             Thread.sleep(200L);
             initOnce();
         }
@@ -2036,9 +2065,14 @@ public class HardwareEventRecorderGpu {
         
         // CRITICAL: Use COLOR_FormatSurface for GPU input (YUV buffers for the CPU engine)
         boolean cpuFrames = cpuInput;
+        // HEVC only: the retag below rewrites HEVC SPS.
+        boolean writer = cpuFrames && android.os.Build.VERSION.SDK_INT >= 29
+                && writerInputBlock == null
+                && MediaFormat.MIMETYPE_VIDEO_HEVC.equals(codecMimeType);
         cpuInputOpen = false;
+        writerFailed = false;
         resetLensFlips();
-        format.setInteger(MediaFormat.KEY_COLOR_FORMAT, cpuFrames
+        format.setInteger(MediaFormat.KEY_COLOR_FORMAT, cpuFrames && !writer
                 ? MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible
                 : MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         
@@ -2205,7 +2239,7 @@ public class HardwareEventRecorderGpu {
         } catch (Exception ignored) {
             logger.info("MediaCodec encoder created");
         }
-        if (cpuFrames && !acceptsFlexibleYuv(encoder, finalCodecMimeType)) {
+        if (cpuFrames && !writer && !acceptsFlexibleYuv(encoder, finalCodecMimeType)) {
             logger.warn("Encoder lists no flexible YUV input — using the GPU recording engine");
             cpuFrames = false;
             cpuInput = false;
@@ -2251,6 +2285,7 @@ public class HardwareEventRecorderGpu {
                 throw new EncoderInitTimeoutException("Encoder configure timeout");
             }
             if (configError[0] != null) {
+                if (writer) throw rejectWriterInput(configError[0]);
                 if (cpuFrames) {
                     try { encoder.release(); } catch (Exception e) {}
                     encoder = null;
@@ -2261,8 +2296,9 @@ public class HardwareEventRecorderGpu {
         }
         logger.info("Encoder configured");
         
-        // Create input surface with timeout (the CPU engine queues YUV buffers instead)
-        if (cpuFrames) {
+        // Create input surface with timeout (the CPU engine queues YUV buffers instead,
+        // or writes into this surface through an ImageWriter)
+        if (cpuFrames && !writer) {
             inputSurface = null;
             logger.info("CPU recording engine: YUV buffer input, no input surface");
         } else {
@@ -2317,6 +2353,7 @@ public class HardwareEventRecorderGpu {
                 throw new EncoderInitTimeoutException("Surface create timeout");
             }
             if (surfaceError[0] != null) {
+                if (writer) throw rejectWriterInput(surfaceError[0]);
                 throw surfaceError[0];
             }
             inputSurface = surfaceHandoff.take();
@@ -2378,10 +2415,21 @@ public class HardwareEventRecorderGpu {
                 throw new EncoderInitTimeoutException("Encoder start timeout - hardware encoder busy or stuck");
             }
             if (startError[0] != null) {
+                if (writer) throw rejectWriterInput(startError[0]);
                 throw startError[0];
             }
         }
         logger.info("Encoder started");
+        if (writer) {
+            // The surface stays private: getInputSurface() is for EGL producers only.
+            writerSurface = inputSurface;
+            inputSurface = null;
+            try {
+                openImageWriter();
+            } catch (RuntimeException e) {
+                throw rejectWriterInput(e);
+            }
+        }
         
         // SOTA: byte-ring is allocated once (lazy) and shared across encoder
         // instances. The ring's byte arena is bitrate- and fps-agnostic, so
@@ -3672,6 +3720,8 @@ public class HardwareEventRecorderGpu {
     public static final int CPU_FRAME_BUSY = 2;
     public static final int CPU_FRAME_WRITE_FAILED = 3;
     public static final int CPU_FRAME_CODEC_ERROR = 4;
+    /** ImageWriter input failed: re-init this encoder, which then takes buffer input. */
+    public static final int CPU_FRAME_INPUT_FALLBACK = 5;
 
     /**
      * Queues one CPU-built frame. Never waits: no free input buffer, a
@@ -3683,6 +3733,8 @@ public class HardwareEventRecorderGpu {
         try {
             MediaCodec codec = encoder;
             if (!cpuInputOpen || codec == null) return CPU_FRAME_BUSY;
+            ImageWriter iw = imageWriter;
+            if (iw != null) return queueWriterFrame(iw, writer, ptsUs, rawLens);
             int index = codec.dequeueInputBuffer(0);
             if (index < 0) return CPU_FRAME_NO_BUFFER;
             ByteBuffer buffer = codec.getInputBuffer(index);
@@ -3697,17 +3749,202 @@ public class HardwareEventRecorderGpu {
             }
             // A slot left unqueued is handed back by stop()/release().
             if (!written) return CPU_FRAME_WRITE_FAILED;
-            int lens = !rawLens ? LENS_OTHER : writer.stripDrawn() ? LENS_STRIP : LENS_RAW;
-            // Arm before queueing so the splice IDR lands on this frame; retried until a cut lands.
-            if (lensFlipped(lens)) lensCutPendingPts.set(ptsUs);
-            rotateForLensChange(lens);
-            noteLensFrame(ptsUs, lens);
+            noteQueuedLens(writer, ptsUs, rawLens);
             codec.queueInputBuffer(index, 0, size, ptsUs, 0);
             return CPU_FRAME_QUEUED;
         } catch (IllegalStateException | IllegalArgumentException e) {
             return CPU_FRAME_CODEC_ERROR;
         } finally {
             cpuInputLock.unlock();
+        }
+    }
+
+    private void noteQueuedLens(CpuFrameWriter writer, long ptsUs, boolean rawLens) {
+        int lens = !rawLens ? LENS_OTHER : writer.stripDrawn() ? LENS_STRIP : LENS_RAW;
+        // Arm before queueing so the splice IDR lands on this frame; retried until a cut lands.
+        if (lensFlipped(lens)) lensCutPendingPts.set(ptsUs);
+        rotateForLensChange(lens);
+        noteLensFrame(ptsUs, lens);
+    }
+
+    /**
+     * ImageWriter input. Dequeues only while fewer than WRITER_IMAGES images are with the
+     * encoder (dequeueInputImage would block otherwise), so the frame is dropped instead.
+     */
+    private int queueWriterFrame(ImageWriter iw, CpuFrameWriter writer, long ptsUs, boolean rawLens) {
+        if (writerFailed) return CPU_FRAME_INPUT_FALLBACK;
+        if (writerInFlight.get() >= WRITER_IMAGES) {
+            // Without a drainer the encoder legitimately keeps every image (camera reopen).
+            long now = System.nanoTime();
+            if (!drainerRunning || writerFullSinceNs == 0) {
+                writerFullSinceNs = now;
+            } else if (now - writerFullSinceNs > WRITER_STALL_NS) {
+                failWriterInput("no input image returned for 3 s");
+            }
+            return CPU_FRAME_NO_BUFFER;
+        }
+        writerFullSinceNs = 0;
+        android.media.Image image = null;
+        try {
+            image = iw.dequeueInputImage();
+            writerInFlight.incrementAndGet();
+            if (!writerPlanesLogged) {
+                writerPlanesLogged = true;
+                android.media.Image.Plane[] p = image.getPlanes();
+                logger.info("ImageWriter image " + image.getWidth() + "x" + image.getHeight()
+                        + " format=0x" + Integer.toHexString(image.getFormat())
+                        + " Y row=" + p[0].getRowStride() + " cap=" + p[0].getBuffer().capacity()
+                        + " UV row=" + p[1].getRowStride() + " pix=" + p[1].getPixelStride());
+            }
+            boolean written;
+            try {
+                written = writer.write(image);
+            } catch (RuntimeException e) {
+                logger.warn("CPU frame write failed: " + e);
+                written = false;
+            }
+            if (!written) {
+                android.media.Image unqueued = image;
+                image = null;
+                unqueued.close();  // back to the writer without being queued
+                writerInFlight.decrementAndGet();
+                return CPU_FRAME_WRITE_FAILED;
+            }
+            noteQueuedLens(writer, ptsUs, rawLens);
+            image.setTimestamp(ptsUs * 1000L);
+            iw.queueInputImage(image);
+            image = null;  // the encoder holds it until the release callback
+            return CPU_FRAME_QUEUED;
+        } catch (RuntimeException e) {
+            // ImageWriter's native side throws plain RuntimeException for most errors.
+            if (image != null) {
+                try { image.close(); } catch (RuntimeException ignored) {}
+                writerInFlight.decrementAndGet();
+            }
+            failWriterInput("ImageWriter: " + e);
+            return CPU_FRAME_INPUT_FALLBACK;
+        }
+    }
+
+    /**
+     * Stops using ImageWriter input for this process; the next init() takes buffer input.
+     * Returns false when this encoder is not on ImageWriter input.
+     */
+    public boolean failWriterInput(String why) {
+        if (!writerSession) return false;
+        if (!writerFailed) {
+            writerFailed = true;
+            writerInputBlock = why;
+            logger.warn("ImageWriter input failed (" + why + ") — falling back to buffer input");
+        }
+        return true;
+    }
+
+    @android.annotation.TargetApi(29)
+    private void openImageWriter() {
+        writerInFlight = new java.util.concurrent.atomic.AtomicInteger();
+        writerFullSinceNs = 0;
+        writerPlanesLogged = false;
+        writerReleaseThread = new android.os.HandlerThread("CpuWriterRelease");
+        writerReleaseThread.start();
+        imageWriter = ImageWriter.newInstance(writerSurface, WRITER_IMAGES, ImageFormat.YUV_420_888);
+        final java.util.concurrent.atomic.AtomicInteger inFlight = writerInFlight;
+        imageWriter.setOnImageReleasedListener(w -> inFlight.decrementAndGet(),
+                new android.os.Handler(writerReleaseThread.getLooper()));
+        vuiRewriter = HevcVuiRewriter.bt601Limited();
+        writerSession = true;
+        logger.info("CPU recording engine: ImageWriter input (" + WRITER_IMAGES + " images)");
+    }
+
+    private void releaseWriterInput() {
+        writerSession = false;
+        ImageWriter iw = imageWriter;
+        imageWriter = null;
+        if (iw != null) {
+            try { iw.close(); } catch (Throwable ignored) {}
+        }
+        android.os.HandlerThread t = writerReleaseThread;
+        writerReleaseThread = null;
+        if (t != null) t.quitSafely();
+        Surface s = writerSurface;
+        writerSurface = null;
+        if (s != null) {
+            try { s.release(); } catch (Throwable ignored) {}
+        }
+    }
+
+    /** Frees a half-built ImageWriter session so init() can retry with buffer input. */
+    private WriterInputRejectedException rejectWriterInput(Exception cause) {
+        releaseWriterInput();
+        if (inputSurface != null) {
+            try { inputSurface.release(); } catch (Throwable ignored) {}
+            inputSurface = null;
+        }
+        if (encoder != null) {
+            try { encoder.release(); } catch (Throwable ignored) {}
+            encoder = null;
+        }
+        return new WriterInputRejectedException(cause);
+    }
+
+    /**
+     * Gives an ImageWriter session's output format the tags of buffer input: csd-0's SPS
+     * and the track colour keys (the MP4 colr box). False, with the fallback started, when
+     * the SPS cannot be retagged; the format must then not be used.
+     */
+    private boolean retagWriterFormat(MediaFormat format) {
+        ByteBuffer csd = format.getByteBuffer("csd-0");
+        byte[] fixed = null;
+        if (csd != null) {
+            byte[] data = new byte[csd.remaining()];
+            csd.duplicate().get(data);
+            fixed = vuiRewriter.rewriteAnnexB(data, data.length);
+            if (!vuiRewriter.sawSps()) fixed = null;  // no HEVC SPS to retag: never pass it as done
+            if (fixed != null && fixed != data) {
+                ByteBuffer copy = ByteBuffer.allocateDirect(fixed.length);
+                copy.put(fixed).flip();
+                format.setByteBuffer("csd-0", copy);
+            }
+        }
+        if (fixed == null) {
+            failWriterInput(csd == null ? "no csd-0" : "unexpected SPS in csd-0");
+            return false;
+        }
+        format.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT601_PAL);
+        format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO);
+        format.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED);
+        return true;
+    }
+
+    /**
+     * Keyframe of an ImageWriter session with its in-band SPS retagged: the codec buffer
+     * itself, or a copy in retagBuffer with {@code info} pointed at it. Null drops the frame.
+     */
+    private ByteBuffer retagWriterKeyFrame(ByteBuffer src, MediaCodec.BufferInfo info) {
+        int len = info.size;
+        if (retagScratch == null || retagScratch.length < len) retagScratch = new byte[len];
+        ByteBuffer view = src.duplicate();
+        view.limit(info.offset + len).position(info.offset);
+        view.get(retagScratch, 0, len);
+        byte[] out = vuiRewriter.rewriteAnnexB(retagScratch, len);
+        if (out == null) {
+            failWriterInput("unexpected in-band SPS");
+            return null;
+        }
+        if (out == retagScratch) return src;
+        if (retagBuffer == null || retagBuffer.capacity() < out.length) {
+            retagBuffer = ByteBuffer.allocateDirect(out.length + 4096);
+        }
+        retagBuffer.clear();
+        retagBuffer.put(out).flip();
+        info.set(0, out.length, info.presentationTimeUs, info.flags);
+        return retagBuffer;
+    }
+
+    /** The ImageWriter session could not be set up; init() retries with buffer input. */
+    private static final class WriterInputRejectedException extends Exception {
+        WriterInputRejectedException(Exception cause) {
+            super(String.valueOf(cause.getMessage()), cause);
         }
     }
 
@@ -5956,6 +6193,7 @@ public class HardwareEventRecorderGpu {
             inputSurface.release();
             inputSurface = null;
         }
+        releaseWriterInput();
 
         // Drop our reference to the byte ring. Two paths:
         //
@@ -6962,7 +7200,9 @@ public class HardwareEventRecorderGpu {
                 // Format changed - add track to muxer and send SPS/PPS to stream
                 MediaFormat format = encoder.getOutputFormat();
                 activeOutputMimeType = format.getString(MediaFormat.KEY_MIME);
-                
+                // ImageWriter input: retag before any muxer, journal or saved format sees it.
+                if (writerSession && !retagWriterFormat(format)) continue;
+
                 // Save format for reuse in subsequent recordings
                 if (savedFormat == null) {
                     savedFormat = format;
@@ -7035,6 +7275,15 @@ public class HardwareEventRecorderGpu {
                 if (outputBuffer != null
                         && (bufferInfo.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
                     continue;  // finally releases the buffer
+                }
+                // ImageWriter input: the in-band SPS before each IDR gets the same retag
+                // before the ring or any sink copies it. Nothing is written once it failed.
+                if (writerSession && outputBuffer != null) {
+                    if (writerFailed) continue;
+                    if ((bufferInfo.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0) {
+                        outputBuffer = retagWriterKeyFrame(outputBuffer, bufferInfo);
+                        if (outputBuffer == null) continue;
+                    }
                 }
 
                 if (outputBuffer != null && bufferInfo.size > 0) {

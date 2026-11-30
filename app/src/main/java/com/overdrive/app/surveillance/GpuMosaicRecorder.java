@@ -2320,10 +2320,18 @@ public class GpuMosaicRecorder {
                 cpuBusy++;
                 break;
             case HardwareEventRecorderGpu.CPU_FRAME_WRITE_FAILED:
+                // A rejected ImageWriter image means buffer input, not the GPU engine.
+                if (!w.sourceRejected && enc.failWriterInput("frame write rejected: " + w.error)) {
+                    needsReinit = true;
+                    return;
+                }
                 failCpuEngine(w.sourceRejected
                         ? RecordingEngine.WHY_FRAMES_UNREADABLE
                         : RecordingEngine.WHY_CODEC_REJECTED,
                     w.error);
+                return;
+            case HardwareEventRecorderGpu.CPU_FRAME_INPUT_FALLBACK:
+                needsReinit = true;  // the encoder re-inits with buffer input
                 return;
             default:
                 if (++cpuCodecErrors >= SURFACE_ERROR_REINIT_THRESHOLD) {
