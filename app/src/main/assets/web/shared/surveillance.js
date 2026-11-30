@@ -6547,6 +6547,15 @@ window.BydCloud = {
             if (saveBtn) saveBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px;"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg> ' + BYD.i18n.t('surveillance.save_credentials');
         }
 
+        // #1600: the BYD app took the session; OverDrive waits for the user to sign in again.
+        const signedOut = !!(status.verified && status.signedOutElsewhere);
+        const signedOutBanner = document.getElementById('bydSignedOutBanner');
+        if (signedOutBanner) signedOutBanner.style.display = signedOut ? '' : 'none';
+        if (signedOut && badge) {
+            badge.textContent = BYD.i18n.t('byd_cloud.badge_signed_out');
+            badge.className = 'status-badge inactive';
+        }
+
         BYD.surveillance.config.bydCloudEnabled = status.verified || false;
         BYD.surveillance.config.di5CloudKeepAliveCloudReady =
             status.verified || false;
@@ -6697,6 +6706,37 @@ window.BydCloud = {
         } finally {
             saveBtn.disabled = false;
             if (saveBtnHtml != null) saveBtn.innerHTML = saveBtnHtml;
+            await this.loadStatus();
+        }
+    },
+
+    /** #1600: sign OverDrive in again after the BYD app took the session (signs the app out). */
+    async signInAgain() {
+        const t = (k, fb) => (BYD.i18n && BYD.i18n.t ? (BYD.i18n.t(k) || fb) : fb);
+        const proceed = window.BYD && BYD.utils && BYD.utils.confirmDialog
+            ? await BYD.utils.confirmDialog({
+                title: t('byd_cloud.sign_in_again', 'Sign in again'),
+                body: t('byd_cloud.sign_in_again_confirm',
+                    'BYD allows one login per account. Signing OverDrive in signs the BYD app on your phone out. Continue?'),
+                confirmLabel: t('byd_cloud.sign_in_again', 'Sign in again'),
+                cancelLabel: t('common.cancel', 'Cancel')
+            })
+            : window.confirm(t('byd_cloud.sign_in_again_confirm', 'Sign the BYD app out and sign OverDrive in?'));
+        if (!proceed) return;
+        const btn = document.getElementById('bydSignInAgainBtn');
+        if (btn) btn.disabled = true;
+        try {
+            const resp = await fetch('/api/bydcloud/signin-again', { method: 'POST' });
+            const data = await resp.json();
+            if (data && data.success) {
+                this.showStatus('\u2713 ' + (data.message || ''), 'success');
+            } else {
+                this.showStatus('\u2717 ' + ((data && data.error) || ''), 'error');
+            }
+        } catch (e) {
+            this.showStatus('\u2717 ' + BYD.i18n.t('vehicle.network_error_msg', {message: e.message}), 'error');
+        } finally {
+            if (btn) btn.disabled = false;
             await this.loadStatus();
         }
     },

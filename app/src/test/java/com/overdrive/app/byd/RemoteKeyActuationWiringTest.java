@@ -39,7 +39,7 @@ public class RemoteKeyActuationWiringTest {
         assertTrue(cloud.contains("stoppedLocalAttempt(cmd, 0L)"));
         assertTrue(method(router, "private SdkLeg invokeSdk(VehicleCommand cmd)")
                 .contains("attempt.abort(stopped)"));
-        assertTrue(method(router, "private CloudCallResult runCloudCall(final VehicleCommand cmd)")
+        assertTrue(method(router, "private CloudCallResult runCloudCallUnchecked(final VehicleCommand cmd)")
                 .contains("localAttempt.cloudAbort()"));
     }
 

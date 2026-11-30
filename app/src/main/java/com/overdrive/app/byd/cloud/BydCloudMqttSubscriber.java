@@ -448,6 +448,12 @@ public final class BydCloudMqttSubscriber implements MqttCallback {
         try {
             logger.info("Refreshing BYD cloud session...");
             disconnectQuietly();
+            // #1600: if the BYD app took the session meanwhile, find out before logging in
+            // again, or the refresh would silently sign the phone app out every 25 min.
+            if (sessionTakenElsewhere()) {
+                logger.warn("Session refresh skipped: signed out because another device signed in");
+                return;
+            }
             // Force a fresh login — ensureSession() is a no-op while the
             // current 30-min session hasn't expired, so the encryToken
             // (and therefore decryptKey) would never rotate.
@@ -512,6 +518,10 @@ public final class BydCloudMqttSubscriber implements MqttCallback {
                 }
                 try {
                     disconnectQuietly();
+                    if (sessionTakenElsewhere()) {
+                        logger.warn("MQTT re-auth skipped: signed out because another device signed in");
+                        return;
+                    }
                     client.login();
                     connectAndSubscribe();
                 } catch (Exception e) {
@@ -520,6 +530,21 @@ public final class BydCloudMqttSubscriber implements MqttCallback {
                 }
             });
         } catch (Exception ignored) {}
+    }
+
+    /**
+     * One authenticated call on the current session (the broker lookup): BYD answers 1002 when
+     * another device has signed in, which {@link CloudSignOutState} records (#1600). Any other
+     * failure is not proof of that, so the caller's normal login goes ahead.
+     */
+    private boolean sessionTakenElsewhere() {
+        if (CloudSignOutState.isSignedOutElsewhere()) return true;
+        try {
+            client.fetchEmqBrokerHost();
+        } catch (Exception ignored) {
+            // expired/transient: decided below
+        }
+        return CloudSignOutState.isSignedOutElsewhere();
     }
 
     private void disconnectQuietly() {

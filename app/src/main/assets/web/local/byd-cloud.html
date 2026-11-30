@@ -51,6 +51,14 @@
             </header>
 
             <div class="page-body">
+                <!-- #1600: BYD allows one login per account; the BYD app took the session. -->
+                <div class="info-box-note" id="bydSignedOutBanner" role="alert" style="display:none;margin-bottom:12px;">
+                    <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                    <div class="info-note">
+                        <div data-i18n="byd_cloud.signed_out_elsewhere">Signed out: the BYD app signed in with this account. BYD allows one login at a time, so OverDrive has stopped using the cloud. Signing in again here signs the BYD app on your phone out.</div>
+                        <button class="btn btn-secondary" id="bydSignInAgainBtn" style="margin-top:8px;" onclick="BydCloud.signInAgain()" data-i18n="byd_cloud.sign_in_again">Sign in again</button>
+                    </div>
+                </div>
                 <!-- ===== ACCOUNT TAB ===== -->
                 <div class="card" data-tab="account">
                     <div class="card-header">

@@ -92,6 +92,12 @@ public final class BydCloudClient {
      */
     public synchronized void login() throws IOException {
         if (!isReady()) throw new IllegalStateException("Client not initialized");
+        // #1600: never sign in on our own after another device took the session; that would log
+        // the phone app out and the two would keep kicking each other off.
+        if (CloudSignOutState.isSignedOutElsewhere()) {
+            session = null;
+            throw new SignedOutElsewhereException();
+        }
 
         long nowMs = System.currentTimeMillis();
         boolean cn = config.isChinaRegion();
@@ -158,6 +164,23 @@ public final class BydCloudClient {
     }
 
     /**
+     * The user chose to sign in again after another device took the session (#1600). Clears the
+     * signed-out state, then logs in (which logs the other device out).
+     */
+    public synchronized void signInAgainByUser() throws IOException {
+        CloudSignOutState.clear();
+        session = null;
+        login();
+    }
+
+    /** The BYD account is signed in on another device; OverDrive won't sign in until the user does. */
+    public static final class SignedOutElsewhereException extends IOException {
+        public SignedOutElsewhereException() {
+            super("BYD cloud: signed out because another device signed in with this account (code 1002)");
+        }
+    }
+
+    /**
      * Ensure we have a valid session, re-authenticating if needed.
      * Retries login once with a short backoff on transient server errors (1009).
      * Synchronized so the check-then-login is atomic — without this two
@@ -166,6 +189,10 @@ public final class BydCloudClient {
      */
     public synchronized BydCloudSession ensureSession() throws IOException {
         throwIfInterrupted();
+        if (CloudSignOutState.isSignedOutElsewhere()) {
+            session = null;
+            throw new SignedOutElsewhereException();
+        }
         if (session == null || session.isExpired()) {
             try {
                 login();

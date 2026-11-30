@@ -3583,6 +3583,7 @@
     "cloud_offline_used_local": "Cloud offline — used direct connection",
     "local_unavailable_used_cloud": "Direct connection unavailable — sent via cloud",
     "cloud_failed": "Couldn't reach the car — try again when the vehicle is awake",
+    "cloud_signed_out_elsewhere": "Signed out of BYD cloud: the BYD app signed in with this account. Sign in again on the BYD Cloud page (this signs the BYD app out).",
     "rate_limited": "A command is still in progress — wait a few seconds",
     "not_supported": "This control isn't available right now",
     "path_cloud": "via cloud",
@@ -4474,6 +4475,10 @@
     "tiers_explainer": "Diamond, platinum, gold, silver and bronze mark how much someone has chipped in overall; ×N shows how many separate times they have."
   },
   "byd_cloud": {
+    "signed_out_elsewhere": "Signed out: the BYD app signed in with this account. BYD allows one login at a time, so OverDrive has stopped using the cloud. Signing in again here signs the BYD app on your phone out.",
+    "sign_in_again": "Sign in again",
+    "sign_in_again_confirm": "BYD allows one login per account. Signing OverDrive in signs the BYD app on your phone out. Continue?",
+    "badge_signed_out": "SIGNED OUT",
     "page_title": "BYD Cloud",
     "tab_account": "Account",
     "tab_status": "Status",
