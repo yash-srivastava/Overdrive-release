@@ -81,6 +81,7 @@ class AdasCanState internal constructor(private val log: (String) -> Unit) {
                     stamped.fresh(nowMs, TARGET_MS, targetSource(stamped.value)) { target }
                 }),
             demoted = Collections.unmodifiableSet(EnumSet.noneOf(AdasCanGroup::class.java).apply { addAll(demoted.keys) }),
+            signState = if (AdasCanGroup.SIGN in demoted) null else sign?.fresh(nowMs, STATE_MS, AdasCanSource.TSR) { it.state },
         )
     }
 
