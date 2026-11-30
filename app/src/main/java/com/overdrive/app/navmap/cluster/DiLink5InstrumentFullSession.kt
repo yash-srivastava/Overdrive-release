@@ -24,7 +24,9 @@ import org.json.JSONObject
 
 /** Temporary Instrument Full for the verified Sealion 7 hosted HDMI path. */
 internal object DiLink5InstrumentFullSession {
-    private const val MARKER = "di5InstrumentFullOwner"
+    internal const val MARKER = "di5InstrumentFullOwner"
+    // Separate key keeps saved-Full wakes invisible to older builds that only understand saved-Off owners.
+    internal const val WAKE_MARKER = "di5InstrumentFullWakeOwner"
     private const val REQUEST_MS = 4_000L
     private const val UNKNOWN = -1
     private const val OFF = 1
@@ -107,8 +109,7 @@ internal object DiLink5InstrumentFullSession {
             if (!current() || io.readOwner() != null) return false
             val mode = io.readMode()
             if (mode != OFF && mode != FULL) return false
-            if (!io.accOn()) return mode == FULL && current()
-            if (generation <= 0 || bootId.isBlank()) return false
+            if (!io.accOn() || generation <= 0 || bootId.isBlank()) return mode == FULL && current()
             val owner = Owner(generation, bootId, savedFullWake = mode == FULL)
             if (!io.writeOwner(owner)) return false
             if (!current() || !io.accOn() || Thread.currentThread().isInterrupted) {
@@ -329,7 +330,7 @@ internal object DiLink5InstrumentFullSession {
         override fun readOwner(): Owner? = loadOwner()
 
         override fun writeOwner(owner: Owner?): Boolean = UnifiedConfigManager.updateValues(
-            "projection", mapOf(MARKER to (owner?.encode() ?: "")),
+            "projection", ownerJournalValues(owner),
         ).also { saved ->
             if (!saved) logger.warn("Instrument Full journal write failed: owner=${owner?.encode() ?: "clear"}")
         }
@@ -386,13 +387,34 @@ internal object DiLink5InstrumentFullSession {
             }
     }
 
-    private fun loadOwner(): Owner? {
-        val projection = UnifiedConfigManager.readDurableConfigStrict().optJSONObject("projection")
-        val value = projection?.opt(MARKER) ?: return null
+    internal fun ownerJournalValues(owner: Owner?): Map<String, String> = when {
+        owner == null -> mapOf(MARKER to "", WAKE_MARKER to "")
+        owner.savedFullWake -> mapOf(MARKER to "", WAKE_MARKER to owner.encode())
+        else -> mapOf(MARKER to owner.encode(), WAKE_MARKER to "")
+    }
+
+    internal fun loadOwner(projection: JSONObject?): Owner? {
+        val off = decodeJournalEntry(projection, MARKER, expectSavedFullWake = false)
+        val wake = decodeJournalEntry(projection, WAKE_MARKER, expectSavedFullWake = true)
+        check(off == null || wake == null) { "Multiple Instrument Full owners" }
+        return off ?: wake
+    }
+
+    private fun decodeJournalEntry(
+        projection: JSONObject?,
+        key: String,
+        expectSavedFullWake: Boolean,
+    ): Owner? {
+        val value = projection?.opt(key) ?: return null
         check(value is String) { "Invalid Instrument Full owner" }
         if (value.isEmpty()) return null
-        return checkNotNull(Owner.decode(value)) { "Invalid Instrument Full owner" }
+        val owner = checkNotNull(Owner.decode(value)) { "Invalid Instrument Full owner" }
+        check(owner.savedFullWake == expectSavedFullWake) { "Mismatched Instrument Full owner key" }
+        return owner
     }
+
+    private fun loadOwner(): Owner? =
+        loadOwner(UnifiedConfigManager.readDurableConfigStrict().optJSONObject("projection"))
 
     /** The shell tool can read this setting from the daemon's app_process identity. */
     internal fun readDaemonSavedMode(

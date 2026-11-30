@@ -8,11 +8,17 @@ import com.overdrive.app.navmap.cluster.ClusterCommContract.RESULT_INSTRUMENT_MO
 import com.overdrive.app.navmap.cluster.ClusterCommContract.RESULT_SENT
 import com.overdrive.app.navmap.cluster.ClusterCommDispatcher.Reply
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.Lifecycle
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.MARKER
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.Owner
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.WAKE_MARKER
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.loadOwner
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.ownerJournalValues
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.readDaemonSavedMode
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -518,6 +524,55 @@ class DiLink5InstrumentFullSessionTest {
         }
         assertNull(DiLink5InstrumentFullSession.savedModeDisposition(4, wake))
         assertNull(DiLink5InstrumentFullSession.savedModeDisposition(4, wakeClose))
+    }
+
+    @Test
+    fun savedFullWithBlankBootIdOrNonPositiveGenerationStillSucceedsWithoutOwnership() {
+        val io = FakeIo().apply { mode = 4; acc = true }
+        val lifecycle = Lifecycle(io)
+        assertTrue(lifecycle.start(owner.generation, "") { true })
+        assertTrue(lifecycle.start(0L, owner.bootId) { true })
+        assertFalse(lifecycle.start(owner.generation, "") { false })
+        assertTrue(io.commands.isEmpty())
+        assertTrue(io.writes.isEmpty())
+    }
+
+    @Test
+    fun savedFullWakeUsesSeparateJournalKeySoDowngradesLeaveSettingAlone() {
+        val wake = owner.copy(savedFullWake = true)
+        val wakePending = wake.copy(closing = true, savedFullPending = true)
+
+        val offValues = ownerJournalValues(owner)
+        assertEquals(owner.encode(), offValues[MARKER])
+        assertEquals("", offValues[WAKE_MARKER])
+        assertEquals(owner, loadOwner(JSONObject(offValues)))
+
+        for (candidate in listOf(wake, wakePending)) {
+            val wakeValues = ownerJournalValues(candidate)
+            assertEquals("", wakeValues[MARKER])
+            assertEquals(candidate.encode(), wakeValues[WAKE_MARKER])
+            assertEquals(candidate, loadOwner(JSONObject(wakeValues)))
+        }
+
+        val clearedValues = ownerJournalValues(null)
+        assertEquals("", clearedValues[MARKER])
+        assertEquals("", clearedValues[WAKE_MARKER])
+        assertNull(loadOwner(JSONObject(clearedValues)))
+        assertNull(loadOwner(null))
+
+        val bothSet = JSONObject()
+            .put(MARKER, owner.encode())
+            .put(WAKE_MARKER, wake.encode())
+        assertThrows(IllegalStateException::class.java) { loadOwner(bothSet) }
+
+        val wakeUnderOffKey = JSONObject().put(MARKER, wake.encode())
+        assertThrows(IllegalStateException::class.java) { loadOwner(wakeUnderOffKey) }
+
+        val offUnderWakeKey = JSONObject().put(WAKE_MARKER, owner.encode())
+        assertThrows(IllegalStateException::class.java) { loadOwner(offUnderWakeKey) }
+
+        val corruptWake = JSONObject().put(WAKE_MARKER, "{not-json")
+        assertThrows(IllegalStateException::class.java) { loadOwner(corruptWake) }
     }
 
     @Test
