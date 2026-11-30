@@ -25,6 +25,58 @@ public class VehicleCommandRouterClimateWakeFallbackTest {
             + "VehicleCommand cmd, BydDataCollector collector) {";
 
     @Test
+    public void presetPrefersRemoteOnlyForEnabledAutomaticUnlock() throws Exception {
+        org.json.JSONObject settings = new org.json.JSONObject();
+        assertFalse(VehicleCommandRouter.presetNeedsParkedUnlock(null));
+        assertFalse(VehicleCommandRouter.presetNeedsParkedUnlock(settings));
+        settings.put("enabled", true).put("unlockEnabled", true);
+        assertFalse(VehicleCommandRouter.presetNeedsParkedUnlock(settings));
+        settings.put("dryRun", false);
+        assertTrue(VehicleCommandRouter.presetNeedsParkedUnlock(settings));
+        settings.put("unlockEnabled", false);
+        assertFalse(VehicleCommandRouter.presetNeedsParkedUnlock(settings));
+        settings.put("unlockEnabled", true).put("enabled", false);
+        assertFalse(VehicleCommandRouter.presetNeedsParkedUnlock(settings));
+    }
+
+    @Test
+    public void presetCloudRoutePrecedesWakeAndRetainsOffAndLockChecks() throws Exception {
+        String source = readRouterSource();
+        String preset = method(source,
+                "    private CommandResult runRemotePresetBeforeWake(VehicleCommand cmd) {");
+        String ready = method(source,
+                "    private boolean remotePresetReady(VehicleCommand cmd) {");
+        String[] ordered = {
+                "isVehicleOnOnlyMode()", "isPaused(\"proximity\")",
+                "!presetNeedsParkedUnlock(settings)", "!hasDefaultInternetNetwork()",
+                "!DrivingSafetyGuard.isAccConfirmedOff()",
+                "collector.readPowerLevelNow() != POWER_LEVEL_OFF",
+                "collector.readDoorLockState() != BydDataCollector.DOOR_STATE_LOCK",
+                "ignoredPowerOnCloudRefusal(cmd, collector) == null"
+        };
+        int at = -1;
+        for (String check : ordered) {
+            int next = ready.indexOf(check);
+            assertTrue(check, next > at);
+            at = next;
+        }
+        assertTrue(source.contains("CommandResult result = runRemotePresetBeforeWake(cmd);\n"
+                + "        if (result == null) result = runWithVehicleWake(cmd);"));
+        assertTrue(source.contains("this(t, remoteDurationMinutes, false);"));
+        assertTrue(preset.contains("!((ClimateOnCommand) cmd).dashboardPreset"));
+        assertTrue(preset.indexOf("if (!remotePresetReady(cmd)) return null;")
+                < preset.indexOf("climate.remotePresetSelected = true;"));
+        assertTrue(preset.indexOf("stoppedLocalAttempt(cmd, 0L)")
+                < preset.indexOf("return runCloudOnly(cmd);"));
+        String dispatch = method(source,
+                "    private boolean isCloudDispatchBlocked(VehicleCommand cmd) {");
+        assertTrue(dispatch.contains("((ClimateOnCommand) cmd).remotePresetSelected"));
+        assertTrue(dispatch.contains("&& !remotePresetReady(cmd)"));
+        assertEquals(1, count(preset, "runCloudOnly(cmd)"));
+        assertFalse(preset.contains("powerOnAndAwaitOn("));
+    }
+
+    @Test
     public void ignoredPowerOnReachesTheCloudOnlyAfterTheStillOffCheck() throws Exception {
         String wake = method(readRouterSource(), WAKE);
         int notSent = wake.indexOf("if (wake == Wake.NOT_SENT) {");
