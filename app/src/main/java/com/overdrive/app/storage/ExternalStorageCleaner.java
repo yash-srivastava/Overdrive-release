@@ -3,7 +3,6 @@ package com.overdrive.app.storage;
 import com.overdrive.app.storage.removable.RemovableStorageFs;
 import com.overdrive.app.util.RecordingSizeFormatter;
 
-import android.os.StatFs;
 import android.util.Log;
 import org.json.JSONObject;
 
