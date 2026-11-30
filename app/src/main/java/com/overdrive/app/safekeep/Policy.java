@@ -175,13 +175,18 @@ public final class Policy {
     }
 
     /**
-     * "" (off Wi-Fi), the shared hidden-name placeholder and anything containing "unknown"
-     * all mean the head unit could not read the network name.
+     * Only the shared placeholder and exact Android redaction markers mean the head unit
+     * could not read the network name. SSIDs are user-controlled, so names such as
+     * "Unknown-Guest" remain identifiable foreign networks.
      */
     private static boolean ssidKnown(String ssid) {
-        return !ssid.isEmpty()
-                && !NetworkMonitor.SSID_UNKNOWN_PLACEHOLDER.equals(ssid)
-                && !ssid.toLowerCase(java.util.Locale.ROOT).contains("unknown");
+        if (ssid.isEmpty() || NetworkMonitor.SSID_UNKNOWN_PLACEHOLDER.equals(ssid)) return false;
+        String lower = ssid.toLowerCase(java.util.Locale.ROOT);
+        return !"<none>".equals(lower)
+                && !"<unknown ssid>".equals(lower)
+                && !"<unknown>".equals(lower)
+                && !"unknown ssid".equals(lower)
+                && !"unknown".equals(lower);
     }
 
     static String normalizeSsid(String s) {

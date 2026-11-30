@@ -8,6 +8,7 @@ import com.overdrive.app.storage.removable.RemovableStorageFs;
 
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.monitor.VehicleDataMonitor;
+import com.overdrive.app.server.Messages;
 import com.overdrive.app.storage.StorageManager;
 import com.overdrive.app.util.AnalyticsResponses;
 
@@ -178,7 +179,7 @@ public class TripApiHandler {
 
         } catch (Exception e) {
             logger.error("Error handling request: " + uri, e);
-            return errorResponse("Internal error: " + e.getMessage(), 500);
+            return errorResponse(Messages.get("errors.trips_internal_error_with_detail", String.valueOf(e.getMessage())), 500);
         }
     }
 
@@ -269,7 +270,7 @@ public class TripApiHandler {
 
         TripDatabase db = manager.getDatabase();
         if (db == null) {
-            return errorResponse("Trip database not available", 500);
+            return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
         }
 
         List<TripRecord> trips = (fromMs > 0 || toMs > 0)
@@ -309,14 +310,14 @@ public class TripApiHandler {
     private JSONObject handleStartRecoverTrips() {
         final TripDatabase db = manager.getDatabase();
         if (db == null) {
-            return errorResponse("Trip database not available", 500);
+            return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
         }
 
         final com.overdrive.app.storage.StorageManager sm;
         try {
             sm = com.overdrive.app.storage.StorageManager.getInstance();
         } catch (Throwable e) {
-            return errorResponse("Trips storage not available", 500);
+            return errorResponse(Messages.get("errors.trips_storage_unavailable"), 500);
         }
 
         // Configured trips volume is external but not mounted → can't read the
@@ -332,9 +333,7 @@ public class TripApiHandler {
             }
         } catch (Throwable ignored) {}
         if (configuredExternalButUnmounted) {
-            return errorResponse(
-                "Trip storage isn't available. Your trips are saved on a removable "
-                + "card that isn't detected right now — insert it and try again.", 409);
+            return errorResponse(Messages.get("errors.trips_storage_card_missing"), 409);
         }
 
         final java.util.List<java.io.File> dirs = new java.util.ArrayList<>();
@@ -353,7 +352,7 @@ public class TripApiHandler {
             for (java.io.File d : dirs) { if (d != null && RemovableStorageFs.isDirectory(d)) { haveAnyDir = true; break; } }
         }
         if (!haveAnyDir) {
-            return errorResponse("Trip storage isn't available right now.", 409);
+            return errorResponse(Messages.get("errors.trips_storage_unavailable_now"), 409);
         }
 
         // Single-flight at the handler level too (in addition to TripDatabase's
@@ -361,7 +360,7 @@ public class TripApiHandler {
         if (!recoverRunning.compareAndSet(false, true)) {
             JSONObject busy = new JSONObject();
             try { busy.put("started", false); busy.put("running", true);
-                  busy.put("message", com.overdrive.app.server.Messages.get("errors.trips_recovery_running")); } catch (Exception ignored) {}
+                  busy.put("message", Messages.get("errors.trips_recovery_running")); } catch (Exception ignored) {}
             return busy;
         }
         lastRecoverResult = null;
@@ -385,7 +384,7 @@ public class TripApiHandler {
                 logger.error("Trips recovery worker failed", t);
                 JSONObject err = new JSONObject();
                 try { err.put("success", false); err.put("done", true);
-                      err.put("message", com.overdrive.app.server.Messages.get("errors.trips_recovery_failed", String.valueOf(t.getMessage()))); } catch (Exception ignored) {}
+                      err.put("message", Messages.get("errors.trips_recovery_failed", String.valueOf(t.getMessage()))); } catch (Exception ignored) {}
                 lastRecoverResult = err;
             } finally {
                 recoverRunning.set(false);
@@ -402,7 +401,7 @@ public class TripApiHandler {
         } catch (Throwable t) {
             recoverRunning.set(false);
             logger.error("Failed to start TripsRecover worker", t);
-            return errorResponse("Could not start recovery — try again.", 500);
+            return errorResponse(Messages.get("errors.trips_recovery_start_failed"), 500);
         }
 
         JSONObject started = new JSONObject();
@@ -444,27 +443,27 @@ public class TripApiHandler {
             response.put("rescored", rescored);
             String msg;
             if (r.recovered > 0) {
-                msg = "Recovered " + r.recovered + " trip"
-                        + (r.recovered == 1 ? "" : "s")
-                        + " from telemetry files. End-of-trip battery, energy and cost "
-                        + "details aren't available for recovered trips.";
+                msg = countMessage("messages.trips_recover_recovered", r.recovered);
                 if (rescored > 0) {
-                    msg += " Driving scores were also filled in for " + rescored
-                            + " earlier trip" + (rescored == 1 ? "" : "s") + ".";
+                    msg += " " + countMessage("messages.trips_recover_also_rescored", rescored);
                 }
             } else if (rescored > 0) {
-                msg = "No missing trips found. Driving scores were filled in for " + rescored
-                        + " trip" + (rescored == 1 ? "" : "s") + " that had none.";
+                msg = countMessage("messages.trips_recover_rescored_only", rescored);
             } else if (r.scanned == 0) {
-                msg = "No telemetry files found in trip storage.";
+                msg = Messages.get("messages.trips_recover_no_files");
             } else {
-                msg = "No missing trips to recover — your history is already complete.";
+                msg = Messages.get("messages.trips_recover_nothing_missing");
             }
             response.put("message", msg);
         } catch (Exception e) {
             logger.error("Error building recover response", e);
         }
         return response;
+    }
+
+    /** {@code prefix + "_one"} or {@code "_many"}: the catalog has no plural format. */
+    private static String countMessage(String prefix, int count) {
+        return Messages.get(prefix + (count == 1 ? "_one" : "_many"), String.valueOf(count));
     }
 
     /**
@@ -475,24 +474,24 @@ public class TripApiHandler {
     private JSONObject handleRescoreTrip(long tripId) {
         TripDatabase db = manager.getDatabase();
         if (db == null) {
-            return errorResponse("Trip database not available", 500);
+            return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
         }
         TripRecord existing = db.getTrip(tripId);
         if (existing == null) {
-            return errorResponse("Trip not found", 404);
+            return errorResponse(Messages.get("errors.trips_not_found"), 404);
         }
         TripRecord active = manager.getActiveTrip();
         if (existing.endTime == 0 || (active != null && active.id == tripId)) {
-            return errorResponse("Trip is still in progress", 409);
+            return errorResponse(Messages.get("errors.trips_still_in_progress"), 409);
         }
         if (existing.telemetryFilePath == null || existing.telemetryFilePath.isEmpty()
                 || TripDatabase.isImportedPath(existing.telemetryFilePath)
                 || !RemovableStorageFs.isFile(new File(existing.telemetryFilePath))) {
-            return errorResponse("Telemetry data unavailable", 410);
+            return errorResponse(Messages.get("errors.trips_telemetry_unavailable"), 410);
         }
         TripRecord updated = db.rescoreTripFromTelemetry(tripId);
         if (updated == null) {
-            return errorResponse("Not enough telemetry to score this trip", 422);
+            return errorResponse(Messages.get("errors.trips_not_enough_telemetry"), 422);
         }
         enrichTripEnergy(updated);
         JSONObject response = new JSONObject();
@@ -511,12 +510,12 @@ public class TripApiHandler {
     private JSONObject handleGetTrip(long tripId) {
         TripDatabase db = manager.getDatabase();
         if (db == null) {
-            return errorResponse("Trip database not available", 500);
+            return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
         }
 
         TripRecord trip = db.getTrip(tripId);
         if (trip == null) {
-            return errorResponse("Trip not found", 404);
+            return errorResponse(Messages.get("errors.trips_not_found"), 404);
         }
 
         enrichTripEnergy(trip);
@@ -537,23 +536,23 @@ public class TripApiHandler {
     private JSONObject handleGetTelemetry(long tripId) {
         TripDatabase db = manager.getDatabase();
         if (db == null) {
-            return errorResponse("Trip database not available", 500);
+            return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
         }
 
         TripRecord trip = db.getTrip(tripId);
         if (trip == null) {
-            return errorResponse("Trip not found", 404);
+            return errorResponse(Messages.get("errors.trips_not_found"), 404);
         }
 
         // Read telemetry file
         String filePath = trip.telemetryFilePath;
         if (filePath == null || filePath.isEmpty()) {
-            return errorResponse("Telemetry data unavailable", 410);
+            return errorResponse(Messages.get("errors.trips_telemetry_unavailable"), 410);
         }
 
         File telemetryFile = new File(filePath);
         if (!RemovableStorageFs.exists(telemetryFile)) {
-            return errorResponse("Telemetry data unavailable", 410);
+            return errorResponse(Messages.get("errors.trips_telemetry_unavailable"), 410);
         }
 
         List<TelemetrySample> samples = TelemetryStore.readFromFile(telemetryFile);
@@ -578,12 +577,12 @@ public class TripApiHandler {
     private JSONObject handleDeleteTrip(long tripId) {
         TripDatabase db = manager.getDatabase();
         if (db == null) {
-            return errorResponse("Trip database not available", 500);
+            return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
         }
 
         TripRecord trip = db.getTrip(tripId);
         if (trip == null) {
-            return errorResponse("Trip not found", 404);
+            return errorResponse(Messages.get("errors.trips_not_found"), 404);
         }
 
         // Delete the database record FIRST, then the file. This ordering is
@@ -594,7 +593,7 @@ public class TripApiHandler {
         // previous file-then-row order created exactly that orphan-row window.
         boolean deleted = db.deleteTrip(tripId);
         if (!deleted) {
-            return errorResponse("Failed to delete trip", 500);
+            return errorResponse(Messages.get("errors.trips_delete_failed"), 500);
         }
 
         // Delete telemetry file if it exists
@@ -629,7 +628,7 @@ public class TripApiHandler {
 
         TripDatabase db = manager.getDatabase();
         if (db == null) {
-            return errorResponse("Trip database not available", 500);
+            return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
         }
 
         List<WeeklyRollup> rollups = db.getRecentWeeklyRollups(weeks);
@@ -728,7 +727,7 @@ public class TripApiHandler {
 
         TripDatabase db = manager.getDatabase();
         if (db == null) {
-            return errorResponse("Trip database not available", 500);
+            return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
         }
 
         DnaScores scores = db.getAverageDna(days);
@@ -767,9 +766,9 @@ public class TripApiHandler {
                 // innocuous empty state and the daemon logged no error.
                 boolean disabled = !manager.isEnabled();
                 response.put("enabled", !disabled);
-                response.put("message", disabled
-                    ? "Trip analytics is disabled"
-                    : "Not enough data");
+                response.put("message", Messages.get(disabled
+                    ? "errors.trips_analytics_disabled"
+                    : "errors.trips_not_enough_data"));
             } catch (Exception e) {
                 logger.error("Error building range response", e);
             }
@@ -804,7 +803,7 @@ public class TripApiHandler {
                 response.put("range", estimate.toJson());
             } else {
                 response.put("range", JSONObject.NULL);
-                response.put("message", "Not enough data");
+                response.put("message", Messages.get("errors.trips_not_enough_data"));
             }
 
             // PHEV — petrol leg. The LEARNED estimate needs a user-set tank
@@ -856,7 +855,7 @@ public class TripApiHandler {
             try {
                 response.put("success", true);
                 response.put("range", JSONObject.NULL);
-                response.put("message", "Not enough data");
+                response.put("message", Messages.get("errors.trips_not_enough_data"));
             } catch (Exception ex) {
                 // ignore
             }
@@ -873,7 +872,7 @@ public class TripApiHandler {
     private JSONObject handleSetRangeCalibration(String body) {
         RangeEstimator estimator = manager.getRangeEstimator();
         if (estimator == null || manager.getDatabase() == null) {
-            return errorResponse("Trip analytics is disabled", 503);
+            return errorResponse(Messages.get("errors.trips_analytics_disabled"), 503);
         }
         JSONObject in;
         try {
@@ -895,14 +894,14 @@ public class TripApiHandler {
                 return response;
             }
             case OUT_OF_BAND:
-                return withReason(errorResponse("The pick is outside the range your trips support", 409),
+                return withReason(errorResponse(Messages.get("errors.trips_range_pick_out_of_band"), 409),
                         "out_of_band");
             case NO_MODEL:
-                return withReason(errorResponse("Not enough data", 409), "no_model");
+                return withReason(errorResponse(Messages.get("errors.trips_not_enough_data"), 409), "no_model");
             case INVALID:
                 return errorResponse("kwhPer100Km is out of range", 400);
             default:
-                return errorResponse("The calibration could not be saved", 500);
+                return errorResponse(Messages.get("errors.trips_range_calibration_save_failed"), 500);
         }
     }
 
@@ -910,10 +909,10 @@ public class TripApiHandler {
     private JSONObject handleClearRangeCalibration() {
         RangeEstimator estimator = manager.getRangeEstimator();
         if (estimator == null || manager.getDatabase() == null) {
-            return errorResponse("Trip analytics is disabled", 503);
+            return errorResponse(Messages.get("errors.trips_analytics_disabled"), 503);
         }
         if (!estimator.clearCalibration()) {
-            return errorResponse("The calibration could not be removed", 500);
+            return errorResponse(Messages.get("errors.trips_range_calibration_remove_failed"), 500);
         }
         JSONObject response = handleGetRange();
         try { response.put("cleared", true); } catch (Exception ignored) {}
@@ -1123,7 +1122,7 @@ public class TripApiHandler {
 
         } catch (Exception e) {
             logger.error("Error setting config: " + e.getMessage());
-            return errorResponse("Invalid request body: " + e.getMessage(), 400);
+            return errorResponse(Messages.get("errors.invalid_request_body_with_detail", String.valueOf(e.getMessage())), 400);
         }
     }
 
@@ -1273,7 +1272,7 @@ public class TripApiHandler {
 
         } catch (Exception e) {
             logger.error("Error setting storage: " + e.getMessage());
-            return errorResponse("Invalid request body: " + e.getMessage(), 400);
+            return errorResponse(Messages.get("errors.invalid_request_body_with_detail", String.valueOf(e.getMessage())), 400);
         }
     }
 
@@ -1285,17 +1284,17 @@ public class TripApiHandler {
      */
     private JSONObject handleGetSimilarTrips(long tripId) {
         TripDatabase db = manager.getDatabase();
-        if (db == null) return errorResponse("Trip database not available", 500);
+        if (db == null) return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
 
         TripRecord trip = db.getTrip(tripId);
-        if (trip == null) return errorResponse("Trip not found", 404);
+        if (trip == null) return errorResponse(Messages.get("errors.trips_not_found"), 404);
 
         double startLat = trip.startLat, startLon = trip.startLon;
         double endLat = trip.endLat, endLon = trip.endLon;
         double dist = trip.distanceKm;
 
         if (startLat == 0 && startLon == 0) {
-            return errorResponse("Trip has no GPS data", 400);
+            return errorResponse(Messages.get("errors.trips_no_gps_data"), 400);
         }
 
         // Fast path: use route_id index if available
@@ -1387,19 +1386,19 @@ public class TripApiHandler {
      */
     private JSONObject handleGetGpsTrace(long tripId) {
         TripDatabase db = manager.getDatabase();
-        if (db == null) return errorResponse("Trip database not available", 500);
+        if (db == null) return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
 
         TripRecord trip = db.getTrip(tripId);
-        if (trip == null) return errorResponse("Trip not found", 404);
+        if (trip == null) return errorResponse(Messages.get("errors.trips_not_found"), 404);
 
         String filePath = trip.telemetryFilePath;
         if (filePath == null || filePath.isEmpty()) {
-            return errorResponse("Telemetry data unavailable", 410);
+            return errorResponse(Messages.get("errors.trips_telemetry_unavailable"), 410);
         }
 
         File telemetryFile = new File(filePath);
         if (!RemovableStorageFs.exists(telemetryFile)) {
-            return errorResponse("Telemetry data unavailable", 410);
+            return errorResponse(Messages.get("errors.trips_telemetry_unavailable"), 410);
         }
 
         List<TelemetrySample> samples = TelemetryStore.readFromFile(telemetryFile);

@@ -43,14 +43,12 @@ public final class ServiceModeApiHandler {
             } catch (IllegalArgumentException invalid) {
                 HttpResponse.sendJsonNoCors(out, 400, new JSONObject()
                         .put("success", false)
-                        .put("error", invalid.getMessage() == null
-                                ? "Invalid Service Mode request." : invalid.getMessage())
+                        .put("error", errorText(invalid, "service_mode.invalid_request"))
                         .toString());
             } catch (Throwable error) {
                 HttpResponse.sendJsonNoCors(out, 503, new JSONObject()
                         .put("success", false)
-                        .put("error", error.getMessage() == null
-                                ? "Could not start Service Mode." : error.getMessage())
+                        .put("error", errorText(error, "service_mode.start_failed"))
                         .toString());
             }
             return true;
@@ -65,8 +63,7 @@ public final class ServiceModeApiHandler {
             } catch (Throwable error) {
                 HttpResponse.sendJsonNoCors(out, 503, new JSONObject()
                         .put("success", false)
-                        .put("error", error.getMessage() == null
-                                ? "Could not restore Service Mode yet." : error.getMessage())
+                        .put("error", errorText(error, "service_mode.end_failed"))
                         .toString());
             }
             return true;
@@ -75,10 +72,18 @@ public final class ServiceModeApiHandler {
         if (cleanPath.startsWith("/api/service-mode/")) {
             HttpResponse.sendJsonNoCors(out, 404, new JSONObject()
                     .put("success", false)
-                    .put("error", "Unknown Service Mode route.")
+                    .put("error", Messages.get("service_mode.unknown_route"))
                     .toString());
             return true;
         }
         return false;
+    }
+
+    /** The user-facing text for a failed request, in the app language when it is ours. */
+    private static String errorText(Throwable error, String fallbackKey) {
+        if (error instanceof ServiceModeManager.LocalizedFailure) {
+            return ((ServiceModeManager.LocalizedFailure) error).localized;
+        }
+        return error.getMessage() == null ? Messages.get(fallbackKey) : error.getMessage();
     }
 }

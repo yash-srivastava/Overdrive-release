@@ -316,12 +316,18 @@ public final class ZrokRuntimeProbe {
     }
 
     public static boolean waitForProxy(long waitMs) {
-        long started = System.currentTimeMillis();
+        long timeoutNanos = TimeUnit.MILLISECONDS.toNanos(Math.max(0L, waitMs));
+        long started = System.nanoTime();
         do {
             if (portOpen(PROXY_PORT, PORT_TIMEOUT_MS)) return true;
             if (!sleep(250L)) return false;
-        } while (System.currentTimeMillis() - started < waitMs);
+        } while (!hasWaitExpired(started, System.nanoTime(), timeoutNanos));
         return portOpen(PROXY_PORT, PORT_TIMEOUT_MS);
+    }
+
+    /** Elapsed-time comparison that remains correct when the monotonic counter wraps. */
+    static boolean hasWaitExpired(long startedNanos, long nowNanos, long timeoutNanos) {
+        return nowNanos - startedNanos >= Math.max(0L, timeoutNanos);
     }
 
     private static boolean portOpen(int port, int timeoutMs) {
