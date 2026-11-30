@@ -52,6 +52,8 @@ data class AdasCanSnapshot(
     val targets: List<Fresh<AdasTarget>>,
     /** Groups distrusted for the rest of this ignition cycle. Their fields read null. */
     val demoted: Set<AdasCanGroup>,
+    /** The camera sign report's display state while fresh ([AdasCanSource.TSR]): 0 shows no sign, 1..3 show one (unverified). */
+    val signState: Fresh<Int>? = null,
 ) {
     /** The left blind-spot level, or -1 when unknown. */
     val bsdLeft: Int get() = bsd?.value?.left ?: -1
