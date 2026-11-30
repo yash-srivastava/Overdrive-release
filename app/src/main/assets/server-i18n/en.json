@@ -2625,5 +2625,9 @@
     "start_failed": "Could not start Service Mode.",
     "end_failed": "Could not restore Service Mode yet.",
     "unknown_route": "Unknown Service Mode route."
+  },
+  "screen_deterrent": {
+    "default_headline": "YOU ARE ON CAMERA",
+    "subtitle": "Surveillance recording in progress"
   }
 }
