@@ -262,6 +262,10 @@ public final class BydCloudTransport {
                     String code = parsed.optString("code", "?");
                     String message = parsed.optString("message", "");
                     logger.debug("  Decoded: code=" + code + " message=" + message);
+                    // #1600: the session was revoked because another device signed in.
+                    if (CloudSignOutState.isSignedOutAnswer(endpoint, code)) {
+                        CloudSignOutState.noteSignedOutElsewhere(endpoint);
+                    }
                     return parsed;
                 } catch (Exception e) {
                     logger.warn("  Decoded response is not valid JSON from " + endpoint);

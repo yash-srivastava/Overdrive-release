@@ -3085,7 +3085,7 @@ public final class VehicleCommandRouter {
                 return CommandResult.failed(Path.CLOUD_THEN_SDK,
                         msg("both_legs_failed"), elapsed2, cr.error != null ? cr.error : leg.error);
             }
-            return CommandResult.failed(Path.CLOUD, msg("cloud_failed"), elapsed, cr.error);
+            return CommandResult.failed(Path.CLOUD, cloudFailedMsg(cr), elapsed, cr.error);
         }
 
         // Cloud unavailable; SDK fallback if possible.
@@ -3165,7 +3165,7 @@ public final class VehicleCommandRouter {
         if (cr.outcome == CloudOutcomeKind.UNSUPPORTED) {
             return CommandResult.notSupported(msg("not_supported"));
         }
-        return CommandResult.failed(Path.SDK_THEN_CLOUD, msg("cloud_failed"), elapsed, cr.error);
+        return CommandResult.failed(Path.SDK_THEN_CLOUD, cloudFailedMsg(cr), elapsed, cr.error);
     }
 
     private CommandResult mapCloudOnlyResult(CloudCallResult cr, long elapsed) {
@@ -3183,7 +3183,7 @@ public final class VehicleCommandRouter {
                 return CommandResult.vehicleUnreachable(msg("cloud_failed"), elapsed, cr.error);
             case BLOCKED_DRIVING: return CommandResult.blocked(msg("blocked_driving"));
             case UNSUPPORTED:  return CommandResult.notSupported(msg("not_supported"));
-            default:           return CommandResult.failed(Path.CLOUD, msg("cloud_failed"), elapsed, cr.error);
+            default:           return CommandResult.failed(Path.CLOUD, cloudFailedMsg(cr), elapsed, cr.error);
         }
     }
 
@@ -3732,7 +3732,32 @@ public final class VehicleCommandRouter {
                 && !"com.overdrive.app".equals(android.app.Application.getProcessName());
     }
 
+    /**
+     * {@link #runCloudCallUnchecked}, plus #1600: once the BYD session was revoked because another
+     * device signed in, the failure carries {@link BydCloudClient.SignedOutElsewhereException} so the
+     * user is told to sign in again. A revoked session means BYD refused the request, so the
+     * command did not run, unless the revocation only surfaced on the result poll after a dispatch.
+     */
     private CloudCallResult runCloudCall(final VehicleCommand cmd) {
+        boolean signedOutBefore = com.overdrive.app.byd.cloud.CloudSignOutState.isSignedOutElsewhere();
+        CloudCallResult r = runCloudCallUnchecked(cmd);
+        if (r.outcome == CloudOutcomeKind.SUCCESS
+                || !com.overdrive.app.byd.cloud.CloudSignOutState.isSignedOutElsewhere()) {
+            return r;
+        }
+        boolean mayHaveRun = r.mutationMayHaveRun && !signedOutBefore
+                && com.overdrive.app.byd.cloud.CloudSignOutState.lastAnswerWasResultPoll();
+        return new CloudCallResult(CloudOutcomeKind.FAILED,
+                new BydCloudClient.SignedOutElsewhereException(), mayHaveRun);
+    }
+
+    /** "Couldn't reach the car", or "signed out elsewhere" when that is why (#1600). */
+    private static String cloudFailedMsg(CloudCallResult cr) {
+        return cr != null && cr.error instanceof BydCloudClient.SignedOutElsewhereException
+                ? msg("cloud_signed_out_elsewhere") : msg("cloud_failed");
+    }
+
+    private CloudCallResult runCloudCallUnchecked(final VehicleCommand cmd) {
         // Serialize cloud commands so we never race two simultaneous BYD
         // remote-control posts from different HTTP threads.
         synchronized (cloudLock) {
