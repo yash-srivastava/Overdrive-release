@@ -325,7 +325,8 @@
     "surveillance_manual_camera_id_dilink5": "Les ID de caméra manuels ne sont pas disponibles en mode DiLink 5",
     "surveillance_camera_config_persist_failed": "Impossible d'enregistrer la configuration de la caméra (droits du système de fichiers ?)",
     "surveillance_dilink4_options_persist_failed": "Impossible d'enregistrer les options de compatibilité DiLink 4",
-    "surveillance_camera_mode_persist_failed": "Impossible d'enregistrer le mode caméra (droits du système de fichiers ?)"
+    "surveillance_camera_mode_persist_failed": "Impossible d'enregistrer le mode caméra (droits du système de fichiers ?)",
+    "streaming_combined_view_unsupported": "Le flux combiné AVM et DVR n'est pas pris en charge par ce véhicule"
   },
   "notifications": {
     "charging_started": "Recharge démarrée",

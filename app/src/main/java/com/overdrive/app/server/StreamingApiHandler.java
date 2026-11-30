@@ -2325,7 +2325,7 @@ public class StreamingApiHandler {
             rejected.put("success", false);
             rejected.put("viewMode", 9);
             rejected.put("errorCode", "combined_view_unsupported");
-            rejected.put("error", "Combined AVM and DVR streaming is not supported on this vehicle");
+            rejected.put("error", Messages.get("errors.streaming_combined_view_unsupported"));
             HttpResponse.sendJson(out, rejected.toString());
             return;
         }
@@ -2527,7 +2527,7 @@ public class StreamingApiHandler {
             JSONObject err = new JSONObject();
             err.put("success", false); err.put("viewMode", 9);
             err.put("errorCode", "combined_view_unsupported");
-            err.put("error", "Combined AVM and DVR streaming is not supported on this vehicle");
+            err.put("error", Messages.get("errors.streaming_combined_view_unsupported"));
             HttpResponse.sendJson(out, err.toString());
             return;
         }
@@ -2614,7 +2614,7 @@ public class StreamingApiHandler {
                 JSONObject err = new JSONObject();
                 err.put("success", false); err.put("viewMode", 9);
                 err.put("errorCode", "combined_view_unsupported");
-                err.put("error", "Combined AVM and DVR streaming is not supported on this vehicle");
+                err.put("error", Messages.get("errors.streaming_combined_view_unsupported"));
                 HttpResponse.sendJson(out, err.toString());
                 return;
             }
