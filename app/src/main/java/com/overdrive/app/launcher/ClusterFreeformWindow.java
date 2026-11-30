@@ -1664,6 +1664,14 @@ final class ClusterFreeformWindow {
                 invalidateTaskCache();
                 return true;
             }
+            // Android 10: a task alone in its stack gets a fullscreen stack of its own at the back of the head unit.
+            // Nothing comes to the front and no stack is shared; moving into a host's stack does both, and a shared
+            // stack is one moveTaskToDisplay later refuses.
+            int soleRoot = soleRootOf(svc, taskId);
+            if (soleRoot >= 0 && moveSoleRootToBack(svc, soleRoot, taskId)) {
+                invalidateTaskCache();
+                return true;
+            }
             int hostRoot = -1;
             boolean hostVisible = true;
             for (Object info : atmTaskList(svc)) {
@@ -1728,6 +1736,50 @@ final class ClusterFreeformWindow {
         } catch (Throwable t) {
             logger.warn("moveTaskToDefaultDisplayBackground failed: " + unwrap(t));
         }
+        return false;
+    }
+
+    /** The root holding {@code taskId} when it holds no other task; -1 otherwise. */
+    private static int soleRootOf(Object svc, int taskId) throws Throwable {
+        for (Object info : atmTaskList(svc)) {
+            if (info == null) continue;
+            int[] children = childTaskIds(info);
+            if (children == null) continue;
+            int live = 0;
+            boolean contains = false;
+            for (int child : children) {
+                if (child > 0) live++;
+                if (child == taskId) contains = true;
+            }
+            if (contains) return live == 1 ? stackOrRootTaskId(info) : -1;
+        }
+        return -1;
+    }
+
+    /** {@code moveTasksToFullscreenStack(root, false)} (Android 10 only), confirmed by the task's display. */
+    private static boolean moveSoleRootToBack(Object svc, int root, int taskId) {
+        try {
+            svc.getClass().getMethod("moveTasksToFullscreenStack", int.class, boolean.class).invoke(svc, root, false);
+        } catch (NoSuchMethodException absent) {
+            return false;
+        } catch (Throwable t) {
+            logger.debug("moveTasksToFullscreenStack failed: " + unwrap(t));
+            return false;
+        }
+        for (int attempt = 0; attempt < 5; attempt++) {
+            if (taskDisplayIdById(svc, taskId) == 0) {
+                logger.info("moveTasksToFullscreenStack(" + root + ",false) put task=" + taskId
+                        + " at the back of display 0");
+                return true;
+            }
+            try {
+                Thread.sleep(120L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        logger.warn("moveTasksToFullscreenStack(" + root + ",false) did not move task=" + taskId);
         return false;
     }
 
