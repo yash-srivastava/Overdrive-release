@@ -60,6 +60,32 @@ public class WifiAutoEnableSettingWiringTest {
         }
     }
 
+    @Test
+    public void webDaemonsPageExposesTheSamePersistedWifiIntent() throws Exception {
+        String handler = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/server/WifiClientApiHandler.java");
+        String router = readRepositoryFile("app/src/main/java/com/overdrive/app/server/HttpServer.java");
+        String page = readRepositoryFile("app/src/main/assets/web/local/daemons.html");
+        String script = readRepositoryFile("app/src/main/assets/web/shared/daemons.js");
+        String english = readRepositoryFile("app/src/main/assets/web/i18n/en.json");
+
+        assertTrue(handler.contains("/api/network/wifi/auto-enable"));
+        assertFalse(handler.contains("UnifiedConfigManager.forceReload()"));
+        assertTrue(handler.contains("UnifiedConfigManager.isWifiAutoEnableEnabled()"));
+        assertTrue(handler.contains(".put(\"autoEnable\""));
+        assertTrue(router.contains("path.equals(\"/api/network/wifi/auto-enable\")"));
+        assertTrue(page.contains("id=\"wifiAutoEnable\""));
+        assertTrue(page.contains("data-i18n=\"daemons.service_setup_note\""));
+        assertTrue(page.contains("onchange=\"toggleWifiAutoEnable()\""));
+        assertTrue(page.contains("daemons.js?v=3"));
+        assertTrue(script.contains("function loadWifiAutoEnable()"));
+        assertTrue(script.contains("function setWifiAutoEnable(enabled)"));
+        assertTrue(english.contains("\"readonly_note\": \"This page only shows status."));
+        assertTrue(english.contains("\"service_setup_note\""));
+        assertTrue(english.contains("\"wifi_auto_enable_desc\""));
+        assertTrue(english.contains("\"wifi_auto_enable_off_confirm\""));
+    }
+
     private static String readRepositoryFile(String relativePath) throws IOException {
         Path current = Paths.get(System.getProperty("user.dir")).toAbsolutePath().normalize();
         while (current != null) {
