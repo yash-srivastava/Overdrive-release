@@ -76,27 +76,24 @@ void v2_initPipeline(PipelineStateV2* state) {
 // Stage 1: Global Brightness Check
 // ============================================================================
 
+// Both brightness checks use exactly the same stride-8 sites. The integer
+// sum fits in 32 bits (1200 samples at the current quadrant geometry).
+static float sampledMeanLuma(const uint8_t* sampledLuma) {
+    static_assert(V2_QUADRANT_WIDTH % 8 == 0 && V2_QUADRANT_HEIGHT % 8 == 0,
+                  "Brightness sampling requires complete stride-8 rows");
+    int sum = 0;
+    for (int y = 0; y < V2_QUADRANT_HEIGHT / 4; y += 2) {
+        const uint8_t* row = sampledLuma + y * V2_SAMPLED_WIDTH;
+        for (int x = 0; x < V2_SAMPLED_WIDTH; x += 2) sum += row[x];
+    }
+    return static_cast<float>(sum) / ((V2_QUADRANT_WIDTH / 8) * (V2_QUADRANT_HEIGHT / 8));
+}
+
 static bool stage1_brightnessCheck(
     QuadrantState* qs,
-    const uint8_t* sampledLuma,
-    const PipelineConfigV2* config,
-    float* outMeanLuma)
+    float meanLuma,
+    const PipelineConfigV2* config)
 {
-    // Compute mean luma with stride-8 sampling
-    long lumaSum = 0;
-    int sampleCount = 0;
-    
-    for (int y = 0; y < V2_QUADRANT_HEIGHT; y += 8) {
-        int rowOffset = (y / 4) * V2_SAMPLED_WIDTH;
-        for (int x = 0; x < V2_QUADRANT_WIDTH; x += 8) {
-            lumaSum += sampledLuma[rowOffset + x / 4];
-            sampleCount++;
-        }
-    }
-    
-    float meanLuma = (sampleCount > 0) ? (float)lumaSum / sampleCount : 0.0f;
-    *outMeanLuma = meanLuma;
-    
     if (!qs->brightnessInitialized) {
         qs->meanLuma = meanLuma;
         qs->prevMeanLuma = meanLuma;
@@ -820,7 +817,7 @@ static void nightDiagAccumulate(NightBlockDiag* nd, const bool activeBlocks[V2_T
 
 static void processQuadrant(
     QuadrantState* qs,
-    const uint8_t* mosaic, int mosaicW, int mosaicH,
+    float meanLuma,
     const PipelineConfigV2* config,
     QuadrantResultV2* result,
     int quadrantIdx,
@@ -836,18 +833,16 @@ static void processQuadrant(
 
     if (!qs->enabled) return;
 
-    // Pack straight into the next history slot. It is distinct from the
-    // N-3 reference and stays immutable throughout this quadrant's processing.
+    // PASS 1 populated the current history slot without advancing its index.
+    // It remains distinct from the N-3 reference.
     static_assert(V2_COMPARE_OFFSET > 0 && V2_COMPARE_OFFSET < V2_FRAME_HISTORY,
                   "Current and reference history slots must be distinct");
     int histIdx = qs->historyIndex;
-    writeHistorySlot(qs, histIdx, mosaic, mosaicW, mosaicH, quadrantIdx);
     const uint8_t* currentRgb = qs->sampledRgb[histIdx];
     const uint8_t* currentLuma = qs->sampledLuma[histIdx];
 
     // --- Stage 1: Brightness check ---
-    float meanLuma = 0;
-    bool suppressed = stage1_brightnessCheck(qs, currentLuma, config, &meanLuma);
+    bool suppressed = stage1_brightnessCheck(qs, meanLuma, config);
     result->meanLuma = meanLuma;
     result->brightnessSuppressed = suppressed;
     
@@ -1331,42 +1326,41 @@ void v2_processFrame(
     // global sync, which resets ALL countdowns, which never expire.
     // ========================================================================
     bool globalFlashDetected = false;
+    float meanLumas[V2_NUM_QUADRANTS] = {};
     for (int q = 0; q < V2_NUM_QUADRANTS; q++) {
         if (!config->quadrantEnabled[q]) continue;
         QuadrantState* qs = &state->quadrants[q];
-        
-        // The JNI caller guarantees a 640x480 RGB mosaic. Stage 1 only
-        // samples every eighth pixel, so read those samples from the mosaic
-        // directly before PASS 2 packs each quadrant into its history slot.
-        float meanLuma = 0;
-        int sampleCount = 0;
-        const int startX = (q % 2) * (width / 2);
-        const int startY = (q / 2) * (height / 2);
-        const int rowStride = width * V2_BYTES_PER_PIXEL;
-        for (int y = 0; y < V2_QUADRANT_HEIGHT; y += 8) {
-            const int rowOffset = (startY + y) * rowStride
-                    + startX * V2_BYTES_PER_PIXEL;
-            for (int x = 0; x < V2_QUADRANT_WIDTH; x += 8) {
-                int idx = rowOffset + x * V2_BYTES_PER_PIXEL;
-                int r = frame[idx] & 0xFF;
-                int g = frame[idx + 1] & 0xFF;
-                int b = frame[idx + 2] & 0xFF;
-                meanLuma += (r + (g << 1) + b) >> 2;
-                sampleCount++;
+
+        if (qs->enabled) {
+            // Pack once, without advancing the ring or updating brightness state.
+            // The compact luma plane already contains every stride-8 sample.
+            writeHistorySlot(qs, qs->historyIndex, frame, width, height, q);
+            meanLumas[q] = sampledMeanLuma(qs->sampledLuma[qs->historyIndex]);
+        } else if (!globalFlashDetected) {
+            // Preserve the global check for an internally disabled quadrant,
+            // whose history must not be written (normally only config disables it).
+            const int startX = (q % 2) * (width / 2);
+            const int startY = (q / 2) * (height / 2);
+            int sum = 0;
+            for (int y = 0; y < V2_QUADRANT_HEIGHT; y += 8) {
+                const uint8_t* row = frame + ((startY + y) * width + startX) * V2_BYTES_PER_PIXEL;
+                for (int x = 0; x < V2_QUADRANT_WIDTH; x += 8) {
+                    const uint8_t* p = row + x * V2_BYTES_PER_PIXEL;
+                    sum += (p[0] + 2 * p[1] + p[2]) >> 2;
+                }
             }
+            meanLumas[q] = static_cast<float>(sum) /
+                    ((V2_QUADRANT_WIDTH / 8) * (V2_QUADRANT_HEIGHT / 8));
         }
-        if (sampleCount > 0) meanLuma /= sampleCount;
-        
-        // Check if this frame has a NEW brightness shift (not an existing countdown)
-        if (qs->brightnessInitialized && qs->prevMeanLuma > 0) {
-            float shift = std::abs(meanLuma - qs->prevMeanLuma) / (qs->prevMeanLuma + 1.0f);
-            if (shift > config->brightnessShiftThreshold) {
-                globalFlashDetected = true;
-                break;
-            }
+
+        // Only NEW flashes count. Keep packing subsequent quadrants after a
+        // flash so each enabled quadrant still receives its current history.
+        if (!globalFlashDetected && qs->brightnessInitialized && qs->prevMeanLuma > 0) {
+            float shift = std::abs(meanLumas[q] - qs->prevMeanLuma) / (qs->prevMeanLuma + 1.0f);
+            if (shift > config->brightnessShiftThreshold) globalFlashDetected = true;
         }
     }
-    
+
     // If a global flash was detected, force suppression on ALL quadrants
     if (globalFlashDetected) {
         for (int q = 0; q < V2_NUM_QUADRANTS; q++) {
@@ -1389,8 +1383,8 @@ void v2_processFrame(
             continue;
         }
         
-        // Process through all stages, packing directly into history.
-        processQuadrant(&state->quadrants[q], frame, width, height,
+        // Process the already-packed history and its shared mean.
+        processQuadrant(&state->quadrants[q], meanLumas[q],
                         config, &results[q], q, state->frameCount);
     }
     
