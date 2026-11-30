@@ -191,7 +191,7 @@ public class Di3BootAnimationSafetyContractTest {
                         + "            boolean on,\n"
                         + "            ShellOwnership ownership,\n"
                         + "            boolean allowDeviceSleep)",
-                "\n    /**\n     * Enforces strict power management state.");
+                "\n    // ==================== SYSTEM PERSISTENCE SERVICE ====================");
         assertOrdered(
                 fallback,
                 "if (!allowDeviceSleep)",
