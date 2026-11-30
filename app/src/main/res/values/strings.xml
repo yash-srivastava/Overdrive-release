@@ -2284,6 +2284,8 @@
     <string name="network_hotspot_toast_prepare_failed">could not prepare the radio — try again</string>
     <string name="network_hotspot_toast_start_failed">could not start the hotspot</string>
     <string name="network_hotspot_toast_stop_failed">stop reported a failure</string>
+    <string name="network_hotspot_limit_title">Hotspot data limit reached</string>
+    <string name="network_hotspot_limit_body_fmt">The hotspot used its %1$d MB limit and has been turned off.</string>
 
     <string name="toast_share_failed">Share failed</string>
     <string name="rail_collapse_label">Collapse</string>

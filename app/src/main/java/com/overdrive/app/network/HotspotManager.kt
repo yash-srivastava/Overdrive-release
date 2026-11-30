@@ -1053,27 +1053,25 @@ object HotspotManager {
         return usedBytes / (1024L * 1024L) >= capMb
     }
 
-    // Status and toast text in the in-app language (this object runs in the app process).
+    // Status, toast and notification text in the in-app language. This object runs in the
+    // app process, where Messages has no catalog.
     private fun uiText(ctx: Context, resId: Int, vararg args: Any): String =
         com.overdrive.app.util.AppLocaleContext.of(ctx).getString(resId, *args)
-
-    // Also runs in the app process, where Messages may have no catalog and returns the key.
-    private fun text(key: String, english: String, vararg args: Any): String = try {
-        com.overdrive.app.server.Messages.get(key, *args).takeIf { it != key } ?: english
-    } catch (t: Throwable) { english }
 
     private fun notifyCapReached(capMb: Long, usedBytes: Long) {
         try {
             val data = org.json.JSONObject()
                 .put("capMb", capMb)
                 .put("usedBytes", usedBytes)
+            val ctx = appContext
             com.overdrive.app.notifications.NotificationBus.get().publish(
                 com.overdrive.app.notifications.NotificationEvent(
                     "network.hotspot.limit",
                     com.overdrive.app.notifications.NotificationEvent.Severity.WARN,
-                    text("notifications.network_hotspot_limit_title", "Hotspot data limit reached"),
-                    text("notifications.network_hotspot_limit_body",
-                        "The hotspot used its ${capMb} MB limit and has been turned off.", capMb.toString()),
+                    ctx?.let { uiText(it, R.string.network_hotspot_limit_title) }
+                        ?: "Hotspot data limit reached",
+                    ctx?.let { uiText(it, R.string.network_hotspot_limit_body_fmt, capMb) }
+                        ?: "The hotspot used its ${capMb} MB limit and has been turned off.",
                     "hotspot-limit",
                     "/network.html",
                     data

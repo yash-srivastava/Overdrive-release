@@ -2255,4 +2255,6 @@
     <string name="network_hotspot_toast_prepare_failed">impossible de préparer la radio — réessayez</string>
     <string name="network_hotspot_toast_start_failed">impossible de démarrer le point d’accès</string>
     <string name="network_hotspot_toast_stop_failed">l’arrêt a signalé un échec</string>
+    <string name="network_hotspot_limit_title">Limite de données du point d’accès atteinte</string>
+    <string name="network_hotspot_limit_body_fmt">Le point d’accès a atteint sa limite de %1$d Mo et a été désactivé.</string>
 </resources>
