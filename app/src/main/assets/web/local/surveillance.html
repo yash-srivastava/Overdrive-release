@@ -532,6 +532,18 @@
                                 </label>
                             </div>
                         </div>
+                        <div class="setting-row" id="survAssistOffSlwRow" style="display:none;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.assist_off_slw">Speed-limit warning off at every ignition</div>
+                                <div class="setting-desc" data-i18n="surveillance.assist_off_slw_desc">Turns the speed-limit warning (SLW) off after each power-on, then reads it back to confirm. Only applied while the car is stationary.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="survAssistOffSlw" disabled onchange="SurvSettings.toggleAssistOff('slw')">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
                         <div class="setting-hint" id="survAssistOffUnavailableHint" style="display:none;" data-i18n="surveillance.assist_off_unavailable_hint">Available only in DiLink 5 mode with the vehicle model set to Sealion 7 in Settings.</div>
 
                         <!-- Shown only while USB power is OFF: SD card is unpowered while
