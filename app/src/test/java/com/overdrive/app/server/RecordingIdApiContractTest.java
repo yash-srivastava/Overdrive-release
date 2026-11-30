@@ -20,14 +20,17 @@ public class RecordingIdApiContractTest {
         String handle = methodBody(source, "public static boolean handle(");
         String range = methodBody(source, "public static boolean handleWithRange(");
 
-        assertBefore(handle, "path.startsWith(\"/thumb/id/\")",
+        assertTrue(handle.contains("return handleWithRange(method, path, body, null, null, out);"));
+        assertBefore(range, "path.startsWith(\"/thumb/id/\")",
                 "path.startsWith(\"/thumb/\")");
-        assertBefore(handle, "path.startsWith(\"/video/id/\")",
-                "path.startsWith(\"/video/\")");
-        assertBefore(handle, "path.startsWith(\"/api/recordings/id/\")",
+        assertBefore(range, "path.startsWith(\"/api/recordings/id/\")",
                 "path.startsWith(\"/api/recordings/\")");
+        assertBefore(range, "path.startsWith(\"/api/events/id/\")",
+                "path.startsWith(\"/api/events/\")");
         assertBefore(range, "path.startsWith(\"/video/id/\")",
                 "path.startsWith(\"/video/\")");
+        assertTrue(range.contains("streamVideoById(out, recordingId, rangeHeader, ifNoneMatchHeader);"));
+        assertTrue(range.contains("streamVideo(out, filename, mediaRequestedPath(path), rangeHeader, ifNoneMatchHeader);"));
         assertTrue(source.contains("RecordingsIndex.getInstance().resolveById(recordingId)"));
         assertTrue(methodBody(source, "private static void serveThumbnailById")
                 .contains("File hero = findRequestedMediaFile("));
