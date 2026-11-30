@@ -189,9 +189,8 @@ class WireGuardLauncher(
         attempt: Int = 0
     ) {
         if (attempt >= 3) {
-            val error = "Could not stop the stale WireGuard process for update"
-            logManager.error(TAG, error)
-            callback.onError(error)
+            logManager.error(TAG, "Could not stop the stale WireGuard process for update")
+            callback.onError(strings.getString(R.string.daemon_err_stale_stop_failed, "WireGuard"))
             return
         }
         callback.onLog("Updating WireGuard for this app version...")
@@ -343,9 +342,11 @@ class WireGuardLauncher(
             when {
                 state == "connected" -> callback.onStarted(describeEndpoint(status!!))
                 state == "error" -> {
-                    val error = status!!.optString("error", "").ifEmpty { "WireGuard error" }
+                    val error = status!!.optString("error", "")
                     logManager.error(TAG, "WireGuard reported error: $error")
-                    callback.onError(error)
+                    callback.onError(error.ifEmpty {
+                        strings.getString(R.string.daemon_err_reported_error, "WireGuard")
+                    })
                 }
                 attempt + 1 >= STATUS_POLL_ATTEMPTS -> {
                     // Still handshaking (or no status yet): the process is up,
@@ -365,7 +366,9 @@ class WireGuardLauncher(
         readStatus { status ->
             val state = status?.optString("state", "").orEmpty()
             if (state == "error") {
-                callback.onError(status!!.optString("error", "").ifEmpty { "WireGuard error" })
+                callback.onError(status!!.optString("error", "").ifEmpty {
+                    strings.getString(R.string.daemon_err_reported_error, "WireGuard")
+                })
             } else {
                 callback.onLog("WireGuard already running")
                 callback.onStarted(status?.let { describeEndpoint(it) })

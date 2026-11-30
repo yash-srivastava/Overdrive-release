@@ -2242,4 +2242,17 @@
     <string name="daemon_err_process_not_found_debug">Processus %1$s introuvable et aucun journal.\nDébogage : %2$s</string>
     <string name="daemon_err_failed_log">Échec de %1$s :\n%2$s</string>
     <string name="update_storage_low">Espace de stockage insuffisant pour mettre à jour Overdrive. Libérez de l\'espace sur l\'écran multimédia et réessayez.</string>
+    <string name="daemon_err_stale_stop_failed">Impossible d\'arrêter l\'ancien processus %1$s pour la mise à jour</string>
+    <string name="daemon_err_reported_error">Erreur %1$s</string>
+    <string name="daemon_err_tailscale_stale_stop_failed">Impossible d\'arrêter l\'ancien service Tailscale pour la mise à jour</string>
+    <string name="network_client_name_fmt">Appareil %1$s</string>
+    <string name="network_client_name_default">Appareil</string>
+    <string name="network_hotspot_err_data_limit">limite de données atteinte</string>
+    <string name="network_hotspot_err_keepalive">impossible de suspendre le maintien du WiFi</string>
+    <string name="network_hotspot_err_start_failed">échec du démarrage</string>
+    <string name="network_hotspot_err_ap_failed">échec du point d’accès</string>
+    <string name="network_hotspot_toast_data_limit">limite de données atteinte — augmentez la limite ou réinitialisez le compteur d’abord</string>
+    <string name="network_hotspot_toast_prepare_failed">impossible de préparer la radio — réessayez</string>
+    <string name="network_hotspot_toast_start_failed">impossible de démarrer le point d’accès</string>
+    <string name="network_hotspot_toast_stop_failed">l’arrêt a signalé un échec</string>
 </resources>

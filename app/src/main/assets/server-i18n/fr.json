@@ -2279,5 +2279,15 @@
     "message_display_failed": "La voiture n'a pas pu afficher le message",
     "message_no_ack": "La voiture n'a pas accusé réception du message",
     "message_service_unavailable": "Le service de messages de la voiture est indisponible"
+  },
+  "network": {
+    "mqtt_no_broker_url": "Aucune URL de broker configurée",
+    "mqtt_proxy_not_ready": "Proxy activé mais pas encore joignable (127.0.0.1:{0}) — connexion reportée jusqu'à ce que le proxy soit disponible",
+    "mqtt_connect_failed": "Échec de la connexion (raison={0}) Cause : {1}",
+    "mqtt_connect_error": "Erreur de connexion : {0} : {1}",
+    "mqtt_connect_error_caused_by": "Erreur de connexion : {0} : {1} (causée par : {2})",
+    "mqtt_publish_failed": "Échec de la publication : {0}",
+    "mqtt_connection_lost": "Connexion perdue : {0}",
+    "mqtt_connection_lost_unknown": "Connexion perdue : cause inconnue"
   }
 }

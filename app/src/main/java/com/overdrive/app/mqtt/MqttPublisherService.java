@@ -1,6 +1,7 @@
 package com.overdrive.app.mqtt;
 
 import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.app.server.Messages;
 
 import org.eclipse.paho.client.mqttv3.MqttCallback;
 import org.eclipse.paho.client.mqttv3.MqttClient;
@@ -138,8 +139,7 @@ public class MqttPublisherService implements MqttCallback {
 
         String brokerUri = config.getBrokerUri();
         if (brokerUri.isEmpty()) {
-            lastError = "No broker URL configured";
-            logger.error(lastError);
+            logger.error(setLastError("network.mqtt_no_broker_url"));
             return false;
         }
 
@@ -166,10 +166,10 @@ public class MqttPublisherService implements MqttCallback {
             long waitedMs = now - proxyWaitStartMs;
             if (waitedMs < PROXY_WARMUP_GRACE_MS) {
                 connected = false;
-                lastError = "Proxy enabled but not reachable yet (127.0.0.1:"
-                        + ProxyHelper.getExpectedProxyPort() + ") — deferring connect until proxy is up";
+                String english = setLastError("network.mqtt_proxy_not_ready",
+                        String.valueOf(ProxyHelper.getExpectedProxyPort()));
                 if (!loggedProxyWait) {
-                    logger.warn(lastError);
+                    logger.warn(english);
                     loggedProxyWait = true;
                 }
                 return false;
@@ -381,8 +381,8 @@ public class MqttPublisherService implements MqttCallback {
             // real cause (SSL cert rejection, socket timeout, etc.) behind a generic message.
             // Walk the cause chain to extract the actual underlying exception.
             String rootCause = extractRootCause(e);
-            lastError = "Connect failed (reason=" + e.getReasonCode() + ") Cause: " + rootCause;
-            logger.error(lastError);
+            logger.error(setLastError("network.mqtt_connect_failed",
+                    String.valueOf(e.getReasonCode()), String.valueOf(rootCause)));
 
             // Invalidate proxy cache on connection failure — proxy state may have changed
             ProxyHelper.invalidateCache();
@@ -398,11 +398,12 @@ public class MqttPublisherService implements MqttCallback {
             consecutiveFailures++;
             lastFailureRefused = true;
             nextRetryAtNanos = System.nanoTime() + getBackoffSeconds() * 1_000_000_000L;
-            lastError = "Connect error: " + t.getClass().getSimpleName() + ": " + t.getMessage();
-            if (t.getCause() != null) {
-                lastError += " (caused by: " + t.getCause().getMessage() + ")";
-            }
-            logger.error(lastError);
+            String type = t.getClass().getSimpleName();
+            String message = String.valueOf(t.getMessage());
+            logger.error(t.getCause() != null
+                    ? setLastError("network.mqtt_connect_error_caused_by", type, message,
+                            String.valueOf(t.getCause().getMessage()))
+                    : setLastError("network.mqtt_connect_error", type, message));
 
             if (newClient != null) {
                 try { newClient.close(); } catch (Exception ignored) {}
@@ -655,8 +656,7 @@ public class MqttPublisherService implements MqttCallback {
         } catch (MqttException e) {
             failedPublishes++;
             consecutiveFailures++;
-            lastError = "Publish failed: " + e.getMessage();
-            logger.warn(lastError);
+            logger.warn(setLastError("network.mqtt_publish_failed", String.valueOf(e.getMessage())));
             connected = false;
             ProxyHelper.invalidateCache();
             return false;
@@ -991,8 +991,9 @@ public class MqttPublisherService implements MqttCallback {
     @Override
     public void connectionLost(Throwable cause) {
         connected = false;
-        lastError = "Connection lost: " + (cause != null ? extractRootCause(cause) : "unknown");
-        logger.warn(lastError);
+        logger.warn(cause != null
+                ? setLastError("network.mqtt_connection_lost", String.valueOf(extractRootCause(cause)))
+                : setLastError("network.mqtt_connection_lost_unknown"));
         ProxyHelper.invalidateCache();
     }
 
@@ -1097,6 +1098,12 @@ public class MqttPublisherService implements MqttCallback {
     @Override
     public void deliveryComplete(IMqttDeliveryToken token) {
         // Delivery confirmed (QoS 1)
+    }
+
+    /** Stores the card's last error in the app language and returns it in English for the log. */
+    private String setLastError(String key, Object... args) {
+        lastError = Messages.get(key, args);
+        return Messages.withLocale("en", () -> Messages.get(key, args));
     }
 
     // ==================== STATUS ====================

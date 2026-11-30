@@ -439,9 +439,8 @@ class TailscaleLauncher(
         attempt: Int = 0
     ) {
         if (attempt >= 3) {
-            val error = "Could not stop the stale tailscale daemon for update"
-            logManager.error(TAG, error)
-            callback.onError(error)
+            logManager.error(TAG, "Could not stop the stale tailscale daemon for update")
+            callback.onError(strings.getString(R.string.daemon_err_tailscale_stale_stop_failed))
             return
         }
 

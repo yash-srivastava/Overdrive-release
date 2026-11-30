@@ -951,6 +951,9 @@
     <string name="daemon_err_zrok_connection">Zrok connection error: %1$s</string>
     <string name="daemon_err_zrok_invalid_token">Invalid zrok token. Please check your token.</string>
     <string name="daemon_err_zrok_identity_missing">Identity not found. Device may need re-registration.</string>
+    <string name="daemon_err_stale_stop_failed">Could not stop the stale %1$s process for update</string>
+    <string name="daemon_err_reported_error">%1$s error</string>
+    <string name="daemon_err_tailscale_stale_stop_failed">Could not stop the stale tailscale daemon for update</string>
     <string name="daemon_uptime_fmt">Uptime: %1$s</string>
     <string name="daemon_subprocess_pid">%1$s (PID: %2$d)</string>
     <string name="toast_cloudflared_encrypt_failed">Could not secure Cloudflared token.</string>
@@ -2240,6 +2243,9 @@
     <string name="network_clients_empty">No devices connected.</string>
     <!-- IP address, then MAC address -->
     <string name="network_client_meta_fmt">%1$s · %2$s</string>
+    <!-- Client with no hostname: last two bytes of its MAC address -->
+    <string name="network_client_name_fmt">Device %1$s</string>
+    <string name="network_client_name_default">Device</string>
 
     <string name="network_limit_section">Data limit</string>
     <string name="network_limit_hint">Data limit (MB)</string>
@@ -2270,6 +2276,15 @@
     <string name="network_warn_body">This head unit has one WiFi radio, so it cannot host a hotspot and stay on a WiFi network at the same time. While the hotspot is on, the car disconnects from WiFi and uses the built-in SIM\'s mobile data for itself and for every connected device. WiFi comes back when you turn the hotspot off.</string>
     <string name="network_warn_continue">Turn on hotspot</string>
     <string name="network_warn_cancel">Cancel</string>
+    <!-- Hotspot state line when it is off after a failure, and failure toasts. -->
+    <string name="network_hotspot_err_data_limit">data limit reached</string>
+    <string name="network_hotspot_err_keepalive">could not suppress the WiFi keep-alive</string>
+    <string name="network_hotspot_err_start_failed">start failed</string>
+    <string name="network_hotspot_err_ap_failed">access point failed</string>
+    <string name="network_hotspot_toast_data_limit">data limit reached — raise or reset the limit first</string>
+    <string name="network_hotspot_toast_prepare_failed">could not prepare the radio — try again</string>
+    <string name="network_hotspot_toast_start_failed">could not start the hotspot</string>
+    <string name="network_hotspot_toast_stop_failed">stop reported a failure</string>
 
     <string name="toast_share_failed">Share failed</string>
     <string name="rail_collapse_label">Collapse</string>

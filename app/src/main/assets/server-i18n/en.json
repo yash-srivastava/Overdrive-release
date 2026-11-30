@@ -2279,5 +2279,15 @@
     "message_display_failed": "The car could not display the message",
     "message_no_ack": "The car did not acknowledge the message",
     "message_service_unavailable": "The car message service is unavailable"
+  },
+  "network": {
+    "mqtt_no_broker_url": "No broker URL configured",
+    "mqtt_proxy_not_ready": "Proxy enabled but not reachable yet (127.0.0.1:{0}) — deferring connect until proxy is up",
+    "mqtt_connect_failed": "Connect failed (reason={0}) Cause: {1}",
+    "mqtt_connect_error": "Connect error: {0}: {1}",
+    "mqtt_connect_error_caused_by": "Connect error: {0}: {1} (caused by: {2})",
+    "mqtt_publish_failed": "Publish failed: {0}",
+    "mqtt_connection_lost": "Connection lost: {0}",
+    "mqtt_connection_lost_unknown": "Connection lost: unknown"
   }
 }
