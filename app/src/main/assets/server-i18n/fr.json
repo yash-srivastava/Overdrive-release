@@ -2279,5 +2279,33 @@
     "message_display_failed": "La voiture n'a pas pu afficher le message",
     "message_no_ack": "La voiture n'a pas accusé réception du message",
     "message_service_unavailable": "Le service de messages de la voiture est indisponible"
+  },
+  "service_mode": {
+    "previous_still_restoring": "Le mode atelier précédent est encore en cours de restauration. Réessayez dans un instant.",
+    "already_active": "Le mode atelier est déjà actif.",
+    "end_date_out_of_range": "Choisissez une date de fin future, dans les 366 prochains jours.",
+    "nothing_selected": "Sélectionnez au moins une appli ou une fonction à mettre en pause.",
+    "app_no_longer_eligible": "L'appli sélectionnée n'est plus une appli tierce éligible : {0}",
+    "recovery_copy_failed": "Impossible de masquer les applis en toute sécurité sans copie de récupération : {0}",
+    "recovery_guard_unavailable": "Sécurité de récupération indisponible : {0}",
+    "recovery_setup_failed": "échec de la mise en place de la récupération par le shell",
+    "package_state_unreadable": "{0} : impossible de lire son état d'activation",
+    "package_not_verified_skipped": "{0} : n'est plus vérifiée comme appli tierce lançable ; ignorée",
+    "package_still_disabled": "{0} : toujours désactivée après pm",
+    "package_command_failed": "{0} : {1}",
+    "failure_separator": " ; ",
+    "command_timed_out": "délai de la commande dépassé",
+    "restore_incomplete": "Le mode atelier se termine, mais certains éléments n'ont pas pu être restaurés. Le service réessaiera automatiquement. {0}",
+    "invalid_end_date": "Choisissez une date de fin valide.",
+    "invalid_package_name": "Nom de paquet d'appli invalide dans la sélection.",
+    "overdrive_dedicated_option": "OverDrive est contrôlé par son option dédiée.",
+    "app_not_eligible": "Seules les applis tierces lançables vérifiées peuvent être sélectionnées : {0}",
+    "unsupported_feature": "Fonction du mode atelier non prise en charge : {0}",
+    "context_not_ready": "Le contexte du paquet du service n'est pas prêt.",
+    "persist_failed": "Impossible d'enregistrer l'état du mode atelier.",
+    "invalid_request": "Requête du mode atelier invalide.",
+    "start_failed": "Impossible de démarrer le mode atelier.",
+    "end_failed": "Impossible de terminer la restauration du mode atelier pour l'instant.",
+    "unknown_route": "Route du mode atelier inconnue."
   }
 }
