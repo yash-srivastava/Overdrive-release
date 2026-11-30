@@ -145,6 +145,12 @@ class AdasCanMonitor internal constructor(
     fun clockMs(): Long = clock.asLong
 
     /**
+     * How [key]'s frames arrive this ignition, decided 3 s after its first owned frame: [CanReceiveTable.Delivery.UNKNOWN]
+     * until then or for an entry this monitor does not own. Readers size their freshness windows by it.
+     */
+    fun delivery(key: CanKey): CanReceiveTable.Delivery = table.delivery(key)
+
+    /**
      * Every SDK blind-spot state read (0 off, 1 idle, 2 occupied, else unknown), stamped with [startedAtMs] when it
      * started. A 0 or 1 ends the episode a held warning belongs to, and an occupied state should bring a 0x418
      * frame. An unknown read says nothing about either.
