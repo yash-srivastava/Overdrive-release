@@ -10,6 +10,8 @@ import android.graphics.Rect;
 import android.graphics.Typeface;
 
 import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.app.server.LocaleManager;
+import com.overdrive.app.server.Messages;
 import com.overdrive.app.util.DaemonFonts;
 
 import java.io.File;
@@ -17,6 +19,7 @@ import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -1078,10 +1081,16 @@ public final class ThumbnailBuffer {
             label.setShadowLayer(3f, 0f, 0f, Color.BLACK);
             DaemonFonts.apply(label, Typeface.NORMAL);
             if (DaemonFonts.canDrawText()) {
-                String text = Actor.severityLabel(s.severity) + " · "
-                        + Actor.groupLabel(s.classGroup) + " · "
-                        + Actor.proximityLabel(s.proximity);
-                canvas.drawText(text, Math.max(8, r.left), Math.max(32, r.top - 8), label);
+                String text = heroLabel(s, label);
+                // Keep a longer translation inside the image: shift it left, shrink only past full width.
+                float maxW = out.getWidth() - 16f;
+                float textW = label.measureText(text);
+                if (textW > maxW && maxW > 0f) {
+                    label.setTextSize(28f * maxW / textW);
+                    textW = maxW;
+                }
+                float x = Math.max(8f, Math.min(r.left, out.getWidth() - 8f - textW));
+                canvas.drawText(text, x, Math.max(32, r.top - 8), label);
             }
 
             // Atomic write: compress to <name>.tmp, fsync, rename to <name>.
@@ -1117,6 +1126,62 @@ public final class ThumbnailBuffer {
             if (bmp != null && bmp != out) bmp.recycle();
         }
         return argbScratchLocal;
+    }
+
+    /**
+     * Label burnt into the JPEG. The motion push and Telegram send it with a caption in the app
+     * language, so it takes the push's own words under the push's gate (English until the locale's
+     * sheet has the motion templates). English, a missing word or a glyph the font lacks keeps the
+     * English label, never a mixed one. Actor ids stay raw; only the drawn words change.
+     */
+    private static String heroLabel(Slot s, Paint paint) {
+        String english = Actor.severityLabel(s.severity) + " · "
+                + Actor.groupLabel(s.classGroup) + " · "
+                + Actor.proximityLabel(s.proximity);
+        try {
+            if ("en".equals(LocaleManager.get())
+                    || !Messages.hasOwnTranslation("notifications.motion.actor_at")) return english;
+            // groupLabel ids (person/vehicle/bike/animal/object) match the actor_* key suffixes.
+            String text = ownText("notifications.motion.actor_" + Actor.groupLabel(s.classGroup));
+            // Unknown proximity and the NOTICE tier have no word, as in the push and Telegram captions.
+            if (text != null && s.proximity != null && s.proximity != Actor.Proximity.UNKNOWN) {
+                String prox = ownText("notifications.motion.proximity_"
+                        + s.proximity.name().toLowerCase(Locale.ROOT));
+                text = prox == null ? null : text + " · " + prox;
+            }
+            if (text != null && s.severity == Actor.Severity.CRITICAL) {
+                text = ownText("notifications.motion.tier_critical", text);
+            } else if (text != null && s.severity == Actor.Severity.ALERT) {
+                text = ownText("notifications.motion.tier_alert", text);
+            }
+            return text != null && canDraw(paint, text) ? text : english;
+        } catch (Throwable t) {
+            return english;
+        }
+    }
+
+    /**
+     * Paint.hasGlyph is false for a multi-char string that is not one ligature and for a space,
+     * so test each base char; marks and spaces follow their script.
+     */
+    private static boolean canDraw(Paint paint, String text) {
+        for (int i = 0; i < text.length(); ) {
+            int cp = text.codePointAt(i);
+            i += Character.charCount(cp);
+            int type = Character.getType(cp);
+            if (Character.isWhitespace(cp) || Character.isSpaceChar(cp)
+                    || type == Character.NON_SPACING_MARK || type == Character.COMBINING_SPACING_MARK
+                    || type == Character.ENCLOSING_MARK) continue;
+            if (!paint.hasGlyph(new String(Character.toChars(cp)))) return false;
+        }
+        return true;
+    }
+
+    /** The active locale's own text, or null: never the English fallback or a raw key. */
+    private static String ownText(String key, Object... args) {
+        if (!Messages.hasOwnTranslation(key)) return null;
+        String v = Messages.get(key, args);
+        return v == null || v.isEmpty() || v.equals(key) ? null : v;
     }
 
     private static int severityColor(Actor.Severity sev) {
