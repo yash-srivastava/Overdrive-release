@@ -340,6 +340,22 @@
                         </div>
                         <div class="setting-hint" id="operatingModeHint" data-i18n="surveillance.operating_mode_hint_on_off">Overdrive keeps watching while parked — surveillance and background monitoring stay active. Uses a little battery overnight.</div>
 
+                        <!-- DiLink 5 camera mode + On & Off + parked keep-alive OFF: on these
+                             head units the car suspends ~5 min after switch-off and the
+                             Android-side holds alone end in a hard power cut. Recommend the
+                             keep-alive; the button runs its normal consent dialog. Visibility
+                             driven by SurvSettings.applyDi5SentryKeepAliveNotice(). -->
+                        <div class="info-box-note" id="di5SentryKeepAliveNotice" style="display:none;margin-top:12px;">
+                            <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                            <div class="info-note setting-stack" style="border:0;padding:0;">
+                                <div class="setting-info has-hint">
+                                    <div class="setting-hint" data-i18n="surveillance.di5_sentry_keepalive_note">On DiLink 5, surveillance while parked needs DiLink 5 parked keep-alive. Without it the car cuts power to the head unit shortly after you park, so recording stops and the next start is a cold boot.</div>
+                                    <div class="setting-desc" data-i18n="surveillance.di5_parked_keepalive_desc">For DiLink 5 head units, with any camera mode. Helps keep the head unit and vehicle systems awake while parked, without BYD Cloud or internet access. Uses more 12V battery and depends on the vehicle firmware; verify parked ADB and camera availability on your vehicle. Stops below the voltage cutoff and stays off until the car is switched on or charging is detected.</div>
+                                </div>
+                                <button class="btn btn-secondary" style="margin-top:8px;width:auto;align-self:flex-start;justify-self:start;" onclick="SurvSettings.enableDi5ParkedKeepAliveFromNotice()" data-i18n="surveillance.di5_sentry_keepalive_enable">Enable parked keep-alive</button>
+                            </div>
+                        </div>
+
                         <!-- Shown only in "On Only" mode: the settings below govern
                              post-vehicle-OFF surveillance, which is disabled when the head
                              unit is set to sleep after the car is off. Visibility driven by
@@ -1938,7 +1954,7 @@
     <script src="../shared/update-flow.js?v=7"></script>
     <script src="../shared/storage-budget.js?v=9"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
-    <script src="../shared/surveillance.js?v=statusoverlay2"></script>
+    <script src="../shared/surveillance.js?v=di5sentrynotice1"></script>
     <script src="../shared/safe-locations.js?v=6"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
     <script src="../shared/parking-settings.js?v=7"></script>
