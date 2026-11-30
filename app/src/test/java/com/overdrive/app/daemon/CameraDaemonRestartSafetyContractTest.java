@@ -82,18 +82,10 @@ public class CameraDaemonRestartSafetyContractTest {
     }
 
     @Test
-    public void everyScopedExternalKillRequiresPrepareRestart()
+    public void settingsAndTelegramRestartsRequirePrepareRestart()
             throws IOException {
         String activity = readRepositoryFile(
                 "app/src/main/java/com/overdrive/app/ui/MainActivity.kt");
-        int reconfigure = activity.indexOf("private fun performCameraReconfigure()");
-        int reconfigureEnd = activity.indexOf(
-                "// ==================== Battery Health", reconfigure);
-        String reconfigureBody = activity.substring(reconfigure, reconfigureEnd);
-        assertTrue(reconfigureBody.contains(
-                "restartCameraDaemonForCameraSettings()"));
-        assertFalse(reconfigureBody.contains("killDaemon("));
-
         int settingsRestart = activity.indexOf(
                 "private fun restartCameraDaemonForCameraSettings()");
         int settingsRestartEnd = activity.indexOf(

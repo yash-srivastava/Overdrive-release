@@ -1019,10 +1019,9 @@
              the second pipeline (OemDashcamPipeline) opens for the forward
              dashcam sensor. Auto infers (pano XOR 1) when pano is 0 or 1
              (Seal: pano=1 -> dashcam=0; Tang: pano=0 -> dashcam=1). Persists
-             to camera.oemDashcamCameraId / oemDashcamManualOverride via
-             UnifiedConfigManager.updateSection — same direct-write shape
-             MainActivity.performCameraReconfigure uses, since the daemon
-             reads these on next pipeline init. -->
+             to camera.oemDashcamCameraId / oemDashcamManualOverride through
+             CameraConfigResolver. The daemon reads them on its next pipeline
+             initialization. -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

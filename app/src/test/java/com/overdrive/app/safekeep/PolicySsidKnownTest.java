@@ -58,13 +58,20 @@ public class PolicySsidKnownTest {
     }
 
     @Test
-    public void emptyAndUnknownMarkersAlsoDeferToLan() throws Exception {
+    public void emptyAndExactUnknownMarkersAlsoDeferToLan() throws Exception {
         SafeKeepConfig cfg = config("Home");
-        assertTrue(Policy.atHome(cfg, snap(""), true));
-        assertFalse(Policy.atHome(cfg, snap(""), false));
-        assertTrue(Policy.atHome(cfg, snap("<unknown ssid>"), true));
-        assertTrue(Policy.atHome(cfg, snap("Unknown-Guest"), true));
-        assertFalse(Policy.atHome(cfg, snap("<unknown ssid>"), false));
+        for (String ssid : new String[]{
+                "", "<none>", "<unknown ssid>", "<unknown>", "unknown ssid", "unknown"}) {
+            assertTrue(ssid, Policy.atHome(cfg, snap(ssid), true));
+            assertFalse(ssid, Policy.atHome(cfg, snap(ssid), false));
+        }
+    }
+
+    @Test
+    public void legitimateNamesContainingUnknownRemainKnownForeignNetworks() throws Exception {
+        SafeKeepConfig cfg = config("Home");
+        assertFalse(Policy.atHome(cfg, snap("Unknown-Guest"), true));
+        assertFalse(Policy.atHome(cfg, snap("My unknown network"), true));
     }
 
     @Test

@@ -779,7 +779,6 @@
     <string name="toast_failed_to_save_short">Failed to save</string>
     <string name="toast_failed_with_message">Failed: %1$s</string>
     <string name="toast_camera_id_set">Camera %1$d set — next ACC cycle</string>
-    <string name="toast_clearing_camera_config">Clearing camera config…</string>
     <string name="toast_restarting_camera_daemon">Restarting camera daemon…</string>
     <string name="toast_camera_daemon_restarting">Camera daemon restarting with full probe</string>
     <string name="toast_camera_restart_failed">Config cleared but daemon restart failed. Please restart manually.</string>

@@ -12,7 +12,6 @@ import com.overdrive.app.storage.H2StoreFaults
 import java.io.File
 import java.sql.Connection
 import java.sql.DriverManager
-import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.util.UUID
 import java.util.concurrent.Executors
