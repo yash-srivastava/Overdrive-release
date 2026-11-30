@@ -224,7 +224,7 @@ public class CameraDaemonRestartSafetyContractTest {
         int parkTerminate = daemon.indexOf(
                 "private static boolean parkTerminate(long expectedGeneration)");
         int drain = daemon.indexOf("drainDueNowResult(12_000L)", parkTerminate);
-        int modeGuard = daemon.indexOf("isVehicleOnOnlyMode()", drain);
+        int modeGuard = daemon.indexOf("isParkedSentryHoldSuppressed()", drain);
         int commit = daemon.indexOf("commitShutdownIfQuiescent", modeGuard);
         assertTrue(parkTerminate >= 0);
         assertTrue(drain > parkTerminate);

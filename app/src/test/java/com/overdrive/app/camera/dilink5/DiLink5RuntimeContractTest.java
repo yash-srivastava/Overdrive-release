@@ -298,7 +298,7 @@ public class DiLink5RuntimeContractTest {
         assertTrue(keepalive.contains(
                 ".refreshActiveModeFromCommittedMarker()"));
         assertTrue(keepalive.contains(
-                ".isVehicleOnOnlyModeSnapshot()"));
+                ".isParkedSentryHoldSuppressedSnapshot()"));
         String markerRead = platform.substring(
                 platform.indexOf("private static String readMode(String path)"),
                 platform.indexOf(

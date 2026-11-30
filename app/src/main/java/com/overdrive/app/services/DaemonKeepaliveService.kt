@@ -109,7 +109,7 @@ class DaemonKeepaliveService : Service() {
         // cold AVM request never parses the same config twice on the main thread.
         val onOnlySnapshot =
             com.overdrive.app.config.UnifiedConfigManager
-                .isVehicleOnOnlyModeSnapshot()
+                .isParkedSentryHoldSuppressedSnapshot()
         startupOnOnlySnapshot = onOnlySnapshot
         acquireWakeLock()
         registerScreenOffReceiver()
@@ -173,7 +173,7 @@ class DaemonKeepaliveService : Service() {
             startupSnapshot
         } else {
             com.overdrive.app.config.UnifiedConfigManager
-                .isVehicleOnOnlyModeSnapshot()
+                .isParkedSentryHoldSuppressedSnapshot()
         }
         val diLink5AvmCompletion =
             com.overdrive.app.camera.dilink5.TsAvmCoordinator.RequestCompletion {
@@ -603,7 +603,7 @@ class DaemonKeepaliveService : Service() {
                         // the daemon stack is being terminated (reaper + parkTerminate), so
                         // the app must also stop keeping itself/anything alive.
                         if (com.overdrive.app.config.UnifiedConfigManager
-                                .isVehicleOnOnlyModeSnapshot()) {
+                                .isParkedSentryHoldSuppressedSnapshot()) {
                             Log.i(TAG, "onOnly + ACC_OFF — full app-side standdown (release wakelock, stop health-check, cancel revival, stop service)")
                             parkStanddown(applicationContext)
                         }
@@ -613,7 +613,7 @@ class DaemonKeepaliveService : Service() {
                         // only release the wakelock here (safe — moot while ACC powers the
                         // AP). Do NOT do the heavy standdown on a mere screen-off.
                         if (com.overdrive.app.config.UnifiedConfigManager
-                                .isVehicleOnOnlyModeSnapshot()) {
+                                .isParkedSentryHoldSuppressedSnapshot()) {
                             Log.i(TAG, "onOnly + SCREEN_OFF — releasing keep-alive wakelock (secondary)")
                             releaseWakeLock()
                         }

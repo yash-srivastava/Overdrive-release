@@ -4526,6 +4526,51 @@ object UnifiedConfigManager {
             com.overdrive.app.ui.model.ParkedShutdown.isSocCutoffLatched()
 
     /**
+     * DiLink 5 ingestion mode with "DiLink 5 parked keep-alive" off (#1588). There the car
+     * suspends the head unit to RAM about 5 minutes after switch-off regardless of wake locks;
+     * when sentry's parked holds (core wake lock, userActivity keep-alive, RTC_WAKEUP revival)
+     * wake it back out, the car's power manager hard-cuts the head unit (boot reason
+     * shutdown,carpower) and sentry loses the park anyway. Sentry must then let the car sleep
+     * the way "Vehicle ON only" does.
+     */
+    @JvmStatic
+    fun isDi5SentryWithoutKeepAlive(): Boolean =
+        try { isDi5SentryWithoutKeepAlive(loadConfig()) } catch (t: Throwable) { false }
+
+    @JvmStatic
+    fun isDi5SentryWithoutKeepAlive(root: JSONObject?): Boolean {
+        if (root == null) return false
+        val mode = root.optJSONObject("camera")?.optString("cameraMode", "")
+            ?.trim()?.lowercase(java.util.Locale.US)
+        if (mode != "dilink5") return false
+        return root.optJSONObject("surveillance")?.optBoolean("di5ParkedKeepAlive", false) != true
+    }
+
+    /**
+     * Whether sentry's parked holds stay off while the car is off: "Vehicle ON only", the
+     * low-battery cutoff latch, or DiLink 5 without parked keep-alive. Use this (not
+     * [isVehicleOnOnlyMode]) for the wake lock, keep-alive loop, revival chain and parked
+     * camera teardown; proximity and remote access keep reading [isVehicleOnOnlyMode].
+     */
+    @JvmStatic
+    fun isParkedSentryHoldSuppressed(): Boolean =
+        isVehicleOnOnlyMode() || isDi5SentryWithoutKeepAlive()
+
+    /** [isParkedSentryHoldSuppressed] from the lock-free snapshot read. */
+    @JvmStatic
+    fun isParkedSentryHoldSuppressedSnapshot(): Boolean {
+        if (isVehicleOnOnlyModeSnapshot()) return true
+        return try {
+            val file = File(CONFIG_PATH)
+            val length = file.length()
+            file.isFile && length > 0L && length <= LIFECYCLE_SNAPSHOT_MAX_BYTES &&
+                isDi5SentryWithoutKeepAlive(JSONObject(file.readText()))
+        } catch (t: Throwable) {
+            false
+        }
+    }
+
+    /**
      * Lock-free, fail-open snapshot for lifecycle entry points that run on the
      * Android main thread before a service intent can be delivered.
      *
