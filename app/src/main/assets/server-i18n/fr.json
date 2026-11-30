@@ -326,6 +326,7 @@
     "surveillance_camera_config_persist_failed": "Impossible d'enregistrer la configuration de la caméra (droits du système de fichiers ?)",
     "surveillance_dilink4_options_persist_failed": "Impossible d'enregistrer les options de compatibilité DiLink 4",
     "surveillance_camera_mode_persist_failed": "Impossible d'enregistrer le mode caméra (droits du système de fichiers ?)",
+    "streaming_combined_view_unsupported": "Le flux combiné AVM et DVR n'est pas pris en charge par ce véhicule",
     "external_storage_cleanup_paused_sd_format": "Nettoyage suspendu pendant le formatage de la carte SD",
     "external_storage_cleanup_not_enabled": "Le nettoyage n'est pas activé",
     "external_storage_force_cleanup_disabled": "Le nettoyage du stockage externe est désactivé",

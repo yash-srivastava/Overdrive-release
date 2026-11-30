@@ -87,6 +87,7 @@
     "streaming_start_failed_with_detail": "Failed to start pipeline: {0}",
     "streaming_enable_failed_with_detail": "Failed to enable streaming: {0}",
     "streaming_invalid_view_mode": "Invalid view mode. Use 0=Mosaic, 1=Front, 2=Right, 3=Rear, 4=Left, 5=OEM Dashcam",
+    "streaming_combined_view_unsupported": "Combined AVM and DVR streaming is not supported on this vehicle",
     "surveillance_all_classes_off": "This save would disable all object classes, turning AI detection off entirely. Confirm to proceed.",
     "surveillance_invalid_quadrant_id": "Invalid quadrant ID",
     "surveillance_invalid_quadrant_with_id": "Invalid quadrant: {0}",
