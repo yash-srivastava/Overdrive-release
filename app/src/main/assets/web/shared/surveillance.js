@@ -113,7 +113,7 @@ BYD.surveillance = {
         // every ignition. assistOffAvailable comes from the server and is true only
         // in DiLink 5 mode with the model EXPLICITLY confirmed as the Sealion 7; the
         // rows stay disabled otherwise. Immediate-save, never part of the Apply diff.
-        assistOff: { cpd: false, lda: false, elka: false, dms: false },
+        assistOff: { cpd: false, lda: false, elka: false, dms: false, slw: false },
         assistOffAvailable: false,
         // D50F head units: only the DMS row applies (server flag).
         assistOffDmsAvailable: false,
@@ -2861,7 +2861,8 @@ BYD.surveillance = {
      * POST /api/surveillance/config {assistOff: {<control>: on}}; the app
      * process applies it on the next ACC-ON transition.
      */
-    _assistOffControls: ['cpd', 'lda', 'elka', 'dms'],
+    // 'slw' is D50F-only (shown only with assistOffDmsAvailable).
+    _assistOffControls: ['cpd', 'lda', 'elka', 'dms', 'slw'],
 
     _assistOffInputId(control) {
         return 'survAssistOff' + control.charAt(0).toUpperCase() + control.slice(1);
@@ -2873,7 +2874,7 @@ BYD.surveillance = {
 
     _setAssistOffLocal(control, on) {
         if (!this.config.assistOff || typeof this.config.assistOff !== 'object') {
-            this.config.assistOff = { cpd: false, lda: false, elka: false, dms: false };
+            this.config.assistOff = { cpd: false, lda: false, elka: false, dms: false, slw: false };
         }
         this.config.assistOff[control] = (on === true);
     },
@@ -3000,19 +3001,20 @@ BYD.surveillance = {
      */
     applyAssistOffUI() {
         const available = this.config.assistOffAvailable === true;
-        // D50F: only the DMS row is offered; the other rows are hidden.
+        // D50F: only the DMS and SLW rows are offered; the other rows are hidden.
         const dmsOnly = !available && this.config.assistOffDmsAvailable === true;
+        const d50fRow = function (control) { return control === 'dms' || control === 'slw'; };
         const self = this;
         this._assistOffControls.forEach(function (control) {
             const toggle = document.getElementById(self._assistOffInputId(control));
             if (!toggle) return;
-            const on = available || (dmsOnly && control === 'dms');
+            const on = (available && control !== 'slw') || (dmsOnly && d50fRow(control));
             toggle.checked = self._assistOffEnabled(control);
             toggle.disabled = !on;
             const row = toggle.closest ? toggle.closest('.setting-row') : null;
             if (row) {
                 row.style.opacity = on ? '' : '0.6';
-                row.style.display = dmsOnly && control !== 'dms' ? 'none' : '';
+                row.style.display = (dmsOnly ? !d50fRow(control) : control === 'slw') ? 'none' : '';
             }
         });
         this._setAssistOffText('survAssistOffSection', dmsOnly

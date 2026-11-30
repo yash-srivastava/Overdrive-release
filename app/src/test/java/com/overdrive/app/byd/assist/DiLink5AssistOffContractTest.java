@@ -285,7 +285,7 @@ public class DiLink5AssistOffContractTest {
         assertTrue(script.contains("this._writeJson('/api/surveillance/config', body)"));
         assertTrue(script.contains("applyAssistOffUI() {"));
         assertTrue(script.contains("this.config.assistOffAvailable === true"));
-        assertTrue(script.contains("assistOff: { cpd: false, lda: false, elka: false, dms: false }"));
+        assertTrue(script.contains("assistOff: { cpd: false, lda: false, elka: false, dms: false, slw: false }"));
         String english = read("app/src/main/assets/web/i18n/en.json");
         String hebrew = read("app/src/main/assets/web/i18n/he.json");
         assertTrue(english.contains("\"assist_off_cpd_desc\": \"For cars with no cabin-camera CPD switch, such as the Sealion 7 model:"));

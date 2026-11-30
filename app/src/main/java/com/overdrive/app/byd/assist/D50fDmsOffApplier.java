@@ -28,6 +28,14 @@ import java.util.concurrent.atomic.AtomicLong;
  * runtime, so the CAN-FD or classic variant is whatever the framework picked. Runs once per
  * ignition, only while stationary, only for switches that read ON, and verifies by readback.
  * Uses the same {@code assistOffDms} opt-in as the Sealion 7 profile.
+ *
+ * <p>Works in any ingestion mode (#1252): on a Seal D50F the DiLink 5 mode breaks the cameras,
+ * so the Default mode must carry this too. Off DiLink 5 the SDK classes are on the normal app
+ * loader ({@link Dilink5SdkInjector#ensure} is a no-op there).
+ *
+ * <p>Also offers {@code assistOffSlw}: the speed-limit warning off at every ignition, through
+ * {@link BydDataCollector#setSpeedLimitWarning} (the same route as the automation action) and
+ * confirmed by {@link BydDataCollector#readSpeedLimitWarningNow}.
  */
 public final class D50fDmsOffApplier {
 
@@ -43,6 +51,11 @@ public final class D50fDmsOffApplier {
     private static final int ATTEMPTS = 3;
     // The settings app spaces writes to one ECU group by 200 ms; these share a group.
     private static final long WRITE_GAP_MS = 300L;
+    /** Re-check after a verified SLW off, in case the car restores it late in start-up. */
+    static final long SLW_RECHECK_MS = 15_000L;
+
+    /** D50F-only opt-in (vehicle section); not part of the Sealion 7 profile's controls. */
+    public static final String KEY_SLW = "assistOffSlw";
 
     /** One switch: label, status id field, set id field, raw OFF value to write. */
     private static final String[][] SWITCHES = {
@@ -62,13 +75,16 @@ public final class D50fDmsOffApplier {
 
     /** True on D50F head units ({@code Build.MODEL} like {@code D50F_LC}). */
     public static boolean isD50fPlatform() {
-        String model = Build.MODEL;
+        return isD50fModel(Build.MODEL);
+    }
+
+    static boolean isD50fModel(String model) {
         return model != null && model.trim().toUpperCase(Locale.US).startsWith("D50F");
     }
 
-    /** Whether the DMS-off toggle applies to this head unit (DiLink 5 mode on D50F). */
+    /** Whether the DMS / SLW off toggles apply to this head unit (D50F, any ingestion mode). */
     public static boolean available() {
-        return DiLink5Platform.isSelected() && isD50fPlatform();
+        return isD50fPlatform();
     }
 
     public static void onAccOn(Context context) {
@@ -96,7 +112,7 @@ public final class D50fDmsOffApplier {
             if (evaluatedCycle == cycle) return;
             evaluatedCycle = cycle;
         }
-        if (!optedIn()) return;
+        if (!optedInDms() && !optedInSlw()) return;
         Context app = context.getApplicationContext() != null
                 ? context.getApplicationContext() : context;
         synchronized (LOCK) {
@@ -113,60 +129,133 @@ public final class D50fDmsOffApplier {
         }
     }
 
-    private static boolean optedIn() {
+    private static boolean optedInDms() {
+        return optedIn(DiLink5AssistOffProfile.KEY_DMS);
+    }
+
+    private static boolean optedInSlw() {
+        return optedIn(KEY_SLW);
+    }
+
+    private static boolean optedIn(String key) {
         try {
-            return UnifiedConfigManager.getVehicle()
-                    .optBoolean(DiLink5AssistOffProfile.KEY_DMS, false);
+            return UnifiedConfigManager.getVehicle().optBoolean(key, false);
         } catch (Throwable unreadable) {
             return false;
         }
     }
 
     private static void run(Context context, long cycle, String trigger) {
-        logger.info("D50F DMS off: cycle " + cycle + " (" + trigger + ")");
+        logger.info("D50F DMS off: cycle " + cycle + " (" + trigger + ", mode "
+                + (DiLink5Platform.isSelected() ? "DiLink 5" : "default") + ")");
         try {
-            if (!Dilink5SdkInjector.ensure(context)) {
-                logger.warn("D50F DMS off: skipped: SDK not loaded");
-                return;
-            }
-            int[][] ids = resolveIds();
-            Integer studyId = settingId("SETTING_DMS_STUDY_CONFIG");
-            if (ids == null || studyId == null) {
-                logger.warn("D50F DMS off: skipped: DMS feature ids not in this framework");
-                return;
-            }
-            Object device = BydDeviceHelper.getDevice(SETTING_DEVICE, context);
-            if (device == null) {
-                logger.warn("D50F DMS off: skipped: setting device unavailable");
-                return;
-            }
-            // Ready = the car reports a DMS (the settings page's own visibility check) and the
-            // car is stationary.
-            long start = SystemClock.elapsedRealtime();
-            while (true) {
-                if (!current(cycle)) return;
-                int study = read(device, studyId);
-                String motion = motion();
-                if (study == 1 && motion == null) break;
-                if (SystemClock.elapsedRealtime() - start >= READY_DEADLINE_MS) {
-                    logger.warn("D50F DMS off: skipped: not ready (dms config=" + study
-                            + (motion != null ? ", " + motion : "") + ")");
-                    return;
-                }
-                Thread.sleep(POLL_MS);
-            }
-            for (int i = 0; i < SWITCHES.length; i++) {
-                if (!applyOne(device, cycle, SWITCHES[i][0], ids[i][0], ids[i][1],
-                        Integer.parseInt(SWITCHES[i][3]))) {
-                    return;
-                }
-            }
+            if (optedInDms()) runDms(context, cycle);
+            if (optedInSlw()) runSlw(cycle);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             logger.info("D50F DMS off: interrupted (ACC OFF)");
         } catch (Throwable failure) {
             logger.warn("D50F DMS off: aborted: " + failure);
         }
+    }
+
+    private static void runDms(Context context, long cycle) throws InterruptedException {
+        if (!Dilink5SdkInjector.ensure(context)) {
+            logger.warn("D50F DMS off: skipped: SDK not loaded");
+            return;
+        }
+        int[][] ids = resolveIds();
+        Integer studyId = settingId("SETTING_DMS_STUDY_CONFIG");
+        if (ids == null || studyId == null) {
+            logger.warn("D50F DMS off: skipped: DMS feature ids not in this framework");
+            return;
+        }
+        Object device = BydDeviceHelper.getDevice(SETTING_DEVICE, context);
+        if (device == null) {
+            logger.warn("D50F DMS off: skipped: setting device unavailable");
+            return;
+        }
+        // Ready = the car reports a DMS (the settings page's own visibility check) and the
+        // car is stationary.
+        long start = SystemClock.elapsedRealtime();
+        while (true) {
+            if (!current(cycle)) return;
+            int study = read(device, studyId);
+            String motion = motion();
+            if (study == 1 && motion == null) break;
+            if (SystemClock.elapsedRealtime() - start >= READY_DEADLINE_MS) {
+                logger.warn("D50F DMS off: skipped: not ready (dms config=" + study
+                        + (motion != null ? ", " + motion : "") + ")");
+                return;
+            }
+            Thread.sleep(POLL_MS);
+        }
+        for (int i = 0; i < SWITCHES.length; i++) {
+            if (!applyOne(device, cycle, SWITCHES[i][0], ids[i][0], ids[i][1],
+                    Integer.parseInt(SWITCHES[i][3]))) {
+                return;
+            }
+        }
+    }
+
+    /** Speed-limit warning off: wait for a readable state while stationary, write, verify. */
+    private static void runSlw(long cycle) throws InterruptedException {
+        BydDataCollector collector = BydDataCollector.getInstance();
+        long start = SystemClock.elapsedRealtime();
+        Boolean state;
+        while (true) {
+            if (!current(cycle) || !optedInSlw()) return;
+            state = collector.readSpeedLimitWarningNow();
+            if (state != null && motion() == null) break;
+            if (SystemClock.elapsedRealtime() - start >= READY_DEADLINE_MS) {
+                String motion = motion();
+                logger.warn("D50F SLW off: skipped: not ready (state="
+                        + (state == null ? "unreadable" : state ? "on" : "off")
+                        + (motion != null ? ", " + motion : "") + ")");
+                return;
+            }
+            Thread.sleep(POLL_MS);
+        }
+        if (!slwOff(collector, cycle, state)) return;
+        // The car may restore SLW a few seconds into start-up; look once more.
+        Thread.sleep(SLW_RECHECK_MS);
+        if (!current(cycle) || !optedInSlw()) return;
+        Boolean later = collector.readSpeedLimitWarningNow();
+        if (Boolean.TRUE.equals(later)) {
+            logger.info("D50F SLW off: car turned it back on, writing again");
+            slwOff(collector, cycle, later);
+        }
+    }
+
+    /** False when the run must stop (moving, superseded, opt-in cleared). */
+    private static boolean slwOff(BydDataCollector collector, long cycle, Boolean state)
+            throws InterruptedException {
+        if (Boolean.FALSE.equals(state)) {
+            logger.info("D50F SLW off: already off");
+            return true;
+        }
+        for (int attempt = 1; attempt <= ATTEMPTS; attempt++) {
+            if (!current(cycle) || !optedInSlw()) return false;
+            String motion = motion();
+            if (motion != null) {
+                logger.warn("D50F SLW off: stopped: " + motion);
+                return false;
+            }
+            boolean sent = collector.setSpeedLimitWarning(false);
+            logger.info("D50F SLW off: set attempt " + attempt + " -> " + sent);
+            long until = SystemClock.elapsedRealtime() + READBACK_MS;
+            do {
+                Thread.sleep(500L);
+                if (Boolean.FALSE.equals(collector.readSpeedLimitWarningNow())) {
+                    logger.info("D50F SLW off: verified off");
+                    return true;
+                }
+            } while (SystemClock.elapsedRealtime() < until);
+            Thread.sleep(2_000L);
+        }
+        logger.warn("D50F SLW off: not confirmed, readback "
+                + collector.readSpeedLimitWarningNow());
+        return true;
     }
 
     /** Returns false when the whole run must stop (moving, superseded, opt-in cleared). */
@@ -179,7 +268,7 @@ public final class D50fDmsOffApplier {
         }
         for (int attempt = 1; attempt <= ATTEMPTS; attempt++) {
             if (!current(cycle)) return false;
-            if (!optedIn()) {
+            if (!optedInDms()) {
                 logger.info("D50F DMS off: opt-in turned off, stopping");
                 return false;
             }

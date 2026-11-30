@@ -6092,10 +6092,22 @@ public class BydDataCollector {
             if (isOn) {
                 com.overdrive.app.byd.assist.DiLink5AssistOffApplier.onAccOn(
                         context, pollSchedulerGeneration.get());
-                com.overdrive.app.byd.assist.D50fDmsOffApplier.onAccOn(context);
             } else {
                 com.overdrive.app.byd.assist.DiLink5AssistOffApplier.onAccOff();
-                com.overdrive.app.byd.assist.D50fDmsOffApplier.onAccOff();
+            }
+        }
+        // D50F DMS / SLW off (#1252) runs in any ingestion mode: on DiLink 5 from the app-process
+        // producer, otherwise from this (daemon) collector, never both. A repeated ON without an
+        // edge (e.g. the first ACC ON after a daemon start, while accIsOn still holds its default)
+        // gives the current cycle its single run; the applier is idempotent per cycle.
+        if (com.overdrive.app.byd.assist.D50fDmsOffApplier.isD50fPlatform()
+                && (isDiLink5Vehicle() ? isDiLink5ProducerActive() : !isMainAppProcess())) {
+            if (!isOn) {
+                if (wasOn) com.overdrive.app.byd.assist.D50fDmsOffApplier.onAccOff();
+            } else if (!wasOn) {
+                com.overdrive.app.byd.assist.D50fDmsOffApplier.onAccOn(context);
+            } else {
+                com.overdrive.app.byd.assist.D50fDmsOffApplier.onProducerStarted(context);
             }
         }
         if (isDiLink5ProducerActive()) startFastDynamicsPoll();
@@ -23542,6 +23554,32 @@ public class BydDataCollector {
     }
 
     /** First per-frame getter that reads 0 (off) or 1 (on); UNAVAILABLE when none does. */
+    /**
+     * Fresh speed-limit-warning state: true on, false off, null when the car gives no clean
+     * reading. Same reads as the poll (DiPilot on DiLink 5, the SLW switch id otherwise); the
+     * ISLA id is not used, its on/off encoding is unsettled.
+     */
+    public Boolean readSpeedLimitWarningNow() {
+        try {
+            if (isDiLink5Vehicle()) {
+                Object dp = ensureDiLink5DiPilotDevice();
+                if (dp == null || !BydDeviceHelper.isDiLink5AdapterReady(
+                        context, dp, "getCarAssistAdapterManager")) {
+                    return null;
+                }
+                int v = readDiLink5SpeedLimitState(dp,
+                        "getIntelligentSpeedLimitAlert2B4State", "getIntelligentSpeedLimitAlert2D5State");
+                return v == 0 || v == 1 ? Boolean.valueOf(v == 1) : null;
+            }
+            Object device = ensureAdasDevice();
+            if (device == null) return null;
+            int slw = BydDeviceHelper.callGetSingle(device, BydFeatureIds.ADAS_SLW_FUNC_SWITCH_STATE);
+            return slw == 1 || slw == 2 ? Boolean.valueOf(slw == 2) : null;
+        } catch (Throwable unreadable) {
+            return null;
+        }
+    }
+
     private static int readDiLink5SpeedLimitState(Object dp, String... getters) {
         for (String getter : getters) {
             int v = readDiLink5DiPilotSwitch(dp, getter);

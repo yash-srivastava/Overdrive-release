@@ -778,15 +778,19 @@ public class SurveillanceApiHandler {
         // modelSource=unset renderer default); the toggles stay disabled otherwise.
         org.json.JSONObject vehicleConfig =
                 com.overdrive.app.config.UnifiedConfigManager.getVehicle();
-        config.put("assistOff",
-                com.overdrive.app.byd.assist.DiLink5AssistOffProfile
-                        .fromVehicle(vehicleConfig).toJson());
+        org.json.JSONObject assistOffJson = com.overdrive.app.byd.assist.DiLink5AssistOffProfile
+                .fromVehicle(vehicleConfig).toJson();
+        // D50F-only speed-limit warning opt-in, kept out of the Sealion 7 profile's controls.
+        assistOffJson.put("slw", vehicleConfig.optBoolean(
+                com.overdrive.app.byd.assist.D50fDmsOffApplier.KEY_SLW, false));
+        config.put("assistOff", assistOffJson);
         config.put("assistOffAvailable",
                 com.overdrive.app.byd.assist.DiLink5AssistOffGate.modelConfirmedForProfile(
                         com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected(),
                         vehicleConfig.optString("modelId", ""),
                         vehicleConfig.optString("modelSource", "")));
-        // D50F head units: only the DMS toggle applies (D50fDmsOffApplier).
+        // D50F head units, any ingestion mode: only the DMS and SLW toggles apply
+        // (D50fDmsOffApplier).
         config.put("assistOffDmsAvailable",
                 com.overdrive.app.byd.assist.D50fDmsOffApplier.available());
         // HV-battery SoC surveillance cutoff (%). Lives in the "power" section
@@ -1883,10 +1887,15 @@ public class SurveillanceApiHandler {
                                     assistOff.optBoolean(control.key(), false));
                         }
                     }
+                    if (assistOff.has("slw")) {
+                        assistOffValues.put(
+                                com.overdrive.app.byd.assist.D50fDmsOffApplier.KEY_SLW,
+                                assistOff.optBoolean("slw", false));
+                    }
                 }
                 if (assistOffValues.isEmpty()) {
                     HttpResponse.sendJsonError(out,
-                            "assistOff must name at least one of cpd, lda, elka, dms");
+                            "assistOff must name at least one of cpd, lda, elka, dms, slw");
                     return;
                 }
                 boolean persisted = com.overdrive.app.config.UnifiedConfigManager
