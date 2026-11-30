@@ -3891,10 +3891,8 @@ open class MainActivity : AppCompatActivity() {
             val manualOverride = selectedId >= 0
             val probeOptIn = concurrentProbeSwitch?.isChecked ?: false
             saveOemDashcamButton.isEnabled = false
-            // Background thread for the UCM write — updateSection rewrites
-            // the whole JSON file and is not safe on the UI looper (per
-            // feedback_no_unified_writes_on_ui_thread.md). Mirrors the
-            // performCameraReconfigure pattern.
+            // Keep the config write off the UI looper: the resolver updates
+            // UnifiedConfigManager, which rewrites the complete JSON file.
             Thread {
                 val ok = try {
                     com.overdrive.app.camera.CameraConfigResolver
@@ -4508,34 +4506,6 @@ open class MainActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * Clear saved camera config and restart the camera daemon.
-     */
-    private fun performCameraReconfigure() {
-        Toast.makeText(this, getString(R.string.toast_clearing_camera_config), Toast.LENGTH_SHORT).show()
-        
-        Thread {
-            try {
-                // Clear the camera section from unified config
-                val emptyCameraConfig = org.json.JSONObject()
-                emptyCameraConfig.put("probedCameraId", -1)
-                emptyCameraConfig.put("probedSurfaceMode", -1)
-                com.overdrive.app.config.UnifiedConfigManager.updateSection("camera", emptyCameraConfig)
-                
-                runOnUiThread {
-                    // Reuse the guarded settings flow: it checkpoints the open
-                    // trip and aborts on any prepare-restart failure before the
-                    // launcher is allowed to SIGKILL the daemon.
-                    restartCameraDaemonForCameraSettings()
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    Toast.makeText(this, getString(R.string.toast_failed_with_message_x, e.message ?: ""), Toast.LENGTH_LONG).show()
-                }
-            }
-        }.start()
-    }
-    
     // ==================== Battery Health (SOH) Dialog ====================
 
     /**
