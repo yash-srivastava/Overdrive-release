@@ -1,6 +1,7 @@
 package com.overdrive.app.server;
 
 import com.overdrive.app.byd.RadioControl;
+import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.monitor.BoundedShell;
 import com.overdrive.app.monitor.NetworkMonitor;
 
@@ -10,8 +11,9 @@ import java.io.OutputStream;
 
 /**
  * The car's Wi-Fi client radio for the web dashboard (not the hotspot): GET /api/network/wifi
- * reports on/off, POST {enabled} switches it through {@link RadioControl}, which also keeps the
- * Wi-Fi keep-alive in step so an "off" isn't turned back on.
+ * reports radio state, GET /api/network/wifi/auto-enable reports the persisted keep-alive intent,
+ * and POST {enabled} switches it through {@link RadioControl}, which also keeps the Wi-Fi
+ * keep-alive in step so an "off" isn't turned back on.
  */
 final class WifiClientApiHandler {
 
@@ -20,6 +22,17 @@ final class WifiClientApiHandler {
     private WifiClientApiHandler() {}
 
     static boolean handle(String method, String path, String body, OutputStream out) throws Exception {
+        if ("/api/network/wifi/auto-enable".equals(path)) {
+            if (!"GET".equals(method)) {
+                HttpResponse.sendJsonNoCors(out, 405,
+                        "{\"success\":false,\"error\":\"Method not allowed\"}");
+                return true;
+            }
+            HttpResponse.sendJsonNoCors(out, new JSONObject()
+                    .put("success", true)
+                    .put("autoEnable", UnifiedConfigManager.isWifiAutoEnableEnabled()).toString());
+            return true;
+        }
         if (!"/api/network/wifi".equals(path)) return false;
         if ("GET".equals(method)) {
             NetworkMonitor.getNetworkInfo(); // Refresh stale cache before reading the network type.
@@ -44,7 +57,8 @@ final class WifiClientApiHandler {
             boolean ok = RadioControl.set(RadioControl.Radio.WIFI, (Boolean) requested);
             HttpResponse.sendJsonNoCors(out, ok ? 200 : 500, new JSONObject()
                     .put("success", ok)
-                    .put("enabled", requested).toString());
+                    .put("enabled", requested)
+                    .put("autoEnable", UnifiedConfigManager.isWifiAutoEnableEnabled()).toString());
             return true;
         }
         HttpResponse.sendJsonNoCors(out, 405, "{\"success\":false,\"error\":\"Method not allowed\"}");
