@@ -5404,6 +5404,9 @@
     "climate_preset_level_1": "Level 1",
     "climate_preset_level_2": "Level 2",
     "climate_preset_save": "Add climate preset to dashboard",
+    "climate_preset_edit": "Edit climate preset",
+    "climate_preset_edit_invalid": "This preset could not be read.",
+    "climate_preset_edit_missing": "This preset no longer exists. Cancel editing to add a new preset.",
     "climate_preset_need_name": "Enter a name for this preset.",
     "climate_preset_invalid_temp": "Choose a whole-number temperature from 17 to 31 °C, supported by both local and remote preconditioning.",
     "climate_preset_invalid_duration": "Choose a supported run time.",
@@ -5454,6 +5457,7 @@
     "qc_need_label": "Give the button a label.",
     "qc_save_failed": "Could not save dashboard buttons",
     "qc_saved": "Dashboard buttons saved",
+    "qc_saving": "Wait for the current dashboard button save to finish.",
     "act_ivi_reboot": "Reboot IVI",
     "not_loaded": "Could not read the saved key mappings — reload the page before changing them.",
     "qc_not_loaded": "Could not read the saved quick controls — reload the page before changing them."

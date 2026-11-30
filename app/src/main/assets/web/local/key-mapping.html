@@ -667,7 +667,7 @@
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l2-7 4 14 2-7h7"/><path d="M4 4h16v16H4z" opacity="0.25"/></svg>
-                            <span data-i18n="keymap.climate_preset_title">Climate preconditioning preset</span>
+                            <span id="kmClimatePresetTitle" data-i18n="keymap.climate_preset_title">Climate preconditioning preset</span>
                         </div>
                     </div>
                     <div class="card-body">
@@ -759,8 +759,11 @@
                         </div>
                         <div class="byd-action-row" style="margin-top:12px;">
                             <button class="btn btn-primary" id="kmClimatePresetSaveBtn" onclick="KM.saveClimatePreset()" style="flex:1;">
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px;"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
-                                <span data-i18n="keymap.climate_preset_save">Add climate preset to dashboard</span>
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px;"><polyline points="20 6 9 17 4 12"/></svg>
+                                <span id="kmClimatePresetSaveLabel" data-i18n="keymap.climate_preset_save">Add climate preset to dashboard</span>
+                            </button>
+                            <button class="btn btn-secondary" type="button" id="kmClimatePresetCancelBtn" onclick="KM.cancelClimatePresetEdit()" style="display:none;">
+                                <span data-i18n="common.cancel">Cancel</span>
                             </button>
                         </div>
                     </div>
@@ -776,7 +779,7 @@
     <script src="../shared/pwa-init.js?v=index1"></script>
     <script src="../shared/core.js?v=31"></script>
     <script src="../shared/update-flow.js?v=7"></script>
-    <script src="../shared/key-mapping.js?v=46"></script>
+    <script src="../shared/key-mapping.js?v=47"></script>
     <script src="../shared/cluster-projection.js?v=3"></script>
     <script>
         function toggleSidebar() {
