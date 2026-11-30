@@ -5,6 +5,7 @@ import com.overdrive.app.genai.GenAiAction;
 import com.overdrive.app.genai.GenAiConfig;
 import com.overdrive.app.genai.GenAiContext;
 import com.overdrive.app.genai.GenAiRuntime;
+import com.overdrive.app.genai.GenAiText;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.server.WebSocketFrames.Frame;
 import com.overdrive.app.server.WebSocketFrames.IdleReadTimeout;
@@ -39,8 +40,8 @@ public final class GenAiChatWebSocket {
             session.run(websocketKey, upgradedInput);
         } catch (Throwable error) {
             logger.warn("Streaming chat failed: " + error.getMessage());
-            session.sendFailure("stream_failed",
-                    "The streaming connection failed.");
+            session.sendFailure("stream_failed", GenAiText.get(
+                    "genai.chat_stream_failed", "The streaming connection failed."));
         } finally {
             session.close();
         }
@@ -77,12 +78,13 @@ public final class GenAiChatWebSocket {
             GenAiConfig config = GenAiConfig.fromUnifiedConfig();
             GenAiRuntime runtime = CameraDaemon.getGenAiRuntime();
             if (!config.enabled) {
-                sendFailure("genai_disabled", "GenAI is disabled.");
+                sendFailure("genai_disabled",
+                        GenAiText.get("genai.disabled", "GenAI is disabled."));
                 return;
             }
             if (!config.isConfigured() || runtime == null) {
-                sendFailure("genai_not_configured",
-                        "GenAI provider settings are incomplete.");
+                sendFailure("genai_not_configured", GenAiText.get(
+                        "genai.err_not_configured", "GenAI provider settings are incomplete."));
                 return;
             }
 
@@ -91,8 +93,8 @@ public final class GenAiChatWebSocket {
                     GenAiApiHandler.latestUserMessage(messages));
             String language = request.optString("language", "");
             if (GenAiContext.AUTOMATION_DRAFT.equals(snapshot.mode)) {
-                sendFailure("stream_not_supported",
-                        "Automation creation uses the validated draft flow.");
+                sendFailure("stream_not_supported", GenAiText.get("genai.chat_draft_not_streamed",
+                        "Automation creation uses the validated draft flow."));
                 return;
             }
             if (GenAiContext.VEHICLE_ACTION.equals(snapshot.mode)) {
@@ -116,7 +118,7 @@ public final class GenAiChatWebSocket {
                 } catch (GenAiRuntime.GenAiException e) {
                     if (!cancellation.isCancelled()
                             || !"request_cancelled".equals(e.code)) {
-                        sendFailure(e.code, e.getMessage());
+                        sendFailure(e.code, e.userMessage());
                     }
                 } finally {
                     finished.set(true);
@@ -153,7 +155,7 @@ public final class GenAiChatWebSocket {
             } catch (GenAiRuntime.GenAiException e) {
                 if (!cancellation.isCancelled()
                         || !"request_cancelled".equals(e.code)) {
-                    sendFailure(e.code, e.getMessage());
+                    sendFailure(e.code, e.userMessage());
                 }
             } finally {
                 finished.set(true);
@@ -180,8 +182,8 @@ public final class GenAiChatWebSocket {
                 return new JSONObject(new String(
                         frame.payload, StandardCharsets.UTF_8));
             }
-            sendFailure("request_timeout",
-                    "No chat request was received.");
+            sendFailure("request_timeout", GenAiText.get(
+                    "genai.chat_request_timeout", "No chat request was received."));
             return null;
         }
 
@@ -257,7 +259,7 @@ public final class GenAiChatWebSocket {
     private static String safeReason(String reason) {
         String value = reason == null ? "" : reason
                 .replace('\r', ' ').replace('\n', ' ').trim();
-        if (value.isEmpty()) return "GenAI request failed.";
+        if (value.isEmpty()) return GenAiText.get("genai.request_failed", "GenAI request failed.");
         return value.length() > 240
                 ? value.substring(0, 240) : value;
     }

@@ -11,6 +11,7 @@ import com.overdrive.app.genai.GenAiContext;
 import com.overdrive.app.genai.GenAiInsights;
 import com.overdrive.app.genai.GenAiRoutineLearner;
 import com.overdrive.app.genai.GenAiRuntime;
+import com.overdrive.app.genai.GenAiText;
 import com.overdrive.app.genai.GenAiVehicleHistory;
 import com.overdrive.app.genai.VoiceActionTokens;
 import com.overdrive.app.voice.daemon.VoiceExecutionPolicy;
@@ -153,7 +154,7 @@ public final class GenAiApiHandler {
                                 input.optString("language", ""))
                                 .toString());
             } catch (GenAiRuntime.GenAiException e) {
-                sendError(out, e.status, e.code, e.getMessage());
+                sendError(out, e.status, e.code, e.userMessage());
             }
             return true;
         }
@@ -376,7 +377,7 @@ public final class GenAiApiHandler {
                         input.optString("language", ""));
                 HttpResponse.sendJsonNoCors(out, response.toString());
             } catch (GenAiRuntime.GenAiException e) {
-                sendError(out, e.status, e.code, e.getMessage());
+                sendError(out, e.status, e.code, e.userMessage());
             }
             return true;
         }
@@ -388,7 +389,7 @@ public final class GenAiApiHandler {
                 HttpResponse.sendJsonNoCors(
                         out, runtime.testConnection().toString());
             } catch (GenAiRuntime.GenAiException e) {
-                sendError(out, e.status, e.code, e.getMessage());
+                sendError(out, e.status, e.code, e.userMessage());
             }
             return true;
         }
@@ -470,7 +471,7 @@ public final class GenAiApiHandler {
                 sendError(out, 422, "invalid_action_proposal",
                         e.getMessage());
             } catch (GenAiRuntime.GenAiException e) {
-                sendError(out, e.status, e.code, e.getMessage());
+                sendError(out, e.status, e.code, e.userMessage());
             }
             return true;
         }
@@ -686,7 +687,7 @@ public final class GenAiApiHandler {
             sendError(out, 422, "invalid_automation_draft",
                     e.getMessage());
         } catch (GenAiRuntime.GenAiException e) {
-            sendError(out, e.status, e.code, e.getMessage());
+            sendError(out, e.status, e.code, e.userMessage());
         }
     }
 
@@ -937,20 +938,9 @@ public final class GenAiApiHandler {
         return "";
     }
 
-    /**
-     * Localized user-facing text from server-i18n ({@code genai.<key>}).
-     * Falls back to the English literal when the catalog has no entry (for
-     * example in JVM unit tests), so the English wording is unchanged.
-     */
+    /** Localized user-facing text from server-i18n ({@code genai.<key>}); see {@link GenAiText}. */
     private static String text(String key, String english) {
-        try {
-            String full = "genai." + key;
-            String value = Messages.get(full);
-            return value == null || value.isEmpty() || full.equals(value)
-                    ? english : value;
-        } catch (Throwable ignored) {
-            return english;
-        }
+        return GenAiText.get("genai." + key, english);
     }
 
     /** Localizes a GenAiRoutineLearner error by its stable error code. */

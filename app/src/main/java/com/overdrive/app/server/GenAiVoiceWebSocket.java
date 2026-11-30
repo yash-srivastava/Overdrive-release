@@ -9,6 +9,7 @@ import com.overdrive.app.genai.GenAiConfig;
 import com.overdrive.app.genai.GenAiContext;
 import com.overdrive.app.genai.GenAiLiveSnapshot;
 import com.overdrive.app.genai.GenAiRuntime;
+import com.overdrive.app.genai.GenAiText;
 import com.overdrive.app.genai.GenAiVoiceCommand;
 import com.overdrive.app.genai.RealtimeConnectStats;
 import com.overdrive.app.genai.VoiceActionTokens;
@@ -223,7 +224,8 @@ public final class GenAiVoiceWebSocket {
                         && current.requestReplace("Replaced by a newer voice session")
                         && (ACTIVE.compareAndSet(current, session) || ACTIVE.compareAndSet(null, session));
                 if (!replaced) {
-                    session.failAndClose("Another AI voice session is already active", 1013, "busy");
+                    session.failAndCloseText("voice_busy",
+                            "Another AI voice session is already active", 1013, "busy");
                     return;
                 }
                 logger.info("Realtime voice: replaced a far-field session still in setup after "
@@ -689,6 +691,8 @@ public final class GenAiVoiceWebSocket {
         // The OkHttp listener only RECORDS into these; the session loop owns every client-visible
         // consequence (failed, stop, the one direct retry, the live transition).
         private volatile String providerFailure;
+        // providerFailure in the app language when OverDrive wrote it, for the Assistant page; else null.
+        private volatile String providerFailureText;
         private volatile String providerFailureCode;
         private volatile boolean live;
         private volatile long connectStartedAt;
@@ -824,7 +828,7 @@ public final class GenAiVoiceWebSocket {
             config = GenAiConfig.fromUnifiedConfig();
             runtime = CameraDaemon.getGenAiRuntime();
             if (!config.isRealtimeConfigured() || runtime == null) {
-                failAndClose(
+                failAndCloseText("voice_not_configured",
                         "Provider-native realtime voice is not configured",
                         1008, "not_configured");
                 return;
@@ -868,6 +872,7 @@ public final class GenAiVoiceWebSocket {
             socket.setSoTimeout(SETUP_POLL_MS);
             long startedAt = 0;
             long lastAudioAt = 0;
+            String stopText = null; // stopReason in the app language, for the Assistant page toast
 
             while (!stopRequested && !socket.isClosed()) {
                 long now = System.currentTimeMillis();
@@ -910,15 +915,19 @@ public final class GenAiVoiceWebSocket {
                         logger.warn(connectTimedOut(now) + "; failing (direct fallback "
                                 + (triedDirect ? "already tried" : farField && !"direct".equals(route)
                                         ? "off: realtimeDirectFallback=false" : "not applicable") + ")");
-                        failAndClose("AI voice could not connect (no answer from the network route within "
-                                + connectTimeoutMs / 1000 + " s" + (providerAttempt > 1
-                                        ? ", " + providerAttempt + " attempts" : "") + ")",
-                                1011, "connect_timeout");
+                        String seconds = String.valueOf(connectTimeoutMs / 1000);
+                        String attempts = String.valueOf(providerAttempt);
+                        boolean retried = providerAttempt > 1;
+                        failAndCloseText(retried ? "voice_connect_timeout_attempts" : "voice_connect_timeout",
+                                "AI voice could not connect (no answer from the network route within "
+                                        + seconds + " s" + (retried ? ", " + attempts + " attempts" : "") + ")",
+                                1011, "connect_timeout", seconds, attempts);
                         return;
                     } else if ("setup_timeout".equals(decision)) {
                         logger.warn("Realtime provider setup timed out " + (now - providerOpenedAt)
                                 + " ms after socket open (no setupComplete)");
-                        failAndClose("Realtime provider setup timed out", 1011, "setup_timeout");
+                        failAndCloseText("voice_setup_timeout",
+                                "Realtime provider setup timed out", 1011, "setup_timeout");
                         return;
                     } else if (decision.startsWith("fail:") && searchThisAttempt
                             && "setup_rejected".equals(providerFailureCode)) {
@@ -955,7 +964,7 @@ public final class GenAiVoiceWebSocket {
                                 : "busy".equals(busy) ? CODE_PROVIDER_BUSY
                                 : providerFailureCode != null ? providerFailureCode : decision.substring(5);
                         if (busy != null) logger.warn("Realtime provider " + busy + " at setup: " + failure);
-                        failAndClose(failure, 1011, code);
+                        failProvider(failure, code);
                         return;
                     }
                 } else {
@@ -973,13 +982,18 @@ public final class GenAiVoiceWebSocket {
                         } else if (!"wait".equals(decision)) {
                             logger.warn("Realtime provider resume failed (" + decision + "): "
                                     + (failure != null ? failure : "no setupComplete"));
-                            failAndClose(failure != null ? failure : "Realtime provider could not resume",
-                                    1011, providerFailureCode != null ? providerFailureCode : "provider_closed");
+                            String code = providerFailureCode != null ? providerFailureCode : "provider_closed";
+                            if (failure != null) {
+                                failProvider(failure, code);
+                            } else {
+                                failAndCloseText("voice_resume_failed",
+                                        "Realtime provider could not resume", 1011, code);
+                            }
                             return;
                         }
                     } else if (failure != null) {
                         String busy = providerBusyKind(failure);
-                        failAndClose(failure, 1011, "quota".equals(busy) ? CODE_PROVIDER_QUOTA
+                        failProvider(failure, "quota".equals(busy) ? CODE_PROVIDER_QUOTA
                                 : "busy".equals(busy) ? CODE_PROVIDER_BUSY
                                 : providerFailureCode != null ? providerFailureCode : "provider_failed");
                         return;
@@ -994,10 +1008,12 @@ public final class GenAiVoiceWebSocket {
                     }
                     if (now - startedAt >= MAX_SESSION_MS) {
                         stopReason = "10 minute voice limit reached";
+                        stopText = GenAiText.get("genai.voice_time_limit", stopReason);
                         break;
                     }
                     if (now - lastAudioAt >= AUDIO_IDLE_MS) {
                         stopReason = "Voice session became inactive";
+                        stopText = GenAiText.get("genai.voice_inactive", stopReason);
                         break;
                     }
                 }
@@ -1041,18 +1057,27 @@ public final class GenAiVoiceWebSocket {
                 try {
                     sendProviderAudio(frame.payload, openAi, inputRate);
                 } catch (Exception e) {
-                    failAndClose(providerFailure != null ? providerFailure : safeReason(e.getMessage()), 1011,
-                            providerFailureCode != null ? providerFailureCode : "provider_failed");
+                    String recorded = providerFailure;
+                    String code = providerFailureCode != null ? providerFailureCode : "provider_failed";
+                    if (recorded != null) {
+                        failProvider(recorded, code);
+                    } else {
+                        String reason = safeReason(e.getMessage());
+                        String text = ownFailureText(reason);
+                        failAndClose(text != null ? text : reason, reason, 1011, code);
+                    }
                     return;
                 }
                 lastAudioAt = now;
             }
 
             try {
+                // "Stopped" and "Voice session closed" stay English: the page compares them.
+                String reason = stopText != null && !farField ? stopText : stopReason;
                 sendJson(new JSONObject()
                         .put("type", "stopped")
-                        .put("reason", stopReason));
-                sendClose(1000, stopReason);
+                        .put("reason", reason));
+                sendClose(1000, reason);
             } catch (Throwable ignored) {
             }
         }
@@ -1608,15 +1633,32 @@ public final class GenAiVoiceWebSocket {
             failAndClose(reason, code, null);
         }
 
-        /** The one place a {@code failed} reaches the client; {@code failureCode} is its machine code. */
         void failAndClose(String reason, int code, String failureCode) {
+            failAndClose(reason, reason, code, failureCode);
+        }
+
+        /** OverDrive's own failure: {@code genai.<key>} for the client, the English for the session log. */
+        void failAndCloseText(String key, String english, int code, String failureCode, Object... args) {
+            failAndClose(GenAiText.get("genai." + key, english, args), english, code, failureCode);
+        }
+
+        /** A recorded provider failure: OverDrive's own sentence in the app language, else as is. */
+        private void failProvider(String failure, String failureCode) {
+            String text = providerFailureText;
+            failAndClose(text != null ? text : failure, failure, 1011, failureCode);
+        }
+
+        /** The one place a {@code failed} reaches the client; {@code failureCode} is its machine code. */
+        private void failAndClose(String reason, String logReason, int code, String failureCode) {
             if (failureCode != null) this.failureCode = failureCode;
+            // Hands-free has no screen: its client only logs the reason, so it gets the English.
+            String sent = farField ? logReason : reason;
             try {
-                sendJson(failedMessage(reason, failureCode));
-                sendClose(code, reason);
+                sendJson(failedMessage(sent, failureCode));
+                sendClose(code, sent);
             } catch (Throwable ignored) {
             }
-            requestStop(reason);
+            requestStop(logReason);
         }
 
         /**
@@ -1638,6 +1680,7 @@ public final class GenAiVoiceWebSocket {
             dropProvider(providerSocket);
             providerSocket = null;
             providerFailure = null;
+            providerFailureText = null;
             providerFailureCode = null;
             providerOpenedAt = 0;
             connectTimeoutMs = CONNECT_TIMEOUT_MS;
@@ -1651,6 +1694,7 @@ public final class GenAiVoiceWebSocket {
                 // A local error (bad URL, kill switch) is not something a direct dial fixes.
                 triedDirect = true;
                 providerFailed(e.getMessage(), "connect_failed");
+                providerFailureText = e.userMessage(); // providerFailure was just cleared, so this one is it
             }
         }
 
@@ -1807,7 +1851,9 @@ public final class GenAiVoiceWebSocket {
          */
         private void providerFailed(String message, String code) {
             if (providerFailure != null) return;
-            providerFailure = safeReason(errorBodyForLog(message, 240));
+            String failure = safeReason(errorBodyForLog(message, 240));
+            providerFailureText = ownFailureText(failure); // first: the loop polls providerFailure
+            providerFailure = failure;
             providerFailureCode = code;
         }
 
@@ -2592,6 +2638,30 @@ public final class GenAiVoiceWebSocket {
         }
         return value.length() > 240
                 ? value.substring(0, 240) : value;
+    }
+
+    /**
+     * A failure sentence this file writes itself, in the app language for the Assistant page; null
+     * for the provider's own text, which is sent as is. The English stays the recorded failure:
+     * logs and providerBusyKind read it.
+     */
+    static String ownFailureText(String english) {
+        String http = "Realtime provider returned HTTP ";
+        if (english.startsWith(http) && english.substring(http.length()).matches("\\d{3}")) {
+            return GenAiText.get("genai.voice_provider_http", english, english.substring(http.length()));
+        }
+        String key;
+        switch (english) {
+            case "Realtime provider rejected setup": key = "voice_setup_rejected"; break;
+            case "Could not configure realtime provider": key = "voice_setup_failed"; break;
+            case "Realtime provider closed the session": key = "voice_provider_closed"; break;
+            case "Realtime provider returned an error": key = "voice_provider_error"; break;
+            case "Gemini Live requested a reconnect": key = "voice_provider_reconnect"; break;
+            case "Realtime provider stopped accepting audio": key = "voice_audio_refused"; break;
+            case "Realtime provider connection failed": key = "voice_connection_failed"; break;
+            default: return null;
+        }
+        return GenAiText.get("genai." + key, english);
     }
 
     static String boundedToolOutput(JSONObject value)
