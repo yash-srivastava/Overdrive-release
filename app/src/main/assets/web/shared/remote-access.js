@@ -120,17 +120,21 @@ var RemoteAccess = (function () {
         }).join(', ');
     }
     // The vehicle reports English texts plus an optional <field>Key/<field>Args/<field>ArgKeys code
-    // (RemoteAccessMessageCodes). Translate the code; anything without one stays as reported.
+    // (RemoteAccessMessageCodes), and <field>ArgCodes for a coded argument with its own arguments.
+    // Translate the code; anything without one stays as reported.
     function serverText(item, field, fallback) {
         var english = item && typeof item[field] === 'string' && item[field] ? item[field] : fallback || '';
         var key = item && item[field + 'Key'];
         if (typeof key !== 'string' || !/^[a-z0-9_]+$/.test(key)) return english;
         var args = item[field + 'Args'] || {}, argKeys = item[field + 'ArgKeys'] || {}, vars = {};
+        var argCodes = item[field + 'ArgCodes'] || {};
         Object.keys(args).forEach(function (name) {
-            var value = args[name] == null ? '' : String(args[name]);
+            var value = args[name] == null ? '' : String(args[name]), nested = argCodes[name];
             if (name === 'doors') value = doorListText(value);
             else if (typeof argKeys[name] === 'string' && /^[a-z0-9_]+$/.test(argKeys[name]))
                 value = tr('server.' + argKeys[name], value);
+            else if (nested && typeof nested === 'object')
+                value = serverText({ text: value, textKey: nested.key, textArgs: nested.args, textArgKeys: nested.argKeys }, 'text');
             vars[name] = value;
         });
         var translated = window.BYD && BYD.i18n ? BYD.i18n.t('remote_access.server.' + key, vars) : null;
