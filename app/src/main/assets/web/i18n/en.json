@@ -6594,6 +6594,7 @@
     "ble_probe_busy": "A scan is running or cooling down. Retry in 10 seconds.",
     "ble_probe_unavailable": "BLE scanner unavailable. Check Bluetooth and permissions.",
     "ble_probe_no_signal": "No matching advertisements received. Phone presence is unknown.",
+    "ble_probe_local_only": "This scan only runs from the browser on the car's screen.",
     "ble_probe_failed": "Scan unavailable or failed. No conclusion about phone presence.",
     "ble_probe_observed": "Last scan: {rssi} dBm · {count} matching readings (identity unverified).",
     "page_title": "Proximity",

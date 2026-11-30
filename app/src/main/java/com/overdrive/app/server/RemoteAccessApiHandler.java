@@ -326,7 +326,7 @@ public final class RemoteAccessApiHandler {
                 HttpResponse.sendJson(out, 403, error("BLE probe is local only").toString());
                 return true;
             }
-            JSONObject request = new JSONObject(body);
+            JSONObject request = body == null || body.isEmpty() ? new JSONObject() : new JSONObject(body);
             RemoteDevViewBridgeClient.Response response = new RemoteDevViewBridgeClient().send(
                     new JSONObject().put("command", "remoteAccessBleProbe")
                             .put("serviceUuid", request.optString("serviceUuid")));

@@ -1913,7 +1913,11 @@ var RemoteAccess = (function () {
             text('raBleProbeResult', data.status === 'observed' ?
                 tr('ble_probe_observed', 'Last scan: {rssi} dBm · {count} matching readings (identity unverified).', { rssi: data.rssi, count: data.sampleCount }) :
                 (messages[data.status] || messages.failed));
-        }).catch(function () {
+        }).catch(function (err) {
+            if (err && err.status === 403) {
+                text('raBleProbeResult', tr('ble_probe_local_only', 'This scan only runs from the browser on the car\'s screen.'));
+                return;
+            }
             text('raBleProbeResult', tr('ble_probe_failed', 'Scan unavailable or failed. No conclusion about phone presence.'));
         }).then(function () { button.disabled = input.disabled = false; });
     }
