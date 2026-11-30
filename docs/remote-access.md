@@ -34,9 +34,12 @@ ineligible even while the car is locked. On supported legacy platforms, when
 monitoring and automatic unlock are enabled outside Learning mode, a locked,
 confirmed-off vehicle prefers timed BYD cloud preconditioning if the cloud route
 is available and its existing safety checks pass. Local-only policies and normal
-in-cabin climate operation are unchanged. If the remote route is unavailable,
-the existing local route may still power the vehicle on and proximity unlock may
-remain unavailable. Remote preconditioning must itself leave the vehicle reporting
+in-cabin climate operation are unchanged. If cloud admission fails, the remote
+request is refused (including a rate limit), or the cloud attempt fails before
+OPENAIR could have been dispatched, the normal wake/routing path is restored.
+It may still power the vehicle on and proximity unlock may remain unavailable.
+A possibly dispatched OPENAIR is never followed by a local wake; cancellation
+also stops the fallback. Remote preconditioning must itself leave the vehicle reporting
 off for proximity to work; this varies by firmware. Optional local airflow, fan
 and seat settings may not be available during a remote session. Keep an independent
 means of access and check the live power state and command route during acceptance.

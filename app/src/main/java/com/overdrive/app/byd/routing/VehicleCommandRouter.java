@@ -631,7 +631,7 @@ public final class VehicleCommandRouter {
         /** Requested cloud preconditioning duration; local HVAC ignores this setting. */
         public final int remoteDurationMinutes;
         private final boolean dashboardPreset;
-        private boolean remotePresetSelected;
+        private volatile boolean remotePresetSelected;
         public ClimateOnCommand(double t) { this(t, 20); }
         public ClimateOnCommand(double t, int remoteDurationMinutes) {
             this(t, remoteDurationMinutes, false);
@@ -2553,9 +2553,29 @@ public final class VehicleCommandRouter {
         CommandResult stopped = stoppedLocalAttempt(cmd, 0L);
         if (stopped != null) return stopped;
         logger.info("Climate preset: preferring remote HVAC to preserve parked proximity access");
-        // Do not follow a possibly dispatched OPENAIR with a full local power-on.
         climate.remotePresetSelected = true;
-        return runCloudOnly(cmd);
+        CommandResult result;
+        try {
+            result = runCloudOnly(cmd);
+        } finally {
+            // The normal wake path must not inherit the preset-only cloud gate.
+            climate.remotePresetSelected = false;
+        }
+        // Do not follow a possibly dispatched OPENAIR with a full local power-on.
+        if (!presetCloudAllowsLocalFallback(result.outcome)
+                || Thread.currentThread().isInterrupted()) return result;
+        stopped = stoppedLocalAttempt(cmd, result.latencyMs);
+        if (stopped != null) return stopped;
+        logger.info("Climate preset: remote HVAC not dispatched; restoring normal wake routing");
+        return null;
+    }
+
+    static boolean presetCloudAllowsLocalFallback(Outcome outcome) {
+        // mapCloudOnlyResult reports a possibly dispatched failure as UNKNOWN.
+        // A 6024 is an explicit rate-limit refusal, not an accepted OPENAIR.
+        return outcome == Outcome.AUTH_REQUIRED || outcome == Outcome.NOT_SUPPORTED
+                || outcome == Outcome.RATE_LIMITED || outcome == Outcome.BLOCKED_DRIVING
+                || outcome == Outcome.FAILED;
     }
 
     private boolean remotePresetReady(VehicleCommand cmd) {
@@ -3787,8 +3807,12 @@ public final class VehicleCommandRouter {
                 || !com.overdrive.app.byd.cloud.CloudSignOutState.isSignedOutElsewhere()) {
             return r;
         }
-        boolean mayHaveRun = r.mutationMayHaveRun && !signedOutBefore
-                && com.overdrive.app.byd.cloud.CloudSignOutState.lastAnswerWasResultPoll();
+        // For the preset preference, never weaken the dispatch marker: it controls
+        // whether a subsequent local power-on is safe, not just the error message.
+        boolean preset = cmd instanceof ClimateOnCommand
+                && ((ClimateOnCommand) cmd).remotePresetSelected;
+        boolean mayHaveRun = r.mutationMayHaveRun && (preset || (!signedOutBefore
+                && com.overdrive.app.byd.cloud.CloudSignOutState.lastAnswerWasResultPoll()));
         return new CloudCallResult(CloudOutcomeKind.FAILED,
                 new BydCloudClient.SignedOutElsewhereException(), mayHaveRun);
     }
