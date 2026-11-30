@@ -1321,54 +1321,123 @@ static inline int offsetFx(float off, int size) {
     return (int) floorf(off * (float) size * 256.f + 0.5f);
 }
 
-// 2x2 grid: one coordinate row per tile row serves all four quadrants.
-static void gridRows(const RemapSpec& p, const RemapSource& sr, const Planes& d,
-                     int ty0, int ty1) {
-    const int tw = p.outW / 2, th = p.outH / 2;
-    int32_t lu[kMaxRow], lv[kMaxRow], chromaLu[kMaxRow / 4];
-    const bool identity = isIdentityRemap(p);
-    if (identity) {
-        identityX(tw, 0.5f / (float) tw, 1.f / (float) tw, 0.25f * (float) sr.w, lu);
-        identityX(tw / 2, 1.f / (float) tw, 2.f / (float) tw,
-                  0.25f * (float) (sr.w / 2), chromaLu);
+// The same tile geometry is used by all four cameras. Cache only coordinates,
+// never camera or encoder buffers; the caller owns the plan until the pool joins.
+struct GridRemapPlan {
+    int outW = 0, outH = 0, sw = 0, sh = 0;
+    float k1 = 0, k2 = 0, aspect = 0;
+    bool identity = false, needsFill = false;
+    int32_t columns[2][kMaxRow / 2];
+    int offsets[2][4], starts[2][4];
+    FixedXBlock blocks[2][4][kMaxRow / 16];
+    std::unique_ptr<int32_t[]> map;
+
+    void clear() {
+        map.reset();
+        needsFill = false;
+        outW = 0;
     }
-    const int offY[4] = {offsetFx(p.off[0], sr.w), offsetFx(p.off[1], sr.w),
-                         offsetFx(p.off[2], sr.w), offsetFx(p.off[3], sr.w)};
-    const int offC[4] = {offsetFx(p.off[0], sr.w / 2), offsetFx(p.off[1], sr.w / 2),
-                         offsetFx(p.off[2], sr.w / 2), offsetFx(p.off[3], sr.w / 2)};
-    int startY[4] = {-1, -1, -1, -1}, startC[4] = {-1, -1, -1, -1};
-    if (identity) {
-        for (int q = 0; q < 4; q++) {
-            startY[q] = contiguousStart(lu, tw, offY[q], sr.w);
-            startC[q] = contiguousStart(chromaLu, tw / 2, offC[q], sr.w / 2);
+
+    void prepare(const RemapSpec& p, const RemapSource& sr) {
+        const bool same = outW == p.outW && outH == p.outH && sw == sr.w && sh == sr.h
+                && k1 == p.k1 && k2 == p.k2 && aspect == p.aspect;
+        const int tw = p.outW / 2, th = p.outH / 2;
+        if (!same) {
+            clear();
+            outW = p.outW; outH = p.outH; sw = sr.w; sh = sr.h;
+            k1 = p.k1; k2 = p.k2; aspect = p.aspect;
+            identity = isIdentityRemap(p);
+            if (identity) {
+                identityX(tw, 0.5f / (float) tw, 1.f / (float) tw,
+                          0.25f * (float) sw, columns[0]);
+                identityX(tw / 2, 1.f / (float) tw, 2.f / (float) tw,
+                          0.25f * (float) (sw / 2), columns[1]);
+            } else {
+                // One tile (luma + chroma) suffices. Use the same 16 MiB
+                // ceiling as the mutually exclusive dashcam cache. If the map
+                // does not fit or allocation fails, rectify rows as before.
+                constexpr size_t budget = 16 * 1024 * 1024;
+                const uint64_t samples = (uint64_t) tw * th + (uint64_t) (tw / 2) * (th / 2);
+                if (samples <= budget / (2 * sizeof(int32_t))) {
+                    map.reset(new (std::nothrow) int32_t[(size_t) samples * 2]);
+                }
+                needsFill = map != nullptr;
+            }
+        }
+        // Camera routing can change without changing tile geometry. Rebuild only
+        // the affected horizontal plans; nonlinear maps use tile-local offsets.
+        for (int div : {1, 2}) {
+            const int plane = div - 1, n = tw / div, width = sw / div;
+            for (int q = 0; q < 4; ++q) {
+                const int off = offsetFx(p.off[q], width);
+                if (same && offsets[plane][q] == off) continue;
+                offsets[plane][q] = off;
+                starts[plane][q] = identity ? contiguousStart(columns[plane], n, off, width) : -1;
+                if (identity && starts[plane][q] < 0) {
+                    planFixedX(columns[plane], n, off, width, blocks[plane][q]);
+                }
+            }
         }
     }
+
+    // On a cold frame each band writes only its own rows; warm frames read them.
+    int32_t* row(int div, int y) const {
+        if (!map) return nullptr;
+        const size_t tw = outW / 2, th = outH / 2;
+        const size_t first = div == 1 ? 0 : tw * th * 2;
+        return map.get() + first + (size_t) y * (tw / div) * 2;
+    }
+};
+
+// 2x2 grid: one coordinate row per tile row serves all four quadrants.
+static void gridRows(const RemapSpec& p, const RemapSource& sr, const Planes& d,
+                     const GridRemapPlan& plan, int ty0, int ty1) {
+    const int tw = p.outW / 2, th = p.outH / 2;
+    int32_t lu[kMaxRow / 2], lv[kMaxRow / 2];
     for (int y = ty0; y < ty1; y++) {
         const float ty = ((float) y + 0.5f) / (float) th;
-        if (identity) identityY(1, ty, p.aspect, (float) sr.h, lv);
-        else rectifyRow(p, tw, 0.5f / (float) tw, 1.f / (float) tw, ty,
-                        0.25f * (float) sr.w, (float) sr.h, lu, lv);
+        int32_t* cached = plan.row(1, y);
+        const int32_t* u = cached ? cached : lu;
+        const int32_t* v = cached ? cached + tw : lv;
+        if (plan.identity) {
+            u = plan.columns[0];
+            identityY(1, ty, p.aspect, (float) sr.h, lv);
+        } else if (!cached || plan.needsFill) {
+            rectifyRow(p, tw, 0.5f / (float) tw, 1.f / (float) tw, ty,
+                       0.25f * (float) sr.w, (float) sr.h,
+                       cached ? cached : lu, cached ? cached + tw : lv);
+        }
         for (int q = 0; q < 4; q++) {
             uint8_t* out = d.y + (size_t) (y + (q >> 1) * th) * d.rowY + (size_t) (q & 1) * tw;
-            if (startY[q] >= 0) verticalY(sr, startY[q], tw, lv[0], out);
-            else if (identity) gatherY<true>(sr, tw, lu, lv, offY[q], out);
-            else gatherY(sr, tw, lu, lv, offY[q], out);
+            const int start = plan.starts[0][q], off = plan.offsets[0][q];
+            if (start >= 0) verticalY(sr, start, tw, v[0], out);
+            else if (plan.identity) gatherFixedY(sr, tw, u, v[0], off, plan.blocks[0][q], out);
+            else gatherY(sr, tw, u, v, off, out);
         }
         if (y & 1) continue;
         const int yc = y / 2;
         const int tcw = tw / 2, tch = th / 2;
         const float cty = (float) (2 * yc + 1) / (float) th;
-        if (identity) identityY(1, cty, p.aspect, (float) (sr.h / 2), lv);
-        else rectifyRow(p, tcw, 1.f / (float) tw, 2.f / (float) tw, cty,
-                        0.25f * (float) (sr.w / 2), (float) (sr.h / 2), lu, lv);
+        cached = plan.row(2, yc);
+        u = cached ? cached : lu;
+        v = cached ? cached + tcw : lv;
+        if (plan.identity) {
+            u = plan.columns[1];
+            identityY(1, cty, p.aspect, (float) (sr.h / 2), lv);
+        } else if (!cached || plan.needsFill) {
+            rectifyRow(p, tcw, 1.f / (float) tw, 2.f / (float) tw, cty,
+                       0.25f * (float) (sr.w / 2), (float) (sr.h / 2),
+                       cached ? cached : lu, cached ? cached + tcw : lv);
+        }
         for (int q = 0; q < 4; q++) {
             const size_t rowOff = (size_t) (yc + (q >> 1) * tch) * d.rowUV;
             const size_t colOff = (size_t) ((q & 1) * tcw) * d.pixUV;
             uint8_t* ou = d.u + rowOff + colOff;
             uint8_t* ov = d.v + rowOff + colOff;
-            if (startC[q] >= 0) verticalUV(sr, startC[q], tcw, lv[0], ou, ov, d.pixUV);
-            else if (identity) gatherUV<true>(sr, tcw, chromaLu, lv, offC[q], ou, ov, d.pixUV);
-            else gatherUV(sr, tcw, lu, lv, offC[q], ou, ov, d.pixUV);
+            const int start = plan.starts[1][q], off = plan.offsets[1][q];
+            if (start >= 0) verticalUV(sr, start, tcw, v[0], ou, ov, d.pixUV);
+            else if (plan.identity) gatherFixedUV(sr, tcw, u, v[0], off, plan.blocks[1][q], ou, ov, d.pixUV);
+            else gatherUV(sr, tcw, u, v, off, ou, ov, d.pixUV);
         }
     }
 }
@@ -1966,13 +2035,14 @@ struct BandJob {
     CellBounds cb;
     const DashcamColumns* columns;
     const DashcamRemapCache* cache;
+    const GridRemapPlan* gridPlan;
 };
 
 static void gridBand(void* ctx, int b) {
     const BandJob& j = *(const BandJob*) ctx;
     const int y0 = b * j.per;
     const int y1 = y0 + j.per < j.rows ? y0 + j.per : j.rows;
-    if (y0 < y1) gridRows(*j.p, j.src[0], *j.d, y0, y1);
+    if (y0 < y1) gridRows(*j.p, j.src[0], *j.d, *j.gridPlan, y0, y1);
 }
 
 static void dashcamBand(void* ctx, int b) {
@@ -2002,18 +2072,23 @@ int remapGrid(const RemapSpec& p, const RemapSource& strip, const RemapSource* w
     if (p.layout == 1 && p.windshield) src[1] = *windshield;
     if (bands < 1) bands = 1;
     thread_local DashcamRemapCache cache;
+    thread_local GridRemapPlan gridPlan;
     BandJob job;
     job.p = &p;
     job.src = src;
     job.d = &d;
     if (p.layout == 0) {
         cache.clear();
+        gridPlan.prepare(p, strip);
+        job.gridPlan = &gridPlan;
         // Bands of tile rows, even-aligned so each owns its chroma rows.
         const int th = p.outH / 2;
         job.rows = th;
         job.per = (((th + bands - 1) / bands) + 1) & ~1;
         Pool::get().run(bands, gridBand, &job);
+        gridPlan.needsFill = false;
     } else {
+        gridPlan.clear();
         const int ch = p.outH / 2;
         job.rows = ch;
         job.per = (ch + bands - 1) / bands;  // chroma rows per band
