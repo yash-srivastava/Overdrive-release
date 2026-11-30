@@ -2425,6 +2425,7 @@
     "screen_deterrent_duration_desc": "Durée pendant laquelle l'avertissement reste visible après l'arrêt du mouvement. Tant que le mouvement continue, l'avertissement reste affiché.",
     "screen_deterrent_message": "Message personnalisé",
     "screen_deterrent_message_desc": "Remplace « VOUS ÊTES FILMÉ » sur l'écran rouge par défaut.",
+    "screen_deterrent_message_placeholder": "VOUS ÊTES FILMÉ",
     "screen_deterrent_content_heading": "Contenu personnalisé",
     "screen_deterrent_content_help": "Choisissez UNE option : un message personnalisé affiché sur l'écran rouge par défaut, OU votre propre image, GIF ou clip MP4. Le fichier importé l'emporte toujours si les deux sont définis.",
     "screen_deterrent_or": "OU",

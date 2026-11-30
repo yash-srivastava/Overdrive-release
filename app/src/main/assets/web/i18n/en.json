@@ -3349,6 +3349,7 @@
     "screen_deterrent_duration_desc": "How long the warning stays visible after motion stops. While motion continues, the warning stays up.",
     "screen_deterrent_message": "Custom message",
     "screen_deterrent_message_desc": "Replaces \"YOU ARE ON CAMERA\" on the default red screen.",
+    "screen_deterrent_message_placeholder": "YOU ARE ON CAMERA",
     "screen_deterrent_content_heading": "Custom content",
     "screen_deterrent_content_help": "Pick ONE: a custom message overlaid on the default red screen, OR your own image, GIF or MP4 clip. The uploaded asset always wins if both are set.",
     "screen_deterrent_or": "OR",

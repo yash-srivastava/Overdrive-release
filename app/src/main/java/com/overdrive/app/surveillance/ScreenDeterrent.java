@@ -1267,19 +1267,64 @@ public final class ScreenDeterrent {
         //    proportionally to the panel's shorter axis so portrait or
         //    smaller panels don't blow the text off the canvas.
         //    Letter-spacing 0.04 keeps it readable at this size.
+        //    Lines wider than the panel minus margins (translations, long
+        //    custom messages) shrink to fit; the English defaults already fit.
+        float maxTextW = dispW * 0.90f;
         p.setTextSize(144f * minRatio);
         DaemonFonts.apply(p, Typeface.BOLD);
         p.setLetterSpacing(0.04f);
-        String headline = readMessage("YOU ARE ON CAMERA");
+        // Subtitle paint (step 4) set up now: both lines pick their language before either is drawn.
+        Paint sp = new Paint(p);
+        sp.setTextSize(64f * minRatio);
+        DaemonFonts.apply(sp, Typeface.NORMAL);
+        sp.setAlpha(220);
+        String custom = readMessage("");
+        String headline = custom.isEmpty()
+            ? translatedLine(p, "screen_deterrent.default_headline", "YOU ARE ON CAMERA") : custom;
+        String subtitle = translatedLine(sp, "screen_deterrent.subtitle",
+            "Surveillance recording in progress");
+        // One language for the default pair: English unless both lines are translated and drawable.
+        if (headline == null || subtitle == null) {
+            if (custom.isEmpty()) headline = "YOU ARE ON CAMERA";
+            subtitle = "Surveillance recording in progress";
+        }
+        fitTextWidth(p, headline, maxTextW);
         c.drawText(headline, dispW / 2f, dispH * 0.70f, p);
 
         // 4. Subtitle.
-        p.setTextSize(64f * minRatio);
-        DaemonFonts.apply(p, Typeface.NORMAL);
-        p.setLetterSpacing(0.04f);
-        p.setAlpha(220);
-        c.drawText("Surveillance recording in progress",
-            dispW / 2f, dispH * 0.82f, p);
+        fitTextWidth(sp, subtitle, maxTextW);
+        c.drawText(subtitle, dispW / 2f, dispH * 0.82f, sp);
+    }
+
+    /**
+     * Line in the app language (people next to the car), or null when that language has no
+     * own translation yet or the paint's font cannot draw every character.
+     */
+    private static String translatedLine(Paint p, String key, String english) {
+        String text;
+        try {
+            if (!com.overdrive.app.server.Messages.hasOwnTranslation(key)) return null;
+            text = com.overdrive.app.server.Messages.get(key);
+        } catch (Throwable t) {
+            return null;
+        }
+        if (text == null || text.trim().isEmpty() || text.equals(key) || text.equals(english)) {
+            return null;
+        }
+        // Paint.hasGlyph on a whole string only matches ligatures, so check each code point.
+        for (int i = 0; i < text.length(); ) {
+            int cp = text.codePointAt(i);
+            i += Character.charCount(cp);
+            if (Character.isWhitespace(cp) || Character.isSpaceChar(cp)) continue;
+            if (!p.hasGlyph(new String(Character.toChars(cp)))) return null;
+        }
+        return text;
+    }
+
+    /** Shrinks the paint's text size so {@code text} is at most {@code maxWidth} wide; never grows it. */
+    private static void fitTextWidth(Paint p, String text, float maxWidth) {
+        float width = p.measureText(text);
+        if (width > maxWidth && maxWidth > 0f) p.setTextSize(p.getTextSize() * maxWidth / width);
     }
 
     /**

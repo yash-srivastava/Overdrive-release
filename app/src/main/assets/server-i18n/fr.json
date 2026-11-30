@@ -2621,5 +2621,9 @@
     "start_failed": "Impossible de démarrer le mode atelier.",
     "end_failed": "Impossible de terminer la restauration du mode atelier pour l'instant.",
     "unknown_route": "Route du mode atelier inconnue."
+  },
+  "screen_deterrent": {
+    "default_headline": "VOUS ÊTES FILMÉ",
+    "subtitle": "Enregistrement de surveillance en cours"
   }
 }
