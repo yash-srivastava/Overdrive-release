@@ -192,7 +192,7 @@ public final class GenAiRuntime implements Closeable {
         if (schemaName == null
                 || !schemaName.matches("[A-Za-z0-9_-]{1,64}")
                 || schema == null || schema.length() == 0) {
-            throw new GenAiException(400, "invalid_schema",
+            throw failure(400, "invalid_schema", "err_invalid_schema",
                     "The structured-output schema is invalid.");
         }
         return completeInternal(
@@ -231,7 +231,7 @@ public final class GenAiRuntime implements Closeable {
 
         String text = extractText(config.provider, providerJson);
         if (text == null || text.trim().isEmpty()) {
-            throw new GenAiException(503, "empty_provider_response",
+            throw failure(503, "empty_provider_response", "err_empty_text",
                     "The provider returned no text.");
         }
 
@@ -249,7 +249,7 @@ public final class GenAiRuntime implements Closeable {
             }
             if (usage != null) result.put("usage", usage);
         } catch (Exception e) {
-            throw new GenAiException(500, "response_build_failed",
+            throw failure(500, "response_build_failed", "err_response_build",
                     "Could not build the assistant response.");
         }
         return result;
@@ -303,11 +303,11 @@ public final class GenAiRuntime implements Closeable {
     private static GenAiConfig requireTextConfig() throws GenAiException {
         GenAiConfig config = GenAiConfig.fromUnifiedConfig();
         if (!config.enabled) {
-            throw new GenAiException(409, "genai_disabled",
+            throw failure(409, "genai_disabled", "disabled",
                     "GenAI is disabled.");
         }
         if (!config.isConfigured()) {
-            throw new GenAiException(409, "genai_not_configured",
+            throw failure(409, "genai_not_configured", "err_not_configured",
                     "GenAI provider settings are incomplete.");
         }
         return config;
@@ -318,7 +318,7 @@ public final class GenAiRuntime implements Closeable {
         try {
             return messagesWithContext(messages, context);
         } catch (Exception e) {
-            throw new GenAiException(400, "invalid_request",
+            throw failure(400, "invalid_request", "err_context_attach",
                     "Could not attach OverDrive context.");
         }
     }
@@ -659,7 +659,7 @@ public final class GenAiRuntime implements Closeable {
             throws GenAiException {
         GenAiConfig config = GenAiConfig.fromUnifiedConfig();
         if (!config.isRealtimeConfigured()) {
-            throw new GenAiException(409, "realtime_not_configured",
+            throw failure(409, "realtime_not_configured", "err_realtime_not_configured",
                     "Configure a provider-native realtime model first.");
         }
         long requestGeneration = generation.get();
@@ -687,7 +687,7 @@ public final class GenAiRuntime implements Closeable {
                 return socket;
             }
         } catch (IllegalArgumentException e) {
-            throw new GenAiException(400, "invalid_realtime_url",
+            throw failure(400, "invalid_realtime_url", "err_realtime_url",
                     "The realtime provider URL is invalid.");
         }
     }
@@ -737,13 +737,11 @@ public final class GenAiRuntime implements Closeable {
             String raw = readBoundedBody(response.body());
             JSONObject parsed = parseObject(raw);
             if (!response.isSuccessful()) {
-                int mappedStatus = mapProviderStatus(response.code());
-                String message = providerError(
+                throw providerRefusal(mapProviderStatus(response.code()),
                         parsed, response.code(), config.apiKey);
-                throw new GenAiException(mappedStatus, "provider_error", message);
             }
             if (parsed == null) {
-                throw new GenAiException(503, "invalid_provider_response",
+                throw failure(503, "invalid_provider_response", "err_invalid_json",
                         "The provider returned invalid JSON.");
             }
             ensureGenerationCurrent(requestGeneration);
@@ -756,10 +754,9 @@ public final class GenAiRuntime implements Closeable {
             if (cancellation != null && cancellation.isCancelled()) {
                 throw cancelledException();
             }
-            throw new GenAiException(503, "provider_unreachable",
-                    safeNetworkMessage(e));
+            throw unreachable(e);
         } catch (Exception e) {
-            throw new GenAiException(500, "provider_request_failed",
+            throw failure(500, "provider_request_failed", "err_provider_request",
                     "The provider request failed.");
         } finally {
             if (cancellation != null) cancellation.detach(call);
@@ -795,15 +792,12 @@ public final class GenAiRuntime implements Closeable {
             ensureGenerationCurrent(requestGeneration);
             if (!response.isSuccessful()) {
                 String raw = readBoundedBody(response.body());
-                throw new GenAiException(
-                        mapProviderStatus(response.code()),
-                        "provider_error",
-                        providerError(parseObject(raw),
-                                response.code(), config.apiKey));
+                throw providerRefusal(mapProviderStatus(response.code()),
+                        parseObject(raw), response.code(), config.apiKey);
             }
             ResponseBody body = response.body();
             if (body == null) {
-                throw new GenAiException(503, "empty_provider_response",
+                throw failure(503, "empty_provider_response", "err_empty_stream",
                         "The provider returned no stream.");
             }
             readEventStream(body.source(), config.provider,
@@ -811,7 +805,7 @@ public final class GenAiRuntime implements Closeable {
             ensureGenerationCurrent(requestGeneration);
             if (cancellation.isCancelled()) throw cancelledException();
             if (state.text.length() == 0) {
-                throw new GenAiException(503, "empty_provider_response",
+                throw failure(503, "empty_provider_response", "err_empty_text",
                         "The provider returned no text.");
             }
             return streamResult(config, state);
@@ -821,10 +815,9 @@ public final class GenAiRuntime implements Closeable {
             ensureGenerationCurrent(requestGeneration);
             if (cancellation.isCancelled()) throw cancelledException();
             ProxyHelper.invalidateCache();
-            throw new GenAiException(503, "provider_unreachable",
-                    safeNetworkMessage(e));
+            throw unreachable(e);
         } catch (Exception e) {
-            throw new GenAiException(500, "provider_stream_failed",
+            throw failure(500, "provider_stream_failed", "err_stream_failed",
                     "The provider stream failed.");
         } finally {
             cancellation.detach(call);
@@ -848,8 +841,8 @@ public final class GenAiRuntime implements Closeable {
                 long remaining = source.buffer().size();
                 if (remaining == 0) break;
                 if (remaining > MAX_STREAM_LINE_BYTES) {
-                    throw new GenAiException(
-                            503, "provider_response_too_large",
+                    throw failure(503, "provider_response_too_large",
+                            "err_stream_event_too_large",
                             "A provider stream event was too large.");
                 }
                 line = source.readUtf8();
@@ -857,8 +850,8 @@ public final class GenAiRuntime implements Closeable {
             bytesRead += line.getBytes(
                     StandardCharsets.UTF_8).length + 1;
             if (bytesRead > MAX_STREAM_BYTES) {
-                throw new GenAiException(
-                        503, "provider_response_too_large",
+                throw failure(503, "provider_response_too_large",
+                        "err_stream_too_large",
                         "The provider stream was too large.");
             }
             if (line.isEmpty()) {
@@ -890,8 +883,7 @@ public final class GenAiRuntime implements Closeable {
         String type = event.optString("type", "");
         String eventType = event.optString("event_type", type);
         if ("error".equals(eventType) || event.has("error")) {
-            throw new GenAiException(503, "provider_error",
-                    providerError(event, 503));
+            throw providerRefusal(503, event, 503, "");
         }
         state.capture(event);
         String candidate = extractStreamDelta(provider, event);
@@ -905,8 +897,8 @@ public final class GenAiRuntime implements Closeable {
         if (delta.isEmpty()) return;
         if (state.text.length() + delta.length()
                 > MAX_STREAM_TEXT_CHARS) {
-            throw new GenAiException(
-                    503, "provider_response_too_large",
+            throw failure(503, "provider_response_too_large",
+                    "err_response_too_large",
                     "The provider response was too large.");
         }
         state.text.append(delta);
@@ -1082,7 +1074,7 @@ public final class GenAiRuntime implements Closeable {
             return new ProviderRequest(
                     endpoint(config.baseUrl, "/v1/responses"), body);
         } catch (Exception e) {
-            throw new GenAiException(400, "invalid_request",
+            throw failure(400, "invalid_request", "err_provider_build",
                     "Could not build the provider request.");
         }
     }
@@ -1363,13 +1355,15 @@ public final class GenAiRuntime implements Closeable {
         if (body == null) return "";
         long length = body.contentLength();
         if (length > MAX_PROVIDER_RESPONSE_BYTES) {
-            throw new GenAiException(503, "provider_response_too_large",
+            throw failure(503, "provider_response_too_large",
+                    "err_response_too_large",
                     "The provider response was too large.");
         }
         okio.BufferedSource source = body.source();
         source.request(MAX_PROVIDER_RESPONSE_BYTES + 1L);
         if (source.buffer().size() > MAX_PROVIDER_RESPONSE_BYTES) {
-            throw new GenAiException(503, "provider_response_too_large",
+            throw failure(503, "provider_response_too_large",
+                    "err_response_too_large",
                     "The provider response was too large.");
         }
         return source.readUtf8();
@@ -1434,21 +1428,38 @@ public final class GenAiRuntime implements Closeable {
         }
     }
 
-    private static String safeNetworkMessage(IOException e) {
+    private static GenAiException unreachable(IOException e) {
         String message = e.getMessage();
         if (message == null || message.trim().isEmpty()) {
-            return "Could not reach the provider.";
+            return failure(503, "provider_unreachable", "err_unreachable",
+                    "Could not reach the provider.");
         }
         message = message.replace('\r', ' ').replace('\n', ' ').trim();
         if (message.length() > 240) message = message.substring(0, 240);
-        return "Could not reach the provider: " + message;
+        String english = "Could not reach the provider: " + message;
+        return new GenAiException(503, "provider_unreachable", english,
+                GenAiText.get("genai.err_unreachable_detail", english, message));
+    }
+
+    /** A provider refusal keeps the provider's own text; only our "HTTP n" fallback is localized. */
+    private static GenAiException providerRefusal(
+            int status, JSONObject parsed, int httpStatus, String secret) {
+        String message = providerError(parsed, httpStatus, secret);
+        String fallback = "Provider returned HTTP " + httpStatus + ".";
+        return new GenAiException(status, "provider_error", message, !message.equals(fallback)
+                ? message : GenAiText.get("genai.err_provider_http", fallback, String.valueOf(httpStatus)));
+    }
+
+    /** An OverDrive failure: English {@code getMessage()} for logs, {@code genai.<key>} for the client. */
+    private static GenAiException failure(int status, String code, String key, String english) {
+        return new GenAiException(status, code, english, GenAiText.get("genai." + key, english));
     }
 
     private void ensureGenerationCurrent(long requestGeneration)
             throws GenAiException {
         if (requestGeneration != generation.get()
                 || !GenAiConfig.fromUnifiedConfig().enabled) {
-            throw new GenAiException(409, "genai_disabled",
+            throw failure(409, "genai_disabled", "err_disabled_during_request",
                     "GenAI was disabled while the request was running.");
         }
     }
@@ -1456,7 +1467,7 @@ public final class GenAiRuntime implements Closeable {
     private void ensureGenerationMatches(long requestGeneration)
             throws GenAiException {
         if (requestGeneration != generation.get()) {
-            throw new GenAiException(409, "genai_disabled",
+            throw failure(409, "genai_disabled", "err_config_changed",
                     "GenAI configuration changed before the request started.");
         }
     }
@@ -1608,11 +1619,22 @@ public final class GenAiRuntime implements Closeable {
     public static final class GenAiException extends Exception {
         public final int status;
         public final String code;
+        private final String userMessage;
 
         public GenAiException(int status, String code, String message) {
+            this(status, code, message, message);
+        }
+
+        GenAiException(int status, String code, String message, String userMessage) {
             super(message);
             this.status = status;
             this.code = code;
+            this.userMessage = userMessage;
+        }
+
+        /** The text a client shows; {@code getMessage()} stays English for logs. */
+        public String userMessage() {
+            return userMessage == null ? getMessage() : userMessage;
         }
     }
 }
