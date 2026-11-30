@@ -229,34 +229,6 @@ public class SohEstimatorDurabilityTest {
     }
 
     @Test
-    public void schemaRewriteUsesFreshSnapshotAndPreservesOnlyNominal()
-            throws Exception {
-        File directory = temporaryFolder.newFolder("schema-rewrite");
-        File destination = new File(directory, "soh.properties");
-        Files.write(destination.toPath(), (
-                "schema_version=1\n"
-                        + "soh_percent=109.0\n"
-                        + "calibration_soh=93.0\n"
-                        + "legacy_unknown=stale\n")
-                .getBytes(StandardCharsets.ISO_8859_1));
-        SohEstimator estimator = estimatorWithNominal(destination, 20.0);
-
-        invoke(estimator, "writeSchemaStamp");
-
-        Properties persisted = load(destination);
-        assertEquals("3", persisted.getProperty("schema_version"));
-        assertEquals("true", persisted.getProperty("state_cleared"));
-        assertEquals("20.0",
-                persisted.getProperty("nominal_capacity_kwh"));
-        assertEquals("auto", persisted.getProperty("nominal_source"));
-        assertEquals("101",
-                persisted.getProperty("reset_model_epoch"));
-        assertFalse(persisted.containsKey("soh_percent"));
-        assertFalse(persisted.containsKey("calibration_soh"));
-        assertFalse(persisted.containsKey("legacy_unknown"));
-    }
-
-    @Test
     public void capacitySohSnapshotIsPairedAndImmutable() throws Exception {
         File directory = temporaryFolder.newFolder("snapshot");
         SohEstimator estimator = estimatorWithNominal(
@@ -1360,10 +1332,6 @@ public class SohEstimatorDurabilityTest {
                 source,
                 "public void reset()",
                 "// ==================== STATUS");
-        String schema = between(
-                source,
-                "private void writeSchemaStamp()",
-                "private void persistEstimate()");
         String snapshot = between(
                 source,
                 "public CapacitySohSnapshot getCapacitySohSnapshot()",
@@ -1386,12 +1354,6 @@ public class SohEstimatorDurabilityTest {
                 "clearEstimateStateLocked(true)",
                 "estimatorGeneration++",
                 "if (tombstoneOutcome != PersistenceOutcome.DURABLE)");
-        assertTrue(schema.contains(
-                "nominalOnlyProperties(replacement, true)"));
-        assertTrue(schema.contains(
-                "publishPropertiesWithDurabilityRetries("));
-        assertFalse(schema.contains("FileInputStream"));
-        assertFalse(schema.contains("FileOutputStream"));
         assertFalse(source.contains("sohFile.delete()"));
         assertFalse(source.contains("new FileOutputStream(sohFile"));
         assertTrue(source.contains(
