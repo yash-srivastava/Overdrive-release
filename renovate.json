@@ -1,0 +1,87 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended"
+  ],
+  "dependencyDashboard": true,
+  "automerge": false,
+  "prConcurrentLimit": 10,
+  "prHourlyLimit": 0,
+  "ignoreDeps": [],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)\\.github/workflows/ci\\.yml$/"
+      ],
+      "matchStrings": [
+        "curl -sSfL https://github\\.com/gitleaks/gitleaks/releases/download/v(?<currentValue>\\d+\\.\\d+\\.\\d+)/gitleaks_\\d+\\.\\d+\\.\\d+_linux_x64\\.tar\\.gz \\| tar -xz gitleaks"
+      ],
+      "autoReplaceStringTemplate": "curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v{{{newValue}}}/gitleaks_{{{newValue}}}_linux_x64.tar.gz | tar -xz gitleaks",
+      "depNameTemplate": "gitleaks/gitleaks",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)\\.github/workflows/ci\\.yml$/"
+      ],
+      "matchStrings": [
+        "node-version: ['\"](?<currentValue>\\d+\\.\\d+\\.\\d+)['\"]"
+      ],
+      "depNameTemplate": "node",
+      "datasourceTemplate": "node-version",
+      "versioningTemplate": "node"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)tools/build-libtailscale\\.sh$/"
+      ],
+      "matchStrings": [
+        "TS_VERSION=\"\\$\\{1:-v(?<currentValue>\\d+\\.\\d+\\.\\d+)\\}\""
+      ],
+      "depNameTemplate": "tailscale/tailscale",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)tools/build-libtailscale\\.sh$/",
+        "/(^|/)tools/build-libwireguard\\.sh$/"
+      ],
+      "matchStrings": [
+        "GO_TOOLCHAIN=\"\\$\\{GO_TOOLCHAIN:-go(?<currentValue>\\d+\\.\\d+\\.\\d+)\\}\""
+      ],
+      "depNameTemplate": "go",
+      "datasourceTemplate": "golang-version",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)app/build\\.gradle\\.kts$/"
+      ],
+      "matchStrings": [
+        "path = file\\(\"src/main/cpp/CMakeLists\\.txt\"\\)\\s*version = \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "depNameTemplate": "Kitware/CMake",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)\\.github/workflows/dependency-updates\\.yml$/"
+      ],
+      "matchStrings": [
+        "renovate-version: (?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "depNameTemplate": "renovatebot/renovate",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver"
+    }
+  ]
+}
