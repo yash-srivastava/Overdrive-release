@@ -1691,6 +1691,7 @@ final class ClusterFreeformWindow {
                         + "root task on display 0 to host task=" + taskId);
                 return false;
             }
+            final int frontBefore = frontRootOnDisplay(svc, 0);
             boolean dispatched = false;
             for (String name : new String[] { "moveTaskToRootTask", "moveTaskToStack" }) {
                 try {
@@ -1711,6 +1712,7 @@ final class ClusterFreeformWindow {
             if (!dispatched) return false;
             for (int attempt = 0; attempt < 5; attempt++) {
                 if (taskDisplayIdById(svc, taskId) == 0) {
+                    keepFront(svc, frontBefore, hostRoot);
                     invalidateTaskCache();
                     return true;
                 }
@@ -1727,6 +1729,43 @@ final class ClusterFreeformWindow {
             logger.warn("moveTaskToDefaultDisplayBackground failed: " + unwrap(t));
         }
         return false;
+    }
+
+    /** The top root task on {@code displayId} (getAllStackInfos lists each display top first); -1 when none. */
+    private static int frontRootOnDisplay(Object svc, int displayId) {
+        try {
+            for (Object info : atmTaskList(svc)) {
+                if (info == null) continue;
+                Object display = readFieldNoThrow(info, "displayId");
+                if (display instanceof Integer && (Integer) display == displayId) return stackOrRootTaskId(info);
+            }
+        } catch (Throwable ignored) {
+            // No front known: keepFront leaves the order alone.
+        }
+        return -1;
+    }
+
+    /**
+     * Android's reparent keeps focus with a task that was in front on its display, so moving the cluster's front
+     * task brings {@code hostRoot} to the front of the head unit even with toTop=false: the driver's app gave way to
+     * the host's (car log 2026-11-30: am_focused_stack ... moveTaskToStack, then OverDrive's main screen resumed over
+     * the equalizer). The root that was in front before the move goes back in front.
+     */
+    private static void keepFront(Object svc, int frontBefore, int hostRoot) {
+        // Android 10's home stack is stack 0.
+        if (frontBefore < 0 || frontBefore == hostRoot || frontRootOnDisplay(svc, 0) != hostRoot) return;
+        for (String name : new String[] { "setFocusedRootTask", "setFocusedStack" }) {
+            try {
+                svc.getClass().getMethod(name, int.class).invoke(svc, frontBefore);
+                logger.info(name + "(" + frontBefore + ") kept the head unit's front app after the move");
+                return;
+            } catch (NoSuchMethodException ignored) {
+                // Try the spelling used by the other Android generation.
+            } catch (Throwable t) {
+                logger.warn(name + "(" + frontBefore + ") failed: " + unwrap(t));
+                return;
+            }
+        }
     }
 
     /** True when a root-task/stack info describes a standard (type 1) fullscreen (mode 1)
