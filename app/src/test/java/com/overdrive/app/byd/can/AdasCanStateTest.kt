@@ -70,7 +70,15 @@ class AdasCanStateTest {
 
         state.accept(frame(0x2b4, 0, Bits().put(24, 8, 19).put(5, 3, 0)), 20)
         assertEquals(Fresh(60, 0, 30, AdasCanSource.LIMIT), state.snapshot(30).sign)
+        // Fresh but showing no sign: readers can tell a withdrawn sign from a silent camera.
+        assertEquals(Fresh(0, 20, 10, AdasCanSource.TSR), state.snapshot(30).signState)
+        assertNull(state.snapshot(3_021).signState)
 
+        state.accept(frame(0x2b4, 0, Bits().put(24, 8, 19).put(5, 3, 1)), 40)
+        assertEquals(1, state.snapshot(50).signState!!.value)
+        state.demote(AdasCanGroup.SIGN, "test")
+        assertNull(state.snapshot(50).signState)
+        state.endIgnitionCycle()
         state.accept(frame(0x2b4, 0, Bits().put(24, 8, 19).put(5, 3, 1)), 40)
         assertEquals(AdasCanSource.TSR, state.snapshot(3_040).sign!!.source)
         assertNull(state.snapshot(3_041).sign)

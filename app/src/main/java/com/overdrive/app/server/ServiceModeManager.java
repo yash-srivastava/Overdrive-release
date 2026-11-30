@@ -158,18 +158,18 @@ public final class ServiceModeManager {
                     JSONObject restored = restoreLocked(existing);
                     if (!restored.optBoolean("success", false)) {
                         restored.put("error",
-                                "The previous Service Mode is still restoring. Try again shortly.");
+                                Messages.get("service_mode.previous_still_restoring"));
                         return restored;
                     }
                 } else {
-                    return failure("Service Mode is already active.");
+                    return failure("service_mode.already_active");
                 }
             }
 
             long now = System.currentTimeMillis();
             long endsAtEpochMs = parseEndDate(endDate);
             if (endsAtEpochMs <= now || endsAtEpochMs > now + MAX_DURATION_MS) {
-                return failure("Choose an end date in the future, within 366 days.");
+                return failure("service_mode.end_date_out_of_range");
             }
 
             JSONArray allowedApps = AppLauncher.listUserLaunchableApps();
@@ -185,7 +185,7 @@ public final class ServiceModeManager {
             JSONArray hiddenPackages = normalizePackages(requestedPackages, allowedPackages);
             JSONArray disabledFeatures = normalizeFeatures(requestedFeatures);
             if (hiddenPackages.length() == 0 && disabledFeatures.length() == 0) {
-                return failure("Select at least one app or feature to pause.");
+                return failure("service_mode.nothing_selected");
             }
 
             int targetUser = com.overdrive.app.util.ShellUser.targetUserId();
@@ -196,7 +196,7 @@ public final class ServiceModeManager {
                 String pkg = hiddenPackages.getString(i);
                 // Validate again at activation time; the picker list is not an authority.
                 if (!AppLauncher.isUserLaunchableApp(pkg)) {
-                    return failure("The selected app is no longer an eligible third-party app: " + pkg);
+                    return failure("service_mode.app_no_longer_eligible", pkg);
                 }
                 int state = pm.getApplicationEnabledSetting(pkg);
                 if (isEnabledState(state)) {
@@ -230,7 +230,7 @@ public final class ServiceModeManager {
             if (originalStates.length() != 0) {
                 String rescueError = ensureRecoveryGuard(state);
                 if (!rescueError.isEmpty()) {
-                    return failure("Cannot safely hide apps without a recovery copy: " + rescueError);
+                    return failure("service_mode.recovery_copy_failed", rescueError);
                 }
             }
             // Persist original state before the first external package-manager action.
@@ -313,7 +313,9 @@ public final class ServiceModeManager {
         }
         if (savedStates != null && savedStates.length() != 0) {
             String guardError = ensureRecoveryGuard(state);
-            if (!guardError.isEmpty()) return "Recovery guard unavailable: " + guardError;
+            if (!guardError.isEmpty()) {
+                return Messages.get("service_mode.recovery_guard_unavailable", guardError);
+            }
         }
         List<String> failures = new ArrayList<>();
         JSONArray packages = state.optJSONArray("hiddenPackages");
@@ -325,7 +327,7 @@ public final class ServiceModeManager {
                 int currentState = getPackageEnabledState(pkg, targetUser(state));
                 if (currentState < 0) {
                     if (isPackageInstalled(pkg, targetUser(state))) {
-                        failures.add(pkg + ": could not read its enabled state");
+                        failures.add(Messages.get("service_mode.package_state_unreadable", pkg));
                     }
                     continue;
                 }
@@ -334,7 +336,7 @@ public final class ServiceModeManager {
                 // before invoking pm disable-user, including on later ticks.
                 if (!isEnabledState(currentState)) continue;
                 if (!AppLauncher.isUserLaunchableApp(pkg)) {
-                    failures.add(pkg + ": no longer verified as a third-party launchable app; skipped");
+                    failures.add(Messages.get("service_mode.package_not_verified_skipped", pkg));
                     continue;
                 }
 
@@ -347,7 +349,8 @@ public final class ServiceModeManager {
                 ShellResult result = runShell(
                         "pm disable-user " + userFlag(targetUser(state)) + " " + shellQuote(pkg));
                 if (!result.success) {
-                    failures.add(pkg + ": " + result.output);
+                    failures.add(Messages.get(
+                            "service_mode.package_command_failed", pkg, result.output));
                 } else {
                     logger.info("Disabled verified third-party app for Service Mode: " + pkg);
                 }
@@ -379,7 +382,7 @@ public final class ServiceModeManager {
                 int currentState = getPackageEnabledState(pkg, targetUser(state));
                 if (currentState < 0) {
                     if (isPackageInstalled(pkg, targetUser(state))) {
-                        failures.add(pkg + ": could not read its enabled state");
+                        failures.add(Messages.get("service_mode.package_state_unreadable", pkg));
                     }
                     continue;
                 }
@@ -391,9 +394,10 @@ public final class ServiceModeManager {
                 ShellResult result = runShell(
                         restoreCommand(pkg, previousState, targetUser(state)));
                 if (!result.success) {
-                    failures.add(pkg + ": " + result.output);
+                    failures.add(Messages.get(
+                            "service_mode.package_command_failed", pkg, result.output));
                 } else if (!isEnabledState(getPackageEnabledState(pkg, targetUser(state)))) {
-                    failures.add(pkg + ": still disabled after pm");
+                    failures.add(Messages.get("service_mode.package_still_disabled", pkg));
                 } else {
                     logger.info("Restored app after Service Mode: " + pkg);
                 }
@@ -434,8 +438,7 @@ public final class ServiceModeManager {
 
         JSONObject result = getStatus();
         result.put("success", false);
-        result.put("error", "Service Mode is ending, but some items could not be restored. "
-                + "The daemon will retry automatically. " + error);
+        result.put("error", Messages.get("service_mode.restore_incomplete", error));
         return result;
     }
 
@@ -485,7 +488,7 @@ public final class ServiceModeManager {
 
     private static long parseEndDate(String endDate) throws Exception {
         if (endDate == null || !endDate.matches("\\d{4}-\\d{2}-\\d{2}")) {
-            throw new IllegalArgumentException("Choose a valid end date.");
+            throw new IllegalArgumentException(Messages.get("service_mode.invalid_end_date"));
         }
         TimeZone zone = TimeZone.getDefault();
         SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
@@ -494,7 +497,7 @@ public final class ServiceModeManager {
         ParsePosition position = new ParsePosition(0);
         Date parsed = format.parse(endDate, position);
         if (parsed == null || position.getIndex() != endDate.length()) {
-            throw new IllegalArgumentException("Choose a valid end date.");
+            throw new IllegalArgumentException(Messages.get("service_mode.invalid_end_date"));
         }
         Calendar calendar = Calendar.getInstance(zone, Locale.US);
         calendar.setTime(parsed);
@@ -552,14 +555,16 @@ public final class ServiceModeManager {
         for (int i = 0; i < requested.length(); i++) {
             String pkg = requested.optString(i, "").trim();
             if (pkg.isEmpty() || !pkg.matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) {
-                throw new IllegalArgumentException("Invalid app package name in selection.");
+                throw new IllegalArgumentException(
+                        Messages.get("service_mode.invalid_package_name"));
             }
             if (APP_PACKAGE.equals(pkg)) {
-                throw new IllegalArgumentException("OverDrive is controlled by its dedicated option.");
+                throw new IllegalArgumentException(
+                        Messages.get("service_mode.overdrive_dedicated_option"));
             }
             if (!allowedPackages.contains(pkg) || !AppLauncher.isUserLaunchableApp(pkg)) {
                 throw new IllegalArgumentException(
-                        "Only verified third-party launchable apps can be selected: " + pkg);
+                        Messages.get("service_mode.app_not_eligible", pkg));
             }
             if (seen.add(pkg)) normalized.put(pkg);
         }
@@ -576,7 +581,8 @@ public final class ServiceModeManager {
             if (!"automations".equals(feature) && !"keymap".equals(feature)
                     && !"proximity".equals(feature) && !"roadsense".equals(feature)
                     && !"widgets".equals(feature) && !"seat_positions".equals(feature)) {
-                throw new IllegalArgumentException("Unsupported Service Mode feature: " + feature);
+                throw new IllegalArgumentException(
+                        Messages.get("service_mode.unsupported_feature", feature));
             }
             if (seen.add(feature)) normalized.put(feature);
         }
@@ -654,7 +660,7 @@ public final class ServiceModeManager {
     private static Context requireContext(int user) {
         Context context = com.overdrive.app.util.ShellUser.context(CameraDaemon.getAppContext(), user);
         if (context == null) {
-            throw new IllegalStateException("The daemon package context is not ready.");
+            throw new LocalizedFailure("service_mode.context_not_ready");
         }
         return context;
     }
@@ -677,7 +683,7 @@ public final class ServiceModeManager {
 
     private static void persist(JSONObject state) throws Exception {
         if (!UnifiedConfigManager.replaceSection(SECTION, state)) {
-            throw new IllegalStateException("Could not persist Service Mode state.");
+            throw new LocalizedFailure("service_mode.persist_failed");
         }
     }
 
@@ -685,15 +691,26 @@ public final class ServiceModeManager {
         return source == null ? new JSONArray() : new JSONArray(source.toString());
     }
 
-    private static JSONObject failure(String message) throws JSONException {
-        return new JSONObject().put("success", false).put("error", message);
+    private static JSONObject failure(String key, Object... args) throws JSONException {
+        return new JSONObject().put("success", false).put("error", Messages.get(key, args));
+    }
+
+    /** Failure shown on the page: English message for the log, {@link #localized} for the user. */
+    static final class LocalizedFailure extends IllegalStateException {
+        final String localized;
+
+        LocalizedFailure(String key) {
+            super(Messages.withLocale("en", () -> Messages.get(key)));
+            localized = Messages.get(key);
+        }
     }
 
     private static String joinFailures(List<String> failures) {
         if (failures == null || failures.isEmpty()) return "";
+        String separator = Messages.get("service_mode.failure_separator");
         StringBuilder result = new StringBuilder();
         for (String failure : failures) {
-            if (result.length() > 0) result.append("; ");
+            if (result.length() > 0) result.append(separator);
             result.append(failure);
         }
         return result.toString();
@@ -781,7 +798,10 @@ public final class ServiceModeManager {
                 + "(nohup sh " + shellQuote(guardScript())
                 + " </dev/null >/dev/null 2>&1 & ); fi";
         ShellResult result = runShell(command);
-        if (!result.success) return result.output.isEmpty() ? "shell recovery setup failed" : result.output;
+        if (!result.success) {
+            return result.output.isEmpty()
+                    ? Messages.get("service_mode.recovery_setup_failed") : result.output;
+        }
         guardInitialized = true;
         return "";
     }
@@ -833,7 +853,7 @@ public final class ServiceModeManager {
             boolean finished = process.waitFor(8L, TimeUnit.SECONDS);
             if (!finished) {
                 process.destroyForcibly();
-                return new ShellResult(false, "command timed out");
+                return new ShellResult(false, Messages.get("service_mode.command_timed_out"));
             }
             if (reader != null) reader.join(500L);
             String text = output.toString("UTF-8");

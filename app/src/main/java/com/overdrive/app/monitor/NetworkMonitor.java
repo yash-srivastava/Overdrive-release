@@ -47,8 +47,8 @@ public class NetworkMonitor {
     /**
      * Placeholder published as the SSID while the unit is on Wi-Fi but the network name is
      * hidden or unreadable. Shared contract: NetworkEvent publishes it unchanged into the
-     * automation state and {@code Policy.ssidKnown} treats it (together with "" and any
-     * value containing "unknown") as "name not known". There is no second placeholder.
+     * automation state and {@code Policy.ssidKnown} treats it (together with "" and exact
+     * Android redaction markers) as "name not known". There is no second placeholder.
      */
     public static final String SSID_UNKNOWN_PLACEHOLDER = "WiFi";
 
