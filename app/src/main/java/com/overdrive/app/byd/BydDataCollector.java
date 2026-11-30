@@ -669,6 +669,19 @@ public class BydDataCollector {
                 ? withDiLink5CarSvcSoc(current, nowElapsed) : current);
     }
 
+    /** Returns only an explicitly known charging-gun state with a recent source observation. */
+    public int getFreshChargingGunState(long maxAgeMs) {
+        BydVehicleData current = getData();
+        if (current == null || !isValidChargingGunState(current.chargingGunState)) {
+            return BydVehicleData.UNAVAILABLE;
+        }
+        long maxAge = Math.max(0L, maxAgeMs);
+        long observedAt = current.chargingGunStateAtMs;
+        long age = System.currentTimeMillis() - observedAt;
+        return observedAt > 0L && age >= 0L && age <= maxAge
+                ? current.chargingGunState : BydVehicleData.UNAVAILABLE;
+    }
+
     /**
      * When the producer is quiet (ACC-off force-stop) or has no SoC yet, SoC comes from the daemon's
      * car_service read, floored to the whole percent the producer's SDK reports so a session never
@@ -2356,7 +2369,8 @@ public class BydDataCollector {
                     .chargingStateAtMs(latest.chargingStateAtMs);
         }
         if (newerGun) {
-            merged.chargingGunState(latest.chargingGunState);
+            merged.chargingGunState(latest.chargingGunState)
+                    .chargingGunStateAtMs(latest.chargingGunStateAtMs);
         }
         if (newerType) {
             merged.chargingType(latest.chargingType);
@@ -2382,7 +2396,8 @@ public class BydDataCollector {
             target.chargingState(latest.chargingState)
                     .chargingStateAtMs(latest.chargingStateAtMs);
         }
-        if (refreshGun) target.chargingGunState(latest.chargingGunState);
+        if (refreshGun) target.chargingGunState(latest.chargingGunState)
+                .chargingGunStateAtMs(latest.chargingGunStateAtMs);
         if (refreshType) target.chargingType(latest.chargingType);
         target.vtolCharging(target.chargingGunState == 5 || target.chargingType == 3);
     }
@@ -2807,6 +2822,7 @@ public class BydDataCollector {
                     .chargingState(latest.chargingState)
                     .chargingStateAtMs(latest.chargingStateAtMs)
                     .chargingGunState(latest.chargingGunState)
+                    .chargingGunStateAtMs(latest.chargingGunStateAtMs)
                     .chargerWorkState(latest.chargerWorkState)
                     .chargingMode(latest.chargingMode)
                     .chargingType(latest.chargingType)
@@ -9095,7 +9111,8 @@ public class BydDataCollector {
             if (current != null) {
                 BydVehicleData.Builder fenced = current.toBuilder();
                 if (evidence.connectionObserved) {
-                    fenced.chargingGunState(b.chargingGunState);
+                    fenced.chargingGunState(b.chargingGunState)
+                            .chargingGunStateAtMs(b.chargingGunStateAtMs);
                 }
                 if (evidence.typeObserved) {
                     fenced.chargingType(b.chargingType);
@@ -19263,13 +19280,18 @@ public class BydDataCollector {
         }
     }
 
-    /** True while the local lock rail reads unlocked or has reported an unlock recently. */
+    static boolean isDoorStateConfirmedLocked(int state) {
+        return state == DOOR_STATE_LOCK;
+    }
+
+    /** True unless a fresh explicit LOCK is present and no recent unlock has been observed. */
     public boolean isDoorUnlockedOrRecentlyUnlocked(long windowMs) {
         int state = readDoorLockState();
         long now = SystemClock.elapsedRealtime();
         long lastUnlock = lastUnlockObservedElapsedMs;
-        return state == DOOR_STATE_UNLOCK || (lastUnlock > 0L && now >= lastUnlock
-                && now - lastUnlock <= Math.max(0L, windowMs));
+        boolean recentlyUnlocked = lastUnlock > 0L && now >= lastUnlock
+                && now - lastUnlock <= Math.max(0L, windowMs);
+        return !isDoorStateConfirmedLocked(state) || recentlyUnlocked;
     }
 
     private DiLink5DoorLockControl.ReadResult readDiLink5DriverLock() {

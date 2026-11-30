@@ -61,6 +61,7 @@ public final class BydCloudDeterrent {
     // State
     private final AtomicLong lastCommandTimeMs = new AtomicLong(0);
     private final AtomicLong lastImpactCommandTimeMs = new AtomicLong(0);
+    private final AtomicLong lastCommandCompletedElapsedMs = new AtomicLong(0);
     private final AtomicBoolean commandInFlight = new AtomicBoolean(false);
     private final RollingHornBudget hornBudget = new RollingHornBudget();
     private BydCloudDeterrent() {}
@@ -166,6 +167,7 @@ public final class BydCloudDeterrent {
                 } catch (Exception e) {
                     logger.warn("Deterrent failed: " + e.getMessage());
                 } finally {
+                    lastCommandCompletedElapsedMs.set(SystemClock.elapsedRealtime());
                     commandInFlight.set(false);
                 }
             });
@@ -195,6 +197,17 @@ public final class BydCloudDeterrent {
                     return;
             }
 
+            // Re-check after dispatch and stamp every attempt, including a DI5 power-gate hold.
+            long commandAt = SystemClock.elapsedRealtime();
+            long previousCommandAt = lastCommandTimeMs.get();
+            long sharedGapMs = Math.max(MIN_COMMAND_GAP_MS, getCooldownMs());
+            if (previousCommandAt > 0L && commandAt - previousCommandAt < sharedGapMs) {
+                logger.debug("Deterrent shared cooldown became active before execution");
+                return;
+            }
+            lastCommandTimeMs.set(commandAt);
+            if (impact) lastImpactCommandTimeMs.set(commandAt);
+
             // The router owns capability discovery, remote-command serialization,
             // terminal confirmation, and timeout cancellation.
             publishActuationWindow(ACTUATION_WINDOW_MS);
@@ -202,9 +215,6 @@ public final class BydCloudDeterrent {
                     com.overdrive.app.byd.routing.DrivingSafetyGuard.isDiLink5PowerStateConfirmed();
             if (!powerConfirmed) logger.info("Deterrent " + action + " held: DI5 power state unconfirmed");
             if (powerConfirmed) {
-                long commandAt = SystemClock.elapsedRealtime();
-                lastCommandTimeMs.set(commandAt);
-                if (impact) lastImpactCommandTimeMs.set(commandAt);
                 if ("find_car".equals(action)) hornBudget.record(commandAt);
                 com.overdrive.app.surveillance.EventTimelineCollector.recordDeterrentFired(
                         com.overdrive.app.surveillance.EventTimelineCollector.DETERRENT_CLOUD, action);
@@ -302,13 +312,18 @@ public final class BydCloudDeterrent {
         return Math.max(MIN_COMMAND_GAP_MS, Math.max(0L, configuredSeconds) * 1000L);
     }
 
-    /** True for ten seconds after a command on every platform, not just legacy actuation windows. */
+    /** True while a command runs and for ten seconds after its execution returns. */
     public static boolean shouldIgnoreImpactReport() {
         BydCloudDeterrent current = instance;
         if (current == null) return false;
-        long last = current.lastCommandTimeMs.get();
-        long now = SystemClock.elapsedRealtime();
-        return last > 0L && now >= last && now - last < SELF_TRIGGER_IGNORE_MS;
+        return shouldIgnoreImpactReport(current.commandInFlight.get(),
+                current.lastCommandCompletedElapsedMs.get(), SystemClock.elapsedRealtime());
+    }
+
+    static boolean shouldIgnoreImpactReport(
+            boolean inFlight, long completedAtElapsedMs, long nowElapsedMs) {
+        return inFlight || (completedAtElapsedMs > 0L && nowElapsedMs >= completedAtElapsedMs
+                && nowElapsedMs - completedAtElapsedMs < SELF_TRIGGER_IGNORE_MS);
     }
 
     static final class RollingHornBudget {

@@ -49,12 +49,13 @@ KEEP for the optional empty-motion discard, including when an impact arrives dur
 an already-running camera event. It does not relax or change any camera trigger gate.
 The optional cloud deterrent shares a 60 s command gap with motion deterrence, has a
 60 s minimum impact cooldown, and permits at most three horn commands in a rolling
-10-minute window before falling back to lights only. Impact deterrence also follows
-the deterrent schedule and is suppressed for the first 120 s of a watch, while the
-local lock rail reads unlocked or has seen an unlock in the last 10 s, or while a
-charging connector is attached. These owner guards never suppress impact recording.
-A dispatched deterrent command suppresses further impact reports for 10 s on every
-platform so the horn cannot create its own recording trigger.
+10-minute window before falling back to lights only. Impact deterrence follows the
+deterrent schedule and, after the first 120 s of a watch, is allowed only when the
+lock rail confirms LOCK with no unlock in the last 10 s AND the charging gun reports
+a fresh, explicit disconnected state. Unknown, invalid or stale lock/gun readings
+fail safe and suppress only the deterrent; impact recording and notification continue.
+A deterrent command suppresses further impact reports while it is in flight and for
+10 s after execution returns, so a delayed horn cannot create its own trigger.
 
 **With YOLO loaded, channels 2 and 4 cannot record on their own:** the final gate after
 the overrides (`if (aiAvailable && !aiRecentlyConfirmed && !salienceExempts) shouldSuppress = true`,

@@ -32,6 +32,8 @@ public final class ParkedImpactController {
     private static final long REASSERT_MS = 5 * 60_000L;
     private static final long OWNER_STARTUP_GRACE_MS = 120_000L;
     private static final long RECENT_UNLOCK_GRACE_MS = 10_000L;
+    private static final long MAX_CHARGING_GUN_AGE_MS =
+            2 * com.overdrive.app.byd.BydDataCollector.POLL_INTERVAL_PARKED_MS;
 
     private static final Object LOCK = new Object();
     private static final ExecutorService IMPACT_ACTIONS = Executors.newSingleThreadExecutor(r -> {
@@ -179,9 +181,9 @@ public final class ParkedImpactController {
     }
 
     static boolean shouldSuppressImpactDeterrent(
-            long watchAgeMs, boolean unlockedOrRecentlyUnlocked, boolean chargingGunConnected) {
+            long watchAgeMs, boolean doorLocked, boolean chargingGunDisconnected) {
         return watchAgeMs < OWNER_STARTUP_GRACE_MS
-                || unlockedOrRecentlyUnlocked || chargingGunConnected;
+                || !doorLocked || !chargingGunDisconnected;
     }
 
     private static boolean shouldSuppressImpactDeterrent() {
@@ -192,12 +194,12 @@ public final class ParkedImpactController {
         try {
             com.overdrive.app.byd.BydDataCollector collector =
                     com.overdrive.app.byd.BydDataCollector.getInstance();
-            boolean unlocked = collector.isDoorUnlockedOrRecentlyUnlocked(RECENT_UNLOCK_GRACE_MS);
-            com.overdrive.app.byd.BydVehicleData vehicle = collector.getData();
-            int gunState = vehicle != null ? vehicle.chargingGunState
-                    : com.overdrive.app.byd.BydVehicleData.UNAVAILABLE;
-            boolean chargingGunConnected = gunState >= 2 && gunState <= 5;
-            return shouldSuppressImpactDeterrent(watchAge, unlocked, chargingGunConnected);
+            boolean doorLocked = !collector.isDoorUnlockedOrRecentlyUnlocked(
+                    RECENT_UNLOCK_GRACE_MS);
+            int gunState = collector.getFreshChargingGunState(MAX_CHARGING_GUN_AGE_MS);
+            boolean chargingGunDisconnected = gunState == 1;
+            return shouldSuppressImpactDeterrent(
+                    watchAge, doorLocked, chargingGunDisconnected);
         } catch (Throwable t) {
             logger.warn("owner-presence check failed; impact deterrent held: " + t.getMessage());
             return true;

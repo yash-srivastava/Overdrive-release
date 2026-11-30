@@ -10,12 +10,20 @@ public class ParkedImpactControllerSafetyTest {
     @Test
     public void ownerPresenceGuardCoversStartupUnlockAndCharging() {
         assertTrue(ParkedImpactController.shouldSuppressImpactDeterrent(
-                119_999L, false, false));
+                119_999L, true, true));
         assertFalse(ParkedImpactController.shouldSuppressImpactDeterrent(
-                120_000L, false, false));
-        assertTrue(ParkedImpactController.shouldSuppressImpactDeterrent(
-                180_000L, true, false));
+                120_000L, true, true));
         assertTrue(ParkedImpactController.shouldSuppressImpactDeterrent(
                 180_000L, false, true));
+        assertTrue(ParkedImpactController.shouldSuppressImpactDeterrent(
+                180_000L, true, false));
+    }
+
+    @Test
+    public void unknownOrStaleOwnerReadingsFailSafe() {
+        assertTrue(ParkedImpactController.shouldSuppressImpactDeterrent(
+                180_000L, false, true));
+        assertTrue(ParkedImpactController.shouldSuppressImpactDeterrent(
+                180_000L, true, false));
     }
 }

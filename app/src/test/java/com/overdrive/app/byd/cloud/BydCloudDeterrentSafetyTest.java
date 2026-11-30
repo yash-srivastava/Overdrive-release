@@ -26,4 +26,11 @@ public class BydCloudDeterrentSafetyTest {
         assertTrue(budget.isExhausted(4_000L));
         assertFalse(budget.isExhausted(601_000L));
     }
+
+    @Test
+    public void impactReportsAreIgnoredWhileCommandRunsAndAfterItReturns() {
+        assertTrue(BydCloudDeterrent.shouldIgnoreImpactReport(true, 0L, 1_000L));
+        assertTrue(BydCloudDeterrent.shouldIgnoreImpactReport(false, 5_000L, 14_999L));
+        assertFalse(BydCloudDeterrent.shouldIgnoreImpactReport(false, 5_000L, 15_000L));
+    }
 }
