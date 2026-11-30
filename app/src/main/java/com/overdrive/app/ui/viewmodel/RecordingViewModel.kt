@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import com.overdrive.app.client.CameraDaemonClient
+import com.overdrive.app.ui.util.RecordingsApiClient
 import org.json.JSONObject
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -64,7 +65,14 @@ class RecordingViewModel(app: Application) : AndroidViewModel(app) {
     fun updateStorageInfo() {
         if (storageExecutor.isShutdown) return
         storageExecutor.execute {
-            val info = try {
+            // The daemon's view first: this process can't read SD/USB recordings.
+            val info = RecordingsApiClient.fetchStorageVolume()?.let {
+                StorageInfo(
+                    usedBytes = it.usedBytes,
+                    availableBytes = it.availableBytes,
+                    totalBytes = it.totalBytes,
+                )
+            } ?: try {
                 val storageManager = com.overdrive.app.storage.StorageManager.getInstance()
                 val used = storageManager.recordingsSize
                 val stat = StatFs(storageManager.recordingsPath)

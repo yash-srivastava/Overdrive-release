@@ -203,6 +203,9 @@ object RecordingsApiClient {
         val indexUnavailable: Boolean = false
     )
 
+    /** OverDrive's clips and the volume they're written to, as the daemon sees them. */
+    data class StorageVolume(val usedBytes: Long, val availableBytes: Long, val totalBytes: Long)
+
     data class IncidentPackDownload(
         val file: File? = null,
         val error: String? = null
@@ -313,6 +316,37 @@ object RecordingsApiClient {
             all.addAll(next.recordings)
         }
         return all
+    }
+
+    /**
+     * /api/settings/storage. The daemon (shell UID) can read the SD/USB recordings and knows which
+     * volume is active; this app UID can't, so sizing them here gave "0 B used" and internal free
+     * space. Null on failure.
+     */
+    fun fetchStorageVolume(): StorageVolume? {
+        return try {
+            val body = httpGet("$BASE_URL/api/settings/storage") ?: return null
+            parseStorageVolume(JSONObject(body))
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /** Used = recordings, plus sentry clips when they share the volume; free/total of that volume. */
+    internal fun parseStorageVolume(root: JSONObject): StorageVolume? {
+        if (!root.optBoolean("success", false)) return null
+        val volume = root.optString("recordingsStorageTypeActive", "INTERNAL")
+        val (free, total) = when (volume) {
+            "USB" -> root.optLong("usbFreeSpace", -1L) to root.optLong("usbTotalSpace", -1L)
+            "SD_CARD" -> root.optLong("sdCardFreeSpace", -1L) to root.optLong("sdCardTotalSpace", -1L)
+            else -> root.optLong("internalFreeSpace", -1L) to root.optLong("internalTotalSpace", -1L)
+        }
+        if (free < 0L || total <= 0L) return null
+        var used = root.optLong("recordingsSize", 0L).coerceAtLeast(0L)
+        if (root.optString("surveillanceStorageTypeActive", "INTERNAL") == volume) {
+            used += root.optLong("surveillanceSize", 0L).coerceAtLeast(0L)
+        }
+        return StorageVolume(used, free, total)
     }
 
     /** /api/recordings/stats. Null on failure. */
