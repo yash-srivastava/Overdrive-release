@@ -822,7 +822,7 @@ dependencies {
 
     testImplementation(libs.junit)
     // Android's mockable org.json stubs throw in local JVM tests.
-    testImplementation("org.json:json:20231013")
+    testImplementation("org.json:json:20260814")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
 
