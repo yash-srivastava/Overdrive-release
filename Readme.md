@@ -484,7 +484,7 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 The latest release in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
 
-### v66.1: Rebuilt Voice Assistant, Sealion 7 HDMI Projection, Dashcam View on the Timeline, Lower CPU Use & 160+ Improvements
+### v66.1: Rebuilt Voice Assistant, Sealion 7 HDMI Projection, Dashcam View on the Timeline, Lower CPU Use & 260+ Improvements
 
 #### ✨ New
 
@@ -492,18 +492,23 @@ The latest release in full, then earlier highlights. APKs and per-release notes 
 - **Dashcam view on the Timeline** — Recordings play back in the dashcam layout in the browser and the app, and "Save as one video" can export that view.
 - **New Projection screen** — Apps appear as tiles with a long-press menu, settings shared by every app move to a side panel, and Back, Home and Volume buttons sit under the mirror.
 - **Full HDMI projection on the Sealion 7** — Optional: project an app across the whole navigation area of the cluster (on the tested firmware).
-- **Sealion 7 power readout** — Live power and regeneration now show on the Sealion 7, and Sentry stays on during remote heater wakes.
+- **Sealion 7 power readout** — Live power and regeneration now show on the Sealion 7, including while parked, and Sentry stays on during remote heater wakes.
 - **DiLink 100** — An optional drive-mode window keeps OverDrive usable out of Park, OverDrive gives way to the car's own camera view, and formatting the SD card works there.
-- **Custom Layouts** — The car's Trip A, Trip B and odometer on every layout, a bigger battery gauge and more readings in the builder.
+- **Custom Layouts** — CarPlay and Android Auto on the cluster (opt-in, DiLink 3). The car's speed-limit sign, cruise speed, lane colours and your lane, plus surrounding traffic from the radar (Beta, off by default). The car's Trip A, Trip B and odometer on every layout, a range readout when lamps are low, a bigger battery gauge and more readings in the builder.
+- **Blind spot per side** — The side that is warning is shown and recorded, and stays on while the car still warns.
+- **Climate** — Preconditioning presets as one-tap quick controls, a vent-mode automation action, and a login access code you can save.
 - **Automations** — Set target SOC accepts variables and live signals.
+- **D50F** — Driver monitoring and the speed-limit warning can be switched off at every ignition.
+- **Web settings** — The floating status overlay and Wi-Fi auto-enable can be changed from the browser, parked impact history links to the log, and DiLink 5 surveillance recommends parked keep-alive when the head unit would otherwise lose power.
 - **Parked Bluetooth** — Turns off in a safe zone when locking is restricted there.
 - **Events** — A separate skip option for powered-on DVR clips in back-to-back playback, fully played short clips count as watched, and the Timeline has a volume slider.
-- **Translations** — French is complete, and Traditional Chinese is 93% done.
+- **Translations** — Italian is new, French is complete, Traditional Chinese is 93% done, and hundreds of app and server messages are now translatable.
 
 #### ⚡ Optimizations
 
 - **Half the Sentry AI CPU** — The object detector moves to a newer runtime that runs its main layers on the fast path: about half the CPU under constant motion on DiLink 3, with the same detections.
-- **Lighter dashcam recording** — The CPU dashcam compositor does 10–60% less work per frame in benchmarks, with identical output, and the factory dashcam follows the recording frame rate.
+- **Lighter parked surveillance** — About 16% less camera-daemon CPU when parked with Sentry armed, measured on DiLink 3: the encoder waits for output instead of polling it, the settings file is re-read only when it changes, and the AI detector is unloaded while Sentry is off.
+- **Lighter dashcam recording** — The CPU dashcam compositor does 10–60% less work per frame in benchmarks, with identical output, and the factory dashcam follows the recording frame rate. The overlay band is copied instead of blended, the windshield camera only opens for the Dashcam layout, and the pre-record buffer is freed when nothing records.
 - **Faster motion detection** — Parked motion analysis checks candidates in parallel and reuses its buffers.
 - **Less memory and storage wear** — The AI detector is freed while you drive, and the history databases save at clear points instead of writing 20 times a second.
 - **Lighter head-unit screens** — Fewer frames and timers when a screen isn't visible, DiLink 3/4 vehicle readings shared between features, and RoadSense overlays served from memory.
@@ -512,6 +517,7 @@ The latest release in full, then earlier highlights. APKs and per-release notes 
 
 #### 🛠️ Fixes
 
+- **Sealion 7** — No more switching in and out of Sentry after a brake start, and closing Full HDMI projection restores the car's own Instrument navigation setting, even after a reboot.
 - **Recordings index** — A lost index entry is repaired instead of slowing down every delete.
 - **Dates and sizes** — Recording dates no longer depend on the language setting, "Yesterday" stays right across daylight-saving changes, and file sizes follow your number format.
 - **Trips** — Exports skip invalid GPS fixes, invalid electricity and fuel prices are refused before they're saved, and odd readings no longer cut a trip record short.
@@ -521,8 +527,9 @@ The latest release in full, then earlier highlights. APKs and per-release notes 
 - **Network** — An invalid hotspot data limit no longer removes the limit, the WireGuard dashboard setting can be changed from the web, and zero-padded MTU and keepalive values are accepted.
 - **Battery hold** — Works on firmware that can't report its current state.
 - **Dashboard** — Wi-Fi status refreshes before a network switch, and truncated network names are ignored.
-- **SafeKeep** — Trip CSV exports use the final trip energy and handle line breaks in text fields.
-- **And more** — The phone layout of nested automation steps and the sidebar fuel card, parked motion history, and daily briefing places.
+- **SafeKeep** — Trip CSV exports use the final trip energy and handle line breaks in text fields, and "home Wi-Fi only" no longer mistakes a network named like "Unknown-Guest" for home.
+- **Security updates** — Newer Bouncy Castle, JSch, OkHttp and AndroidX libraries.
+- **And more** — Watched clips sync between phones without polling, server errors come back as readable messages, the Wi-Fi signal shows as unknown instead of 0%, and the phone layout of nested automation steps, the sidebar fuel card, parked motion history and daily briefing places.
 
 ### Earlier releases
 
