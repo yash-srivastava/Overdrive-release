@@ -120,7 +120,7 @@ public final class GenAiAutomation {
             throws ValidationException {
         JSONObject wrapper = extractObject(raw);
         if (wrapper == null) {
-            throw new ValidationException(
+            throw invalid("draft_no_json",
                     "The provider did not return a JSON automation draft.");
         }
 
@@ -139,28 +139,30 @@ public final class GenAiAutomation {
             return new Draft(summary, questions, null);
         }
         if (proposed == null) {
-            throw new ValidationException(
+            throw invalid("draft_empty",
                     "The provider returned neither a draft nor a clarification question.");
         }
 
         if (containsForbiddenAction(proposed)) {
-            throw new ValidationException(
+            throw invalid("draft_shell_or_group",
                     "AI-created automations cannot contain shell or action-group actions.");
         }
         checkSignalAddresses(proposed);
         Automation parsed = Automation.fromJson(proposed);
         if (parsed == null) {
-            throw new ValidationException(
+            throw invalid("draft_schema_mismatch",
                     "The provider draft does not match OverDrive's automation schema.");
         }
         if (Automations.hasInvalidMqttChannel(parsed)) {
-            throw new ValidationException(Automations.MQTT_CHANNEL_ERROR);
+            throw new ValidationException(GenAiText.get(
+                    "errors.automation_mqtt_channel_invalid",
+                    Automations.MQTT_CHANNEL_ERROR));
         }
         parsed.setName(clamp(parsed.getName(), MAX_NAME_CHARS));
         parsed.setMode(Automation.MODE_MANUAL);
         JSONObject canonical = parsed.toJson();
         if (containsForbiddenAction(canonical)) {
-            throw new ValidationException(
+            throw invalid("draft_forbidden_action",
                     "The validated draft contains a forbidden action.");
         }
         return new Draft(summary, questions, canonical);
@@ -169,17 +171,19 @@ public final class GenAiAutomation {
     public static Automation validateForSave(JSONObject proposed)
             throws ValidationException {
         if (proposed == null || containsForbiddenAction(proposed)) {
-            throw new ValidationException(
+            throw invalid("automation_missing_or_forbidden",
                     "Automation is missing or contains a forbidden action.");
         }
         checkSignalAddresses(proposed);
         Automation parsed = Automation.fromJson(proposed);
         if (parsed == null) {
-            throw new ValidationException(
+            throw invalid("automation_schema_mismatch",
                     "Automation does not match OverDrive's schema.");
         }
         if (Automations.hasInvalidMqttChannel(parsed)) {
-            throw new ValidationException(Automations.MQTT_CHANNEL_ERROR);
+            throw new ValidationException(GenAiText.get(
+                    "errors.automation_mqtt_channel_invalid",
+                    Automations.MQTT_CHANNEL_ERROR));
         }
         parsed.setName(clamp(parsed.getName(), MAX_NAME_CHARS));
         parsed.setMode(Automation.MODE_MANUAL);
@@ -305,9 +309,10 @@ public final class GenAiAutomation {
     private static void requireCompleteSignal(String actionType, String address)
             throws ValidationException {
         if (isCompleteSignalAddress(address)) return;
-        throw new ValidationException("The draft's \"" + actionType
+        throw invalid("draft_incomplete_signal", "The draft's \"" + actionType
                 + "\" step uses the incomplete signal \"" + address
-                + "\". Every variable of the event is required, e.g. variable:name=MyFlag or speed:units=kmph.");
+                + "\". Every variable of the event is required, e.g. variable:name=MyFlag or speed:units=kmph.",
+                actionType, address);
     }
 
     /** True when the address resolves to the same key a trigger on that catalog event uses. */
@@ -457,8 +462,17 @@ public final class GenAiAutomation {
                 text.append("• ").append(questions.optString(i));
             }
             return text.length() == 0
-                    ? "Review the generated automation draft." : text.toString();
+                    ? GenAiText.get("genai.draft_review",
+                            "Review the generated automation draft.")
+                    : text.toString();
         }
+    }
+
+    /** A draft or save error, shown to the user in the app language. */
+    private static ValidationException invalid(
+            String key, String english, Object... args) {
+        return new ValidationException(
+                GenAiText.get("genai." + key, english, args));
     }
 
     public static final class ValidationException extends Exception {
