@@ -1702,6 +1702,17 @@ public class BydDataCollector {
                 ? snapshot.get() : null;
     }
 
+    /**
+     * DiLink 5 daemon (#1604): the app producer's seatbelt pair from the telemetry bridge, index 0
+     * driver and 1 passenger, each 0 unbuckled, 1 buckled or {@link BydVehicleData#UNAVAILABLE}.
+     * Null off DiLink 5, without a fresh bridge snapshot, or when the producer has no reading.
+     */
+    public int[] readDiLink5SeatbeltsForOverlay() {
+        BydVehicleData bridge = diLink5AutomationFallback();
+        if (bridge == null || bridge.seatbeltStatus == null) return null;
+        return bridge.seatbeltStatus.clone();
+    }
+
     private BydVehicleData diLink5DynamicFallback() {
         return isDiLink5DynamicObservationFresh(
                 SystemClock.elapsedRealtime(),

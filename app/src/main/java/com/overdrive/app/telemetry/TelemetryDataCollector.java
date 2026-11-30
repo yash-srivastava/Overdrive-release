@@ -149,6 +149,11 @@ public class TelemetryDataCollector {
     // (raw & 0xFFFF) == 1 rule below. A trim that reports properly overwrites this on the
     // first successful poll, so a working vehicle is unaffected.
     private boolean[] lastSeatbelts = new boolean[]{false, false};
+    /**
+     * Per seat, whether lastSeatbelts is a real reading (#1604). Legacy platforms keep true, as
+     * before; DiLink 5 sets it from the bridge reading, so no source draws an unknown belt.
+     */
+    private boolean[] lastSeatbeltKnown = new boolean[]{true, true};
     private long pollCount = 0;
     private int leftTurnStickyCount = 0;
     private int rightTurnStickyCount = 0;
@@ -799,7 +804,25 @@ public class TelemetryDataCollector {
         // snapshot.leftTurnSignal/rightTurnSignal. When demand is off we leave
         // leftTurn/rightTurn at their carried-forward last-known values (cheap,
         // no reflection) — they simply aren't drawn.
-        if (demandTurnSignals && lightDevice != null && getTurnLightFlashStateMethod != null) {
+        // DiLink 5 (#1604): no light device in this process; the app producer's turn/hazard
+        // reading arrives over the telemetry bridge (readTurnNow, bit0=L bit1=R, -1 unknown).
+        if (demandTurnSignals && diLink5) {
+            int packed = -1;
+            try {
+                packed = com.overdrive.app.byd.BydDataCollector.getInstance().readTurnNow();
+            } catch (Throwable ignored) {
+            }
+            boolean leftNow = packed > 0 && (packed & 0x1) != 0;
+            boolean rightNow = packed > 0 && (packed & 0x2) != 0;
+            if (leftNow) leftTurnStickyCount = TURN_STICKY_TICKS;
+            if (rightNow) rightTurnStickyCount = TURN_STICKY_TICKS;
+            leftTurn = leftTurnStickyCount > 0;
+            rightTurn = rightTurnStickyCount > 0;
+            if (leftTurnStickyCount > 0) leftTurnStickyCount--;
+            if (rightTurnStickyCount > 0) rightTurnStickyCount--;
+            lastLeftTurn = leftTurn;
+            lastRightTurn = rightTurn;
+        } else if (demandTurnSignals && lightDevice != null && getTurnLightFlashStateMethod != null) {
             try {
                 int flashState = (int) getTurnLightFlashStateMethod.invoke(lightDevice);
 
@@ -833,11 +856,41 @@ public class TelemetryDataCollector {
         // own SeatbeltEvent poll; no other consumer reads snapshot.seatbeltBuckled.
         // The one-time probeSeatbeltApis() is also deferred until first demand so
         // an overlay that never draws belts pays zero probe cost.
-        if (demandSeatbelts && !seatbeltProbed) {
+        boolean[] seatbeltKnown = lastSeatbeltKnown;
+        if (demandSeatbelts && diLink5) {
+            // DiLink 5 (#1604): the belt devices don't load in this process. Use the app
+            // producer's bridge reading; a seat without one is UNKNOWN, never "unbuckled".
+            int[] bridge = null;
+            try {
+                bridge = com.overdrive.app.byd.BydDataCollector.getInstance()
+                        .readDiLink5SeatbeltsForOverlay();
+            } catch (Throwable ignored) {
+            }
+            boolean[] buckled = new boolean[2];
+            boolean[] known = new boolean[2];
+            for (int i = 0; i < 2; i++) {
+                int v = bridge != null && i < bridge.length
+                        ? bridge[i] : com.overdrive.app.byd.BydVehicleData.UNAVAILABLE;
+                known[i] = v == 0 || v == 1;
+                buckled[i] = v == 1;
+            }
+            if (!java.util.Arrays.equals(buckled, lastSeatbelts)) lastSeatbelts = buckled;
+            if (!java.util.Arrays.equals(known, lastSeatbeltKnown)) lastSeatbeltKnown = known;
+            seatbelts = lastSeatbelts;
+            seatbeltKnown = lastSeatbeltKnown;
+        }
+        if (demandSeatbelts && !diLink5 && !seatbeltProbed) {
             probeSeatbeltApis(savedContext);
             seatbeltProbed = true;
         }
-        if (demandSeatbelts && instrumentDeviceForBelt != null && getSafetyBeltStatusMethod != null) {
+        if (demandSeatbelts && !diLink5
+                && (instrumentDeviceForBelt == null || getSafetyBeltStatusMethod == null)) {
+            // No working belt API on this trim: unknown, not a permanent "unbuckled" (#1604).
+            if (lastSeatbeltKnown[0] || lastSeatbeltKnown[1]) lastSeatbeltKnown = new boolean[]{false, false};
+            seatbeltKnown = lastSeatbeltKnown;
+        }
+        if (demandSeatbelts && !diLink5
+                && instrumentDeviceForBelt != null && getSafetyBeltStatusMethod != null) {
             try {
                 // FIX H2: reuse a 2-slot scratch instead of allocating a fresh
                 // boolean[2] every tick. We only publish a NEW array when the
@@ -878,8 +931,12 @@ public class TelemetryDataCollector {
                     lastSeatbelts = new boolean[]{seatbeltScratch[0], seatbeltScratch[1]};
                 }
                 seatbelts = lastSeatbelts;
+                if (!lastSeatbeltKnown[0] || !lastSeatbeltKnown[1]) lastSeatbeltKnown = new boolean[]{true, true};
+                seatbeltKnown = lastSeatbeltKnown;
             } catch (Exception e) {
-                // Use defaults
+                // A failed read is no reading: draw unknown rather than the last value as fact.
+                if (lastSeatbeltKnown[0] || lastSeatbeltKnown[1]) lastSeatbeltKnown = new boolean[]{false, false};
+                seatbeltKnown = lastSeatbeltKnown;
             }
         }
 
@@ -931,7 +988,9 @@ public class TelemetryDataCollector {
                 || prev.seatbeltBuckled.length != (seatbelts == null ? 0 : seatbelts.length)
                 || (seatbelts != null
                         && (prev.seatbeltBuckled[0] != seatbelts[0]
-                            || prev.seatbeltBuckled[1] != seatbelts[1]));
+                            || prev.seatbeltBuckled[1] != seatbelts[1]))
+                || prev.isSeatbeltKnown(0) != knownAt(seatbeltKnown, 0)
+                || prev.isSeatbeltKnown(1) != knownAt(seatbeltKnown, 1);
         // FIX L1: heartbeat — even with no field change, publish at 1 Hz so
         // freshness-checking consumers (GearMonitor, TripTelemetryRecorder)
         // don't see a stale timestampMs.
@@ -959,7 +1018,8 @@ public class TelemetryDataCollector {
                     lastBrakePedalPressedValid,
                     lastBrakePedalPressedReadElapsedRealtimeMs,
                     lastGearValid,
-                    lastGearReadElapsedRealtimeMs
+                    lastGearReadElapsedRealtimeMs,
+                    seatbeltKnown
             );
             synchronized (pollingLock) {
                 if (!isCurrentPollingGeneration(generation)) {
@@ -1052,6 +1112,10 @@ public class TelemetryDataCollector {
      * DI5 has no SDK speed device in the daemon. Applies the newest DI5 observation, stamped with
      * its source time, and queues the next read off this thread.
      */
+    private static boolean knownAt(boolean[] known, int index) {
+        return known == null || (index < known.length && known[index]);
+    }
+
     private void applyDiLink5Dynamics() {
         requestDiLink5Dynamics();
         long now = SystemClock.elapsedRealtime();
@@ -1897,7 +1961,7 @@ public class TelemetryDataCollector {
         }
         
         if (seatbeltAlarmDevice == null) {
-            logger.warn("No working seatbelt API found — seatbelt status will show as buckled");
+            logger.warn("No working seatbelt API found — the overlay draws both belts as unknown (grey)");
         }
     }
 
