@@ -2650,6 +2650,10 @@ public final class GenAiVoiceWebSocket {
         if (english.startsWith(http) && english.substring(http.length()).matches("\\d{3}")) {
             return GenAiText.get("genai.voice_provider_http", english, english.substring(http.length()));
         }
+        // geminiErrorMessage's fallback when the error carries only a code.
+        if (english.matches("Realtime provider returned an error \\(code \\d{1,10}\\)")) {
+            return GenAiText.get("genai.voice_provider_error_code", english, english.replaceAll("\\D", ""));
+        }
         String key;
         switch (english) {
             case "Realtime provider rejected setup": key = "voice_setup_rejected"; break;

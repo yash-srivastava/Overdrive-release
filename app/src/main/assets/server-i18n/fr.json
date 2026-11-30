@@ -1878,6 +1878,7 @@
     "voice_connect_timeout_attempts": "La voix IA n'a pas pu se connecter (aucune réponse de la route réseau en {0} s, {1} tentatives)",
     "voice_setup_timeout": "Délai de configuration du fournisseur temps réel dépassé",
     "voice_resume_failed": "Le fournisseur temps réel n'a pas pu reprendre la session",
+    "voice_provider_error_code": "Le fournisseur temps réel a renvoyé une erreur (code {0})",
     "voice_setup_rejected": "Le fournisseur temps réel a refusé la configuration",
     "voice_setup_failed": "Impossible de configurer le fournisseur temps réel",
     "voice_provider_closed": "Le fournisseur temps réel a fermé la session",

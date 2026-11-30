@@ -112,6 +112,17 @@ public class GenAiVoiceWebSocketConnectTest {
     }
 
     @Test
+    public void codedGeminiFallbackIsOverDrivesOwnSentence() throws Exception {
+        String coded = GenAiVoiceWebSocket.geminiErrorMessage(new JSONObject("{\"error\":{\"code\":503}}"));
+        assertEquals("Realtime provider returned an error (code 503)", coded);
+        // Non-null means the catalog sentence; JVM tests have no catalog, so it is the English.
+        assertEquals(coded, GenAiVoiceWebSocket.ownFailureText(coded));
+        assertEquals("busy", GenAiVoiceWebSocket.providerBusyKind(coded));
+        // The provider's own message keeps its text.
+        assertEquals(null, GenAiVoiceWebSocket.ownFailureText("Request contains an invalid argument. (code 3)"));
+    }
+
+    @Test
     public void onClosingCompletesTheHandshakeAndRecordsARejectedSetup() throws Exception {
         String src = readProjectFile(SOCKET);
         String body = innerBlock(src,
