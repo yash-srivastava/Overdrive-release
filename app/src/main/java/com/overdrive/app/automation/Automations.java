@@ -2226,7 +2226,7 @@ public class Automations {
         return out;
     }
 
-    /** Fixed ASCII on purpose: it is sent as the HTTP status reason of a rejected save. */
+    /** English for logs and GenAI; the save API sends errors.automation_mqtt_channel_invalid. */
     public static final String MQTT_CHANNEL_ERROR =
             "MQTT channel names may only use letters, numbers, '.', '_' and '-'.";
 

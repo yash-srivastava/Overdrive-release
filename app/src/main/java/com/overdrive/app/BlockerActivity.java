@@ -23,9 +23,7 @@ import android.view.WindowManager;
  * Works with UID 1000/2000 privileges - system won't kill this activity.
  */
 public class BlockerActivity extends Activity {
-    
-    private static final String TAG = "BlockerActivity";
-    
+
     // Save original brightness to restore on exit
     private int originalBrightness = 128;
     private int originalBrightnessMode = Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL;

@@ -18,9 +18,7 @@ import com.overdrive.app.ui.model.ParkedShutdown;
  */
 public class AccMonitor {
 
-    // Power levels from BYDAutoBodyworkDevice (same as AccSentryDaemon)
-    private static final int POWER_LEVEL_OFF = 0;
-    private static final int POWER_LEVEL_ACC = 1;
+    // Active power threshold from BYDAutoBodyworkDevice (same as AccSentryDaemon).
     private static final int POWER_LEVEL_ON = 2;
 
     private static volatile boolean inSentryMode = false;

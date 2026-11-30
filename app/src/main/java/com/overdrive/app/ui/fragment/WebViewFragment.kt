@@ -859,7 +859,7 @@ class WebViewFragment : Fragment() {
                                 } else null
 
                                 val response = WebResourceResponse(mime, encoding, stream)
-                                response.setStatusCodeAndReasonPhrase(connection.responseCode, connection.responseMessage ?: "OK")
+                                response.setStatusCodeAndReasonPhrase(connection.responseCode, webViewReasonPhrase(connection.responseMessage))
 
                                 val headers = webViewResponseHeaders(connection.headerFields)
                                 response.responseHeaders = headers
@@ -1003,7 +1003,7 @@ class WebViewFragment : Fragment() {
                         // 4. Pass Status Code (206 vs 200)
                         response.setStatusCodeAndReasonPhrase(
                             connection.responseCode,
-                            connection.responseMessage ?: "OK"
+                            webViewReasonPhrase(connection.responseMessage)
                         )
 
                         // 5. Force Response Headers

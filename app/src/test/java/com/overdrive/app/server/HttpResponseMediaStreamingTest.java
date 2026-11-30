@@ -127,7 +127,7 @@ public class HttpResponseMediaStreamingTest {
 
     private static void assertPlainError(ByteArrayOutputStream out, int code, String message) throws Exception {
         assertResponse(out, "HTTP/1.1 " + code + " " + message
-                + "\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n",
+                + "\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n",
                 message.getBytes(StandardCharsets.UTF_8));
     }
 

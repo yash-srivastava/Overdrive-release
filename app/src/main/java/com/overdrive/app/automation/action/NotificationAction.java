@@ -22,7 +22,7 @@ public class NotificationAction extends DeclaredAction {
      */
     public NotificationAction(Label label, String description) {
         // Create a message variable with the max length required for push notifications
-        super(TYPE, label, description, List.of(new StringType(new Label("message", "Message"), 150)));
+        super(TYPE, label, description, List.of(new StringType(new Label("message", "automation.message_text"), 150)));
     }
 
     /**

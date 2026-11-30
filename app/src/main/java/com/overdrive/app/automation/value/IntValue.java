@@ -4,13 +4,13 @@ import com.overdrive.app.automation.type.EnumType;
 
 public class IntValue extends BaseValue<Integer> {
     public static final EnumType COMPARATORS = new EnumType(
-            new Label("comparator", "Compare"),
-            new Label("eq", "Equal To"),
-            new Label("neq", "Not Equal To"),
-            new Label("gt", "Greater Than"),
-            new Label("lt", "Less Than"),
-            new Label("gte", "Greater Than Or Equal To"),
-            new Label("lte", "Less Than Or Equal To"));
+            new Label("comparator", "automation.comparator"),
+            new Label("eq", "automation.comparator_eq"),
+            new Label("neq", "automation.comparator_neq"),
+            new Label("gt", "automation.comparator_gt"),
+            new Label("lt", "automation.comparator_lt"),
+            new Label("gte", "automation.comparator_gte"),
+            new Label("lte", "automation.comparator_lte"));
     private final Integer value;
 
     /**

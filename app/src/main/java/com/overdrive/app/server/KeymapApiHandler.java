@@ -752,9 +752,7 @@ public final class KeymapApiHandler {
         if (advancedRefused) {
             // Wording matters: the caller may well BE on the car with a stale cookie (e.g.
             // just after a token regenerate), so don't claim they are remote.
-            response.put("warning", "Advanced keymap actions need a signed-in local "
-                    + "session, so that setting was not changed. Sign in again on the car, "
-                    + "or reload this page; it cannot be enabled over a tunnel.");
+            response.put("warning", Messages.get("errors.keymap_advanced_needs_local_session"));
         }
         if (!ok) response.put("error", Messages.get("errors.keymap_persist_failed"));
         HttpResponse.sendJson(out, response.toString());
@@ -1389,7 +1387,7 @@ public final class KeymapApiHandler {
     private static JSONObject runVoiceAssistant() throws org.json.JSONException {
         JSONObject response = new JSONObject();
         response.put("success", false);
-        response.put("error", "Talk to OverDrive runs only from a direct key binding");
+        response.put("error", Messages.get("errors.keymap_voice_assistant_direct_only"));
         return response;
     }
 
@@ -1485,7 +1483,7 @@ public final class KeymapApiHandler {
         org.json.JSONArray steps = req.optJSONArray("steps");
         if (steps == null || steps.length() == 0) {
             response.put("success", false);
-            response.put("error", "Sequence has no steps");
+            response.put("error", Messages.get("errors.keymap_sequence_no_steps"));
             return response;
         }
         org.json.JSONArray results = new org.json.JSONArray();
@@ -1515,7 +1513,7 @@ public final class KeymapApiHandler {
         boolean anyRan = ran > 0;
         logger.info("Keymap sequence: " + steps.length() + " step(s), ran=" + ran + ", allOk=" + allOk);
         response.put("success", allOk && anyRan);
-        if (!anyRan) response.put("error", "Sequence had no runnable steps");
+        if (!anyRan) response.put("error", Messages.get("errors.keymap_sequence_none_ran"));
         response.put("steps", results);
         return response;
     }
@@ -1541,7 +1539,7 @@ public final class KeymapApiHandler {
         VehicleControlCatalog.ControlEntity entity = VehicleControlCatalog.get(key);
         if (entity == null) {
             response.put("success", false);
-            response.put("error", "Unknown control entity: " + key);
+            response.put("error", Messages.get("errors.keymap_unknown_control_with_key", key));
             return response;
         }
 
@@ -1597,7 +1595,7 @@ public final class KeymapApiHandler {
             case "find_car": cmd = new VehicleCommandRouter.FindCarCommand(); break;
             default:
                 response.put("success", false);
-                response.put("error", "Unknown vehicle action: " + action);
+                response.put("error", Messages.get("errors.keymap_unknown_vehicle_action_with_action", action));
                 return response;
         }
 
@@ -1678,12 +1676,12 @@ public final class KeymapApiHandler {
         }
         if (com.overdrive.app.automation.Automations.isServiceModeDisabled()) {
             response.put("success", false);
-            response.put("error", "Automation execution is paused by Service Mode.");
+            response.put("error", Messages.get("errors.automation_run_paused_service_mode"));
             return response;
         }
         if (!com.overdrive.app.automation.Automations.automationExists(id)) {
             response.put("success", false);
-            response.put("error", "Unknown automation: " + id);
+            response.put("error", Messages.get("errors.keymap_unknown_automation_with_id", id));
             return response;
         }
         if (com.overdrive.app.automation.Automations.isManualOnly(id)) {
@@ -1722,12 +1720,12 @@ public final class KeymapApiHandler {
         }
         if (com.overdrive.app.automation.Automations.isServiceModeDisabled()) {
             response.put("success", false);
-            response.put("error", "Action-group execution is paused by Service Mode.");
+            response.put("error", Messages.get("errors.action_group_run_paused_service_mode"));
             return response;
         }
         if (!com.overdrive.app.automation.ActionGroups.exists(id)) {
             response.put("success", false);
-            response.put("error", "Unknown action group: " + id);
+            response.put("error", Messages.get("errors.keymap_unknown_action_group_with_id", id));
             return response;
         }
         // IN-FLIGHT GUARD. A physical button gets mashed, and each press would otherwise spawn
@@ -1762,7 +1760,7 @@ public final class KeymapApiHandler {
             GROUPS_IN_FLIGHT.remove(id);
             logger.error("Keymap action group " + id + ": could not start worker", e);
             response.put("success", false);
-            response.put("error", "Could not start action group");
+            response.put("error", Messages.get("errors.keymap_action_group_start_failed"));
             return response;
         }
         logger.info("Keymap action group dispatched: " + id);
@@ -1798,7 +1796,7 @@ public final class KeymapApiHandler {
         boolean ok = com.overdrive.app.byd.RadioControl.set(radio, enable);
         logger.info("Keymap radio '" + radio + "' " + (enable ? "on" : "off") + " -> " + (ok ? "SUCCESS" : "FAILED"));
         response.put("success", ok);
-        if (!ok) response.put("error", "Radio toggle failed");
+        if (!ok) response.put("error", Messages.get("errors.keymap_radio_toggle_failed"));
         return response;
     }
 
@@ -1819,7 +1817,7 @@ public final class KeymapApiHandler {
         boolean ok = com.overdrive.app.launcher.AppLauncher.launch(pkg, split);
         logger.info("Keymap openApp '" + pkg + "'" + (split ? " [split]" : "") + " -> " + (ok ? "SUCCESS" : "FAILED"));
         response.put("success", ok);
-        if (!ok) response.put("error", "Could not launch " + pkg);
+        if (!ok) response.put("error", Messages.get("errors.keymap_launch_failed_with_package", pkg));
         return response;
     }
 
@@ -1874,7 +1872,7 @@ public final class KeymapApiHandler {
             // Signal a 403 to the single-fire caller; runSequence strips this and
             // just treats the step as failed. Never executes when the gate is off.
             response.put("success", false);
-            response.put("error", "Advanced keymap actions are disabled.");
+            response.put("error", Messages.get("errors.keymap_advanced_disabled"));
             response.put("httpStatus", 403);
             return response;
         }

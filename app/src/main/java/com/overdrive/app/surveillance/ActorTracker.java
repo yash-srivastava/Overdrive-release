@@ -1,7 +1,6 @@
 package com.overdrive.app.surveillance;
 
 import com.overdrive.app.ai.Detection;
-import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.surveillance.Actor.ClassGroup;
 import com.overdrive.app.surveillance.Actor.Proximity;
 import com.overdrive.app.surveillance.Actor.Severity;
@@ -31,8 +30,6 @@ import java.util.List;
  *    1597–1598). The caller is responsible for any coordinate normalisation.
  */
 public final class ActorTracker {
-
-    private static final DaemonLogger logger = DaemonLogger.getInstance("ActorTracker");
 
     /** Active tracks live this long without an update before being pruned.
      *  MUST exceed the YOLO re-dispatch floor (HEARTBEAT_COOLDOWN_MS=5000 in the

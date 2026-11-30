@@ -18,7 +18,6 @@ import java.util.Properties;
  */
 public class DaemonCommandHandler implements TelegramCommandHandler {
     
-    private static final String TAG = "DaemonCmd";
     private static final String STATE_FILE = com.overdrive.app.util.ScratchRoot.path("daemon_telegram_state.properties");
     private static final String TAILSCALE_DASHBOARD_GUARD_SCRIPT =
             com.overdrive.app.util.ScratchRoot.path(".tailscale/secure_dashboard_serve.sh");

@@ -439,10 +439,6 @@ public final class AmbientProbe {
         }
     }
 
-    private static boolean ok(Object result) {
-        return result instanceof Integer && (Integer) result == 0;
-    }
-
     private static Integer intOrNull(Object v) {
         if (!(v instanceof Number)) return null;
         return validOrNull(((Number) v).intValue());

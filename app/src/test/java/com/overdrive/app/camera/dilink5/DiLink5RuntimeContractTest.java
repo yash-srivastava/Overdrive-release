@@ -1630,7 +1630,7 @@ public class DiLink5RuntimeContractTest {
         assertTrue(resolver.contains(
                 "role == null || sourceRef == null || isDiLink5RuntimeSelected()"));
         assertTrue(surveillance.contains(
-                "Manual camera IDs are unavailable in DiLink 5 mode"));
+                "errors.surveillance_manual_camera_id_dilink5"));
         assertOrdered(
                 backend,
                 "if (!ensureHardwareProcess(\n"
