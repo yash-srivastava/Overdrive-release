@@ -707,6 +707,7 @@ public class SurveillanceApiHandler {
         config.put("deterrentScheduleEndMin", survConfig.optInt("deterrentScheduleEndMin", 360));
         config.put("impactDetection", survConfig.optBoolean("impactDetection", false));
         config.put("impactSensitivity", survConfig.optString("impactSensitivity", "medium"));
+        config.put("impactDeterrentAction", survConfig.optString("impactDeterrentAction", "silent"));
         config.put("screenDeterrentEnabled", survConfig.optBoolean("screenDeterrentEnabled", false));
         config.put("screenDeterrentDurationSeconds", survConfig.optInt("screenDeterrentDurationSeconds", 8));
         config.put("screenDeterrentMessage", survConfig.optString("screenDeterrentMessage", ""));
@@ -1482,7 +1483,8 @@ public class SurveillanceApiHandler {
                 }
             }
             
-            if (configJson.has("impactDetection") || configJson.has("impactSensitivity")) {
+            if (configJson.has("impactDetection") || configJson.has("impactSensitivity")
+                    || configJson.has("impactDeterrentAction")) {
                 java.util.Map<String, Object> impactUpdates = new java.util.HashMap<>();
                 Object enabled = configJson.opt("impactDetection");
                 if (enabled instanceof Boolean) impactUpdates.put("impactDetection", enabled);
@@ -1490,9 +1492,22 @@ public class SurveillanceApiHandler {
                 if ("low".equals(sens) || "medium".equals(sens) || "high".equals(sens)) {
                     impactUpdates.put("impactSensitivity", sens);
                 }
+                String impactAction = configJson.optString("impactDeterrentAction", null);
+                if ("silent".equals(impactAction) || "flash_lights".equals(impactAction)
+                        || "find_car".equals(impactAction)) {
+                    impactUpdates.put("impactDeterrentAction", impactAction);
+                }
                 if (!impactUpdates.isEmpty()) {
-                    com.overdrive.app.config.UnifiedConfigManager.updateValues("surveillance", impactUpdates);
-                    com.overdrive.app.surveillance.impact.ParkedImpactController.reconcileNow();
+                    boolean persisted = com.overdrive.app.config.UnifiedConfigManager
+                            .updateValues("surveillance", impactUpdates);
+                    if (!persisted) {
+                        HttpResponse.sendJsonError(out,
+                                Messages.get("errors.surveillance_setting_save_failed"));
+                        return;
+                    }
+                    if (configJson.has("impactDetection") || configJson.has("impactSensitivity")) {
+                        com.overdrive.app.surveillance.impact.ParkedImpactController.reconcileNow();
+                    }
                 }
             }
 

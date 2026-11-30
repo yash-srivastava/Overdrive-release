@@ -40,6 +40,22 @@ window). Brakes: 10 s min-gap after any stop + a hard budget of 3 assisted
 (unconfirmed) triggers per rolling 10 min + TTL'd latch (10 s) + quadrant scoping
 + brightness/incoherence discriminators at every consumer.
 
+**Parked Impact is an external trigger, not a fifth camera evidence channel.** The
+app-process accelerometer reports only a confirmed shock; the daemon accepts it
+only while Impact Detection is enabled, ACC is authoritatively off, and sentry is
+armed and active. It enters the existing event-recording lifecycle, preserving the
+configured pre-record and post-record windows. `eventTriggerWasImpact` is a hard
+KEEP for the optional empty-motion discard, including when an impact arrives during
+an already-running camera event. It does not relax or change any camera trigger gate.
+The optional cloud deterrent shares a 60 s command gap with motion deterrence, has a
+60 s minimum impact cooldown, and permits at most three horn commands in a rolling
+10-minute window before falling back to lights only. Impact deterrence also follows
+the deterrent schedule and is suppressed for the first 120 s of a watch, while the
+local lock rail reads unlocked or has seen an unlock in the last 10 s, or while a
+charging connector is attached. These owner guards never suppress impact recording.
+A dispatched deterrent command suppresses further impact reports for 10 s on every
+platform so the horn cannot create its own recording trigger.
+
 **With YOLO loaded, channels 2 and 4 cannot record on their own:** the final gate after
 the overrides (`if (aiAvailable && !aiRecentlyConfirmed && !salienceExempts) shouldSuppress = true`,
 v44.2) re-suppresses them, so only class evidence (1) authorizes a recording, and their

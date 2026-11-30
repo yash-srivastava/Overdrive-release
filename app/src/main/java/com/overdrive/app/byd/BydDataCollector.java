@@ -521,6 +521,8 @@ public class BydDataCollector {
     private long diLink5EventSequence;
     private volatile int diLink5EnergyFeedback = -1;
     private volatile int diLink5DoorLockState;
+    /** Monotonic time of the most recent unlock observation, including HAL callbacks. */
+    private volatile long lastUnlockObservedElapsedMs;
     // Producer: the actual typed-cabin read time, including UNKNOWN; written after the state.
     private volatile long diLink5DoorLockReadAtElapsedMs;
     private volatile int diLink5PublishedLockEventState;
@@ -1640,6 +1642,7 @@ public class BydDataCollector {
                 return true;
             case "lock":
                 if (value != DOOR_STATE_UNLOCK && value != DOOR_STATE_LOCK) return false;
+                noteUnlockObserved(value);
                 diLink5DoorLockState = value;
                 // Automation events carry send time, not the native getter's original time.
                 // Only the signed snapshot's timed SDK reading may renew the safety gate.
@@ -15112,6 +15115,7 @@ public class BydDataCollector {
         if ("onDoorLockStatusChanged".equals(method) && args != null && args.length >= 2) {
             int area = (args[0] instanceof Integer) ? (Integer) args[0] : -1;
             int sdkState = (args[1] instanceof Integer) ? (Integer) args[1] : -1;
+            noteUnlockObserved(sdkState);
             notifyDoorLockListeners(area, sdkState);
         }
         notifyLockSnapshotListeners(updated);
@@ -19228,27 +19232,44 @@ public class BydDataCollector {
      *         or {@link #DOOR_STATE_LOCK}(2).
      */
     public int readDoorLockState() {
+        int state;
         if (isDiLink5BridgeConsumer()) {
-            return readDiLink5GateDoorLockState();
-        }
-        if (isDiLink5Vehicle()) {
-            return readDiLink5DriverLock().state;
-        }
-        int nativeState = readLocalTypedDoorLockState();
-        if (nativeState != DOOR_STATE_INVALID) return nativeState;
-        if (otaDevice == null) return DOOR_STATE_INVALID;
-        try {
-            Object v = BydDeviceHelper.callGetter(otaDevice, "getLFDoorLockState");
-            if (v instanceof Number) {
-                int state = ((Number) v).intValue();
-                if (state == DOOR_STATE_UNLOCK || state == DOOR_STATE_LOCK) {
-                    return state;
+            state = readDiLink5GateDoorLockState();
+        } else if (isDiLink5Vehicle()) {
+            state = readDiLink5DriverLock().state;
+        } else {
+            state = readLocalTypedDoorLockState();
+            if (state == DOOR_STATE_INVALID && otaDevice != null) {
+                try {
+                    Object v = BydDeviceHelper.callGetter(otaDevice, "getLFDoorLockState");
+                    if (v instanceof Number) {
+                        int candidate = ((Number) v).intValue();
+                        if (candidate == DOOR_STATE_UNLOCK || candidate == DOOR_STATE_LOCK) {
+                            state = candidate;
+                        }
+                    }
+                } catch (Exception e) {
+                    logger.debug("readDoorLockState error: " + e.getMessage());
                 }
             }
-        } catch (Exception e) {
-            logger.debug("readDoorLockState error: " + e.getMessage());
         }
-        return DOOR_STATE_INVALID;
+        noteUnlockObserved(state);
+        return state;
+    }
+
+    private void noteUnlockObserved(int state) {
+        if (state == DOOR_STATE_UNLOCK) {
+            lastUnlockObservedElapsedMs = SystemClock.elapsedRealtime();
+        }
+    }
+
+    /** True while the local lock rail reads unlocked or has reported an unlock recently. */
+    public boolean isDoorUnlockedOrRecentlyUnlocked(long windowMs) {
+        int state = readDoorLockState();
+        long now = SystemClock.elapsedRealtime();
+        long lastUnlock = lastUnlockObservedElapsedMs;
+        return state == DOOR_STATE_UNLOCK || (lastUnlock > 0L && now >= lastUnlock
+                && now - lastUnlock <= Math.max(0L, windowMs));
     }
 
     private DiLink5DoorLockControl.ReadResult readDiLink5DriverLock() {
@@ -19701,6 +19722,7 @@ public class BydDataCollector {
         DiLink5DoorLockControl.ReadResult reading =
                 diLink5Producer ? readDiLink5DriverLock() : null;
         int state = reading != null ? reading.state : readDoorLockState();
+        noteUnlockObserved(state);
         if (reading != null) {
             // Safety telemetry reflects every actual read. Event debounce cannot keep an old LOCK
             // authoritative after the getter reports UNLOCK or fails. Raw, then state, then time.

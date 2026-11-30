@@ -1,10 +1,13 @@
 package com.overdrive.app.surveillance.impact;
 
+import android.os.SystemClock;
+
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.logging.DaemonLogger;
 
 import org.json.JSONObject;
 
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -16,7 +19,8 @@ import java.util.concurrent.TimeUnit;
  * the opt-in {@code surveillance.impactDetection} is on, ACC is authoritatively off, and sentry is
  * armed and running. Anything else stops it. A disabled feature costs one config read per tick.
  * Impact reports arriving outside that window are ignored, so a late report after ACC-on cannot
- * notify the driver about their own door.
+ * notify the driver about their own door. Accepted reports also reach the event recorder and the
+ * optional impact-specific BYD Cloud deterrent.
  */
 public final class ParkedImpactController {
 
@@ -26,12 +30,20 @@ public final class ParkedImpactController {
     private static final long NOTIFY_COOLDOWN_MS = 60_000L;
     /** Re-issue the (idempotent) start this often so an OS-killed app process is recovered. */
     private static final long REASSERT_MS = 5 * 60_000L;
+    private static final long OWNER_STARTUP_GRACE_MS = 120_000L;
+    private static final long RECENT_UNLOCK_GRACE_MS = 10_000L;
 
     private static final Object LOCK = new Object();
+    private static final ExecutorService IMPACT_ACTIONS = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "ParkedImpactActions");
+        t.setDaemon(true);
+        return t;
+    });
     private static ScheduledExecutorService scheduler;
     private static boolean serviceRunning;
     private static String runningSensitivity;
     private static long lastStartMs;
+    private static long watchStartedAtElapsedMs;
     private static long lastNotifyMs;
     private static String sensorState = "waiting";
     private static String sensorName = "";
@@ -109,7 +121,10 @@ public final class ParkedImpactController {
             boolean changed = !serviceRunning || !sensitivity.equals(runningSensitivity);
             if (want && (changed || now - lastStartMs >= REASSERT_MS)) {
                 ParkedImpactSensorService.start(sensitivity);
-                if (!serviceRunning) logger.info("watch started (sensitivity=" + sensitivity + ")");
+                if (!serviceRunning) {
+                    watchStartedAtElapsedMs = SystemClock.elapsedRealtime();
+                    logger.info("watch started (sensitivity=" + sensitivity + ")");
+                }
                 serviceRunning = true;
                 runningSensitivity = sensitivity;
                 lastStartMs = now;
@@ -120,6 +135,7 @@ public final class ParkedImpactController {
                     runningSensitivity = null;
                     logger.info("watch stopped");
                 }
+                watchStartedAtElapsedMs = 0L;
                 sensorState = "inactive";
                 sensorName = "";
                 lastSensorReportMs = 0L;
@@ -162,20 +178,77 @@ public final class ParkedImpactController {
         }
     }
 
+    static boolean shouldSuppressImpactDeterrent(
+            long watchAgeMs, boolean unlockedOrRecentlyUnlocked, boolean chargingGunConnected) {
+        return watchAgeMs < OWNER_STARTUP_GRACE_MS
+                || unlockedOrRecentlyUnlocked || chargingGunConnected;
+    }
+
+    private static boolean shouldSuppressImpactDeterrent() {
+        long started;
+        synchronized (LOCK) { started = watchStartedAtElapsedMs; }
+        long now = SystemClock.elapsedRealtime();
+        long watchAge = started > 0L ? Math.max(0L, now - started) : 0L;
+        try {
+            com.overdrive.app.byd.BydDataCollector collector =
+                    com.overdrive.app.byd.BydDataCollector.getInstance();
+            boolean unlocked = collector.isDoorUnlockedOrRecentlyUnlocked(RECENT_UNLOCK_GRACE_MS);
+            com.overdrive.app.byd.BydVehicleData vehicle = collector.getData();
+            int gunState = vehicle != null ? vehicle.chargingGunState
+                    : com.overdrive.app.byd.BydVehicleData.UNAVAILABLE;
+            boolean chargingGunConnected = gunState >= 2 && gunState <= 5;
+            return shouldSuppressImpactDeterrent(watchAge, unlocked, chargingGunConnected);
+        } catch (Throwable t) {
+            logger.warn("owner-presence check failed; impact deterrent held: " + t.getMessage());
+            return true;
+        }
+    }
+
     /**
      * Handle one confirmed hit from the app-side detector.
      *
      * @return true when the report was inside the watch window (whether or not it notified)
      */
     public static boolean onImpact(double peakMs2) {
+        if (com.overdrive.app.byd.cloud.BydCloudDeterrent.shouldIgnoreImpactReport()) {
+            logger.info("impact report ignored within the 10 s deterrent self-trigger window");
+            return false;
+        }
         if (!isEnabled() || !isWatchWindow()) {
             logger.info("impact report ignored outside the watch window (peak=" + peakMs2 + ")");
             return false;
         }
+        try {
+            IMPACT_ACTIONS.execute(() -> {
+                if (!isEnabled() || !isWatchWindow()) return;
+                try {
+                    if (shouldSuppressImpactDeterrent()) {
+                        logger.info("impact deterrent suppressed for owner-presence safety");
+                    } else {
+                        com.overdrive.app.byd.cloud.BydCloudDeterrent.getInstance().onImpactDetected();
+                    }
+                } catch (Throwable t) {
+                    logger.warn("impact deterrent failed: " + t.getMessage());
+                }
+                try {
+                    com.overdrive.app.surveillance.GpuSurveillancePipeline pipeline =
+                            com.overdrive.app.daemon.CameraDaemon.getGpuPipeline();
+                    com.overdrive.app.surveillance.SurveillanceEngineGpu sentry =
+                            pipeline != null ? pipeline.getSentry() : null;
+                    if (sentry == null || !sentry.triggerImpactRecording()) {
+                        logger.warn("impact recording could not be started");
+                    }
+                } catch (Throwable t) {
+                    logger.warn("impact recording failed: " + t.getMessage());
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            logger.warn("impact action dispatch rejected: " + e.getMessage());
+        }
         long now = System.currentTimeMillis();
         synchronized (LOCK) {
             if (now - lastNotifyMs < NOTIFY_COOLDOWN_MS) {
-                logger.info("impact (peak=" + peakMs2 + ") within notify cooldown");
+                logger.info("impact (peak=" + peakMs2 + ") within notification cooldown");
                 return true;
             }
             lastNotifyMs = now;
