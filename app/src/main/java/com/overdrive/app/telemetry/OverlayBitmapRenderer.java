@@ -135,9 +135,19 @@ public class OverlayBitmapRenderer {
     // Cached PorterDuffColorFilters — keyed by color int, avoids allocation per icon per frame
     private final Map<Integer, PorterDuffColorFilter> colorFilterCache = new HashMap<>();
 
+    // Glowing icons are rendered once per (icon, colour, sub-pixel offset) and then
+    // copied, instead of running the setShadowLayer blur on every raster. The pad holds
+    // the blur (radius 8, about 3 sigma = 16 px). 32 entries of 80x80 ARGB: ~820 KB max.
+    private static final int GLOW_PAD = 20;
+    private static final int GLOW_CACHE_MAX = 32;
+    private final GlowIconCache<Bitmap> glowCache = new GlowIconCache<>(GLOW_CACHE_MAX);
+    private final GlowIconCache.Renderer<Bitmap> glowRenderer = this::renderGlow;
+    // True while the content run is drawn scaled: a copied icon would be resampled there.
+    private boolean contentScaled;
+
     // ==================== OFF-GL-THREAD RASTER WORKER ====================
-    // renderFrame() is a software android.graphics.Canvas raster with per-icon
-    // setShadowLayer Gaussian blur — the expensive HALF of the overlay pass.
+    // renderFrame() is a software android.graphics.Canvas raster with blurred text
+    // shadows (icon glows come from glowCache) — the expensive HALF of the overlay pass.
     // It used to run INLINE on the encoder GL thread (every ~8th frame), adding
     // a recurring CPU spike right before eglSwap. We move it onto a dedicated
     // low-priority worker that rasters the BACK bitmap at ~2 Hz; the GL thread
@@ -318,6 +328,7 @@ public class OverlayBitmapRenderer {
             Bitmap bmp = doubleBuffer.getBackForWriting();
             Canvas c = new Canvas(bmp);
             c.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR);
+            contentScaled = false;
 
             // When the daemon's font system is unusable (broken BSP), BOTH
             // measureText and drawText would abort the process natively, so we
@@ -454,6 +465,7 @@ public class OverlayBitmapRenderer {
                 // Scale about innerL so the run fills the inner region exactly.
                 saveCount = c.save();
                 c.scale(scaleX, 1.0f, innerL, HEIGHT / 2f);
+                contentScaled = true;
                 x = innerL;  // scaled content starts flush-left within inner region
             } else {
                 x = innerL + (innerW - contentW) / 2f;  // centered
@@ -471,6 +483,7 @@ public class OverlayBitmapRenderer {
                 x += segWidth[f.ordinal()];
             }
             if (saveCount >= 0) c.restoreToCount(saveCount);
+            contentScaled = false;
 
             doubleBuffer.markBackReady();
         } catch (Exception e) {
@@ -908,11 +921,43 @@ public class OverlayBitmapRenderer {
     }
 
     /**
-     * Solid fill with neon glow effect via setShadowLayer + SRC_IN.
-     * Uses cached ColorFilter instances to avoid per-icon allocation.
+     * Draws an icon with its glow. The glow is rendered once per icon, colour and
+     * sub-pixel offset into a padded bitmap at that same offset, then copied at a whole
+     * pixel position. While the content run is scaled, the icon is drawn directly.
      */
     private void drawIcon(Canvas c, Bitmap alpha, float x, float y, int color) {
         if (alpha == null) return;
+        if (!contentScaled) {
+            float left = (float) Math.floor(x);
+            float top = (float) Math.floor(y);
+            Bitmap glow = glowCache.get(alpha, color, x - left, y - top, glowRenderer);
+            if (glow != null) {
+                c.drawBitmap(glow, left - GLOW_PAD, top - GLOW_PAD, null);
+                return;
+            }
+        }
+        drawIconDirect(c, alpha, x, y, color);
+    }
+
+    /** Renders one glowing icon for {@link #glowCache}; null falls back to drawing directly. */
+    private Bitmap renderGlow(Object icon, int color, float dx, float dy) {
+        try {
+            int size = ICON_SIZE + 2 * GLOW_PAD;
+            Bitmap glow = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            // No density scaling when it is copied into the overlay bitmap.
+            glow.setDensity(Bitmap.DENSITY_NONE);
+            drawIconDirect(new Canvas(glow), (Bitmap) icon, GLOW_PAD + dx, GLOW_PAD + dy, color);
+            return glow;
+        } catch (RuntimeException | OutOfMemoryError e) {
+            return null;
+        }
+    }
+
+    /**
+     * Solid fill with neon glow effect via setShadowLayer + SRC_IN.
+     * Uses cached ColorFilter instances to avoid per-icon allocation.
+     */
+    private void drawIconDirect(Canvas c, Bitmap alpha, float x, float y, int color) {
         iconPaint.setColorFilter(getCachedColorFilter(color));
         iconPaint.setShadowLayer(8f, 0f, 0f, color); // Neon glow
         iconSrcRect.set(0, 0, alpha.getWidth(), alpha.getHeight());
