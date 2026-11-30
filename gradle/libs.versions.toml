@@ -14,7 +14,7 @@ zxing = "3.5.4"
 maplibre = "11.13.5"
 dynamicanimation = "1.1.0"
 transition = "1.5.0"
-bouncyCastle = "1.79"
+bouncyCastle = "1.87"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
