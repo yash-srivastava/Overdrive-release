@@ -85,9 +85,11 @@ public final class ProximityBlindSpotMonitor {
     static String describe(int sides) {
         boolean left = (sides & BydDataCollector.BS_LEFT_BIT) != 0;
         boolean right = (sides & BydDataCollector.BS_RIGHT_BIT) != 0;
+        // beside the BSD state's warning a side the read does not name is unknown
+        boolean unknown = (sides & BydDataCollector.BS_ANY_BIT) != 0;
         if (left && right) return "both";
-        if (left) return "left";
-        if (right) return "right";
+        if (left) return unknown ? "left, right unknown" : "left";
+        if (right) return unknown ? "right, left unknown" : "right";
         return "either";
     }
 

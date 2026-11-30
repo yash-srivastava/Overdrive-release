@@ -1462,7 +1462,7 @@
     "turn_left": "Left Indicator",
     "turn_right": "Right Indicator",
     "blind_spot": "Blind Spot Alert",
-    "blind_spot_description": "Whether the radar blind-spot or lane-change warning is alerting for a side. Choose Either side on cars that report a vehicle in the blind spot without saying which side. Rear cross traffic and door-open warnings are separate automation signals. Alerts are brief, so the signal is held on for a few seconds after the last warning.",
+    "blind_spot_description": "Whether the radar blind-spot or lane-change warning is alerting for a side. Choose Either side on cars that report a vehicle in the blind spot without saying which side. Rear cross traffic and door-open warnings are separate automation signals. Alerts are brief, so the signal is held on for a few seconds after the last warning. Once the car has located a vehicle on a side, that side stays on while the car's blind-spot warning continues.",
     "rear_cross_traffic": "Rear Cross Traffic Alert",
     "rear_cross_traffic_description": "Whether the rear cross-traffic warning is alerting for a side while reversing. Alerts are brief, so the signal is held on for a few seconds after the last warning.",
     "door_open_warning": "Door Open Warning",
