@@ -183,27 +183,6 @@ static bool isShadowPixel(
     int r2, int g2, int b2,  // reference pixel
     float chromaTolerance)
 {
-    // Need minimum brightness to compute meaningful ratios
-    int sum1 = r1 + g1 + b1;
-    int sum2 = r2 + g2 + b2;
-    if (sum1 < 30 || sum2 < 30) return false;  // Too dark to analyze
-    
-    // Compute normalized chrominance for both pixels
-    float invSum1 = 1.0f / sum1;
-    float invSum2 = 1.0f / sum2;
-    
-    float cr1 = r1 * invSum1;  // Red chrominance
-    float cg1 = g1 * invSum1;  // Green chrominance
-    float cr2 = r2 * invSum2;
-    float cg2 = g2 * invSum2;
-    
-    // Chrominance shift (if color ratios are preserved, this is near zero)
-    float chromaDist = std::abs(cr1 - cr2) + std::abs(cg1 - cg2);
-    
-    if (chromaDist > chromaTolerance) {
-        return false;  // Color changed — real object, not shadow
-    }
-    
     // Verify uniform direction: all channels should shift the same way.
     // FIX: "Headlight False-Positive" — Shadows ONLY darken surfaces. If the
     // pixel got brighter, it's illumination (headlights, streetlights), not a
@@ -230,6 +209,28 @@ static bool isShadowPixel(
         return false;  // Not a shadow — either got brighter or mixed direction
     }
     
+    // Only possible shadows need the chrominance calculation.
+    // Need minimum brightness to compute meaningful ratios
+    int sum1 = r1 + g1 + b1;
+    int sum2 = r2 + g2 + b2;
+    if (sum1 < 30 || sum2 < 30) return false;  // Too dark to analyze
+
+    // Compute normalized chrominance for both pixels
+    float invSum1 = 1.0f / sum1;
+    float invSum2 = 1.0f / sum2;
+
+    float cr1 = r1 * invSum1;  // Red chrominance
+    float cg1 = g1 * invSum1;  // Green chrominance
+    float cr2 = r2 * invSum2;
+    float cg2 = g2 * invSum2;
+
+    // Chrominance shift (if color ratios are preserved, this is near zero)
+    float chromaDist = std::abs(cr1 - cr2) + std::abs(cg1 - cg2);
+
+    if (chromaDist > chromaTolerance) {
+        return false;  // Color changed — real object, not shadow
+    }
+
     return true;  // Shadow-like: chrominance preserved, uniform direction
 }
 
@@ -242,15 +243,24 @@ static int stage2_blockAnalysis(
     const uint8_t* reference,
     const uint8_t* currentLuma,
     const uint8_t* referenceLuma,
-    const QuadrantState* qs,
+    QuadrantState* qs,
     const PipelineConfigV2* config,
     bool activeBlocks[V2_TOTAL_BLOCKS],
     int* shadowSuppressedBlocks)
 {
     static_assert(V2_BLOCK_SIZE == 32 && V2_BYTES_PER_PIXEL == 3,
                   "Stage 2 expects eight stride-4 RGB samples per block row");
+    // Without a pixel passing the first luma gate, no block can have
+    // edge evidence or shadow suppression. Later temporal stages still run.
+    if (!motion_luma::planeHasChange<V2_SAMPLED_SIZE>(currentLuma, referenceLuma,
+            config->shadowThreshold)) {
+        std::fill_n(activeBlocks, V2_TOTAL_BLOCKS, false);
+        if (shadowSuppressedBlocks) *shadowSuppressedBlocks = 0;
+        return 0;
+    }
     int totalActive = 0;
     int totalShadowSuppressed = 0;
+    qs->ratioGate.prepare(config->lumaRatioThreshold);
     bool shadowFilterEnabled = (config->shadowFilterMode > 0);
     
     // Scale chrominance tolerance based on filter mode
@@ -313,10 +323,7 @@ static int stage2_blockAnalysis(
                     int lumaDiff = std::abs(luma1 - luma2);
                     if (lumaDiff <= config->shadowThreshold) continue;
 
-                    int maxLuma = std::max(luma1, luma2);
-                    int minLuma = std::min(luma1, luma2) + 1;
-                    float ratio = (float)maxLuma / minLuma;
-                    if (ratio < config->lumaRatioThreshold) continue;
+                    if (!qs->ratioGate.passes(luma1, luma2)) continue;
                     
                     // Luma gate passed — this pixel changed significantly
                     totalChangedPixels++;

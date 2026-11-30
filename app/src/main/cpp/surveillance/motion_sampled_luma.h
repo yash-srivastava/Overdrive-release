@@ -21,13 +21,9 @@ inline uint8x8_t stride4(uint8x16_t lo, uint8x16_t hi) {
 // All three outputs are populated together before a history slot is published.
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
 inline uint8x16_t luma16(const uint8x16x3_t& p) {
-    uint16x8_t lo = vaddl_u8(vget_low_u8(p.val[0]), vget_low_u8(p.val[2]));
-    uint16x8_t hi = vaddl_u8(vget_high_u8(p.val[0]), vget_high_u8(p.val[2]));
-    lo = vaddw_u8(lo, vget_low_u8(p.val[1]));
-    lo = vaddw_u8(lo, vget_low_u8(p.val[1]));
-    hi = vaddw_u8(hi, vget_high_u8(p.val[1]));
-    hi = vaddw_u8(hi, vget_high_u8(p.val[1]));
-    return vcombine_u8(vshrn_n_u16(lo, 2), vshrn_n_u16(hi, 2));
+    // Truncating twice is exact: floor((floor((R+B)/2)+G)/2)
+    // equals floor((R+2*G+B)/4), including odd channel sums.
+    return vhaddq_u8(vhaddq_u8(p.val[0], p.val[2]), p.val[1]);
 }
 #endif
 
@@ -74,6 +70,69 @@ inline void packHistory(const uint8_t* rgb, int rgbStride, uint8_t* gray,
         }
 #endif
     }
+}
+
+// One cutoff per possible darker channel, rebuilt only when the effective
+// ratio threshold changes. Keep the original float division and comparison
+// while constructing the table, rather than approximating threshold * min.
+struct RatioGate {
+    bool ready;
+    float threshold;
+    uint16_t cutoff[256];
+
+    void prepare(float value) {
+        if (ready && threshold == value) return;
+        for (int darker = 0; darker < 256; ++darker) {
+            int lo = 0, hi = 256;  // 256 means no byte can pass
+            while (lo < hi) {
+                const int mid = (lo + hi) / 2;
+                if (static_cast<float>(mid) / (darker + 1) < value) lo = mid + 1;
+                else hi = mid;
+            }
+            cutoff[darker] = static_cast<uint16_t>(lo);
+        }
+        threshold = value;
+        ready = true;
+    }
+
+    bool passes(int a, int b) const {
+        const int darker = a < b ? a : b;
+        const int brighter = a < b ? b : a;
+        const int boundary = cutoff[darker];
+        // Fast-math builds may hoist a rounded reciprocal during table
+        // construction. Keep the original division at the two boundary
+        // values so equality/rounding cannot change a detection decision.
+        if (brighter > boundary) return true;
+        if (brighter + 1 < boundary) return false;
+        return !(static_cast<float>(brighter) / (darker + 1) < threshold);
+    }
+};
+
+// Quiet quadrants can bypass all block bookkeeping. Scan the contiguous
+// sampled plane rather than visiting eight pixels at a time in block order.
+template<int Count>
+inline bool planeHasChange(const uint8_t* current, const uint8_t* reference, int threshold) {
+    static_assert(Count > 0 && Count % 16 == 0, "Expected complete SIMD groups");
+    if (threshold < 0) return true;
+    if (threshold >= 255) return false;
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+    const uint8x16_t limit = vdupq_n_u8(static_cast<uint8_t>(threshold));
+    for (int i = 0; i < Count; i += 16) {
+        const uint8x16_t diff = vabdq_u8(vld1q_u8(current + i), vld1q_u8(reference + i));
+        const uint64x2_t changed = vreinterpretq_u64_u8(vcgtq_u8(diff, limit));
+        if (vgetq_lane_u64(changed, 0) || vgetq_lane_u64(changed, 1)) return true;
+    }
+#else
+    for (int i = 0; i < Count; i += 16) {
+        bool changed = false;
+        for (int j = i; j < i + 16; ++j) {
+            const int d = current[j] - reference[j];
+            changed |= (d < 0 ? -d : d) > threshold;
+        }
+        if (changed) return true;
+    }
+#endif
+    return false;
 }
 
 // Exact equivalent of any(abs(current[i] - reference[i]) > threshold).
