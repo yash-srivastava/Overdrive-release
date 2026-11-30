@@ -2265,71 +2265,18 @@ public class SurveillanceIpcServer implements Runnable {
             return;
         }
 
-        com.overdrive.app.updater.AppUpdater updater =
-                new com.overdrive.app.updater.AppUpdater(ctx);
-        final Object lock = new Object();
-        final boolean[] done = {false};
-        final JSONObject[] resultRef = {null};
-        updater.checkForUpdate(new com.overdrive.app.updater.AppUpdater.UpdateCallback() {
-            @Override public void onUpdateAvailable(String currentVersion, String newVersion, String releaseNotes) {
-                JSONObject r = new JSONObject();
-                try {
-                    r.put("available", true);
-                    r.put("currentVersion", currentVersion);
-                    r.put("remoteVersion", newVersion);
-                    r.put("releaseNotes", releaseNotes != null ? releaseNotes : "");
-                } catch (Exception ignored) {}
-                resultRef[0] = r;
-                synchronized (lock) { done[0] = true; lock.notify(); }
-            }
-            @Override public void onNoUpdate(String currentVersion) {
-                JSONObject r = new JSONObject();
-                try {
-                    r.put("available", false);
-                    r.put("currentVersion", currentVersion);
-                    r.put("remoteVersion", currentVersion);
-                } catch (Exception ignored) {}
-                resultRef[0] = r;
-                synchronized (lock) { done[0] = true; lock.notify(); }
-            }
-            @Override public void onError(String error) {
-                JSONObject r = new JSONObject();
-                try {
-                    r.put("available", false);
-                    r.put("error", error != null ? error : "unknown");
-                    r.put("currentVersion", com.overdrive.app.updater.AppUpdater.getDisplayVersionFromFile());
-                } catch (Exception ignored) {}
-                resultRef[0] = r;
-                synchronized (lock) { done[0] = true; lock.notify(); }
-            }
-        });
+        JSONObject result = null;
         try {
-            synchronized (lock) {
-                if (!done[0]) lock.wait(12_000);
-            }
+            result = UpdateQueries.check(ctx);
         } catch (InterruptedException ignored) {
             Thread.currentThread().interrupt();
         }
-        // Release the updater's per-instance executor + tunnel-poll scheduler.
-        // Without close() each /api/update/check via IPC stranded one
-        // non-daemon thread for the JVM lifetime. Idempotent.
-        try { updater.close(); } catch (Exception ignored) {}
-        if (resultRef[0] == null) {
+        if (result == null) {
             response.put("success", false);
             response.put("error", "Update check timed out");
             return;
         }
-        // Merge result fields into response
-        java.util.Iterator<String> keys = resultRef[0].keys();
-        while (keys.hasNext()) {
-            String k = keys.next();
-            response.put(k, resultRef[0].opt(k));
-        }
-        // success reflects whether the check actually got a verdict — a
-        // result that came back via onError carries an "error" field, so
-        // surface that as success=false instead of leaving callers to
-        // guess from a separate key.
-        response.put("success", !resultRef[0].has("error"));
+        copyUpdateResult(result, response);
     }
 
     /**
@@ -2345,53 +2292,28 @@ public class SurveillanceIpcServer implements Runnable {
             response.put("error", "App context not ready");
             return;
         }
-        com.overdrive.app.updater.AppUpdater updater =
-                new com.overdrive.app.updater.AppUpdater(ctx);
-        final Object lock = new Object();
-        final boolean[] done = {false};
-        final JSONObject[] resultRef = {null};
-        updater.listVersions(new com.overdrive.app.updater.AppUpdater.VersionListCallback() {
-            @Override public void onResult(java.util.List<com.overdrive.app.updater.AppUpdater.VersionEntry> versions, String currentVersion) {
-                JSONObject r = new JSONObject();
-                try {
-                    r.put("available", true);
-                    r.put("currentVersion", currentVersion);
-                    org.json.JSONArray arr = new org.json.JSONArray();
-                    for (com.overdrive.app.updater.AppUpdater.VersionEntry v : versions) arr.put(v.toJson());
-                    r.put("versions", arr);
-                } catch (Exception ignored) {}
-                resultRef[0] = r;
-                synchronized (lock) { done[0] = true; lock.notify(); }
-            }
-            @Override public void onError(String error) {
-                JSONObject r = new JSONObject();
-                try {
-                    r.put("error", error != null ? error : "unknown");
-                    r.put("currentVersion", com.overdrive.app.updater.AppUpdater.getDisplayVersionFromFile());
-                } catch (Exception ignored) {}
-                resultRef[0] = r;
-                synchronized (lock) { done[0] = true; lock.notify(); }
-            }
-        });
+        JSONObject result = null;
         try {
-            synchronized (lock) {
-                if (!done[0]) lock.wait(12_000);
-            }
+            result = UpdateQueries.listVersions(ctx);
         } catch (InterruptedException ignored) {
             Thread.currentThread().interrupt();
         }
-        try { updater.close(); } catch (Exception ignored) {}
-        if (resultRef[0] == null) {
+        if (result == null) {
             response.put("success", false);
             response.put("error", "Version list timed out");
             return;
         }
-        java.util.Iterator<String> keys = resultRef[0].keys();
+        if (!result.has("error")) result.put("available", true);
+        copyUpdateResult(result, response);
+    }
+
+    private static void copyUpdateResult(JSONObject result, JSONObject response) throws Exception {
+        java.util.Iterator<String> keys = result.keys();
         while (keys.hasNext()) {
-            String k = keys.next();
-            response.put(k, resultRef[0].opt(k));
+            String key = keys.next();
+            response.put(key, result.opt(key));
         }
-        response.put("success", !resultRef[0].has("error"));
+        response.put("success", !result.has("error"));
     }
 
     /** Return the resolved update channel. */
@@ -2806,52 +2728,34 @@ public class SurveillanceIpcServer implements Runnable {
     private void handleGetUpdateProgress(JSONObject response) throws Exception {
         response.put("success", true);
         java.io.File f = new java.io.File(com.overdrive.app.util.ScratchRoot.path("overdrive_update_progress.json"));
-        if (!RemovableStorageFs.exists(f)) {
-            response.put("phase", "idle");
-            response.put("percent", -1);
-            response.put("message", "");
-            return;
-        }
         String json = null;
-        try (java.io.BufferedReader r = new java.io.BufferedReader(
-                new java.io.InputStreamReader(RemovableStorageFs.openInput(f)))) {
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = r.readLine()) != null) sb.append(line);
-            json = sb.toString().trim();
-        } catch (Exception ignored) {}
-        if (json == null || json.isEmpty()) {
-            response.put("phase", "idle");
-            response.put("percent", -1);
-            response.put("message", "");
-            return;
+        if (RemovableStorageFs.exists(f)) {
+            try (java.io.BufferedReader r = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(RemovableStorageFs.openInput(f)))) {
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = r.readLine()) != null) sb.append(line);
+                json = sb.toString().trim();
+            } catch (Exception ignored) {}
         }
-        try {
-            JSONObject parsed = new JSONObject(json);
-            long ts = parsed.optLong("ts", 0);
-            String phase = parsed.optString("phase", "");
-            boolean terminal = "error".equals(phase) || "idle".equals(phase)
-                    || ("installing".equals(phase) && parsed.optInt("percent", -1) == 100);
-            if (!terminal && ts > 0 && (System.currentTimeMillis() - ts) > 5 * 60 * 1000L) {
-                response.put("phase", "idle");
-                response.put("percent", -1);
-                response.put("message", "");
+        JSONObject parsed = UpdateProgress.parse(json);
+        if (parsed != null) {
+            try {
+                response.put("phase", parsed.optString("phase", ""));
+                response.put("percent", parsed.optInt("percent", -1));
+                response.put("message", parsed.optString("message", ""));
+                if (parsed.has("error")) {
+                    String error = parsed.optString("error");
+                    response.put("error", com.overdrive.app.updater.AppUpdater.isStorageError(error)
+                            ? Messages.get("errors.update_storage_low") : error);
+                }
                 return;
-            }
-            response.put("phase", phase);
-            response.put("percent", parsed.optInt("percent", -1));
-            response.put("message", parsed.optString("message", ""));
-            if (parsed.has("error")) {
-                String error = parsed.optString("error");
-                response.put("error", com.overdrive.app.updater.AppUpdater.isStorageError(error)
-                        ? Messages.get("errors.update_storage_low") : error);
-            }
-        } catch (Exception e) {
-            // Malformed JSON → report idle rather than wedge the app poll.
-            response.put("phase", "idle");
-            response.put("percent", -1);
-            response.put("message", "");
+            } catch (Exception ignored) {}
         }
+        JSONObject idle = UpdateProgress.idle();
+        response.put("phase", idle.optString("phase"));
+        response.put("percent", idle.optInt("percent", -1));
+        response.put("message", idle.optString("message"));
     }
 
     /**
