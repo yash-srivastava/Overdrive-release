@@ -36,8 +36,9 @@ import java.util.UUID;
  * either-side rules must keep firing, and per-side rules must fire for the side the car names.
  * Beside BS_ANY_BIT a side the read does not name is unknown: either side stays on for it, and its
  * own rule does not run. A side once located stays on while the BSD state keeps warning, so its
- * "off" edge means clear or gone; one read without the warning may be an unknown one and does not
- * end that, two in a row, a gap of more than two polls or a stopped poll do.
+ * "off" edge means clear or gone: a read where the BSD state answered quiet ends that at once, one
+ * unknown or failed read does not but two in a row do, as do a gap of more than two polls, a clock
+ * step back by more than a poll and a stopped poll. Reads are stamped when they start.
  */
 public class BlindSpotSidesAutomationTest {
     private static final String[] SIDES = {"left", "right", "any"};
@@ -242,6 +243,76 @@ public class BlindSpotSidesAutomationTest {
     }
 
     @Test
+    public void aKnownQuietStateEndsTheKeepAtOnce() throws Exception {
+        enableAutomations();
+        clear();
+        long t = clock += 1;
+        BlindSpotEvent.applyStates(BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT | BS_LEFT_BIT, t);
+        // The BSD state answers idle once: the warning has ended, so a new one on the right does not keep the left.
+        BlindSpotEvent.applyStates(BS_AGGREGATE_KNOWN_BIT, t + 250);
+        for (long dt = 500; dt <= 8_000; dt += 250) {
+            BlindSpotEvent.applyStates(BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT | BS_RIGHT_BIT, t + dt);
+            assertEquals("+" + dt, dt < 4_000 ? "on" : "off", state(BydEvent.BLIND_SPOT_LEFT));
+        }
+    }
+
+    @Test
+    public void aReadStallingInTheHalOpensNoGap() throws Exception {
+        enableAutomations();
+        clear();
+        long t = clock += 1;
+        BlindSpotEvent.applyStates(BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT | BS_LEFT_BIT, t, t + 20);
+        // It starts on time and returns a second later; the next poll starts 250 ms after that.
+        BlindSpotEvent.applyStates(BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT, t + 270, t + 1_270);
+        for (long at = t + 1_520; at <= t + 8_000; at += 250) {
+            BlindSpotEvent.applyStates(BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT, at, at + 20);
+            assertEquals("+" + (at - t), "on", state(BydEvent.BLIND_SPOT_LEFT));
+        }
+    }
+
+    @Test
+    public void aClockStepBackOfMoreThanAPollIsAGap() throws Exception {
+        enableAutomations();
+        clear();
+        long t = clock += 1;
+        BlindSpotEvent.applyStates(BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT | BS_LEFT_BIT, t);
+        BlindSpotEvent.applyStates(BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT, t + 250);
+        // 100 ms back is within a poll: still kept.
+        for (long at = t + 150; at <= t + 2_000; at += 250) {
+            BlindSpotEvent.applyStates(BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT, at);
+            assertEquals("+" + (at - t), "on", state(BydEvent.BLIND_SPOT_LEFT));
+        }
+        // A second back ends the keep; the left then holds 4 s from its last kept read (t + 1900).
+        for (long at = t + 900; at <= t + 8_000; at += 250) {
+            BlindSpotEvent.applyStates(BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT, at);
+            assertEquals("+" + (at - t), at < t + 5_900 ? "on" : "off", state(BydEvent.BLIND_SPOT_LEFT));
+        }
+    }
+
+    @Test
+    public void aReadThatStartedBeforeAnEventCannotEndItsKeep() throws Exception {
+        enableAutomations();
+        clear();
+        long t = clock += 1;
+        // A read starts and stalls; an event locates the left meanwhile; the read then returns a quiet state.
+        BlindSpotEvent.eventLocated(true, t + 100);
+        BlindSpotEvent.applyStates(BS_AGGREGATE_KNOWN_BIT, t, t + 1_000);
+        for (long at = t + 1_250; at <= t + 6_000; at += 250) {
+            BlindSpotEvent.applyStates(BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT, at);
+            assertEquals("+" + (at - t), "on", state(BydEvent.BLIND_SPOT_LEFT));
+        }
+        // A quiet read that started after the event ends it at once.
+        clear();
+        t = clock += 1;
+        BlindSpotEvent.eventLocated(true, t + 100);
+        BlindSpotEvent.applyStates(BS_AGGREGATE_KNOWN_BIT, t + 200);
+        for (long at = t + 450; at <= t + 6_000; at += 250) {
+            BlindSpotEvent.applyStates(BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT, at);
+            assertEquals("+" + (at - t), "off", state(BydEvent.BLIND_SPOT_LEFT));
+        }
+    }
+
+    @Test
     public void aSavedLeftOffRuleWaitsUntilTheStateStopsWarning() throws Exception {
         register(rule("left", "off"));
         clear();
@@ -258,7 +329,7 @@ public class BlindSpotSidesAutomationTest {
 
     /** One read without the warning: the state read nothing, or the read failed. */
     private static void quiet(long at, boolean failed) {
-        if (failed) BlindSpotEvent.expireHolds(at); else BlindSpotEvent.applyStates(0, at);
+        if (failed) BlindSpotEvent.failedRead(at); else BlindSpotEvent.applyStates(0, at);
     }
 
     /** Any enabled rule lets the states publish; callState has no poller in a JVM run. */
