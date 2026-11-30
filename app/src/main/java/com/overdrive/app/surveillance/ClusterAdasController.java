@@ -44,6 +44,8 @@ public final class ClusterAdasController {
     private static final AtomicBoolean started = new AtomicBoolean();
     private static volatile ScheduledExecutorService worker;
     private static ClusterAdasLifecycle lifecycle; // Accessed only on worker.
+    // The worker's last view of whether BYD's ADAS overlay is (being) hidden, for any thread.
+    private static volatile boolean overlayHidden;
 
     private ClusterAdasController() { }
 
@@ -78,6 +80,7 @@ public final class ClusterAdasController {
                 lifecycle = new ClusterAdasLifecycle(new Backend());
             }
             lifecycle.tick(SystemClock.elapsedRealtime());
+            overlayHidden = lifecycle.hiding();
         } catch (Throwable failure) {
             // Optional work cannot terminate the scheduler or affect projection.
             log("Optional cluster overlay poll skipped: " + failure.getClass().getSimpleName());
@@ -86,6 +89,14 @@ public final class ClusterAdasController {
 
     private static void log(String message) {
         try { CameraDaemon.log(message); } catch (Throwable ignored) { }
+    }
+
+    /**
+     * True while BYD's ADAS overlay is hidden or being hidden. That layer also draws BYD's cruise icon and set speed,
+     * so a layout shows its own cruise chip meanwhile.
+     */
+    public static boolean oemOverlayHidden() {
+        return overlayHidden;
     }
 
     /** Custom Layouts hides the OEM box while active; false falls back to the user's setting. */
