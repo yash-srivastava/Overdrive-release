@@ -91,12 +91,12 @@ window.BYD = { clock: { time: function (date) { return date.toISOString().slice(
             equal(base, pixels(el), el.id + ': leave restores base');
             // Resize without a data refresh, including the same-index fast path.
             move(el, 0);
-            var oldIndex = el === soc ? c._socHoverIdx : (el._barSpec ? el._barIdx : el._chgHoverIdx);
+            var oldIndex = el._chgHoverIdx;
             el.style.width = '420px';
             before = setups;
             move(el, 0);
             check(setups === before + 1 && !c._hoverLayoutStale(el), el.id + ': same-index resize repaint');
-            check(oldIndex === (el === soc ? c._socHoverIdx : (el._barSpec ? el._barIdx : el._chgHoverIdx)),
+            check(oldIndex === el._chgHoverIdx,
                 el.id + ': same selection after resize');
             check(c._hoverBase && c._hoverBase.canvas === el && c._hoverBase.image.width === el.width,
                 el.id + ': resized cache');
