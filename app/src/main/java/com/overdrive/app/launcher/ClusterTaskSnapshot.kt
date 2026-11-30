@@ -21,6 +21,8 @@ object ClusterTaskSnapshot {
     private val log by lazy { DaemonLogger.getInstance("ClusterTasks") }
     private const val SNAPSHOT_WAIT_MS = 250L
     private const val SETTLED_AFTER_MS = 1_500L
+    private const val MOVE_CHECKS = 3
+    private const val MOVE_CHECK_MS = 120L
     private val busy = AtomicBoolean(false)
     private val worker: ScheduledExecutorService by lazy {
         Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "ClusterTasks").apply { isDaemon = true } }
@@ -102,14 +104,28 @@ object ClusterTaskSnapshot {
     }
 
     /**
-     * Moves one task to the head unit without bringing it to the front: the root-task move first, then the
-     * `am stack move-task` path for firmware without it. True once the task is off its display.
+     * Moves exactly [taskId] to the head unit without bringing it to the front: the root-task move first, then
+     * `am stack move-task` for firmware without it, only while the task still belongs to [pkg]. True once it is off
+     * its display.
      */
     @JvmStatic
     fun moveToHeadUnitInBackground(taskId: Int, pkg: String): Boolean {
         if (taskId <= 0) return false
         if (ClusterFreeformWindow.moveTaskToDefaultDisplayBackground(taskId)) return true
-        return packageOf(pkg) == pkg && AppLauncher.reparentToDisplay0(pkg)
+        val task = read()?.firstOrNull { it.taskId == taskId } ?: return false
+        if (task.displayId == 0) return true
+        if (task.pkg.isEmpty() || task.pkg != packageOf(pkg) || !AppLauncher.moveTaskToDisplay0Background(taskId)) return false
+        repeat(MOVE_CHECKS) {
+            val now = read() ?: return false
+            if (now.none { it.taskId == taskId && it.displayId != 0 }) return true
+            try {
+                Thread.sleep(MOVE_CHECK_MS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return false
+            }
+        }
+        return false
     }
 
     /** Bounded: an opcode never waits longer than [SNAPSHOT_WAIT_MS] for evidence, nor behind a stuck read. */
