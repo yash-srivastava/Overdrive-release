@@ -1,6 +1,9 @@
 package com.overdrive.app.launcher
 
+import android.hardware.display.DisplayManager
+import com.overdrive.app.daemon.CameraDaemon
 import com.overdrive.app.logging.DaemonLogger
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
@@ -18,8 +21,6 @@ object ClusterTaskSnapshot {
     private val log by lazy { DaemonLogger.getInstance("ClusterTasks") }
     private const val SNAPSHOT_WAIT_MS = 250L
     private const val SETTLED_AFTER_MS = 1_500L
-    /** The displays logged around projection opcodes: the head unit and the DI3 fission display. */
-    private val OPCODE_DISPLAYS = intArrayOf(0, 1)
     private val busy = AtomicBoolean(false)
     private val worker: ScheduledExecutorService by lazy {
         Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "ClusterTasks").apply { isDaemon = true } }
@@ -70,31 +71,33 @@ object ClusterTaskSnapshot {
         return if (pkg.all { it.isLetterOrDigit() || it == '.' || it == '_' }) pkg else ""
     }
 
-    /** `d0[12 com.foo v, 40 com.bar] d1[41 com.overdrive.app v]`; `v` marks a visible stack. */
+    /** `d0 4 tasks d1[41 com.overdrive.app v, 40 ?]`: the head unit as a count, [cluster] displays in full; `v` = visible. */
     @JvmStatic
-    fun describe(tasks: List<ClusterTask>?, displays: IntArray): String {
+    fun describe(tasks: List<ClusterTask>?, cluster: Collection<Int>): String {
         if (tasks == null) return "unavailable"
-        return displays.joinToString(" ") { d ->
+        val full = cluster.filter { it > 0 }.distinct().sorted().map { d ->
             tasks.filter { it.displayId == d }.joinToString(", ", "d$d[", "]") { t ->
                 "${t.taskId} ${t.pkg.ifEmpty { "?" }}${if (t.visible) " v" else ""}"
             }
         }
+        return (listOf("d0 ${tasks.count { it.displayId == 0 }} tasks") + full).joinToString(" ")
     }
 
-    /** Logs the task-to-display map for displays 0 and 1 before and after one projection opcode. */
+    /** The displays named fission when any is known, else every other display the task list reports. */
+    @JvmStatic
+    fun clusterDisplays(tasks: List<ClusterTask>?, named: Collection<Int>): List<Int> =
+        (named.takeIf { it.isNotEmpty() } ?: tasks.orEmpty().map { it.displayId }).filter { it > 0 }.distinct().sorted()
+
+    /** Logs the head unit's task count and the cluster displays' tasks before and after one projection opcode. */
     @JvmStatic
     fun <T> aroundOpcode(op: Int, send: Supplier<T>): T {
         logNow("before AutoContainer $op")
         try {
             return send.get()
         } finally {
-            logNow("after AutoContainer $op")
-            // An OEM reaction to the opcode (a task moving displays) can land a moment later.
-            try {
-                worker.schedule({ logOnWorker("$SETTLED_AFTER_MS ms after AutoContainer $op") },
-                    SETTLED_AFTER_MS, TimeUnit.MILLISECONDS)
-            } catch (_: Throwable) {
-            }
+            // Neither read delays the opcode's caller; an OEM reaction (a task moving displays) can land a moment later.
+            later("after AutoContainer $op", 0L)
+            later("$SETTLED_AFTER_MS ms after AutoContainer $op", SETTLED_AFTER_MS)
         }
     }
 
@@ -117,7 +120,7 @@ object ClusterTaskSnapshot {
         }
         val text = try {
             worker.submit<String> {
-                try { describe(read(), OPCODE_DISPLAYS) } finally { busy.set(false) }
+                try { describeNow() } finally { busy.set(false) }
             }.get(SNAPSHOT_WAIT_MS, TimeUnit.MILLISECONDS)
         } catch (stopped: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -129,13 +132,36 @@ object ClusterTaskSnapshot {
         log.info("tasks $label: $text")
     }
 
+    private fun later(label: String, delayMs: Long) {
+        try {
+            worker.schedule({ logOnWorker(label) }, delayMs, TimeUnit.MILLISECONDS)
+        } catch (_: Throwable) {
+        }
+    }
+
     private fun logOnWorker(label: String) {
         if (!busy.compareAndSet(false, true)) return
         try {
-            log.info("tasks $label: ${describe(read(), OPCODE_DISPLAYS)}")
+            log.info("tasks $label: ${describeNow()}")
         } finally {
             busy.set(false)
         }
+    }
+
+    private fun describeNow(): String {
+        val tasks = read()
+        return describe(tasks, clusterDisplays(tasks, fissionByName()))
+    }
+
+    /** Live displays named fission (not DiLink 5's shared surface); empty when the daemon cannot list them. */
+    private fun fissionByName(): List<Int> = try {
+        val displays = CameraDaemon.getAppContext()?.getSystemService(DisplayManager::class.java)?.displays
+        displays.orEmpty().filter { d ->
+            val name = d.name.orEmpty().lowercase(Locale.ROOT)
+            d.displayId > 0 && "fission" in name && "shared_fission" !in name
+        }.map { it.displayId }
+    } catch (_: Throwable) {
+        emptyList()
     }
 
     private fun service(): Any? {

@@ -59,16 +59,25 @@ class ClusterTaskSnapshotTest {
         assertEquals("", ClusterTaskSnapshot.packageOf(null))
     }
 
-    @Test fun describesOnlyTheRequestedDisplays() {
-        val tasks = listOf(
-            ClusterTask(12, 0, "com.android.launcher3", true),
-            ClusterTask(40, 1, "com.google.android.apps.maps", false),
-            ClusterTask(41, 1, "", true),
-            ClusterTask(50, 3, "com.other", true),
-        )
-        assertEquals("d0[12 com.android.launcher3 v] d1[40 com.google.android.apps.maps, 41 ? v]",
-            ClusterTaskSnapshot.describe(tasks, intArrayOf(0, 1)))
-        assertEquals("d1[]", ClusterTaskSnapshot.describe(emptyList(), intArrayOf(1)))
-        assertEquals("unavailable", ClusterTaskSnapshot.describe(null, intArrayOf(0, 1)))
+    private val tasks = listOf(
+        ClusterTask(12, 0, "com.android.launcher3", true),
+        ClusterTask(13, 0, "com.example.music", false),
+        ClusterTask(40, 2, "com.google.android.apps.maps", false),
+        ClusterTask(41, 2, "", true),
+        ClusterTask(50, 3, "com.other", true),
+    )
+
+    @Test fun theHeadUnitIsOnlyCountedAndClusterDisplaysAreListed() {
+        assertEquals("d0 2 tasks d2[40 com.google.android.apps.maps, 41 ? v]", ClusterTaskSnapshot.describe(tasks, listOf(2)))
+        assertEquals("d0 0 tasks d1[]", ClusterTaskSnapshot.describe(emptyList(), listOf(1)))
+        assertEquals("d0 2 tasks", ClusterTaskSnapshot.describe(tasks, emptyList()))
+        assertEquals("unavailable", ClusterTaskSnapshot.describe(null, listOf(1)))
+    }
+
+    @Test fun clusterDisplaysAreTheNamedOnesElseEveryOtherDisplayWithTasks() {
+        assertEquals(listOf(2), ClusterTaskSnapshot.clusterDisplays(tasks, listOf(2)))
+        assertEquals(listOf(2, 3), ClusterTaskSnapshot.clusterDisplays(tasks, emptyList()))
+        assertEquals(listOf(5), ClusterTaskSnapshot.clusterDisplays(null, listOf(5, 0)))
+        assertEquals(emptyList<Int>(), ClusterTaskSnapshot.clusterDisplays(null, emptyList()))
     }
 }
