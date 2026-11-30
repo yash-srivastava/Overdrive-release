@@ -131,6 +131,13 @@ public class TripPersistenceCompatibilityTest {
     @Test
     public void insertUpdateAndSummaryReadsPreserveTheTripColumnContract() {
         long now = System.currentTimeMillis();
+        assertNull(database.getTrip(-1));
+        assertTrue(database.getUnfinalizedTrips().isEmpty());
+        assertTrue(database.getTripsByRoute(42, 10).isEmpty());
+        assertEquals(0, database.getTripCount());
+        assertEquals(0L, database.getTotalSizeBytes());
+        assertNull(database.getAverageDna(1));
+        assertEquals("0:0:0.0:0", database.getTripsFingerprint(now - 600_000));
         TripRecord older = trip(now - 300_000, 10, 2, 3, 10);
         TripRecord newer = trip(now - 180_000, 20, 6, 5, 21);
         TripRecord active = trip(now - 30_000, 1, 0, 0, 1);
@@ -174,6 +181,32 @@ public class TripPersistenceCompatibilityTest {
         assertEquals(older.id, database.getTripsBetween(now, older.startTime, 1, 1).get(0).id);
         assertEquals(2, database.getTripsBetweenWithoutMoments(older.startTime, 0, 10).size());
         assertNull(database.getTripsBetweenWithoutMoments(older.startTime, now, 1).get(0).microMomentsJson);
+
+        assertEquals(2, database.getTripCount());
+        assertEquals(1, database.getUnfinalizedTrips().size());
+        assertEquals(active.id, database.getUnfinalizedTrips().get(0).id);
+        assertEquals(newer.id, database.getTripsByRoute(42, 1).get(0).id);
+        assertEquals(1801L, database.getTotalSizeBytes());
+        assertEquals("2:" + newer.id + ":30.0:" + newer.endTime,
+                database.getTripsFingerprint(older.startTime));
+        // The DNA query includes scored half-open rows, unlike the trip list and count.
+        assertEquals(11, database.getAverageDna(1).anticipation);
+    }
+
+    @Test
+    public void rangeCalibrationReadKeepsMissingAndStoredRowSemantics() {
+        assertNull(database.getRangeCalibration());
+        RangeCalibration saved = new RangeCalibration(0.18, 0.20, 300, 75, 12345L);
+        assertTrue(database.setRangeCalibration(saved));
+        RangeCalibration loaded = database.getRangeCalibration();
+        assertNotNull(loaded);
+        assertEquals(saved.normRateKwhPerKm, loaded.normRateKwhPerKm, EPS);
+        assertEquals(saved.pickedRateKwhPerKm, loaded.pickedRateKwhPerKm, EPS);
+        assertEquals(saved.pickedRangeKm, loaded.pickedRangeKm, EPS);
+        assertEquals(saved.pickedSocPercent, loaded.pickedSocPercent, EPS);
+        assertEquals(saved.setAtMs, loaded.setAtMs);
+        assertTrue(database.clearRangeCalibration());
+        assertNull(database.getRangeCalibration());
     }
 
     private static TripRecord trip(long start, double distance, double energy, double cost, int score) {
