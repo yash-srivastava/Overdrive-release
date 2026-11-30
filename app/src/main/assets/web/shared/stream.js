@@ -269,44 +269,6 @@ BYD.stream = {
     },
 
     /**
-     * Select camera and start streaming
-     */
-    async selectCamera(mode) {
-        this.currentViewMode = mode;
-        
-        // Highlight selected camera on the car diagram
-        this.updateCarDiagram(mode);
-        
-        // Start streaming
-        await this.startStream();
-    },
-    
-    /**
-     * Update car diagram selection
-     */
-    updateCarDiagram(mode) {
-        // Remove all active states
-        document.querySelectorAll('.cam-indicator').forEach(el => el.classList.remove('active'));
-        document.querySelectorAll('.cam-label').forEach(el => el.classList.remove('active'));
-        document.querySelectorAll('.cam-area').forEach(el => el.classList.remove('active'));
-        
-        // Add active state to selected
-        const camMap = { 0: 'all', 1: 'front', 2: 'right', 3: 'rear', 4: 'left' };
-        const camName = camMap[mode];
-        
-        if (mode === 0) {
-            // All cameras - highlight all
-            document.querySelectorAll('.cam-indicator').forEach(el => el.classList.add('active'));
-        } else {
-            const indicator = document.querySelector(`.cam-indicator[data-cam="${mode}"]`);
-            if (indicator) indicator.classList.add('active');
-        }
-        
-        const label = document.querySelector(`.cam-label.${camName}`);
-        if (label) label.classList.add('active');
-    },
-    
-    /**
      * Enable streaming on server
      */
     async enableStreaming() {
@@ -1195,23 +1157,6 @@ BYD.stream = {
     },
     
     /**
-     * Toggle fullscreen
-     */
-    toggleFullscreen() {
-        const container = document.getElementById('streamContainer');
-        if (!container) return;
-        
-        this.isFullscreen = !this.isFullscreen;
-        container.classList.toggle('fullscreen', this.isFullscreen);
-        
-        if (this.isFullscreen && container.requestFullscreen) {
-            container.requestFullscreen().catch(() => {});
-        } else if (!this.isFullscreen && document.fullscreenElement) {
-            document.exitFullscreen();
-        }
-    },
-    
-    /**
      * Load saved quality from backend and update selector
      */
     async loadSavedQuality() {
@@ -1259,15 +1204,6 @@ BYD.stream = {
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape' && this.isFullscreen) {
                 this.toggleFullscreen();
-            }
-        });
-        
-        // Fullscreen change handler
-        document.addEventListener('fullscreenchange', () => {
-            if (!document.fullscreenElement && this.isFullscreen) {
-                this.isFullscreen = false;
-                const container = document.getElementById('streamContainer');
-                if (container) container.classList.remove('fullscreen');
             }
         });
         
