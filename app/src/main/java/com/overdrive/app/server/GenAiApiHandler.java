@@ -181,7 +181,7 @@ public final class GenAiApiHandler {
                         .put("packs", packs)
                         .toString());
             } catch (GenAiIncidentPacks.PackException e) {
-                sendError(out, e.status, e.code, e.getMessage());
+                sendError(out, e.status, e.code, e.userMessage());
             }
             return true;
         }
@@ -203,7 +203,7 @@ public final class GenAiApiHandler {
                         created.getJSONObject("metadata"),
                         created.optJSONObject("report")).toString());
             } catch (GenAiIncidentPacks.PackException e) {
-                sendError(out, e.status, e.code, e.getMessage());
+                sendError(out, e.status, e.code, e.userMessage());
             }
             return true;
         }
@@ -233,7 +233,7 @@ public final class GenAiApiHandler {
                             text("incident_pack_unsupported", "Unsupported incident-pack operation."));
                 }
             } catch (GenAiIncidentPacks.PackException e) {
-                sendError(out, e.status, e.code, e.getMessage());
+                sendError(out, e.status, e.code, e.userMessage());
             }
             return true;
         }
