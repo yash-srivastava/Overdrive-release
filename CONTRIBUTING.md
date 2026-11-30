@@ -180,7 +180,7 @@ Look for issues labeled `good first issue` or `help wanted`. These are a great s
 
 1. **Branch naming**: Use descriptive branch names like `fix/camera-crash`, `feature/trip-export`, or `docs/update-readme`.
 2. **Keep PRs focused**: One area and one kind of change per PR, for example "camera: remove dead code". Don't mix
-   removals, behaviour fixes and speed-ups. Keep a PR to about 500 changed lines, and have at most about 10 open at a time.
+   removals, behaviour fixes and speed-ups. Keep a PR to about 500 changed lines.
 3. **Speed-ups need a number**: Show a measured gain on a path that runs often, ideally on a car.
 4. **Tests go with a fix or a real coverage gap**: Please don't send test-only PRs on their own.
 5. **Web changes bump `?v=`**: Raise it on every page or loader script that loads a changed file, otherwise browsers
