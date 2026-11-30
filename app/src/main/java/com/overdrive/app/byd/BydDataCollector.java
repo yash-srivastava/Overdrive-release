@@ -7,6 +7,7 @@ import android.os.SystemClock;
 import com.overdrive.app.byd.bodywork.BodyworkConstants;
 import com.overdrive.app.byd.can.AdasCanMonitor;
 import com.overdrive.app.byd.can.AdasCanSnapshot;
+import com.overdrive.app.byd.can.BlindSpotReading;
 import com.overdrive.app.byd.routing.DrivingSafetyGuard;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.server.Messages;
@@ -4096,7 +4097,8 @@ public class BydDataCollector {
 
     /**
      * Live ADAS warning state. Returns -1 when the ADAS device is unavailable so
-     * callers can distinguish "no data" from "no alert".
+     * callers can distinguish "no data" from "no alert". {@link #BS_AGGREGATE_KNOWN_BIT} marks a
+     * read where the BSD state answered, so a read with it and without {@link #BS_ANY_BIT} is quiet.
      *
      * <p>Always reads the two dedicated FL/FR level alarms. The six LCA/RCTA/DOW
      * counters are read ONLY while the ADAS event callback has not been seen
@@ -4136,13 +4138,15 @@ public class BydDataCollector {
             // a car sat in the blind spot, so the next genuine counter step was measured against a
             // stale value and re-fired as a phantom alert once the level alarm cleared.
             // the side alarms answering at all decides whether the BSD state below is needed
-            boolean[] levelOk = new boolean[1];
-            boolean leftLevel = accOn && anyLevelActive(device, BS_LEVEL_IDS_LEFT, levelOk);
+            boolean[] leftLevelOk = new boolean[1];
+            boolean leftLevel = accOn && anyLevelActive(device, BS_LEVEL_IDS_LEFT, leftLevelOk);
             boolean leftCounter = accOn
                     && anyCounterAdvanced(device, BS_COUNTER_IDS_LEFT, readOk);
             if (leftLevel || leftCounter) packed |= BS_LEFT_BIT;
-            boolean rightLevel = accOn && anyLevelActive(device, BS_LEVEL_IDS_RIGHT, levelOk);
-            if (levelOk[0]) readOk[0] = true;
+            boolean[] rightLevelOk = new boolean[1];
+            boolean rightLevel = accOn && anyLevelActive(device, BS_LEVEL_IDS_RIGHT, rightLevelOk);
+            boolean levelOk = leftLevelOk[0] || rightLevelOk[0];
+            if (levelOk) readOk[0] = true;
             boolean rightCounter = accOn
                     && anyCounterAdvanced(device, BS_COUNTER_IDS_RIGHT, readOk);
             if (rightLevel || rightCounter) packed |= BS_RIGHT_BIT;
@@ -4160,27 +4164,104 @@ public class BydDataCollector {
             }
             // where the side alarms don't answer, the BSD state reads 2 while a vehicle is in a
             // blind spot (proven on DiLink 3.0); a car whose side alarms work keeps to those
-            if (accOn && !isDiLink5Vehicle() && !levelOk[0]) {
-                int bsd = readAdasAlertRaw(device, BydFeatureIds.ADAS_BSD_STATE);
-                if (bsd != BydVehicleData.UNAVAILABLE) {
-                    readOk[0] = true;
-                    if (bsd == 2) packed |= BS_ANY_BIT;
-                }
+            boolean aggregateRead = false;
+            int bsd = BydVehicleData.UNAVAILABLE;
+            if (accOn && !isDiLink5Vehicle() && !levelOk) {
+                bsd = readObservedBlindSpotState(device);
+                aggregateRead = true;
+                if (bsd != BydVehicleData.UNAVAILABLE) readOk[0] = true;
+                packed |= blindSpotStateBits(bsd);
             }
             // Exception: when every polled id is event-proven the poll deliberately reads nothing,
             // and that is a healthy state, not a dead device — the callback carries the alerts.
             if (!readOk[0] && !allBsIdsEventProven(accOn)) return -1;
-            return packed;
+            if (!accOn) return packed;
+            int state = bsd;
+            IntSupplier aggregate = aggregateRead ? () -> state
+                    : () -> readObservedBlindSpotState(device);
+            return withCanBlindSpotSides(packed, leftLevelOk[0], rightLevelOk[0], aggregateRead, aggregate);
         } catch (Throwable t) {
             logger.debug("readAdasWarningsNow error: " + t.getMessage());
             return -1;
         }
     }
 
+    /**
+     * The warnings read's bits for one BSD state reading: {@link #BS_AGGREGATE_KNOWN_BIT} when the state answered
+     * (0 off, 1 idle, 2 occupied), with {@link #BS_ANY_BIT} at 2. Anything else is no reading.
+     */
+    static int blindSpotStateBits(int state) {
+        if (state < 0 || state > 2) return 0;
+        return state == 2 ? BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT : BS_AGGREGATE_KNOWN_BIT;
+    }
+
     /** Compatibility view for callers interested only in the blind-spot/lane-change family. */
     public int readBlindSpotNow() {
         int packed = readAdasWarningsNow();
         return packed < 0 ? packed : packed & (BS_LEFT_BIT | BS_RIGHT_BIT);
+    }
+
+    /** The ADAS report monitor whose fresh, trusted CAN levels may fill a side. Never on DiLink 5. */
+    private AdasCanMonitor canBlindSpotMonitor() {
+        return isDiLink5Vehicle() ? null : adasCanMonitor;
+    }
+
+    /**
+     * Reads the BSD state for the ADAS report monitor's episode and event checks too, stamped before the binder
+     * call so a read in flight across a 0x418 frame is not taken for a newer one. No effect on the value.
+     */
+    private int readObservedBlindSpotState(Object device) {
+        AdasCanMonitor monitor = canBlindSpotMonitor();
+        long startedAt = monitor == null ? 0L : monitor.clockMs();
+        int state = readAdasAlertRaw(device, BydFeatureIds.ADAS_BSD_STATE);
+        if (monitor != null) monitor.observeBlindSpotState(state, startedAt);
+        return state;
+    }
+
+    // SDK side alarms stay primary; a CAN level may only add an occupied side that did not answer.
+    private int withCanBlindSpotSides(int packed, boolean leftAnswered, boolean rightAnswered,
+                                      boolean aggregateRead, IntSupplier aggregate) {
+        AdasCanMonitor monitor = canBlindSpotMonitor();
+        BlindSpotReading can = monitor == null ? null : monitor.blindSpotReading();
+        if (can == null) return packed;
+        return fillCanBlindSpotWarnings(packed, leftAnswered, rightAnswered, aggregateRead, aggregate,
+                can.getLevels().getLeft(), can.getLevels().getRight(), can.getHeld(), monitor::noteBlindSpotAggregate);
+    }
+
+    /** {@link #fillCanBlindSpotWarnings(int, boolean, boolean, boolean, IntSupplier, int, int, boolean, CanBlindSpotCheck)} without a state check. */
+    static int fillCanBlindSpotWarnings(int packed, boolean leftAnswered, boolean rightAnswered,
+                                        int canLeft, int canRight) {
+        return fillCanBlindSpotWarnings(packed, leftAnswered, rightAnswered, false,
+                () -> BydVehicleData.UNAVAILABLE, canLeft, canRight, false, null);
+    }
+
+    /** A fresh CAN level: {@link #fillCanBlindSpotWarnings(int, boolean, boolean, boolean, IntSupplier, int, int, boolean, CanBlindSpotCheck)}. */
+    static int fillCanBlindSpotWarnings(int packed, boolean leftAnswered, boolean rightAnswered,
+                                        boolean aggregateRead, IntSupplier aggregate,
+                                        int canLeft, int canRight, CanBlindSpotCheck check) {
+        return fillCanBlindSpotWarnings(packed, leftAnswered, rightAnswered, aggregateRead, aggregate,
+                canLeft, canRight, false, check);
+    }
+
+    /**
+     * Adds the side bit of a CAN-occupied side whose alarm did not answer, and never removes a bit. A fresh CAN
+     * warning is checked against the BSD state, read here only if the poll did not read it. A held warning, from an
+     * on-change report older than 1 s, counts only while the state reads 2.
+     */
+    static int fillCanBlindSpotWarnings(int packed, boolean leftAnswered, boolean rightAnswered,
+                                        boolean aggregateRead, IntSupplier aggregate,
+                                        int canLeft, int canRight, boolean held, CanBlindSpotCheck check) {
+        if (leftAnswered && rightAnswered) return packed;
+        boolean left = !leftAnswered && canLeft > 0;
+        boolean right = !rightAnswered && canRight > 0;
+        if (!left && !right && !aggregateRead) return packed;
+        int state = aggregate.getAsInt();
+        // A held level is no evidence either way, so it neither feeds nor resets the 3 s check.
+        if (check != null && !held) check.note(left || right, state);
+        if (held && state != 2) return packed;
+        if (left) packed |= BS_LEFT_BIT;
+        if (right) packed |= BS_RIGHT_BIT;
+        return packed;
     }
 
     /** The subscribable subset of {@code ids} — an id this SDK does not publish must not be sent in
@@ -5228,11 +5309,57 @@ public class BydDataCollector {
                     clusterSideAlarmsRetryAtMs = nowMs + 60_000L;
                 }
             }
-            return packClusterBlindSpotLevels(left, right, () -> readAdasAlertRaw(device, BydFeatureIds.ADAS_BSD_STATE));
+            IntSupplier aggregate = () -> readObservedBlindSpotState(device);
+            AdasCanMonitor monitor = canBlindSpotMonitor();
+            BlindSpotReading can = monitor == null ? null : monitor.blindSpotReading();
+            if (can == null) return packClusterBlindSpotLevels(left, right, aggregate);
+            return packClusterBlindSpotLevels(left, right, aggregate, can.getLevels().getLeft(),
+                    can.getLevels().getRight(), can.getHeld(), monitor::noteBlindSpotAggregate);
         } catch (Throwable t) {
             logger.debug("readBlindSpotLevelsNow error: " + t.getMessage());
             return -1;
         }
+    }
+
+    /** Receives each SDK blind-spot state read taken while CAN filled a side. */
+    interface CanBlindSpotCheck {
+        void note(boolean canWarns, int aggregate);
+    }
+
+    /** Fresh CAN levels: {@link #packClusterBlindSpotLevels(int, int, IntSupplier, int, int, boolean, CanBlindSpotCheck)}. */
+    static int packClusterBlindSpotLevels(int left, int right, IntSupplier aggregate,
+                                          int canLeft, int canRight, CanBlindSpotCheck check) {
+        return packClusterBlindSpotLevels(left, right, aggregate, canLeft, canRight, false, check);
+    }
+
+    /**
+     * {@link #packClusterBlindSpotLevels(int, int, IntSupplier)} with CAN levels (-1 unknown) for sides whose
+     * alarm did not answer. A CAN-occupied side is added as located; a held one, from an on-change report older
+     * than 1 s, only while the BSD state reads 2. A CAN-clear side is known only while the state reads 1 (on,
+     * idle); while it reads 2 (occupied), 0 (off) or nothing valid, that side stays unknown, and state 2 keeps
+     * {@link #BS_ANY_BIT}.
+     */
+    static int packClusterBlindSpotLevels(int left, int right, IntSupplier aggregate,
+                                          int canLeft, int canRight, boolean held, CanBlindSpotCheck check) {
+        boolean fillLeft = left == BydVehicleData.UNAVAILABLE && canLeft >= 0;
+        boolean fillRight = right == BydVehicleData.UNAVAILABLE && canRight >= 0;
+        if (!fillLeft && !fillRight) return packClusterBlindSpotLevels(left, right, aggregate);
+        // Every CAN-filled side needs the state: it checks a fresh warning and gates the rest.
+        int state = aggregate.getAsInt();
+        if (check != null && !held) check.note((fillLeft && canLeft > 0) || (fillRight && canRight > 0), state);
+        int packed = clusterSide(left, fillLeft, canLeft, held, state, BS_LEFT_BIT, BS_LEFT_KNOWN_BIT)
+                | clusterSide(right, fillRight, canRight, held, state, BS_RIGHT_BIT, BS_RIGHT_KNOWN_BIT);
+        if (state == 0 || state == 1) packed |= BS_AGGREGATE_KNOWN_BIT;
+        if (state == 2) packed |= BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT;
+        if ((packed & BS_LEFT_KNOWN_BIT) != 0 && (packed & BS_RIGHT_KNOWN_BIT) != 0) packed |= BS_SIDES_KNOWN_BIT;
+        return packed == 0 ? -1 : packed;
+    }
+
+    private static int clusterSide(int sdk, boolean fill, int can, boolean held, int state, int bit, int knownBit) {
+        if (sdk != BydVehicleData.UNAVAILABLE) return sdk > 0 ? bit | knownBit : knownBit;
+        if (!fill) return 0;
+        if (can > 0) return !held || state == 2 ? bit | knownBit : 0;
+        return state == 1 ? knownBit : 0;
     }
 
     static int packClusterBlindSpotLevels(int left, int right, IntSupplier aggregate) {

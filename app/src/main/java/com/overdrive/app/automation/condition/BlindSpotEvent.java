@@ -76,6 +76,25 @@ public final class BlindSpotEvent {
     private static final AtomicBoolean rctaRightOn = new AtomicBoolean(false);
     private static final AtomicBoolean dowLeftOn = new AtomicBoolean(false);
     private static final AtomicBoolean dowRightOn = new AtomicBoolean(false);
+    // A side located during the BSD state's current warning: while the state keeps warning without naming
+    // it, that side is unknown rather than clear, so it stays on (see keptSide). Guarded by the class lock.
+    private static final class Keep {
+        boolean on;
+        int quiet;     // reads in a row without the warning
+        long seenMs;   // the last read or event for this side
+
+        void end() {
+            on = false;
+            quiet = 0;
+        }
+    }
+    private static final Keep leftKeep = new Keep();
+    private static final Keep rightKeep = new Keep();
+    // More than two polls from one successful read's end to the next one's start, with a poll's slack:
+    // nothing shows the state kept warning in between.
+    private static final long KEEP_GAP_MS = 3 * POLL_MS;
+    // When the last successful read returned (wall clock); a failed read shows nothing. Guarded by the class lock.
+    private static long lastReadEndMs;
     // Whether a readable value has ever been seen. Until then nothing is
     // published: an unreadable sensor must not assert "clear", and the automation
     // layer ignores the first transition out of an unseeded state, so seeding an
@@ -97,14 +116,22 @@ public final class BlindSpotEvent {
 
     /** 1 while a blind-spot alert on that side is inside the hold window, else 0. */
     public static int widgetLevel(boolean left) {
+        return widgetLevel(left, android.os.SystemClock.elapsedRealtime());
+    }
+
+    static int widgetLevel(boolean left, long nowMs) {
         long at = (left ? widgetLeftMs : widgetRightMs).get();
-        return at > 0 && android.os.SystemClock.elapsedRealtime() - at < ALERT_HOLD_MS ? 1 : 0;
+        return at > 0 && nowMs - at < ALERT_HOLD_MS ? 1 : 0;
     }
 
     /** 1 while the car reports a vehicle in a blind spot without saying which side, else 0. */
     public static int widgetLevelAny() {
+        return widgetLevelAny(android.os.SystemClock.elapsedRealtime());
+    }
+
+    static int widgetLevelAny(long nowMs) {
         long at = widgetAnyMs.get();
-        return at > 0 && android.os.SystemClock.elapsedRealtime() - at < ANY_HOLD_MS ? 1 : 0;
+        return at > 0 && nowMs - at < ANY_HOLD_MS ? 1 : 0;
     }
 
     /**
@@ -126,18 +153,22 @@ public final class BlindSpotEvent {
     }
 
     private static void stampWidget(int packed, String via) {
-        long now = android.os.SystemClock.elapsedRealtime();
+        stampWidget(packed, via, android.os.SystemClock.elapsedRealtime());
+    }
+
+    // Beside a named side the BSD state still stamps "any": the side the read does not name is unknown.
+    static void stampWidget(int packed, String via, long now) {
         // the field log notes a zone lighting, not every tick that keeps it lit
         if ((packed & com.overdrive.app.byd.BydDataCollector.BS_LEFT_BIT) != 0) {
-            if (widgetLevel(true) == 0) com.overdrive.app.byd.AdasDiag.zone(true, via);
+            if (widgetLevel(true, now) == 0) com.overdrive.app.byd.AdasDiag.zone(true, via);
             widgetLeftMs.set(now);
         }
         if ((packed & com.overdrive.app.byd.BydDataCollector.BS_RIGHT_BIT) != 0) {
-            if (widgetLevel(false) == 0) com.overdrive.app.byd.AdasDiag.zone(false, via);
+            if (widgetLevel(false, now) == 0) com.overdrive.app.byd.AdasDiag.zone(false, via);
             widgetRightMs.set(now);
         }
         if ((packed & com.overdrive.app.byd.BydDataCollector.BS_ANY_BIT) != 0) {
-            if (widgetLevelAny() == 0) com.overdrive.app.byd.AdasDiag.zoneAny(via);
+            if (widgetLevelAny(now) == 0) com.overdrive.app.byd.AdasDiag.zoneAny(via);
             widgetAnyMs.set(now);
         }
     }
@@ -224,6 +255,7 @@ public final class BlindSpotEvent {
             // a side's alarm is also an either-side alert
             boolean side = warningBit == com.overdrive.app.byd.BydDataCollector.BS_LEFT_BIT
                     || warningBit == com.overdrive.app.byd.BydDataCollector.BS_RIGHT_BIT;
+            if (side) eventLocated(warningBit == com.overdrive.app.byd.BydDataCollector.BS_LEFT_BIT, now);
             if (side && Automations.isEventReferenced(BydEvent.BLIND_SPOT_ANY)) {
                 lastAnyAlertMs.set(now);
                 publish(BydEvent.BLIND_SPOT_ANY, anyOn, true);
@@ -276,12 +308,15 @@ public final class BlindSpotEvent {
      * on a timer for the clear edge.
      */
     private static void expireHolds() {
+        expireHolds(System.currentTimeMillis());
+    }
+
+    private static void expireHolds(long now) {
         if (!leftOn.get() && !rightOn.get() && !anyOn.get()
                 && !rctaLeftOn.get() && !rctaRightOn.get()
                 && !dowLeftOn.get() && !dowRightOn.get()) {
             return;
         }
-        long now = System.currentTimeMillis();
         reconcile(BydEvent.BLIND_SPOT_LEFT, false, lastLeftAlertMs, leftOn, now);
         reconcile(BydEvent.BLIND_SPOT_RIGHT, false, lastRightAlertMs, rightOn, now);
         reconcile(BydEvent.BLIND_SPOT_ANY, false, lastAnyAlertMs, anyOn, now);
@@ -293,6 +328,16 @@ public final class BlindSpotEvent {
                 lastDowLeftAlertMs, dowLeftOn, now);
         reconcile(BydEvent.DOOR_OPEN_WARNING_RIGHT, false,
                 lastDowRightAlertMs, dowRightOn, now);
+    }
+
+    /**
+     * A read that started at {@code startMs} and failed: an unknown read for each side's keep, then the holds run
+     * out as usual. It does not count as a read for the gap check.
+     */
+    static void failedRead(long startMs) {
+        noWarning(leftKeep, false, startMs);
+        noWarning(rightKeep, false, startMs);
+        expireHolds(startMs);
     }
 
     /**
@@ -316,15 +361,17 @@ public final class BlindSpotEvent {
         // Automations.update forces fire=false while disabled.
         boolean widget = widgetWanted();
         boolean record = com.overdrive.app.proximity.ProximityBlindSpotMonitor.wantsPoll();
-        if (!widget && !record && Automations.isDisabled() && !Automations.editorSeedActive()) { statesLive = false; return; }
+        if (!widget && !record && Automations.isDisabled() && !Automations.editorSeedActive()) { statesStopped(); return; }
         // the widget's zones show only while driving: with the car off it alone reads nothing
         if (!Automations.editorSeedActive() && !automationReferenced()
                 && !com.overdrive.app.byd.BydDataCollector.getInstance().isAccOn()) {
-            statesLive = false;
+            statesStopped();
             expireHolds();
             return;
         }
         int packed;
+        // stamped when it starts, so a read that stalls in the HAL opens no gap
+        long startedMs = System.currentTimeMillis();
         try {
             packed = com.overdrive.app.byd.BydDataCollector.getInstance().readAdasWarningsNow();
         } catch (Throwable t) {
@@ -332,34 +379,50 @@ public final class BlindSpotEvent {
             // currently held "on", nothing else would ever release it and the
             // state would read "occupied" forever. Expire the hold instead, so an
             // unreadable sensor decays to "clear" rather than latching.
-            expireHolds();
+            failedRead(startedMs);
             return;
         }
+        long endedMs = System.currentTimeMillis();
         // -1 = unavailable. Same reasoning as above — never publish a fresh state
         // from a non-reading, but still let an outstanding hold expire.
         if (packed < 0) {
-            expireHolds();
+            failedRead(startedMs);
             return;
         }
         if (widget) stampWidget(packed, "poll");
         if (record) com.overdrive.app.proximity.ProximityBlindSpotMonitor.onPollSample(packed);
         // the widget alone keeps the poll running; the automation states below still need automations on
-        if (Automations.isDisabled() && !Automations.editorSeedActive()) { statesLive = false; return; }
+        if (Automations.isDisabled() && !Automations.editorSeedActive()) { statesStopped(); return; }
         boolean baseline = !statesLive;
+        // a read after a pause is a baseline: nothing shows the state kept warning across it
+        if (baseline) endKeeps();
         statesLive = true;
         final int bits = packed;
-        if (baseline) Automations.runSilentSeed(() -> applyStates(bits));
-        else applyStates(bits);
+        if (baseline) Automations.runSilentSeed(() -> applyStates(bits, startedMs, endedMs));
+        else applyStates(bits, startedMs, endedMs);
     }
 
-    private static void applyStates(int packed) {
-        long now = System.currentTimeMillis();
+    /** A read that took no time, at wall-clock {@code now}. */
+    static void applyStates(int packed, long now) {
+        applyStates(packed, now, now);
+    }
+
+    /**
+     * One warnings read that started at {@code now} and returned at {@code endMs} (wall clock). Either side also
+     * counts a named side, so an either-side rule fires whether the car names the side (CAN on DiLink 3) or not
+     * (BSD state). A located side stays on while the BSD state keeps warning ({@link #keptSide}).
+     */
+    static void applyStates(int packed, long now, long endMs) {
         seedIfNeeded();
+        boolean unsided = (packed & com.overdrive.app.byd.BydDataCollector.BS_ANY_BIT) != 0;
+        // the BSD state answered without warning: it is quiet, so a keep ends at once
+        boolean idle = !unsided && (packed & com.overdrive.app.byd.BydDataCollector.BS_AGGREGATE_KNOWN_BIT) != 0;
+        readStarted(now, endMs);
         reconcile(BydEvent.BLIND_SPOT_LEFT,
-                (packed & com.overdrive.app.byd.BydDataCollector.BS_LEFT_BIT) != 0,
+                keptSide(leftKeep, (packed & com.overdrive.app.byd.BydDataCollector.BS_LEFT_BIT) != 0, unsided, idle, now),
                 lastLeftAlertMs, leftOn, now);
         reconcile(BydEvent.BLIND_SPOT_RIGHT,
-                (packed & com.overdrive.app.byd.BydDataCollector.BS_RIGHT_BIT) != 0,
+                keptSide(rightKeep, (packed & com.overdrive.app.byd.BydDataCollector.BS_RIGHT_BIT) != 0, unsided, idle, now),
                 lastRightAlertMs, rightOn, now);
         reconcile(BydEvent.BLIND_SPOT_ANY,
                 (packed & (com.overdrive.app.byd.BydDataCollector.BS_LEFT_BIT
@@ -435,9 +498,66 @@ public final class BlindSpotEvent {
         Automations.update(key, value ? "on" : "off");
     }
 
+    /**
+     * Whether a side alerts in this read: the read names it, or it was located and the BSD state, which does not
+     * say which side it means, still warns. "Off" then means clear or gone (see {@link #noWarning}).
+     */
+    private static synchronized boolean keptSide(Keep k, boolean named, boolean unsided, boolean idle, long now) {
+        if (named || (unsided && k.on)) {
+            keep(k, now);
+            return true;
+        }
+        noWarning(k, idle, now);
+        return false;
+    }
+
+    private static synchronized void keep(Keep k, long now) {
+        k.on = true;
+        k.quiet = 0;
+        k.seenMs = now;
+    }
+
+    /**
+     * A read without the warning. A known quiet BSD state ends the keep at once; an unknown or failed read may be
+     * a gap in the readings, so only the second in a row does. A read that started before this side's last read
+     * or event is older evidence and changes nothing.
+     */
+    private static synchronized void noWarning(Keep k, boolean idle, long now) {
+        if (now < k.seenMs) return;
+        if (k.on && (idle || ++k.quiet >= 2)) k.end();
+        k.seenMs = now;
+    }
+
+    /**
+     * Ends the keeps when this read started more than two polls after the last successful read returned, or when
+     * the clock stepped back by more than a poll; either way nothing shows the state kept warning.
+     */
+    private static synchronized void readStarted(long startMs, long endMs) {
+        long last = lastReadEndMs;
+        if (last != 0 && (startMs - last > KEEP_GAP_MS || last - startMs > POLL_MS)) endKeeps();
+        lastReadEndMs = endMs;
+    }
+
+    /** An instant event located a side at {@code now}. */
+    static void eventLocated(boolean left, long now) {
+        keep(left ? leftKeep : rightKeep, now);
+    }
+
+    private static synchronized void endKeeps() {
+        leftKeep.end();
+        rightKeep.end();
+    }
+
+    /** The poll stopped keeping the states current; its next read is a baseline. */
+    static void statesStopped() {
+        statesLive = false;
+        endKeeps();
+    }
+
     /** Drop all published state, so the next activity re-seeds from scratch. */
     private static synchronized void resetState() {
         seeded.set(false);
+        endKeeps();
         leftOn.set(false);
         rightOn.set(false);
         anyOn.set(false);
