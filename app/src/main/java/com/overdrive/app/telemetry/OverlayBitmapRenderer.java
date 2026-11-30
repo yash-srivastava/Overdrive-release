@@ -543,6 +543,7 @@ public class OverlayBitmapRenderer {
     /** Draw a single content segment starting at {@code x} (origin = left edge). */
     /** Neutral grey for both belts while the car is known to be off. */
     private static final int BELT_PARKED = 0xFF888888;
+    private static final int BELT_UNKNOWN = 0xFF888888; // no reading (#1604)
 
     private void drawSegment(Canvas c, Field f, float x, int iy, boolean canText,
                              boolean blink, boolean parked, String spd, String spdUnit,
@@ -603,20 +604,27 @@ public class OverlayBitmapRenderer {
             }
             case SEATBELT_DRIVER: {
                 boolean b = snap.seatbeltBuckled.length > 0 && snap.seatbeltBuckled[0];
-                int col = parked ? BELT_PARKED : b ? 0xFF22DD22 : (blink ? 0xFFFF2222 : 0xFF552222);
+                // #1604: no reading is drawn as unknown (grey), never as an unbuckled warning.
+                boolean known = snap.isSeatbeltKnown(0);
+                int col = parked ? BELT_PARKED : !known ? BELT_UNKNOWN
+                        : b ? 0xFF22DD22 : (blink ? 0xFFFF2222 : 0xFF552222);
                 drawIcon(c, alphaBelt, x, iy, col);
                 if (canText) {
-                    labelPaint.setColor(parked ? BELT_PARKED : b ? 0xFF22DD22 : 0xFFFF2222);
+                    labelPaint.setColor(parked ? BELT_PARKED : !known ? BELT_UNKNOWN
+                            : b ? 0xFF22DD22 : 0xFFFF2222);
                     c.drawText("D", x + ICON_SIZE / 2f - 4, iy + ICON_SIZE + 14, labelPaint);
                 }
                 break;
             }
             case SEATBELT_PASSENGER: {
                 boolean b = snap.seatbeltBuckled.length > 1 && snap.seatbeltBuckled[1];
-                int col = parked ? BELT_PARKED : b ? 0xFF22DD22 : (blink ? 0xFFFF2222 : 0xFF552222);
+                boolean known = snap.isSeatbeltKnown(1);
+                int col = parked ? BELT_PARKED : !known ? BELT_UNKNOWN
+                        : b ? 0xFF22DD22 : (blink ? 0xFFFF2222 : 0xFF552222);
                 drawIcon(c, alphaBelt, x, iy, col);
                 if (canText) {
-                    labelPaint.setColor(parked ? BELT_PARKED : b ? 0xFF22DD22 : 0xFFFF2222);
+                    labelPaint.setColor(parked ? BELT_PARKED : !known ? BELT_UNKNOWN
+                            : b ? 0xFF22DD22 : 0xFFFF2222);
                     c.drawText("P", x + ICON_SIZE / 2f - 3, iy + ICON_SIZE + 14, labelPaint);
                 }
                 break;

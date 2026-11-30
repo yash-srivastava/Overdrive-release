@@ -16,6 +16,12 @@ public class TelemetrySnapshot {
     public final boolean leftTurnSignal;
     public final boolean rightTurnSignal;
     public final boolean[] seatbeltBuckled; // indexed by seat position
+    /**
+     * Per seat, whether {@link #seatbeltBuckled} is a real reading. False draws an "unknown" belt
+     * instead of a red unbuckled warning (#1604: DiLink 5 had no belt source, so every recording
+     * asserted "unbuckled").
+     */
+    public final boolean[] seatbeltKnown;
     public final long timestampMs;
     public final long elapsedRealtimeMs;
     public final boolean gearValid;
@@ -46,6 +52,33 @@ public class TelemetrySnapshot {
                              long brakePedalPressedReadElapsedRealtimeMs,
                              boolean gearValid,
                              long gearReadElapsedRealtimeMs) {
+        this(speedKmh, accelPedalPercent, brakePedalPercent, brakePedalPressed, gearMode,
+                leftTurnSignal, rightTurnSignal, seatbeltBuckled, timestampMs, elapsedRealtimeMs,
+                speedValid, speedReadElapsedRealtimeMs, accelPedalValid,
+                accelPedalReadElapsedRealtimeMs, brakePedalValid, brakePedalReadElapsedRealtimeMs,
+                brakePedalPressedValid, brakePedalPressedReadElapsedRealtimeMs, gearValid,
+                gearReadElapsedRealtimeMs, null);
+    }
+
+    /** @param seatbeltKnown per seat, whether the belt reading is real; null = every seat known. */
+    public TelemetrySnapshot(
+                             int speedKmh, int accelPedalPercent,
+                             int brakePedalPercent,
+                             boolean brakePedalPressed, int gearMode,
+                             boolean leftTurnSignal, boolean rightTurnSignal,
+                             boolean[] seatbeltBuckled, long timestampMs,
+                             long elapsedRealtimeMs,
+                             boolean speedValid,
+                             long speedReadElapsedRealtimeMs,
+                             boolean accelPedalValid,
+                             long accelPedalReadElapsedRealtimeMs,
+                             boolean brakePedalValid,
+                             long brakePedalReadElapsedRealtimeMs,
+                             boolean brakePedalPressedValid,
+                             long brakePedalPressedReadElapsedRealtimeMs,
+                             boolean gearValid,
+                             long gearReadElapsedRealtimeMs,
+                             boolean[] seatbeltKnown) {
         this.speedKmh = speedKmh;
         this.accelPedalPercent = accelPedalPercent;
         this.brakePedalPercent = brakePedalPercent;
@@ -55,6 +88,11 @@ public class TelemetrySnapshot {
         this.rightTurnSignal = rightTurnSignal;
         // Defensive copy to preserve immutability
         this.seatbeltBuckled = seatbeltBuckled != null ? seatbeltBuckled.clone() : new boolean[0];
+        boolean[] known = new boolean[this.seatbeltBuckled.length];
+        for (int i = 0; i < known.length; i++) {
+            known[i] = seatbeltKnown == null || (i < seatbeltKnown.length && seatbeltKnown[i]);
+        }
+        this.seatbeltKnown = known;
         this.timestampMs = timestampMs;
         this.elapsedRealtimeMs = elapsedRealtimeMs;
         this.gearValid = gearValid
@@ -73,6 +111,11 @@ public class TelemetrySnapshot {
         this.brakePedalPressedValid = brakePedalPressedValid;
         this.brakePedalPressedReadElapsedRealtimeMs =
                 brakePedalPressedReadElapsedRealtimeMs;
+    }
+
+    /** Whether seat {@code index} has a real belt reading. */
+    public boolean isSeatbeltKnown(int index) {
+        return index >= 0 && index < seatbeltKnown.length && seatbeltKnown[index];
     }
 
     private static boolean isValidGearMode(int gearMode) {
