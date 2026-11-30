@@ -389,6 +389,11 @@ public final class ClusterAdasLifecycle {
                 && state.maintenanceIntervalMs() == maintenanceInterval && current(true);
     }
 
+    /** BYD's ADAS overlay is being hidden or is hidden (its maintenance included); worker thread only. */
+    public boolean hiding() {
+        return hidePhase();
+    }
+
     private boolean hidePhase() {
         return phase == Phase.HIDE_ENTER || phase == Phase.HIDE_PREPARE
                 || phase == Phase.HIDE_WAIT || phase == Phase.HIDE_INITIAL
