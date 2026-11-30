@@ -75,14 +75,14 @@ public final class GenAiInsights {
             boolean notify, String source, String language)
             throws GenAiRuntime.GenAiException {
         if (!GENERATING.compareAndSet(false, true)) {
-            throw failure(true, 409, "insight_generation_busy",
+            throw failure(409, "insight_generation_busy",
                     "insight_busy",
                     "Another AI insight is already being generated.");
         }
         try {
             return generateLocked(
                     runtime, requestedMode, prompt, notify, source,
-                    language, true);
+                    language);
         } finally {
             GENERATING.set(false);
         }
@@ -104,7 +104,7 @@ public final class GenAiInsights {
                     try {
                         generateLocked(
                                 runtime, requestedMode, prompt, notify, source,
-                                LocaleManager.get(), false);
+                                LocaleManager.get());
                         return;
                     } catch (GenAiRuntime.GenAiException e) {
                         if (attempt >= RETRY_DELAYS_MS.length || !retryable(e)) throw e;
@@ -195,27 +195,26 @@ public final class GenAiInsights {
 
     private static JSONObject generateLocked(
             GenAiRuntime runtime, String requestedMode, String prompt,
-            boolean notify, String source, String requestedLanguage,
-            boolean forUser)
+            boolean notify, String source, String requestedLanguage)
             throws GenAiRuntime.GenAiException {
         GenAiConfig config = GenAiConfig.fromUnifiedConfig();
         if (!config.enabled) {
-            throw failure(forUser, 409, "genai_disabled", "disabled",
+            throw failure(409, "genai_disabled", "disabled",
                     "GenAI is disabled.");
         }
         if (!config.isConfigured()) {
-            throw failure(forUser, 409, "genai_not_configured",
+            throw failure(409, "genai_not_configured",
                     "insight_not_configured",
                     "GenAI provider settings are incomplete.");
         }
         if (runtime == null) {
-            throw failure(forUser, 503, "runtime_unavailable",
+            throw failure(503, "runtime_unavailable",
                     "runtime_not_ready",
                     "GenAI runtime is not ready.");
         }
         try {
             String mode = normalizeMode(requestedMode);
-            String focus = cleanPrompt(prompt, forUser);
+            String focus = cleanPrompt(prompt);
             String language = normalizeLanguage(requestedLanguage);
             GenAiContext.Snapshot snapshot =
                     GenAiContext.build(mode, focus);
@@ -246,7 +245,7 @@ public final class GenAiInsights {
                     : generated.optString("title", fallbackTitle);
             generatedText = bound(generatedText);
             if (generatedText.isEmpty()) {
-                throw failure(forUser, 503, "empty_provider_response",
+                throw failure(503, "empty_provider_response",
                         "insight_empty",
                         "The provider returned no insight text.");
             }
@@ -264,7 +263,7 @@ public final class GenAiInsights {
                             provider.optString("provider", ""))
                     .put("model", provider.optString("model", ""))
                     .put("notified", notify);
-            append(item, forUser);
+            append(item);
             if (notify) publish(item);
 
             return new JSONObject()
@@ -274,17 +273,17 @@ public final class GenAiInsights {
         } catch (GenAiRuntime.GenAiException e) {
             throw e;
         } catch (Exception e) {
-            throw failure(forUser, 500, "insight_generation_failed",
+            throw failure(500, "insight_generation_failed",
                     "insight_build_failed",
                     "Could not build the AI insight.");
         }
     }
 
-    /** In the app language for a request; English for automation runs, which only log it. */
-    private static GenAiRuntime.GenAiException failure(boolean forUser,
+    /** English for logs; userMessage() in the app language for the client. */
+    private static GenAiRuntime.GenAiException failure(
             int status, String code, String key, String english) {
-        return new GenAiRuntime.GenAiException(status, code,
-                forUser ? GenAiText.get("genai." + key, english) : english);
+        return new GenAiRuntime.GenAiException(status, code, english,
+                GenAiText.get("genai." + key, english));
     }
 
     public static JSONObject listJson(int requestedLimit) {
@@ -453,11 +452,11 @@ public final class GenAiInsights {
         }
     }
 
-    private static String cleanPrompt(String prompt, boolean forUser)
+    private static String cleanPrompt(String prompt)
             throws GenAiRuntime.GenAiException {
         String value = prompt == null ? "" : prompt.trim();
         if (value.length() > MAX_PROMPT_CHARS) {
-            throw failure(forUser, 400, "insight_prompt_too_long",
+            throw failure(400, "insight_prompt_too_long",
                     "insight_focus_too_long",
                     "Insight focus is too long.");
         }
@@ -532,12 +531,9 @@ public final class GenAiInsights {
                 GenAiConfig.INSIGHT_SCHEDULE_WEEKLY.equals(
                         config.insightSchedule)
                         ? "Weekly" : "Daily";
-        String time = String.format(java.util.Locale.US, "%02d:%02d",
+        return "AI Insights · " + prefix + " "
+                + String.format(java.util.Locale.US, "%02d:%02d",
                 config.insightHour, config.insightMinute);
-        // In the app language of the last sync: a language change renames it at the next one.
-        return GenAiText.get("genai.insight_schedule_"
-                        + prefix.toLowerCase(java.util.Locale.US),
-                "AI Insights · " + prefix + " " + time, time);
     }
 
     private static String dayName(int isoDay) {
@@ -571,7 +567,7 @@ public final class GenAiInsights {
         }
     }
 
-    private static void append(JSONObject item, boolean forUser)
+    private static void append(JSONObject item)
             throws GenAiRuntime.GenAiException {
         synchronized (STORE_LOCK) {
             ensureLoadedLocked();
@@ -580,7 +576,7 @@ public final class GenAiInsights {
                 items.remove(items.size() - 1);
             }
             if (!saveLocked()) {
-                throw failure(forUser, 500, "insight_persist_failed",
+                throw failure(500, "insight_persist_failed",
                         "insight_persist_failed",
                         "The insight was generated but could not be saved.");
             }
