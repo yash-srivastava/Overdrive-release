@@ -1542,6 +1542,8 @@ BYD.surveillance = {
                     var mode = uData.config.camera && uData.config.camera.cameraMode;
                     var card = document.getElementById('survRectifyCard');
                     if (card) card.style.display = (mode === 'dilink4') ? 'none' : '';
+                    this._cameraMode = mode || null;
+                    this.applyDi5SentryKeepAliveNotice();
                 } catch (_) {}
                 // Treat either persisted flag as ON. They are normally kept in
                 // lockstep; OR makes a legacy/partial mismatch visible and lets one
@@ -2852,6 +2854,32 @@ BYD.surveillance = {
             toggle.checked = enabled;
             toggle.disabled = inert;
         }
+        this.applyDi5SentryKeepAliveNotice();
+    },
+
+    /**
+     * Recommend the parked keep-alive when it is most likely needed: DiLink 5
+     * camera mode, operating mode On & Off, keep-alive OFF. On these head units
+     * the car suspends ~5 min after switch-off; without the lease the parked
+     * holds end in a hard power cut (cold boot, recording lost). Only the
+     * QCarCam flavour is detectable, so other DiLink 5 units simply see no
+     * note. Cosmetic: never changes a setting by itself.
+     */
+    applyDi5SentryKeepAliveNotice() {
+        const note = document.getElementById('di5SentryKeepAliveNotice');
+        if (!note) return;
+        const show = this._cameraMode === 'dilink5'
+            && (this.config.operatingMode || 'onAndOff') === 'onAndOff'
+            && this.config.di5ParkedKeepAlive !== true;
+        note.style.display = show ? '' : 'none';
+    },
+
+    /** Notice button: same path as switching the keep-alive toggle ON (consent dialog included). */
+    enableDi5ParkedKeepAliveFromNotice() {
+        const el = document.getElementById('survDi5ParkedKeepAlive');
+        if (!el || el.disabled || this.config.di5ParkedKeepAlive === true) return;
+        el.checked = true;
+        this.toggleDi5ParkedKeepAlive();
     },
 
     /**

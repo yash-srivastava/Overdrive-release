@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="recording_library_loading">carica registrazioni</string>
+    <string name="recording_library_refreshing">aggiorna registrazioni</string>
+    <string name="recording_library_loading_more">carica altre registrazioni</string>
+    <string name="recording_library_page_error">non è possibile caricare altre registrazioni.</string>
+    <string name="recording_library_page_unavailable">ulteriori registrazioni temporaneamente non disponibili.</string>
+    <string name="recording_library_refresh_error">non aggiornabile. Mostra le registrazioni già caricate.</string>
+    <string name="recording_library_fatal_title">registrazioni non apribili</string>
+    <string name="recording_library_fatal_body">controlla il servizio di registrazione e archiviazione, quindi riprova.</string>
+    <string name="recording_library_select">seleziona registrazioni</string>
+    <string name="recording_library_open_filters">filtra registrazioni</string>
+    <string name="recording_library_clear_search">pulizia della ricerca</string>
+    <string name="recording_preview_details">dettagli registrazione</string>
+    <string name="cd_expand_recording_details">mostra i dettagli di registrazione</string>
+    <string name="cd_collapse_recording_details">nascondi i dettagli di registrazione</string>
+    <string name="recording_item_description">%1$s, %2$s, %3$s. apri registrazione.</string>
+    <string name="recording_item_selection_description">%1$s, %2$s, %3$s. %4$s</string>
+    <string name="recording_item_selected_action">Seleziona. Doppio tocco per deselezionare.</string>
+    <string name="recording_item_not_selected_action">Non selezionato. Doppio tocco per selezionare</string>
+    <string name="recording_item_select">Seleziona %1$s</string>
+    <string name="recording_item_deselect">Deseleziona %1$s</string>
+    <string name="cd_pause">Pausa</string>
+    <string name="cd_player_unmute">Accendi audio</string>
+    <string name="cd_player_mute_audio">Spegni audio</string>
+    <string name="video_player_buffering">Carica video</string>
+    <string name="video_player_error_title">Registrazione non riproducibile</string>
+    <string name="video_player_error_body">Il file potrebbe essere indisponibile oppure il dispositivo di archiviazione potrebbe essere disconnesso.</string>
+    <string name="video_player_retry">Riprova</string>
+    <string name="video_player_next">Prossima registrazione</string>
+    <string name="video_timeline_empty">Timeline evento. Nessun evento trovato.</string>
+    <string name="video_timeline_events">Timeline evento. %1$d eventi trovati. Clicca per cercare l\'evento più vicino.</string>
+    <string name="video_timeline_selected">%1$s evento a %2$s</string>
+</resources>
