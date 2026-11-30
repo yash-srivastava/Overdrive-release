@@ -36,29 +36,56 @@ occur even with Proximity monitoring off because the radio setting is independen
 
 The current phone collector reads RSSI only for a live connection to the
 approved phone (`BluetoothAccessMonitor`, `BluetoothRssiReader`). Its parked
-recovery path (`BluetoothPhoneReconnectController`) uses the car's hands-free
-client profile to reconnect bonded phones where supported. Disconnecting that
-profile can remove the link used for proximity, and recovery may reconnect it.
-There is no independently verified proximity-only transport or wireless phone
-projection session-control path in this implementation. Leaving the radio on
-alone does not guarantee usable proximity observations.
+recovery path (`BluetoothPhoneReconnectController`) actively requests the car's
+hands-free client (HFP) connection to bonded phones where supported. The car
+and phone may also reconnect profiles independently. Disconnecting HFP can
+remove the link used for proximity, and recovery may reconnect it.
 
-If affected, use the handset's audio output selector for an immediate call.
-Turning off the shared parked Bluetooth setting is an alternative only if
-parked phone proximity is not required; it also affects other users of the
-shared setting. Supported key fob rules are independent of phone reconnect.
+### Keep calls and music on the phone while parked
+
+The Proximity page has an experimental, default-off setting with this name.
+Keep proximity monitoring and **Keep Bluetooth on while parked** enabled,
+select the intended bonded phones, enable the audio option and save the rules.
+Keep Learning mode on during acceptance.
+
+For a connected roster phone while vehicle power is confirmed off,
+`ParkedPhoneAudioGuard` attempts to refuse HFP call-audio routing without
+tearing down HFP itself, and to disconnect the media audio profile (A2DP).
+The guard requests restoration when power is on or unknown, the option is
+turned off or the collector stops. It also attempts to recover persisted
+restoration records after an app restart. These operations are best effort:
+firmware may reject the profile calls, a phone may still ring in the car, and
+media can reconnect independently. Wireless phone projection is not controlled
+by this option. A successful audio change does not prove that RSSI remains
+available or that a proximity decision is safe.
+
+Check that calls and music stay on the handset, that fresh RSSI continues to
+arrive, and that the normal audio routing returns after power-on or disabling
+the option. Use the handset's audio output selector if a call is routed to the
+parked car. Turning off the shared parked Bluetooth setting is an alternative
+only if parked phone proximity is not required; it also affects other users of
+the shared setting. Supported key fob rules are independent of phone reconnect.
 Do not rely on automatic phone locking or unlocking after changing Bluetooth
 profiles until supervised acceptance with Learning mode and an independent key.
+
+### Can phone proximity work without a connection?
+
+Bluetooth Low Energy (BLE) scan results can contain advertisement RSSI without
+a connection, but the current collector does not scan for advertisements.
+Leaving the radio on alone does not guarantee usable proximity observations.
+A connectionless alternative would need independently validated phone identity,
+background advertising availability, signal freshness and absence handling on
+the target phones and head units. A missing advertisement is not proof that a
+phone has left, and an advertisement's RSSI alone does not authorize a vehicle
+command. Do not substitute scan results for the existing connection evidence.
 
 For a diagnostic report, record the head-unit model and firmware, phone model
 and OS, app version, operating mode, whether wireless projection and call/media
 profiles remain connected after switch-off, whether proximity still receives
 fresh RSSI, and whether normal connections return after power-on. Include the
-Proximity status and relevant `Phone observation:` log entries around those
-transitions, with device addresses and other personal details redacted.
-A future profile-separation implementation needs an independently validated
-proximity link and a supported projection lifecycle on the target firmware
-before suspending audio connections.
+Proximity status and relevant `Phone observation:` and `Parked phone audio:`
+log entries around those transitions, with device addresses and other personal
+details redacted.
 
 ## What a decision and its result mean
 
