@@ -2841,7 +2841,11 @@ public class SurveillanceIpcServer implements Runnable {
             response.put("phase", phase);
             response.put("percent", parsed.optInt("percent", -1));
             response.put("message", parsed.optString("message", ""));
-            if (parsed.has("error")) response.put("error", parsed.optString("error"));
+            if (parsed.has("error")) {
+                String error = parsed.optString("error");
+                response.put("error", com.overdrive.app.updater.AppUpdater.isStorageError(error)
+                        ? Messages.get("errors.update_storage_low") : error);
+            }
         } catch (Exception e) {
             // Malformed JSON → report idle rather than wedge the app poll.
             response.put("phase", "idle");

@@ -19,4 +19,13 @@ public class AppUpdaterStorageErrorTest {
         assertEquals("Network failed",
                 AppUpdater.userFacingInstallError("Network failed"));
     }
+
+    @Test
+    public void recognisesTheEnglishStorageErrorTheInstallScriptRecords() {
+        assertTrue(AppUpdater.isStorageError(AppUpdater.userFacingInstallError("No space left on device")));
+        assertTrue(AppUpdater.isStorageError(
+                "Not enough storage to update Overdrive. Free space on the head unit and try again."));
+        assertEquals(false, AppUpdater.isStorageError("Network failed"));
+        assertEquals(false, AppUpdater.isStorageError(null));
+    }
 }

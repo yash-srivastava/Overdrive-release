@@ -2241,4 +2241,5 @@
     <string name="daemon_err_failed_to_start_log">%1$s n\'a pas pu démarrer. Journal :\n%2$s</string>
     <string name="daemon_err_process_not_found_debug">Processus %1$s introuvable et aucun journal.\nDébogage : %2$s</string>
     <string name="daemon_err_failed_log">Échec de %1$s :\n%2$s</string>
+    <string name="update_storage_low">Espace de stockage insuffisant pour mettre à jour Overdrive. Libérez de l\'espace sur l\'écran multimédia et réessayez.</string>
 </resources>

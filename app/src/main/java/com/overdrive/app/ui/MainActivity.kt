@@ -449,7 +449,7 @@ open class MainActivity : AppCompatActivity() {
                 // toast never fires on a failed install).
                 val installError = com.overdrive.app.updater.AppUpdater.consumeFailedUpdateError(this)
                 if (installError != null) {
-                    Toast.makeText(this, getString(R.string.toast_update_install_failed, installError), Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, getString(R.string.toast_update_install_failed, updateErrorText(installError)), Toast.LENGTH_LONG).show()
                 }
 
                 // Show post-update message if app was just updated.
@@ -794,13 +794,17 @@ open class MainActivity : AppCompatActivity() {
      * Both consume* methods clear their backing markers, so calling this
      * twice in one process lifetime fires toasts only once.
      */
+    // The detached install script records the storage error in English.
+    private fun updateErrorText(error: String): String =
+        if (com.overdrive.app.updater.AppUpdater.isStorageError(error)) getString(R.string.update_storage_low) else error
+
     private fun showPostUpdateToasts() {
         val installError = com.overdrive.app.updater.AppUpdater
             .consumeFailedUpdateError(this)
         if (installError != null) {
             runOnUiThread {
                 Toast.makeText(this,
-                    getString(R.string.toast_update_install_failed, installError),
+                    getString(R.string.toast_update_install_failed, updateErrorText(installError)),
                     Toast.LENGTH_LONG).show()
             }
         }

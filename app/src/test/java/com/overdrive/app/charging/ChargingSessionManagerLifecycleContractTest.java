@@ -578,7 +578,7 @@ public class ChargingSessionManagerLifecycleContractTest {
         int callback = backup.indexOf(
                 "chargingManager?.onConfigRestored()", lockResult);
         int warning = backup.indexOf(
-                "Settings were restored, but charging analytics could not",
+                "Messages.get(\"messages.backup_warn_charging_reload_failed\")",
                 callback);
 
         assertTrue(lock >= 0);

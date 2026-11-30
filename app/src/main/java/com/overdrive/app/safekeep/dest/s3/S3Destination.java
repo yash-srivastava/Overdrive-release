@@ -5,6 +5,7 @@ import com.overdrive.app.safekeep.dest.DestError;
 import com.overdrive.app.safekeep.dest.Destination;
 import com.overdrive.app.safekeep.dest.Http;
 import com.overdrive.app.safekeep.dest.UploadJob;
+import com.overdrive.app.server.Messages;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -118,15 +119,16 @@ public final class S3Destination implements Destination {
                 skewMs = f.parse(date).getTime() - System.currentTimeMillis();
             } catch (Exception ignored) {
             }
-            return new DestError(DestError.Kind.CLOCK_SKEW, ctx + ": car clock is off; corrected", r.code(), 0);
+            return new DestError(DestError.Kind.CLOCK_SKEW, Messages.get("errors.safekeep_s3_clock_skew", ctx), r.code(), 0);
         }
         if ("NoSuchUpload".equals(code)) return new DestError(DestError.Kind.SESSION_GONE, ctx + ": " + code, r.code(), 0);
         if ("NoSuchBucket".equals(code) || "AccessDenied".equals(code) || "AllAccessDisabled".equals(code)) {
-            return new DestError(DestError.Kind.PERMANENT, ctx + ": " + code
-                    + ("AccessDenied".equals(code) ? " (check the key's bucket permissions)" : ""), r.code(), 0);
+            return new DestError(DestError.Kind.PERMANENT, "AccessDenied".equals(code)
+                    ? Messages.get("errors.safekeep_s3_access_denied", ctx, code) : ctx + ": " + code, r.code(), 0);
         }
         if ("InvalidAccessKeyId".equals(code) || "SignatureDoesNotMatch".equals(code)) {
-            return new DestError(DestError.Kind.AUTH_EXPIRED, ctx + ": " + code + " (check access key / secret)", r.code(), 0);
+            return new DestError(DestError.Kind.AUTH_EXPIRED,
+                    Messages.get("errors.safekeep_s3_bad_credentials", ctx, code), r.code(), 0);
         }
         if ("SlowDown".equals(code) || "ServiceUnavailable".equals(code)) {
             return new DestError(DestError.Kind.RATE_LIMITED, ctx + ": " + code, r.code(), Http.retryAfterMs(r));
@@ -251,7 +253,7 @@ public final class S3Destination implements Destination {
         String etag = clean(r.header("ETag"));
         String md5 = body.md5Hex();
         if (etag != null && etag.matches("[0-9a-fA-F]{32}") && md5 != null && !etag.equalsIgnoreCase(md5)) {
-            throw new DestError(DestError.Kind.NETWORK, "S3 checksum mismatch on upload; retrying");
+            throw new DestError(DestError.Kind.NETWORK, Messages.get("errors.safekeep_s3_checksum_mismatch"));
         }
     }
 
@@ -343,7 +345,7 @@ public final class S3Destination implements Destination {
                     out.put("delete", r.isSuccessful());
                 }
             } else {
-                out.put("note", "write-only key: the probe object stays (delete it or let a lifecycle rule expire it)");
+                out.put("note", Messages.get("messages.safekeep_s3_write_only_note"));
             }
             out.put("latencyMs", System.currentTimeMillis() - t0);
         } catch (Exception ignored) {

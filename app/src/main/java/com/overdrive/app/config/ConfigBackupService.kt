@@ -5,6 +5,7 @@ import android.system.Os
 import android.system.OsConstants
 import android.util.Log
 import com.overdrive.app.camera.dilink5.DiLink5Platform
+import com.overdrive.app.server.Messages
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -309,16 +310,15 @@ object ConfigBackupService {
     fun validateBundle(bundle: JSONObject, currentAppVersion: String, currentModel: String): ApplyResult {
         val warnings = ArrayList<String>()
         val manifest = bundle.optJSONObject("manifest")
-            ?: return ApplyResult(false, "Not an Overdrive backup (missing manifest).", warnings)
+            ?: return ApplyResult(false, Messages.get("errors.backup_missing_manifest"), warnings)
         if (BUNDLE_FORMAT != manifest.optString("format")) {
-            return ApplyResult(false, "Unrecognised file format.", warnings)
+            return ApplyResult(false, Messages.get("errors.backup_unrecognised_format"), warnings)
         }
         if (manifest.optInt("schemaVersion", Int.MAX_VALUE) > SCHEMA_VERSION) {
-            return ApplyResult(false,
-                "This backup is from a newer Overdrive version. Update the app first.", warnings)
+            return ApplyResult(false, Messages.get("errors.backup_newer_version"), warnings)
         }
         val unifiedForCheck = bundle.optJSONObject("settings")?.optJSONObject("unified")
-            ?: return ApplyResult(false, "Backup contains no settings.", warnings)
+            ?: return ApplyResult(false, Messages.get("errors.backup_no_settings"), warnings)
         // Every config section is a JSON object. Reject a hand-edited/corrupt
         // bundle that carries a scalar where a section object belongs (e.g.
         // {"surveillance": 123}) — overlaying it would replace the live section
@@ -331,13 +331,12 @@ object ConfigBackupService {
         }.toList()
         if (badKeys.isNotEmpty()) {
             return ApplyResult(false,
-                "Backup is malformed (invalid section: ${badKeys.first()}).", warnings)
+                Messages.get("errors.backup_invalid_section", badKeys.first()), warnings)
         }
         // Same-device advisories (non-blocking — user confirms).
         val bundleModel = manifest.optString("deviceModel", "")
         if (bundleModel.isNotEmpty() && bundleModel != currentModel) {
-            warnings.add("Backup was made on a different vehicle model ($bundleModel vs $currentModel). " +
-                "Camera/blind-spot calibration may not match.")
+            warnings.add(Messages.get("messages.backup_warn_model_mismatch", bundleModel, currentModel))
         }
         // Firmware change breaks credential decryption regardless of the DID:
         // CredentialCipher's key = SHA256(salt:DID:Build.FINGERPRINT), so a
@@ -358,14 +357,14 @@ object ConfigBackupService {
         if (carriedUndecryptable.isNotEmpty()) {
             val names = carriedUndecryptable.joinToString(", ") { credentialLabel(it) }
             val bundleFp = manifest.optString("fingerprint", "")
-            val fpHint = if (bundleFp.isNotEmpty() && bundleFp != safeFingerprint())
-                " (device firmware changed since this backup)" else ""
-            warnings.add("These saved credentials could not be decrypted$fpHint and may " +
-                "need re-entering: $names.")
+            val key = if (bundleFp.isNotEmpty() && bundleFp != safeFingerprint())
+                "messages.backup_warn_credentials_undecryptable_firmware"
+            else "messages.backup_warn_credentials_undecryptable"
+            warnings.add(Messages.get(key, names))
         }
         val bundleApp = manifest.optString("appVersion", "")
         if (bundleApp.isNotEmpty() && bundleApp != currentAppVersion) {
-            warnings.add("Backup is from app version $bundleApp (current $currentAppVersion).")
+            warnings.add(Messages.get("messages.backup_warn_app_version", bundleApp, currentAppVersion))
         }
         // NOTE: a DID mismatch (bundle.did != current .byd_device_id) is
         // deliberately NOT warned here. Unlike a fingerprint change (which we
@@ -374,7 +373,7 @@ object ConfigBackupService {
         // warning would be a false alarm. The only genuine failure is writeDid()
         // itself failing during apply; that is surfaced as a runtime warning in
         // applyBundle's skip-and-warn path, not predicted here.
-        return ApplyResult(true, "Backup looks valid.", warnings)
+        return ApplyResult(true, Messages.get("messages.backup_valid"), warnings)
     }
 
     /**
@@ -413,7 +412,7 @@ object ConfigBackupService {
         val warnings = ArrayList(validation.warnings)
 
         val incomingRaw = bundle.optJSONObject("settings")?.optJSONObject("unified")
-            ?: return ApplyResult(false, "Backup contains no settings.", warnings)
+            ?: return ApplyResult(false, Messages.get("errors.backup_no_settings"), warnings)
         // Runtime obligations belong to this installation. Strip them only from
         // the incoming image; stripping the merged root would erase a currently
         // pending durable tariff reprice.
@@ -569,22 +568,17 @@ object ConfigBackupService {
         } catch (t: Throwable) {
             Log.e(TAG, "Backup restore transaction failed: ${t.message}", t)
             val message = if (t is SohLineageResetException) {
-                "Could not restore settings because battery-health model lineage " +
-                    "could not be reset durably."
+                Messages.get("errors.backup_soh_lineage_reset_failed")
             } else if (t is VehicleModeStagingException) {
-                "Could not restore settings because the vehicle mode could not " +
-                    "be staged safely."
+                Messages.get("errors.backup_vehicle_mode_staging_failed")
             } else {
-                "Could not write settings. The config may be locked or damaged — " +
-                    "try again after restarting the camera service."
+                Messages.get("errors.backup_config_write_failed")
             }
             return ApplyResult(false, message, warnings)
         }
 
         if (!transaction.success) {
-            return ApplyResult(false,
-                "Could not write settings. The config may be locked or damaged — " +
-                "try again after restarting the camera service.", warnings)
+            return ApplyResult(false, Messages.get("errors.backup_config_write_failed"), warnings)
         }
 
         if (transaction.skipSections.isNotEmpty()) {
@@ -593,25 +587,21 @@ object ConfigBackupService {
             }
             if (dropped.isNotEmpty()) {
                 val names = dropped.joinToString(", ") { credentialLabel(it) }
-                val reason = when {
-                    !transaction.didUsable -> "the device key could not be restored"
-                    fpChanged -> "the saved credentials could not be decrypted " +
-                        "(device firmware changed since this backup)"
-                    else -> "the saved credentials could not be decrypted"
+                val cleared = transaction.didChanged
+                val key = when {
+                    !transaction.didUsable -> if (cleared) "messages.backup_warn_skipped_device_key_cleared"
+                        else "messages.backup_warn_skipped_device_key_kept"
+                    fpChanged -> if (cleared) "messages.backup_warn_skipped_firmware_cleared"
+                        else "messages.backup_warn_skipped_firmware_kept"
+                    else -> if (cleared) "messages.backup_warn_skipped_undecryptable_cleared"
+                        else "messages.backup_warn_skipped_undecryptable_kept"
                 }
-                val disposition = if (transaction.didChanged) {
-                    "and credentials encrypted with the previous device key were cleared"
-                } else {
-                    "and your current ones were kept"
-                }
-                warnings.add("Because $reason, these saved credentials were not restored " +
-                    "$disposition — re-enter if needed: $names.")
+                warnings.add(Messages.get(key, names))
             }
         }
 
         if (transaction.vehicleModeChanged) {
-            warnings.add("The restored vehicle mode is staged and will remain inactive " +
-                "until the camera daemon is safely restarted.")
+            warnings.add(Messages.get("messages.backup_warn_vehicle_mode_staged"))
         }
 
         // The whole-config write bypasses the charging API callback, so its
@@ -624,13 +614,11 @@ object ConfigBackupService {
             val chargingReloaded = chargingManager?.onConfigRestored()
                 ?: com.overdrive.app.charging.TariffManager.getInstance().load()
             if (!chargingReloaded) {
-                warnings.add("Settings were restored, but charging analytics could not " +
-                    "reload them. Restart the camera service before relying on charging rates.")
+                warnings.add(Messages.get("messages.backup_warn_charging_reload_failed"))
             }
         } catch (t: Throwable) {
             Log.w(TAG, "Charging runtime reload after restore failed: ${t.message}")
-            warnings.add("Settings were restored, but charging analytics could not " +
-                "reload them. Restart the camera service before relying on charging rates.")
+            warnings.add(Messages.get("messages.backup_warn_charging_reload_failed"))
         }
 
         // Trips read the tariff at finalize time from the restored config, so a
@@ -650,22 +638,20 @@ object ConfigBackupService {
                 if (db != null && db.isAvailable) {
                     val n = db.importTripsJson(tripsArr)
                     Log.i(TAG, "Restored $n trips from bundle")
-                    if (n > 0) warnings.add("Imported $n trip(s) into your history " +
-                        "(detailed per-trip telemetry is not included in backups).")
+                    if (n > 0) warnings.add(Messages.get("messages.backup_warn_trips_imported", n.toString()))
                 } else {
-                    warnings.add("Trip history could not be restored — the trips service " +
-                        "wasn't ready. Restart the camera daemon and re-import.")
+                    warnings.add(Messages.get("messages.backup_warn_trips_unavailable"))
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Trips import failed: ${e.message}")
-                warnings.add("Trip history could not be restored (${e.message}).")
+                warnings.add(Messages.get("messages.backup_warn_trips_failed", e.message.toString()))
             }
         }
 
         Log.i(TAG, "Backup applied (warnings=${warnings.size})")
         return ApplyResult(
             true,
-            "Settings restored.",
+            Messages.get("messages.backup_restored"),
             warnings,
             restartRequired = transaction.vehicleModeChanged,
         )
@@ -742,11 +728,11 @@ object ConfigBackupService {
 
     /** Human label for a credential section, for the re-entry warning. */
     private fun credentialLabel(section: String): String = when (section) {
-        "bydCloud" -> "BYD Cloud login"
-        "navMap"   -> "navigation API key"
-        "telegram" -> "Telegram bot token"
-        "genAi"    -> "GenAI provider API key"
-        "safeKeepCredentials" -> "SafeKeep storage sign-ins"
+        "bydCloud" -> Messages.get("messages.backup_credential_byd_cloud")
+        "navMap"   -> Messages.get("messages.backup_credential_nav_map")
+        "telegram" -> Messages.get("messages.backup_credential_telegram")
+        "genAi"    -> Messages.get("messages.backup_credential_genai")
+        "safeKeepCredentials" -> Messages.get("messages.backup_credential_safekeep")
         else        -> section
     }
 

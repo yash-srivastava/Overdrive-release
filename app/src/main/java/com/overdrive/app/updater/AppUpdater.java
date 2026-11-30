@@ -8,6 +8,7 @@ import android.os.StatFs;
 import android.util.Log;
 
 import com.overdrive.app.BuildConfig;
+import com.overdrive.app.server.Messages;
 import com.overdrive.app.util.ShellProcessScripts;
 
 import org.json.JSONArray;
@@ -767,9 +768,8 @@ public class AppUpdater {
 
             long requiredMiB = (required + MIB - 1L) / MIB;
             long availableMiB = Math.max(0L, available) / MIB;
-            return "Not enough storage to update Overdrive. Only " + availableMiB
-                    + " MB is free; " + requiredMiB
-                    + " MB is required. Free space on the head unit and try again.";
+            return Messages.get("errors.update_storage_low_with_sizes",
+                    String.valueOf(availableMiB), String.valueOf(requiredMiB));
         } catch (Exception e) {
             // A failed stat must not block updates on vendor ROMs with unusual
             // /data/local/tmp permissions; the download/install errors remain
@@ -1223,7 +1223,7 @@ public class AppUpdater {
             String preparedPriorDisplayVersion = null;
             try {
                 if (latestDownloadUrl == null) {
-                    postInstallError(callback, "No download URL");
+                    postInstallError(callback, Messages.get("errors.update_no_download_url"));
                     return;
                 }
                 if (guard != null && (!guard.canInstall() || !isEligibleForAutomaticInstall()
@@ -1335,7 +1335,7 @@ public class AppUpdater {
                     } else if (guard != null && dlOutput.startsWith("ERROR: Automatic update deferred:")) {
                         postInstallError(callback, dlOutput.substring("ERROR: ".length()));
                     } else {
-                        postInstallError(callback, "Download failed: " + dlOutput);
+                        postInstallError(callback, Messages.get("errors.update_download_failed_with_detail", dlOutput));
                     }
                     return;
                 }
@@ -1371,7 +1371,7 @@ public class AppUpdater {
                         @Override public void onLaunched() {}
                         @Override public void onError(String e) {}
                     });
-                    postInstallError(callback, "Invalid APK (size: " + fileSize + ")");
+                    postInstallError(callback, Messages.get("errors.update_invalid_apk_size", String.valueOf(fileSize)));
                     return;
                 }
 
@@ -1656,7 +1656,7 @@ public class AppUpdater {
                     // A daemon that survived the stop sweep must not stay start-latched.
                     if (cameraPrepareAttempted) abortPreparedCameraRestart();
                     abortCameraOnException = false;
-                    postInstallError(callback, "Install failed: " + output);
+                    postInstallError(callback, Messages.get("errors.update_install_failed_with_detail", output));
                 } else {
                     // Install succeeded — NOW advance the persisted display label
                     // (the pre-install write at step 3 was removed so a failed
@@ -2498,7 +2498,8 @@ public class AppUpdater {
             return true;
         } catch (Exception e) {
             Log.e(TAG, "Detached install failed: " + e.getMessage());
-            postInstallError(callback, "Detached install failed: " + e.getMessage());
+            postInstallError(callback, Messages.get("errors.update_detached_install_failed_with_detail",
+                    String.valueOf(e.getMessage())));
             return false;
         }
     }
@@ -3082,11 +3083,20 @@ public class AppUpdater {
         runCallback(() -> cb.onError(msg));
     }
     private void postInstallError(InstallCallback cb, String msg) {
-        String error = userFacingInstallError(msg);
+        // Matched in English (the install script embeds STORAGE_ERROR_MESSAGE); shown in the app language.
+        String mapped = userFacingInstallError(msg);
+        String error = STORAGE_ERROR_MESSAGE.equals(mapped) ? Messages.get("errors.update_storage_low")
+                : UPDATE_FAILED_MESSAGE.equals(mapped) ? Messages.get("errors.update_failed") : mapped;
         runCallback(() -> cb.onError(error));
     }
+    private static final String UPDATE_FAILED_MESSAGE = "Update failed";
+
+    /** The detached install script records the storage error in English; readers show it in the app language. */
+    public static boolean isStorageError(String error) {
+        return error != null && error.trim().startsWith("Not enough storage to update Overdrive.");
+    }
     static String userFacingInstallError(String msg) {
-        String error = msg == null || msg.trim().isEmpty() ? "Update failed" : msg.trim();
+        String error = msg == null || msg.trim().isEmpty() ? UPDATE_FAILED_MESSAGE : msg.trim();
         if (error.startsWith("Not enough storage to update Overdrive.")) return error;
         String lower = error.toLowerCase(java.util.Locale.ROOT);
         if (lower.contains("no space left")
