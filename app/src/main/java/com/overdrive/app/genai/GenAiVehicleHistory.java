@@ -102,10 +102,8 @@ public final class GenAiVehicleHistory {
             GenAiRuntime runtime, JSONArray messages, String language)
             throws GenAiRuntime.GenAiException {
         if (runtime == null) {
-            throw new GenAiRuntime.GenAiException(
-                    503, "runtime_unavailable",
-                    GenAiText.get("genai.runtime_not_ready",
-                            "GenAI runtime is not ready."));
+            throw failure(503, "runtime_unavailable", "runtime_not_ready",
+                    "GenAI runtime is not ready.");
         }
 
         String question = latestQuestion(messages);
@@ -652,10 +650,9 @@ public final class GenAiVehicleHistory {
         RecordingsIndex.WarmupSnapshot warmup =
                 index.warmupState();
         if (!warmup.complete) {
-            throw new GenAiRuntime.GenAiException(
-                    503, "recordings_warming",
-                    GenAiText.get("genai.history_recordings_indexing",
-                            "Recording history is still being indexed."));
+            throw failure(503, "recordings_warming",
+                    "history_recordings_indexing",
+                    "Recording history is still being indexed.");
         }
 
         RecordingsIndex.Filter filter =
@@ -777,10 +774,9 @@ public final class GenAiVehicleHistory {
                 return question;
             }
         }
-        throw new GenAiRuntime.GenAiException(
-                400, "invalid_history_request",
-                GenAiText.get("genai.history_question_required",
-                        "A valid user history question is required."));
+        throw failure(400, "invalid_history_request",
+                "history_question_required",
+                "A valid user history question is required.");
     }
 
     private static JSONArray singleUserMessage(String question)
@@ -1076,25 +1072,26 @@ public final class GenAiVehicleHistory {
         return new LinkedHashSet<>(Arrays.asList(values));
     }
 
+    /** English for logs; userMessage() in the app language for the client. */
+    private static GenAiRuntime.GenAiException failure(int status,
+            String code, String key, String english, Object... args) {
+        return new GenAiRuntime.GenAiException(status, code, english,
+                GenAiText.get("genai." + key, english, args));
+    }
+
     private static GenAiRuntime.GenAiException invalidPlan(
             String key, String english, Object... args) {
-        return new GenAiRuntime.GenAiException(
-                422, "invalid_history_plan",
-                GenAiText.get("genai." + key, english, args));
+        return failure(422, "invalid_history_plan", key, english, args);
     }
 
     private static GenAiRuntime.GenAiException sourceUnavailable(
             String key, String english) {
-        return new GenAiRuntime.GenAiException(
-                503, "history_source_unavailable",
-                GenAiText.get("genai." + key, english));
+        return failure(503, "history_source_unavailable", key, english);
     }
 
     private static GenAiRuntime.GenAiException internalError() {
-        return new GenAiRuntime.GenAiException(
-                500, "history_query_failed",
-                GenAiText.get("genai.history_query_failed",
-                        "Could not complete the vehicle-history query."));
+        return failure(500, "history_query_failed", "history_query_failed",
+                "Could not complete the vehicle-history query.");
     }
 
     static final class Plan {

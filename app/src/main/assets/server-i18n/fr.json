@@ -2013,8 +2013,6 @@
     "insight_title_charging": "Recharge",
     "insight_title_diagnostics": "Diagnostics",
     "insight_title_overview": "Résumé du véhicule",
-    "insight_schedule_daily": "Analyses IA · Quotidienne {0}",
-    "insight_schedule_weekly": "Analyses IA · Hebdomadaire {0}",
     "history_question_required": "Une question valide sur l'historique est requise.",
     "history_trip_analytics_unavailable": "L'analyse des trajets n'est pas disponible.",
     "history_trips_unavailable": "L'historique des trajets n'est pas disponible.",

@@ -2017,8 +2017,6 @@
     "insight_title_charging": "Charging",
     "insight_title_diagnostics": "Diagnostics",
     "insight_title_overview": "Vehicle brief",
-    "insight_schedule_daily": "AI Insights · Daily {0}",
-    "insight_schedule_weekly": "AI Insights · Weekly {0}",
     "history_question_required": "A valid user history question is required.",
     "history_trip_analytics_unavailable": "Trip analytics is unavailable.",
     "history_trips_unavailable": "Trip history is unavailable.",
