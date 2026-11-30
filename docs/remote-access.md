@@ -287,6 +287,26 @@ state, observation time and local door-state behavior. Do not bypass guards
 or infer a successful lock from a cloud acknowledgement to compensate for a
 missing rail.
 
+## Experimental connectionless BLE signal check
+
+On the car's local Proximity page, disable and save proximity monitoring, wait
+for the collector to stop and keep Bluetooth on. The experimental BLE signal
+check scans for five seconds for a user-supplied 128-bit advertised service UUID.
+A phone needs an advertiser capable of broadcasting that UUID in its BLE
+advertisements; merely turning Bluetooth on is not enough. Use a custom UUID
+and a non-connectable advertiser if available. No pairing, GATT connection,
+profile reconnect or radio enable is requested by the probe. It reports the
+latest matching RSSI and the number of readings, or an unknown/unavailable
+result. Wait ten seconds between scans.
+
+This is an on-demand diagnostic, not an alternative automatic access rule.
+A matching UUID does not authenticate a phone, RSSI is not a distance estimate,
+and missing advertisements do not prove departure. The head unit and phone can
+still reconnect independently. Background advertising, especially on iOS, and
+head-unit BLE/permission support need hardware validation. No scan runs when
+the button is not requested; the probe neither changes the existing settings
+nor sends observations to the lock/unlock evaluator.
+
 ## Source references and validation limits
 
 The behavior in this guide is implemented by:

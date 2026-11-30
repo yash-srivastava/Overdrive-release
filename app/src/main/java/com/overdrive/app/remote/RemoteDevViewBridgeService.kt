@@ -190,6 +190,16 @@ class RemoteDevViewBridgeService : Service() {
                             com.overdrive.app.monitor.BluetoothRadioState.readCurrent(),
                         )
                     }
+                    "remoteAccessBleProbe" -> {
+                        val result = com.overdrive.app.remoteaccess.BleAdvertisementProbe.measure(
+                            request.optString("serviceUuid"),
+                        )
+                        val keys = result.keys()
+                        while (keys.hasNext()) {
+                            val key = keys.next()
+                            response.put(key, result.get(key))
+                        }
+                    }
                     "remoteAccess" -> {
                         val result = if (request.optString("operation") == "bluetoothKeepAlive") {
                             JSONObject().put("success", true).put(

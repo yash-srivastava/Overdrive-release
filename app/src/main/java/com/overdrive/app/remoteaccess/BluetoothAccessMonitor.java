@@ -63,6 +63,8 @@ public final class BluetoothAccessMonitor {
                 });
     }
 
+    static boolean hasCollector() { return instance != null; }
+
     /** One startup read; a disabled feature never schedules a config poll. */
     public static void resumeIfEnabled(Context context) {
         if (RemoteAccessSettings.read().optBoolean("enabled")

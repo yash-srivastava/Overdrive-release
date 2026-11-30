@@ -1020,6 +1020,12 @@ public class HttpServer {
                 client.close();
                 return;
             }
+            if (pathOnly.equals("/api/remote-access/ble-probe") && method.equals("POST")
+                    && !GenAiRequestSecurity.isAllowedOrigin(originHeader, hostHeader, forwardedHostHeader)) {
+                HttpResponse.sendError(out, 403, "Forbidden origin");
+                client.close();
+                return;
+            }
             if (pathOnly.equals("/api/remote-access/relay")
                     && (!client.getInetAddress().isLoopbackAddress() || hasTunnelHeaders)) {
                 CameraDaemon.log("HTTP: refused non-local " + redactQueryToken(requestLine));
