@@ -1752,7 +1752,8 @@ final class ClusterFreeformWindow {
      * the equalizer). The root that was in front before the move goes back in front.
      */
     private static void keepFront(Object svc, int frontBefore, int hostRoot) {
-        if (frontBefore <= 0 || frontBefore == hostRoot || frontRootOnDisplay(svc, 0) != hostRoot) return;
+        // Android 10's home stack is stack 0.
+        if (frontBefore < 0 || frontBefore == hostRoot || frontRootOnDisplay(svc, 0) != hostRoot) return;
         for (String name : new String[] { "setFocusedRootTask", "setFocusedStack" }) {
             try {
                 svc.getClass().getMethod(name, int.class).invoke(svc, frontBefore);
