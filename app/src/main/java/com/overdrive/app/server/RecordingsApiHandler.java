@@ -123,54 +123,20 @@ public class RecordingsApiHandler {
      * @return true if handled, false if not a recordings endpoint
      */
     public static boolean handle(String method, String path, String body, OutputStream out) throws Exception {
+        return handleWithRange(method, path, body, null, null, out);
+    }
+
+    /** Handle recordings routes, including video Range and If-None-Match headers. */
+    public static boolean handleWithRange(String method, String path, String body,
+                                          String rangeHeader, String ifNoneMatchHeader,
+                                          OutputStream out) throws Exception {
         if (path.startsWith(DashcamViewExportApi.PREFIX)) {
             return DashcamViewExportApi.handle(method, path, body, out);
         }
         // List recordings (with optional query params)
         if ((path.equals("/api/recordings") || path.startsWith("/api/recordings?")) && method.equals("GET")) {
-            String query = path.contains("?") ? path.substring(path.indexOf('?') + 1) : "";
-            Map<String, String> params = parseQuery(query);
-            String type = params.get("type");
-            String date = params.get("date");
-            int page = parseIntParam(params.get("page"), 1);
-            int pageSize = parseIntParam(params.get("pageSize"), 12);
-            // Clamp pageSize. Native fragment & web events.html paginate
-            // at 12-30 rows per visible page, but the native scanner's
-            // bulk fetch (RecordingsApiClient.fetchAllRecordings) wants
-            // 200 to keep the round-trip count low for full-library
-            // exports + segment counters. With the H2 index every
-            // request is an indexed seek + bounded result-set walk —
-            // 200 rows ≈ same wall-clock as 50.
-            pageSize = Math.max(1, Math.min(pageSize, 200));
-            // v3 filters (item 6): comma-separated lists of class groups, severities,
-            // and proximity bands. Empty / missing = no filter.
-            String classes = params.get("class");        // e.g. "person,vehicle"
-            String severities = params.get("severity");  // e.g. "ALERT,CRITICAL"
-            String proximities = params.get("proximity"); // e.g. "VERY_CLOSE,CLOSE"
-            // Place filter (item 7): single short label, case-insensitive.
-            // Server-side so pagination + totalCount stay honest under the
-            // filter — client-side filtering would let "page 2 of 5" hide
-            // matching clips on later pages.
-            String place = params.get("place");
-            // Free-text place substring search — matches across short,
-            // medium, and displayName labels. Distinct from `place` (exact
-            // chip match): "Bay" hits "Marina Bay"+"Bay City", `Cheras`
-            // chip is exact.
-            String placeContains = params.get("placeContains");
-            // Country narrowing — ISO 3166-1 alpha-2 lowercased.
-            String country = params.get("country");
-            // Storage-volume narrowing — comma-separated INTERNAL/SD_CARD/USB.
-            // Missing = all volumes (the index already spans every location).
-            String storage = params.get("storage");
-            // Parking Intelligence (v5 index columns): exact session id, CSV of
-            // quadrant names, minimum non-static actor confidence (0..1).
-            String parkingSessionId = params.get("parkingSessionId");
-            String camera = params.get("camera");
-            String minConfidence = params.get("minConfidence");
-            listRecordings(out, type, date, page, pageSize,
-                    classes, severities, proximities, place,
-                    placeContains, country, storage,
-                    parkingSessionId, camera, minConfidence);
+            Map<String, String> params = queryParams(path);
+            listRecordings(out, params, parseIntParam(params.get("page"), 1), pageSize(params));
             return true;
         }
 
@@ -179,8 +145,7 @@ public class RecordingsApiHandler {
         // Previous/Next to skip or replay a clip across a page transition.
         if ((path.equals("/api/recordings/adjacent")
                 || path.startsWith("/api/recordings/adjacent?")) && method.equals("GET")) {
-            String query = path.contains("?") ? path.substring(path.indexOf('?') + 1) : "";
-            Map<String, String> params = parseQuery(query);
+            Map<String, String> params = queryParams(path);
             String fromId = params.get("fromId");
             String step = params.get("step");
             boolean resume = "1".equals(params.get("resume"));
@@ -194,28 +159,15 @@ public class RecordingsApiHandler {
             RecordingsIndex idx = RecordingsIndex.getInstance();
             // During the cold-boot window the HTTP listener may be live
             // before H2 has even opened; that is not a genuine end-of-list.
-            if (!idx.isAvailable()) {
-                JSONObject unavailable = new JSONObject();
-                unavailable.put("success", false);
-                unavailable.put("warming", true);
-                HttpResponse.sendJson(out, unavailable.toString());
-                return true;
-            }
-            RecordingsIndex.WarmupSnapshot snap = idx.warmupState();
-            // Same gate as the list: whenever the list serves rows, seeks are served too.
-            if (!snap.complete && snap.total > 0) {
+            // Same warmup gate as the list, with an additional cold-boot availability check.
+            if (!idx.isAvailable() || isWarming(idx.warmupState())) {
                 JSONObject warming = new JSONObject();
                 warming.put("success", false);
                 warming.put("warming", true);
                 HttpResponse.sendJson(out, warming.toString());
                 return true;
             }
-            RecordingsIndex.Filter filter = buildFilter(params.get("type"), params.get("date"),
-                    params.get("class"), params.get("severity"), params.get("proximity"),
-                    params.get("place"), params.get("placeContains"), params.get("country"),
-                    params.get("storage"));
-            applyParkingExtras(filter, params.get("parkingSessionId"),
-                    params.get("camera"), params.get("minConfidence"));
+            RecordingsIndex.Filter filter = buildFilter(params, true);
             Set<String> skippedPrefixes = new HashSet<>();
             for (String prefix : new String[] {"dvr_p", "dvr_", "event_", "cam_"}) {
                 if ("1".equals(params.get("skip_" + prefix))) skippedPrefixes.add(prefix);
@@ -235,7 +187,7 @@ public class RecordingsApiHandler {
                 HttpResponse.sendJson(out, 503, response.toString());
             } else {
                 if (found.recording != null && params.containsKey("pageSize")) {
-                    int size = Math.max(1, Math.min(parseIntParam(params.get("pageSize"), 12), 200));
+                    int size = pageSize(params);
                     int position = idx.positionOfRecording(filter, found.recording);
                     // Failure to determine the page is not a successful seek.
                     if (position < 0) {
@@ -259,18 +211,7 @@ public class RecordingsApiHandler {
         // place across every type.
         if ((path.equals("/api/recordings/places") || path.startsWith("/api/recordings/places?"))
                 && method.equals("GET")) {
-            String query = path.contains("?") ? path.substring(path.indexOf('?') + 1) : "";
-            Map<String, String> params = parseQuery(query);
-            String type = params.get("type");
-            String date = params.get("date");
-            String classes = params.get("class");
-            String severities = params.get("severity");
-            String proximities = params.get("proximity");
-            String placeContains = params.get("placeContains");
-            String country = params.get("country");
-            String storage = params.get("storage");
-            listPlaces(out, type, date, classes, severities, proximities,
-                    placeContains, country, storage);
+            listPlaces(out, queryParams(path));
             return true;
         }
 
@@ -295,7 +236,7 @@ public class RecordingsApiHandler {
 
         if (path.startsWith("/video/id/")) {
             String recordingId = stripQuery(path.substring("/video/id/".length()));
-            streamVideoById(out, recordingId, null, null);
+            streamVideoById(out, recordingId, rangeHeader, ifNoneMatchHeader);
             return true;
         }
 
@@ -331,7 +272,7 @@ public class RecordingsApiHandler {
         // Stream video file
         if (path.startsWith("/video/")) {
             String filename = mediaFilename(path, "/video/");
-            streamVideo(out, filename, mediaRequestedPath(path), null, null);
+            streamVideo(out, filename, mediaRequestedPath(path), rangeHeader, ifNoneMatchHeader);
             return true;
         }
         
@@ -412,9 +353,21 @@ public class RecordingsApiHandler {
     }
 
     private static String mediaFilename(String requestPath, String prefix) {
-        String remainder = requestPath.substring(prefix.length());
-        int queryStart = remainder.indexOf('?');
-        return queryStart >= 0 ? remainder.substring(0, queryStart) : remainder;
+        return stripQuery(requestPath.substring(prefix.length()));
+    }
+
+    private static Map<String, String> queryParams(String path) {
+        int queryStart = path.indexOf('?');
+        return parseQuery(queryStart < 0 ? "" : path.substring(queryStart + 1));
+    }
+
+    // Native bulk fetches use up to 200 rows; list and playlist positions share this limit.
+    static int pageSize(Map<String, String> params) {
+        return Math.max(1, Math.min(parseIntParam(params.get("pageSize"), 12), 200));
+    }
+
+    private static boolean isWarming(RecordingsIndex.WarmupSnapshot snap) {
+        return !snap.complete && snap.total > 0;
     }
 
     private static String mediaRequestedPath(String requestPath) {
@@ -423,31 +376,6 @@ public class RecordingsApiHandler {
         return parseQuery(requestPath.substring(queryStart + 1)).get("path");
     }
     
-    /**
-     * Handle with Range header support for video seeking and conditional GET
-     * (If-None-Match) for ETag-based 304 responses on cached recordings.
-     */
-    public static boolean handleWithRange(String method, String path, String body,
-                                          String rangeHeader, String ifNoneMatchHeader,
-                                          OutputStream out) throws Exception {
-        if (path.startsWith("/video/id/")) {
-            String recordingId = stripQuery(path.substring("/video/id/".length()));
-            streamVideoById(out, recordingId, rangeHeader, ifNoneMatchHeader);
-            return true;
-        }
-        if (path.startsWith("/video/")) {
-            String filename = mediaFilename(path, "/video/");
-            streamVideo(
-                    out,
-                    filename,
-                    mediaRequestedPath(path),
-                    rangeHeader,
-                    ifNoneMatchHeader);
-            return true;
-        }
-        return handle(method, path, body, out);
-    }
-
     private static String stripQuery(String value) {
         int query = value.indexOf('?');
         return query >= 0 ? value.substring(0, query) : value;
@@ -875,25 +803,23 @@ public class RecordingsApiHandler {
     }
 
     private static Set<String> splitCsvLower(String csv) {
-        if (csv == null || csv.isEmpty()) return java.util.Collections.emptySet();
-        Set<String> out = new HashSet<>();
-        for (String s : csv.split(",")) {
-            String t = s.trim().toLowerCase(Locale.US);
-            if (!t.isEmpty()) out.add(t);
-        }
-        return out;
+        return splitCsv(csv, false);
     }
 
     private static Set<String> splitCsvUpper(String csv) {
+        return splitCsv(csv, true);
+    }
+
+    private static Set<String> splitCsv(String csv, boolean uppercase) {
         if (csv == null || csv.isEmpty()) return java.util.Collections.emptySet();
         Set<String> out = new HashSet<>();
         for (String s : csv.split(",")) {
-            String t = s.trim().toUpperCase(Locale.US);
+            String t = s.trim();
+            t = uppercase ? t.toUpperCase(Locale.US) : t.toLowerCase(Locale.US);
             if (!t.isEmpty()) out.add(t);
         }
         return out;
     }
-
 
     private static Map<String, String> parseQuery(String query) {
         Map<String, String> params = new HashMap<>();
@@ -931,53 +857,9 @@ public class RecordingsApiHandler {
         return params;
     }
     
-    /**
-     * List all recordings with optional filters and pagination.
-     */
-    private static void listRecordings(OutputStream out, String typeFilter, String dateFilter,
+    /** List recordings through the index, with warmup progress and pagination. */
+    private static void listRecordings(OutputStream out, Map<String, String> params,
                                        int page, int pageSize) throws Exception {
-        listRecordings(out, typeFilter, dateFilter, page, pageSize,
-                null, null, null, null, null, null, null);
-    }
-
-    /**
-     * SOTA: every list query is an indexed SQL seek + LIMIT/OFFSET against
-     * the H2 recordings index. Replaces the prior O(N) directory walk +
-     * O(N) JSON-sidecar parse + in-memory inverted index. With ~1000 clips
-     * the per-request cost dropped from ~2 minutes to single-digit
-     * milliseconds.
-     *
-     * <p>Warmup gating: while the index is populating after a fresh boot,
-     * we surface {@code {warming: true, progress: {done, total}}} so the
-     * UI can render a one-time "Building library index" skeleton instead
-     * of a partial list. After warmup completes (one-shot per device
-     * lifetime) all subsequent requests serve from the index.
-     */
-    private static void listRecordings(OutputStream out, String typeFilter, String dateFilter,
-                                       int page, int pageSize,
-                                       String classFilter, String severityFilter,
-                                       String proximityFilter,
-                                       String placeFilter,
-                                       String placeContainsFilter,
-                                       String countryFilter,
-                                       String storageFilter) throws Exception {
-        listRecordings(out, typeFilter, dateFilter, page, pageSize, classFilter, severityFilter,
-                proximityFilter, placeFilter, placeContainsFilter, countryFilter, storageFilter,
-                null, null, null);
-    }
-
-    /** Full variant including the Parking Intelligence narrowing params. */
-    private static void listRecordings(OutputStream out, String typeFilter, String dateFilter,
-                                       int page, int pageSize,
-                                       String classFilter, String severityFilter,
-                                       String proximityFilter,
-                                       String placeFilter,
-                                       String placeContainsFilter,
-                                       String countryFilter,
-                                       String storageFilter,
-                                       String parkingSessionIdFilter,
-                                       String cameraFilter,
-                                       String minConfidenceFilter) throws Exception {
         RecordingsIndex idx = RecordingsIndex.getInstance();
 
         // Index down (H2 closed the store and it could not be re-opened).
@@ -988,7 +870,7 @@ public class RecordingsApiHandler {
         if (sendIndexUnavailable(out, "recordings", page, pageSize)) return;
 
         RecordingsIndex.WarmupSnapshot snap = idx.warmupState();
-        if (!snap.complete && snap.total > 0) {
+        if (isWarming(snap)) {
             // Warmup in flight — return progress so the UI shows the
             // skeleton. Empty recordings array preserves the response
             // shape; clients treat it as "no data yet, retry."
@@ -1008,10 +890,7 @@ public class RecordingsApiHandler {
             return;
         }
 
-        RecordingsIndex.Filter f = buildFilter(typeFilter, dateFilter,
-                classFilter, severityFilter, proximityFilter, placeFilter,
-                placeContainsFilter, countryFilter, storageFilter);
-        applyParkingExtras(f, parkingSessionIdFilter, cameraFilter, minConfidenceFilter);
+        RecordingsIndex.Filter f = buildFilter(params, true);
 
         int totalCount = idx.queryCount(f);
         int totalPages = (int) Math.ceil((double) totalCount / pageSize);
@@ -1021,40 +900,10 @@ public class RecordingsApiHandler {
         int offset = (page - 1) * pageSize;
         List<JSONObject> rows = idx.queryRecordings(f, pageSize, offset);
 
-        // Repair-on-read: if a request expected at least one row but the
-        // index is empty AND the filesystem actually has files, kick a
-        // background reconcile — covers the case where a FileObserver
-        // event was dropped on FUSE-mounted SD card. Cheap when in sync;
-        // bounded by the fact that reconcile() itself is O(distinct
-        // filenames) once.
-        // Only an UNFILTERED empty result implies index drift. hasAnyMp4OnDisk()
-        // can't see the filter, so a narrowed query that legitimately matches
-        // nothing (e.g. type=sentry on a device that has only dashcam clips) would
-        // otherwise kick a full stat-walk on every poll.
-        boolean unfiltered = isEmptyFilterValue(typeFilter) && isEmptyFilterValue(dateFilter)
-                && isEmptyFilterValue(classFilter) && isEmptyFilterValue(severityFilter)
-                && isEmptyFilterValue(proximityFilter) && isEmptyFilterValue(placeFilter)
-                && isEmptyFilterValue(placeContainsFilter) && isEmptyFilterValue(countryFilter)
-                && isEmptyFilterValue(storageFilter)
-                && isEmptyFilterValue(parkingSessionIdFilter) && isEmptyFilterValue(cameraFilter)
-                && isEmptyFilterValue(minConfidenceFilter);
+        // Only raw, unfiltered first-page requests may trigger repair-on-read.
+        // The non-empty drift check compares only scannable roots, not offline volumes.
+        boolean unfiltered = isUnfilteredRequest(params);
         boolean reconcileKicked = false;
-        // NOTE (audit: repair-on-read gate): the old condition was
-        // `rows.isEmpty() && totalCount == 0` — redundant (a zero-count query
-        // returns no rows) but also a trap: any future relaxation of ONE of
-        // the two conditions to catch non-empty drift would silently never
-        // fire because the other still gates on fully-empty. Collapsed to the
-        // single authoritative condition.
-        //
-        // Non-empty drift (index has 2 rows, disk has 76 files — dropped
-        // FileObserver events while the volume stayed mounted, so no mount
-        // notification ever fires) is handled by the SEPARATE cooldown-gated
-        // background check below: an authoritative-listing disk count against
-        // the index count restricted to the same scannable roots. That root
-        // restriction is what keeps the comparison safe with offline-volume
-        // rows retained in the index — an unplugged card's rows are under no
-        // scannable root, so they can't mismatch forever (see
-        // RecordingsIndex.countRowsUnderRoots).
         if (totalCount == 0 && page == 1
                 && unfiltered && hasAnyMp4OnDisk()) {
             reconcileKicked = kickBackgroundReconcile(idx);
@@ -1082,7 +931,18 @@ public class RecordingsApiHandler {
         HttpResponse.sendJson(out, response.toString());
     }
 
-    /** True when a raw query-string filter value narrows nothing. */
+    // Use raw values, not normalized filters: even an invalid nonblank filter
+    // must suppress repair-on-read. Pagination and playback flags are not filters.
+    static boolean isUnfilteredRequest(Map<String, String> params) {
+        for (String key : new String[] {"type", "date", "class", "severity", "proximity",
+                "place", "placeContains", "country", "storage", "parkingSessionId",
+                "camera", "minConfidence"}) {
+            if (!isEmptyFilterValue(params.get(key))) return false;
+        }
+        return true;
+    }
+
+    /** True when a raw query-string filter value is absent or blank. */
     private static boolean isEmptyFilterValue(String value) {
         return value == null || value.trim().isEmpty();
     }
@@ -1121,17 +981,13 @@ public class RecordingsApiHandler {
         }
     }
 
-    /**
-     * Build a {@link RecordingsIndex.Filter} from the legacy comma-separated
-     * query strings. Mirrors the pre-existing splitCsv* helpers so the
-     * client API doesn't change.
-     */
-    private static RecordingsIndex.Filter buildFilter(String typeFilter, String dateFilter,
-                                                      String classFilter, String severityFilter,
-                                                      String proximityFilter, String placeFilter,
-                                                      String placeContainsFilter,
-                                                      String countryFilter,
-                                                      String storageFilter) {
+    /** List and playlist share all filters; place chips exclude exact place and parking extras. */
+    static RecordingsIndex.Filter buildFilter(Map<String, String> params, boolean includeExactPlaceAndParking) {
+        String typeFilter = params.get("type");
+        String dateFilter = params.get("date");
+        String placeFilter = includeExactPlaceAndParking ? params.get("place") : null;
+        String placeContainsFilter = params.get("placeContains");
+        String countryFilter = params.get("country");
         RecordingsIndex.Filter f = new RecordingsIndex.Filter();
         // Multi-type CSV is the native-fragment path (Dashcam segment
         // wants NORMAL + OEM_DASHCAM + PROXIMITY together). Single-type
@@ -1147,13 +1003,9 @@ public class RecordingsApiHandler {
             java.util.Set<String> canon = new java.util.HashSet<>();
             for (String t : f.types) {
                 switch (t) {
-                    case "normal": canon.add("normal"); break;
-                    case "sentry": canon.add("sentry"); break;
-                    case "proximity": canon.add("proximity"); break;
-                    case "replay": canon.add("replay"); break;
                     case "oemdashcam":
                     case "oem_dashcam": canon.add("oemDashcam"); break;
-                    default: canon.add(t); // unknown — pass through (logs as zero matches)
+                    default: canon.add(t); // Preserve all other tokens, including unknown types.
                 }
             }
             f.types = canon;
@@ -1161,9 +1013,9 @@ public class RecordingsApiHandler {
             f.type = (typeFilter != null && !typeFilter.isEmpty()) ? typeFilter : null;
         }
         f.date = (dateFilter != null && !dateFilter.isEmpty()) ? dateFilter : null;
-        f.classes = splitCsvLower(classFilter);
-        f.severities = splitCsvUpper(severityFilter);
-        f.proximities = splitCsvUpper(proximityFilter);
+        f.classes = splitCsvLower(params.get("class"));
+        f.severities = splitCsvUpper(params.get("severity"));
+        f.proximities = splitCsvUpper(params.get("proximity"));
         f.place = (placeFilter != null && !placeFilter.isEmpty())
                 ? placeFilter.toLowerCase(Locale.US) : null;
         f.placeContains = (placeContainsFilter != null && !placeContainsFilter.isEmpty())
@@ -1173,7 +1025,11 @@ public class RecordingsApiHandler {
         // Storage-volume filter: comma-separated INTERNAL / SD_CARD / USB,
         // upper-cased to match the stored column tokens. Empty/missing = all
         // volumes (the index already spans internal + SD + USB).
-        f.storages = splitCsvUpper(storageFilter);
+        f.storages = splitCsvUpper(params.get("storage"));
+        if (includeExactPlaceAndParking) {
+            applyParkingExtras(f, params.get("parkingSessionId"),
+                    params.get("camera"), params.get("minConfidence"));
+        }
         return f;
     }
 
@@ -1313,19 +1169,9 @@ public class RecordingsApiHandler {
      * tiebreak, with bucketed display label = canonical mixed-case
      * picked from the most recent clip in each bucket.
      */
-    private static void listPlaces(OutputStream out, String typeFilter, String dateFilter,
-                                   String classFilter, String severityFilter,
-                                   String proximityFilter,
-                                   String placeContainsFilter,
-                                   String countryFilter,
-                                   String storageFilter) throws Exception {
-        // Indexed GROUP BY query — replaces the prior in-memory bucket
-        // walk over the full filtered set. Same response shape, ~10-100x
-        // faster on a 1000-clip library.
+    private static void listPlaces(OutputStream out, Map<String, String> params) throws Exception {
         if (sendIndexUnavailable(out, "places")) return;
-        RecordingsIndex.Filter f = buildFilter(typeFilter, dateFilter,
-                classFilter, severityFilter, proximityFilter,
-                /* placeFilter */ null, placeContainsFilter, countryFilter, storageFilter);
+        RecordingsIndex.Filter f = buildFilter(params, false);
         List<RecordingsIndex.PlaceBucket> buckets =
                 RecordingsIndex.getInstance().queryPlaces(f, PLACES_LIMIT);
 
@@ -1522,7 +1368,7 @@ public class RecordingsApiHandler {
 
         // Index health surface — clients can detect a still-warming index.
         RecordingsIndex.WarmupSnapshot snap = RecordingsIndex.getInstance().warmupState();
-        if (!snap.complete && snap.total > 0) {
+        if (isWarming(snap)) {
             JSONObject warm = new JSONObject();
             warm.put("warming", true);
             warm.put("done", snap.done);
@@ -1683,19 +1529,7 @@ public class RecordingsApiHandler {
             return;
         }
         
-        try { com.overdrive.app.server.timeline.TimelineLedger.noteDeleting(file, "user"); } catch (Throwable ignored) { }
-        boolean deleted = RemovableStorageFs.delete(file);
-        if (deleted) {
-            deleteSidecars(file, filename);
-        }
-
-        JSONObject response = new JSONObject();
-        response.put("success", deleted);
-        if (!deleted) {
-            response.put("error", Messages.get("errors.recordings_delete_failed"));
-        }
-
-        HttpResponse.sendJson(out, response.toString());
+        deleteResolvedRecording(out, file, filename);
     }
 
     private static void deleteRecordingById(OutputStream out, String recordingId) throws Exception {
@@ -1720,10 +1554,16 @@ public class RecordingsApiHandler {
             HttpResponse.sendJsonError(out, Messages.get("errors.recordings_not_found"));
             return;
         }
+        deleteResolvedRecording(out, file, ref.filename);
+    }
+
+    /** Both single-delete routes reach this only after their own path checks. */
+    private static void deleteResolvedRecording(OutputStream out, File file, String filename)
+            throws Exception {
         try { com.overdrive.app.server.timeline.TimelineLedger.noteDeleting(file, "user"); } catch (Throwable ignored) { }
         boolean deleted = RemovableStorageFs.delete(file);
         if (deleted) {
-            deleteSidecars(file, ref.filename);
+            deleteSidecars(file, filename);
         }
         JSONObject response = new JSONObject();
         response.put("success", deleted);
