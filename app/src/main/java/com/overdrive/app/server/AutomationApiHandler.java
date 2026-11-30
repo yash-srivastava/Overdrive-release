@@ -1,5 +1,7 @@
 package com.overdrive.app.server;
 
+import com.overdrive.app.automation.ActionGroups;
+import com.overdrive.app.automation.Automation;
 import com.overdrive.app.automation.Automations;
 import com.overdrive.app.byd.routing.DrivingSafetyGuard;
 
@@ -34,162 +36,160 @@ public final class AutomationApiHandler {
     private static final com.overdrive.app.logging.DaemonLogger logger =
             com.overdrive.app.logging.DaemonLogger.getInstance("AutomationApi");
 
+    private static final String AUTOMATION_ID_PREFIX = "/api/automations/automation/";
+    private static final String TEST_PREFIX = "/api/automations/test/";
+    private static final String MODE_PREFIX = "/api/automations/mode/";
+    private static final String DISABLE_PREFIX = "/api/automations/disable/";
+    private static final String GROUP_ID_PREFIX = "/api/action-groups/";
+    private static final String RUN_SUFFIX = "/run";
+
     public static boolean handle(String method, String path, String body, OutputStream out) throws Exception {
-        if (path.equals("/api/automations/list") && method.equals("GET")) {
-            return getAutomations(out);
+        switch (method) {
+            case "GET":
+                return handleGet(path, out);
+            case "POST":
+                return handlePost(path, body, out);
+            case "PUT":
+            case "DELETE":
+                return handleIdMutation(method, path, body, out);
+            default:
+                return false;
         }
-        if ((path.equals("/api/automations/schema")
-                || path.startsWith("/api/automations/schema?"))
-                && method.equals("GET")) {
+    }
+
+    private static boolean handleGet(String path, OutputStream out) throws Exception {
+        switch (path) {
+            case "/api/automations/list": return getAutomations(out);
+            case "/api/automations/schema": return getSchema(null, out);
+            case "/api/automations/state": return getState(out);
+            case "/api/automations/settings": return getSettings(out);
+            case "/api/automations/export": return exportBackup(BackupKind.AUTOMATIONS, out);
+            case "/api/action-groups/export": return exportBackup(BackupKind.ACTION_GROUPS, out);
+            case "/api/action-groups/list":
+                HttpResponse.sendJson(out, ActionGroups.listJson().toString());
+                return true;
+            case "/api/action-groups":
+                HttpResponse.sendJson(out, ActionGroups.toJson().toString());
+                return true;
+            default:
+                break;
+        }
+        if (path.startsWith("/api/automations/schema?")) {
             return getSchema(queryParam(path, "lang"), out);
         }
-        // Lightweight [{id,name}] list for the "Control Automation" target picker.
-        // Optional ?self=<id> excludes that automation (so a rule can't pick itself).
-        if (path.startsWith("/api/automations/picker") && method.equals("GET")) {
-            // decodeId, not URLDecoder directly: a malformed escape ("?self=%") makes
-            // URLDecoder throw IllegalArgumentException, which escapes handle() and leaves the
-            // client with a closed socket and no HTTP response at all.
-            String self = null;
+        // Preserve the picker's existing prefix match and malformed-escape fallback.
+        if (path.startsWith("/api/automations/picker")) {
             int q = path.indexOf("?self=");
-            if (q >= 0) self = decodeId(path.substring(q + "?self=".length()));
+            String self = q < 0 ? null : decodeId(path.substring(q + "?self=".length()));
             HttpResponse.sendJson(out, Automations.listForPicker(self).toString());
             return true;
         }
-        if (path.equals("/api/automations/automation") && method.equals("POST")) {
-            return addOrUpdateAutomation(null, body, out);
+        return false;
+    }
+
+    private static boolean handlePost(String path, String body, OutputStream out) throws Exception {
+        switch (path) {
+            case "/api/automations/automation": return addOrUpdateAutomation(null, body, out);
+            case "/api/automations/settings": return saveSettings(body, out);
+            case "/api/automations/import": return importBackup(BackupKind.AUTOMATIONS, body, out);
+            case "/api/automations/event": return publishExternalEvent(body, out);
+            case "/api/action-groups/import": return importBackup(BackupKind.ACTION_GROUPS, body, out);
+            case "/api/action-groups": return saveActionGroup(null, body, out);
+            default:
+                break;
         }
-        if (path.startsWith("/api/automations/automation/") && method.equals("PUT")) {
-            String id = decodeId(path.substring("/api/automations/automation/".length()));
+        String prefix;
+        if (path.startsWith(TEST_PREFIX)) prefix = TEST_PREFIX;
+        else if (path.startsWith(MODE_PREFIX)) prefix = MODE_PREFIX;
+        else if (path.startsWith(DISABLE_PREFIX)) prefix = DISABLE_PREFIX;
+        else if (path.startsWith(GROUP_ID_PREFIX) && path.endsWith(RUN_SUFFIX)
+                && path.length() >= GROUP_ID_PREFIX.length() + RUN_SUFFIX.length()) {
+            // The length guard distinguishes /run from //run (an empty id, rejected below).
+            String id = decodeId(path.substring(GROUP_ID_PREFIX.length(), path.length() - RUN_SUFFIX.length()));
             if (isBlankId(id)) return rejectBlankId(out);
-            // PUT targets an existing automation by id. Reject an unknown id with 404 rather than
-            // silently creating a new automation under a caller-chosen id (creation is POST, which mints
-            // a UUID). Keeps the route consistent with DELETE/test/disable, which already 404 on unknown.
+            return runActionGroup(id, out);
+        } else {
+            return false;
+        }
+        String id = decodeId(path.substring(prefix.length()));
+        if (isBlankId(id)) return rejectBlankId(out);
+        switch (prefix) {
+            case TEST_PREFIX: return testAutomation(id, out);
+            case MODE_PREFIX: return setAutomationMode(id, body, out);
+            case DISABLE_PREFIX: return disableAutomation(id, body, out);
+            default: throw new AssertionError(prefix);
+        }
+    }
+
+    private static boolean handleIdMutation(String method, String path, String body, OutputStream out)
+            throws Exception {
+        boolean update = "PUT".equals(method);
+        if (path.startsWith(AUTOMATION_ID_PREFIX)) {
+            String id = decodeId(path.substring(AUTOMATION_ID_PREFIX.length()));
+            if (isBlankId(id)) return rejectBlankId(out);
+            if (!update) return deleteAutomation(id, out);
+            // Only POST creates a new automation; PUT must target an existing id.
             if (!Automations.exists(id)) {
                 HttpResponse.sendError(out, 404, Messages.get("errors.automation_not_found"));
                 return true;
             }
             return addOrUpdateAutomation(id, body, out);
         }
-        if (path.startsWith("/api/automations/automation/") && method.equals("DELETE")) {
-            String id = decodeId(path.substring("/api/automations/automation/".length()));
+        if (path.startsWith(GROUP_ID_PREFIX)) {
+            String id = decodeId(path.substring(GROUP_ID_PREFIX.length()));
             if (isBlankId(id)) return rejectBlankId(out);
-            return deleteAutomation(id, out);
-        }
-        if (path.startsWith("/api/automations/test/") && method.equals("POST")) {
-            String id = decodeId(path.substring("/api/automations/test/".length()));
-            if (isBlankId(id)) return rejectBlankId(out);
-            return testAutomation(id, out);
-        }
-        if (path.startsWith("/api/automations/mode/") && method.equals("POST")) {
-            String id = decodeId(path.substring("/api/automations/mode/".length()));
-            if (isBlankId(id)) return rejectBlankId(out);
-            return setAutomationMode(id, body, out);
-        }
-        if (path.startsWith("/api/automations/disable/") && method.equals("POST")) {
-            String id = decodeId(path.substring("/api/automations/disable/".length()));
-            if (isBlankId(id)) return rejectBlankId(out);
-            return disableAutomation(id, body, out);
-        }
-        // Automation-wide settings (not per-automation): shell-action permission
-        // plus the global driving-safety guard switches shown on this page and on
-        // Vehicle Control's Safety tab (the one writer for both).
-        // Live signal values for the editor's "reads X right now" hints. Read-only.
-        if (path.equals("/api/automations/state") && method.equals("GET")) {
-            return getState(out);
-        }
-        if (path.equals("/api/automations/settings") && method.equals("GET")) {
-            return getSettings(out);
-        }
-        if (path.equals("/api/automations/settings") && method.equals("POST")) {
-            return saveSettings(body, out);
-        }
-        // Export the full automation set as a downloadable JSON backup, and import one
-        // back (merge or replace). Import validates every entry via the same fromJson
-        // gate as a single create, so a bad file can't corrupt the store.
-        if (path.equals("/api/automations/export") && method.equals("GET")) {
-            return exportAutomations(out);
-        }
-        if (path.equals("/api/automations/import") && method.equals("POST")) {
-            return importAutomations(body, out);
-        }
-        // Publish an EXTERNAL automation event from the app process (things the daemon
-        // can't observe itself — e.g. phone call state, which needs an app-process
-        // TelephonyManager). Tightly whitelisted so the relay can only touch a known,
-        // safe set of event keys, never arbitrary automation state.
-        if (path.equals("/api/automations/event") && method.equals("POST")) {
-            return publishExternalEvent(body, out);
-        }
-        // Reusable action groups: list / create / update / delete. A group is a named,
-        // validated action sequence invoked by the "actionGroup" action (and keymap).
-        if (path.equals("/api/action-groups/list") && method.equals("GET")) {
-            HttpResponse.sendJson(out, com.overdrive.app.automation.ActionGroups.listJson().toString());
-            return true;
-        }
-        if (path.equals("/api/action-groups") && method.equals("GET")) {
-            HttpResponse.sendJson(out, com.overdrive.app.automation.ActionGroups.toJson().toString());
-            return true;
-        }
-        // Export / import the action-group set, same envelope + merge semantics as
-        // /api/automations/export|import. MUST be matched before the generic
-        // /api/action-groups/{id} PUT/DELETE below, or "export"/"import" would be decoded as
-        // a group id (the same ordering trap the "{id}/run" comment below documents).
-        if (path.equals("/api/action-groups/export") && method.equals("GET")) {
-            return exportActionGroups(out);
-        }
-        if (path.equals("/api/action-groups/import") && method.equals("POST")) {
-            return importActionGroups(body, out);
-        }
-        // Run a group's actions NOW, without an automation wrapper. Must be tested before the
-        // generic /api/action-groups/{id} POST below, or "{id}/run" would be read as an id.
-        // Length guard, not just the prefix+suffix test: for the path "/api/action-groups/run"
-        // BOTH match (the suffix consumes the prefix's own slash), and the substring below would
-        // then be called with begin(19) > end(18) — a StringIndexOutOfBoundsException thrown
-        // before any guard, which the server's outer handler can only log, leaving the client
-        // hanging with no HTTP response. ">=" so the empty-id path ("…//run") still reaches
-        // isBlankId and answers a clean 400 instead of falling through to a 404.
-        if (path.startsWith("/api/action-groups/") && path.endsWith("/run") && method.equals("POST")
-                && path.length() >= "/api/action-groups/".length() + "/run".length()) {
-            String id = decodeId(
-                    path.substring("/api/action-groups/".length(), path.length() - "/run".length()));
-            if (isBlankId(id)) return rejectBlankId(out);
-            return runActionGroup(id, out);
-        }
-        if (path.equals("/api/action-groups") && method.equals("POST")) {
-            return saveActionGroup(null, body, out);
-        }
-        if (path.startsWith("/api/action-groups/") && method.equals("PUT")) {
-            String id = decodeId(path.substring("/api/action-groups/".length()));
-            if (isBlankId(id)) return rejectBlankId(out);
-            return saveActionGroup(id, body, out);
-        }
-        if (path.startsWith("/api/action-groups/") && method.equals("DELETE")) {
-            String id = decodeId(path.substring("/api/action-groups/".length()));
-            if (isBlankId(id)) return rejectBlankId(out);
-            if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_action_groups"), out)) return true;
-            com.overdrive.app.automation.ActionGroups.SaveResult removed =
-                    com.overdrive.app.automation.ActionGroups.deleteWithResult(id);
-            if (!removed.isValid()) {
-                HttpResponse.sendError(out, 404, Messages.get("errors.action_group_not_found"));
-            } else if (!removed.persisted) {
-                HttpResponse.sendJsonError(out,
-                        Messages.get("errors.action_group_delete_persist_failed"));
-            } else {
-                HttpResponse.sendJsonSuccess(out);
-            }
-            return true;
+            return update ? saveActionGroup(id, body, out) : deleteActionGroup(id, out);
         }
         return false;
     }
 
+    private static boolean deleteActionGroup(String id, OutputStream out) throws Exception {
+        if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_action_groups"), out)) return true;
+        ActionGroups.SaveResult removed = ActionGroups.deleteWithResult(id);
+        if (!removed.isValid()) {
+            HttpResponse.sendError(out, 404, Messages.get("errors.action_group_not_found"));
+        } else if (!removed.persisted) {
+            HttpResponse.sendJsonError(out, Messages.get("errors.action_group_delete_persist_failed"));
+        } else {
+            HttpResponse.sendJsonSuccess(out);
+        }
+        return true;
+    }
+
+    /** Parse a mutation body, writing the existing error response before returning null. */
+    private static JSONObject parseMutationBody(String body, OutputStream out) throws Exception {
+        if (body == null || body.isEmpty()) {
+            HttpResponse.sendError(out, 400, "Missing body.");
+            return null;
+        }
+        return parseJsonBody(body, out);
+    }
+
+    /** Imports and the event feed historically return a JSON error for blank input. */
+    private static JSONObject parseBackupOrEventBody(String body, OutputStream out) throws Exception {
+        if (body == null || body.isBlank()) {
+            HttpResponse.sendJsonError(out, "Empty request body");
+            return null;
+        }
+        return parseJsonBody(body, out);
+    }
+
+    private static JSONObject parseJsonBody(String body, OutputStream out) throws Exception {
+        try {
+            return new JSONObject(body);
+        } catch (JSONException e) {
+            HttpResponse.sendError(out, 400, "Malformed JSON body.");
+            return null;
+        }
+    }
+
     /** Create/update an action group from { name, actions:[...] }. */
     private static boolean saveActionGroup(String id, String body, OutputStream out) throws Exception {
-        if (body == null || body.isEmpty()) { HttpResponse.sendError(out, 400, "Missing body."); return true; }
-        JSONObject json;
-        try { json = new JSONObject(body); }
-        catch (JSONException e) { HttpResponse.sendError(out, 400, "Malformed JSON body."); return true; }
+        JSONObject json = parseMutationBody(body, out);
+        if (json == null) return true;
         if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_action_groups"), out)) return true;
-        com.overdrive.app.automation.ActionGroups.SaveResult saved =
-                com.overdrive.app.automation.ActionGroups.saveWithResult(id, json);
+        ActionGroups.SaveResult saved =
+                ActionGroups.saveWithResult(id, json);
         if (saved.isValid()) {
             // Valid group, but the write may not have landed — report that rather than
             // confirming a save that vanishes at the next restart (Invariant 7). The result is
@@ -220,10 +220,8 @@ public final class AutomationApiHandler {
      */
     private static boolean publishExternalEvent(String body, OutputStream out) throws Exception {
         if (!StepUpGate.carOnlyFeed(out)) return true;
-        if (body == null || body.isBlank()) { HttpResponse.sendJsonError(out, "Empty request body"); return true; }
-        JSONObject json;
-        try { json = new JSONObject(body); }
-        catch (JSONException e) { HttpResponse.sendError(out, 400, "Malformed JSON body."); return true; }
+        JSONObject json = parseBackupOrEventBody(body, out);
+        if (json == null) return true;
         String event = json.optString("event", "");
         String value = json.optString("value", "");
         // Rules this feed triggers are the owner's automations: in-process, never asked.
@@ -235,90 +233,54 @@ public final class AutomationApiHandler {
         return true;
     }
 
-    /** GET the full set as a backup { version, exportedAt, automations:{...} }. */
-    private static boolean exportAutomations(OutputStream out) throws Exception {
+    private enum BackupKind {
+        AUTOMATIONS("automations", "stepup.change_automations", "errors.automation_import_none_valid"),
+        ACTION_GROUPS("actionGroups", "stepup.change_action_groups", "errors.automation_import_no_groups_valid");
+
+        final String key;
+        final String stepUpMessage;
+        final String emptyError;
+
+        BackupKind(String key, String stepUpMessage, String emptyError) {
+            this.key = key;
+            this.stepUpMessage = stepUpMessage;
+            this.emptyError = emptyError;
+        }
+    }
+
+    /** Keep distinct envelope keys; the exported timestamp is informational. */
+    private static boolean exportBackup(BackupKind kind, OutputStream out) throws Exception {
         JSONObject resp = new JSONObject();
         resp.put("version", 1);
-        // Timestamp is informational only (the daemon has a real clock); the import
-        // path ignores it and reads only `automations`.
         resp.put("exportedAt", System.currentTimeMillis());
-        resp.put("automations", Automations.toJson());
+        resp.put(kind.key, kind == BackupKind.ACTION_GROUPS ? ActionGroups.toJson() : Automations.toJson());
         HttpResponse.sendJson(out, resp.toString());
         return true;
     }
 
-    /**
-     * POST an exported backup back. Body: { automations:{id:...}, replace?:bool } — or,
-     * for convenience, a bare {id:...} map (treated as merge). replace=true wipes the
-     * current set first; default merges (add/overwrite by id). Responds with the count
-     * actually imported so the UI can report "imported N".
-     */
-    private static boolean importAutomations(String body, OutputStream out) throws Exception {
-        if (body == null || body.isBlank()) { HttpResponse.sendJsonError(out, "Empty request body"); return true; }
-        JSONObject json;
-        try { json = new JSONObject(body); }
-        catch (JSONException e) { HttpResponse.sendError(out, 400, "Malformed JSON body."); return true; }
-        // Accept either the wrapped export shape or a bare id→automation map.
-        JSONObject map = json.optJSONObject("automations");
+    /** Accept the wrapped backup or a bare id map; each store retains its own validation. */
+    private static boolean importBackup(BackupKind kind, String body, OutputStream out) throws Exception {
+        JSONObject json = parseBackupOrEventBody(body, out);
+        if (json == null) return true;
+        JSONObject map = json.optJSONObject(kind.key);
         boolean replace = json.optBoolean("replace", false);
-        if (map == null) map = json; // bare map (no wrapper) → merge
-        if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_automations"), out)) return true;
-        int count = Automations.importAutomations(map, replace);
-        JSONObject resp = new JSONObject();
-        resp.put("success", count > 0);
-        resp.put("imported", count);
-        if (count == 0) resp.put("error", Messages.get("errors.automation_import_none_valid"));
-        HttpResponse.sendJson(out, resp.toString());
-        return true;
-    }
-
-    /**
-     * GET the action-group set as a backup {@code { version, exportedAt, actionGroups:{...} }}.
-     * Deliberately a SEPARATE envelope key from the automation export's {@code automations}, so
-     * neither import can silently swallow the other file: posting an action-group backup to
-     * /api/automations/import finds no {@code automations} key, and the bare-map fallback there
-     * rejects every entry (a group has no trigger/conditions), answering "no valid automations
-     * found" instead of storing nonsense.
-     */
-    private static boolean exportActionGroups(OutputStream out) throws Exception {
-        JSONObject resp = new JSONObject();
-        resp.put("version", 1);
-        // Informational only, exactly like the automation export — the import path reads
-        // nothing but `actionGroups`.
-        resp.put("exportedAt", System.currentTimeMillis());
-        resp.put("actionGroups", com.overdrive.app.automation.ActionGroups.toJson());
-        HttpResponse.sendJson(out, resp.toString());
-        return true;
-    }
-
-    /**
-     * POST an exported action-group backup back. Body: {@code { actionGroups:{id:...},
-     * replace?:bool }} — or a bare {@code {id:...}} map (treated as merge). Mirrors
-     * {@link #importAutomations}: replace=true wipes first, default merges by id, and the count
-     * is returned so the UI can report "imported N". Every group is validated by
-     * {@link com.overdrive.app.automation.ActionGroups#importGroups} before anything is stored.
-     */
-    private static boolean importActionGroups(String body, OutputStream out) throws Exception {
-        if (body == null || body.isBlank()) { HttpResponse.sendJsonError(out, "Empty request body"); return true; }
-        JSONObject json;
-        try { json = new JSONObject(body); }
-        catch (JSONException e) { HttpResponse.sendError(out, 400, "Malformed JSON body."); return true; }
-        JSONObject map = json.optJSONObject("actionGroups");
-        boolean replace = json.optBoolean("replace", false);
-        if (map == null) map = json; // bare map (no wrapper) → merge
-        if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_action_groups"), out)) return true;
-        int count = com.overdrive.app.automation.ActionGroups.importGroups(map, replace);
-        // -1 = parsed but NOT persisted. Answer 500 rather than confirming a save that would
-        // vanish at the next daemon restart (Invariant 7).
-        if (count < 0) {
-            HttpResponse.sendJsonError(out,
-                    Messages.get("errors.action_groups_import_persist_failed"));
-            return true;
+        if (map == null) map = json;
+        if (!StepUpGate.requireBundle("config", Messages.get(kind.stepUpMessage), out)) return true;
+        int count;
+        if (kind == BackupKind.ACTION_GROUPS) {
+            count = ActionGroups.importGroups(map, replace);
+            // Only the action-group store exposes a separate persistence-failure sentinel.
+            if (count < 0) {
+                HttpResponse.sendJsonError(out, Messages.get("errors.action_groups_import_persist_failed"));
+                return true;
+            }
+        } else {
+            count = Automations.importAutomations(map, replace);
         }
         JSONObject resp = new JSONObject();
         resp.put("success", count > 0);
         resp.put("imported", count);
-        if (count == 0) resp.put("error", Messages.get("errors.automation_import_no_groups_valid"));
+        if (count == 0) resp.put("error", Messages.get(kind.emptyError));
         HttpResponse.sendJson(out, resp.toString());
         return true;
     }
@@ -555,7 +517,7 @@ public final class AutomationApiHandler {
 
     private static String groupName(String id) {
         try {
-            return nameOf(com.overdrive.app.automation.ActionGroups.listJson(), id);
+            return nameOf(ActionGroups.listJson(), id);
         } catch (Throwable t) {
             return id;
         }
@@ -598,23 +560,14 @@ public final class AutomationApiHandler {
      * @return true so the router treats the request as handled
      */
     private static boolean addOrUpdateAutomation(String id, String body, OutputStream out) throws Exception {
-        if (body == null || body.isEmpty()) {
-            HttpResponse.sendError(out, 400, "Missing body.");
-            return true;
-        }
-        JSONObject json;
-        try {
-            json = new JSONObject(body);
-        } catch (JSONException e) {
-            HttpResponse.sendError(out, 400, "Malformed JSON body.");
-            return true;
-        }
+        JSONObject json = parseMutationBody(body, out);
+        if (json == null) return true;
         // Parse first so a schema error stays a 400, then use the Automation overload, whose result
         // is the PERSISTENCE outcome: a validated automation that fails to write is a 500, never a
         // success — reporting "saved" for a write that never landed loses the user's edits at the
         // next boot with no signal at all.
-        com.overdrive.app.automation.Automation parsed =
-                com.overdrive.app.automation.Automation.fromJson(json);
+        Automation parsed =
+                Automation.fromJson(json);
         if (parsed == null) {
             HttpResponse.sendError(out, 400, Messages.get("errors.automation_invalid"));
             return true;
@@ -737,7 +690,7 @@ public final class AutomationApiHandler {
                     .toString());
             return true;
         }
-        if (!com.overdrive.app.automation.ActionGroups.exists(id)) {
+        if (!ActionGroups.exists(id)) {
             HttpResponse.sendError(out, 404, Messages.get("errors.action_group_not_found"));
             return true;
         }
@@ -747,7 +700,7 @@ public final class AutomationApiHandler {
         }
         TEST_EXECUTOR.submit(() -> {
             try {
-                Automations.runActionList(com.overdrive.app.automation.ActionGroups.getActions(id));
+                Automations.runActionList(ActionGroups.getActions(id));
             } catch (Throwable t) {
                 logger.error("Action group " + id + " failed", t);
             }
@@ -767,17 +720,8 @@ public final class AutomationApiHandler {
      * @return true so the router treats the request as handled
      */
     private static boolean disableAutomation(String id, String body, OutputStream out) throws Exception {
-        if (body == null || body.isEmpty()) {
-            HttpResponse.sendError(out, 400, "Missing body.");
-            return true;
-        }
-        JSONObject json;
-        try {
-            json = new JSONObject(body);
-        } catch (JSONException e) {
-            HttpResponse.sendError(out, 400, "Malformed JSON body.");
-            return true;
-        }
+        JSONObject json = parseMutationBody(body, out);
+        if (json == null) return true;
         // Require a real boolean rather than defaulting. optBoolean("disabled", false) turned a
         // missing or non-boolean value into an ENABLE — the opposite of what a caller sending
         // {"disabled":"yes"} intends, and the unsafe direction for a flag that governs autonomous
@@ -800,20 +744,11 @@ public final class AutomationApiHandler {
      * endpoint so existing clients retain their exact boolean enable/disable contract.
      */
     private static boolean setAutomationMode(String id, String body, OutputStream out) throws Exception {
-        if (body == null || body.isEmpty()) {
-            HttpResponse.sendError(out, 400, "Missing body.");
-            return true;
-        }
-        JSONObject json;
-        try {
-            json = new JSONObject(body);
-        } catch (JSONException e) {
-            HttpResponse.sendError(out, 400, "Malformed JSON body.");
-            return true;
-        }
+        JSONObject json = parseMutationBody(body, out);
+        if (json == null) return true;
         Object rawMode = json.opt("mode");
         if (!(rawMode instanceof String)
-                || !com.overdrive.app.automation.Automation.isValidMode((String) rawMode)) {
+                || !Automation.isValidMode((String) rawMode)) {
             HttpResponse.sendError(out, 400,
                     "Body must contain mode \"automatic\", \"manual\", or \"disabled\".");
             return true;
