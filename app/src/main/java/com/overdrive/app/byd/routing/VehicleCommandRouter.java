@@ -7,8 +7,10 @@ import com.overdrive.app.byd.cloud.BydCloudConfig;
 import com.overdrive.app.byd.cloud.BydCloudDataProvider;
 import com.overdrive.app.byd.cloud.CloudCapabilities;
 import com.overdrive.app.byd.cloud.VehicleCloudSnapshot;
+import com.overdrive.app.config.ServiceModeFeatureGate;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.app.remoteaccess.RemoteAccessSettings;
 
 import org.json.JSONObject;
 
@@ -628,10 +630,16 @@ public final class VehicleCommandRouter {
         public final double tempCelsius;
         /** Requested cloud preconditioning duration; local HVAC ignores this setting. */
         public final int remoteDurationMinutes;
+        private final boolean dashboardPreset;
+        private volatile boolean remotePresetSelected;
         public ClimateOnCommand(double t) { this(t, 20); }
         public ClimateOnCommand(double t, int remoteDurationMinutes) {
+            this(t, remoteDurationMinutes, false);
+        }
+        public ClimateOnCommand(double t, int remoteDurationMinutes, boolean dashboardPreset) {
             this.tempCelsius = t;
             this.remoteDurationMinutes = remoteDurationMinutes;
+            this.dashboardPreset = dashboardPreset;
         }
         public String name() { return "climate-on"; }
         public Capability cloudCapability() {
@@ -2509,7 +2517,8 @@ public final class VehicleCommandRouter {
             return CommandResult.notSupported(msg("not_supported"));
         }
 
-        CommandResult result = runWithVehicleWake(cmd);
+        CommandResult result = runRemotePresetBeforeWake(cmd);
+        if (result == null) result = runWithVehicleWake(cmd);
 
         // Applied BEFORE route resolution so no preference — including an explicit
         // routePolicy override to cloud_only — can reach the remote leg while occupied.
@@ -2533,6 +2542,59 @@ public final class VehicleCommandRouter {
             }
         }
         return finishCommand(cmd, result);
+    }
+
+    /** Prefer timed remote HVAC to a full local power-on when proximity needs the car off. */
+    private CommandResult runRemotePresetBeforeWake(VehicleCommand cmd) {
+        if (!(cmd instanceof ClimateOnCommand) || !((ClimateOnCommand) cmd).dashboardPreset) return null;
+        ClimateOnCommand climate = (ClimateOnCommand) cmd;
+        climate.remotePresetSelected = false;
+        if (!remotePresetReady(cmd)) return null;
+        CommandResult stopped = stoppedLocalAttempt(cmd, 0L);
+        if (stopped != null) return stopped;
+        logger.info("Climate preset: preferring remote HVAC to preserve parked proximity access");
+        climate.remotePresetSelected = true;
+        CommandResult result;
+        try {
+            result = runCloudOnly(cmd);
+        } finally {
+            // The normal wake path must not inherit the preset-only cloud gate.
+            climate.remotePresetSelected = false;
+        }
+        // Do not follow a possibly dispatched OPENAIR with a full local power-on.
+        if (!presetCloudAllowsLocalFallback(result.outcome)
+                || Thread.currentThread().isInterrupted()) return result;
+        stopped = stoppedLocalAttempt(cmd, result.latencyMs);
+        if (stopped != null) return stopped;
+        logger.info("Climate preset: remote HVAC not dispatched; restoring normal wake routing");
+        return null;
+    }
+
+    static boolean presetCloudAllowsLocalFallback(Outcome outcome) {
+        // mapCloudOnlyResult reports a possibly dispatched failure as UNKNOWN.
+        // A 6024 is an explicit rate-limit refusal, not an accepted OPENAIR.
+        return outcome == Outcome.AUTH_REQUIRED || outcome == Outcome.NOT_SUPPORTED
+                || outcome == Outcome.RATE_LIMITED || outcome == Outcome.BLOCKED_DRIVING
+                || outcome == Outcome.FAILED;
+    }
+
+    private boolean remotePresetReady(VehicleCommand cmd) {
+        if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+                || UnifiedConfigManager.isVehicleOnOnlyMode()
+                || ServiceModeFeatureGate.isPaused("proximity")) return false;
+        JSONObject settings = RemoteAccessSettings.read();
+        if (!presetNeedsParkedUnlock(settings) || !hasDefaultInternetNetwork()) return false;
+        BydDataCollector collector = BydDataCollector.getInstance();
+        if (!DrivingSafetyGuard.isAccConfirmedOff()
+                || collector.readPowerLevelNow() != POWER_LEVEL_OFF
+                || collector.readDoorLockState() != BydDataCollector.DOOR_STATE_LOCK) return false;
+        // Reuse the cloud admission checks, including a final live power read and sdk_only.
+        return ignoredPowerOnCloudRefusal(cmd, collector) == null;
+    }
+
+    static boolean presetNeedsParkedUnlock(JSONObject settings) {
+        return settings != null && settings.optBoolean("enabled")
+                && settings.optBoolean("unlockEnabled") && !settings.optBoolean("dryRun", true);
     }
 
     private enum Wake { AWAKE, NOT_SENT, NOT_ON, STATE_CHANGED, ABORTED }
@@ -3745,8 +3807,12 @@ public final class VehicleCommandRouter {
                 || !com.overdrive.app.byd.cloud.CloudSignOutState.isSignedOutElsewhere()) {
             return r;
         }
-        boolean mayHaveRun = r.mutationMayHaveRun && !signedOutBefore
-                && com.overdrive.app.byd.cloud.CloudSignOutState.lastAnswerWasResultPoll();
+        // For the preset preference, never weaken the dispatch marker: it controls
+        // whether a subsequent local power-on is safe, not just the error message.
+        boolean preset = cmd instanceof ClimateOnCommand
+                && ((ClimateOnCommand) cmd).remotePresetSelected;
+        boolean mayHaveRun = r.mutationMayHaveRun && (preset || (!signedOutBefore
+                && com.overdrive.app.byd.cloud.CloudSignOutState.lastAnswerWasResultPoll()));
         return new CloudCallResult(CloudOutcomeKind.FAILED,
                 new BydCloudClient.SignedOutElsewhereException(), mayHaveRun);
     }
@@ -4034,6 +4100,11 @@ public final class VehicleCommandRouter {
 
     /** Recheck motion in the cloud worker immediately before dispatch. */
     private boolean isCloudDispatchBlocked(VehicleCommand cmd) {
+        if (cmd instanceof ClimateOnCommand && ((ClimateOnCommand) cmd).remotePresetSelected
+                && !remotePresetReady(cmd)) {
+            logger.warn("Climate preset: parked remote HVAC eligibility changed before cloud dispatch");
+            return true;
+        }
         if (cmd.motionSafety() != VehicleCommand.MotionSafety.BLOCK_WHILE_MOVING) {
             return false;
         }

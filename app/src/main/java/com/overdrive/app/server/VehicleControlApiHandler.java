@@ -2311,7 +2311,7 @@ public class VehicleControlApiHandler {
         CommandResult climateResult;
         try {
             climateResult = router.execute(new VehicleCommandRouter.ClimateOnCommand(
-                    suppliedTemp.doubleValue(), duration.intValue()));
+                    suppliedTemp.doubleValue(), duration.intValue(), true));
         } catch (Exception e) {
             logger.warn("Climate preset start failed: " + e.getMessage());
             HttpResponse.sendJsonError(out, e.getMessage() == null ? "Climate start failed" : e.getMessage());
