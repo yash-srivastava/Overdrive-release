@@ -122,11 +122,7 @@ class CloudflaredController(
                 "| awk '{print \$1}' | while read pid; do " +
                 "if [ \"\$pid\" != \"\$MY_PID\" ]; then kill -9 \$pid 2>/dev/null; fi; done; " +
                 "echo done",
-            object : AdbDaemonLauncher.LaunchCallback {
-                override fun onLog(message: String) {}
-                override fun onLaunched() {}
-                override fun onError(error: String) {}
-            }
+            CleanupLaunchCallback
         )
         _tunnelUrl.postValue(null)
     }

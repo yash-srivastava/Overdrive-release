@@ -48,19 +48,7 @@ class CameraDaemonController(
         adbLauncher.launchDaemon(
             outputDir = outputDir,
             nativeLibDir = nativeLibDir,
-            callback = object : AdbDaemonLauncher.LaunchCallback {
-                override fun onLog(message: String) {
-                    callback.onStatusChanged(DaemonStatus.STARTING, message)
-                }
-                
-                override fun onLaunched() {
-                    callback.onStatusChanged(DaemonStatus.RUNNING, "Camera daemon running")
-                }
-                
-                override fun onError(error: String) {
-                    callback.onError(error)
-                }
-            }
+            callback = callback.startCallback(message = { "Camera daemon running" })
         )
     }
     
@@ -75,57 +63,44 @@ class CameraDaemonController(
                 sendShutdownCommand(), diLink5Selected)
             if (gracefulExitWait.isEmpty()) Thread.sleep(500)
 
-            // Plant the disable sentinel BEFORE the kill so any watchdog we
-            // miss (orphan process, race) sees it on its next iteration and
-            // exits instead of respawning the daemon. Then a single broad
-            // pkill on 'cam_daemon' takes out start_cam_daemon (watchdog),
-            // byd_cam_daemon (daemon), and any orphans in one syscall — no
-            // sleep race, no kill-order dependency. Related binaries
-            // (ffmpeg, mediamtx) get their own pass since they don't match
-            // the cam_daemon pattern.
-            // ps+awk+kill (via DaemonLauncher.psAwkKillLine) instead of
-            // pkill -f. The script body is fed to executeShellScript
-            // (tmpfile, no calling-shell self-match) but we use
-            // ps+awk+kill anyway for consistency with the rest of the
-            // codebase and to avoid 137 exit codes on the inner sh that
-            // runs the script body. Order: sentinel first (defense),
-            // then watchdog/lock cleanup, then kill cascade.
-            val killScript = buildString {
-                append("echo \"disabled by ui at \$(date)\" > /data/local/tmp/camera_daemon.disabled\n")
-                append("chmod 666 /data/local/tmp/camera_daemon.disabled 2>/dev/null\n")
-                append("rm -f /data/local/tmp/start_cam_daemon.sh /data/local/tmp/cam_watchdog.pid 2>/dev/null\n")
-                append(gracefulExitWait)
-                append(com.overdrive.app.launcher.DaemonLauncher.psAwkKillLine("cam_daemon"))
-                if (diLink5Selected) {
-                    append(com.overdrive.app.camera.dilink5.DiLink5CaptureStop.gracefulStopScript())
-                }
-                relatedProcesses(diLink5Selected).forEach { proc ->
-                    append(com.overdrive.app.launcher.DaemonLauncher.psAwkKillLine(proc))
-                    append("killall -9 $proc 2>/dev/null\n")
-                }
-                // Sleep so SIGKILL'd daemon releases its lockfile, then rm it.
-                // rm-after-pkill prevents the lockfile resurrection race
-                // (daemon writes PID back into lock between rm and kill).
-                append("sleep 1\n")
-                append("rm -f /data/local/tmp/camera_daemon.lock 2>/dev/null\n")
-                append("rm -rf /data/local/tmp/cam_watchdog.lock 2>/dev/null\n")
-                append("echo done\n")
-            }
+            val killScript = buildStopScript(diLink5Selected, gracefulExitWait, disableRestart = true)
             adbLauncher.executeShellScript(
                 killScript,
-                object : AdbDaemonLauncher.LaunchCallback {
-                    override fun onLog(message: String) {}
-                    override fun onLaunched() {
-                        callback.onStatusChanged(DaemonStatus.STOPPED, "Camera daemon stopped")
-                    }
-                    override fun onError(error: String) {
-                        callback.onStatusChanged(DaemonStatus.STOPPED, "Camera daemon stopped")
-                    }
-                }
+                callback.stopCallback("Camera daemon stopped", reportFailureAsStopped = true)
             )
         }.start()
     }
     
+    /** Explicit stop plants the sentinel; teardown only runs the shared kill cascade. */
+    private fun buildStopScript(
+        diLink5Selected: Boolean,
+        gracefulExitWait: String,
+        disableRestart: Boolean,
+    ): String = buildString {
+        if (disableRestart) {
+            append("echo \"disabled by ui at \$(date)\" > /data/local/tmp/camera_daemon.disabled\n")
+            append("chmod 666 /data/local/tmp/camera_daemon.disabled 2>/dev/null\n")
+        }
+        // Disable the watchdog before the graceful wait and forced kill.
+        append("rm -f /data/local/tmp/start_cam_daemon.sh /data/local/tmp/cam_watchdog.pid 2>/dev/null\n")
+        append(gracefulExitWait)
+        append(com.overdrive.app.launcher.DaemonLauncher.psAwkKillLine("cam_daemon"))
+        if (diLink5Selected) {
+            append(com.overdrive.app.camera.dilink5.DiLink5CaptureStop.gracefulStopScript())
+        }
+        relatedProcesses(diLink5Selected).forEach { proc ->
+            append(com.overdrive.app.launcher.DaemonLauncher.psAwkKillLine(proc))
+            append("killall -9 $proc 2>/dev/null\n")
+        }
+        // Sleep so SIGKILL'd daemon releases its lockfile, then rm it.
+        // rm-after-pkill prevents the lockfile resurrection race
+        // (daemon writes PID back into lock between rm and kill).
+        append("sleep 1\n")
+        append("rm -f /data/local/tmp/camera_daemon.lock 2>/dev/null\n")
+        append("rm -rf /data/local/tmp/cam_watchdog.lock 2>/dev/null\n")
+        append("echo done\n")
+    }
+
     private fun sendShutdownCommand(): Boolean {
         return try {
             android.util.Log.i("CameraDaemonCtrl", "Attempting TCP shutdown on port $DAEMON_TCP_PORT")
@@ -178,32 +153,10 @@ class CameraDaemonController(
         val diLink5Selected = isDiLink5ModeSelected()
         val gracefulExitWait = diLink5GracefulExitWaitScript(
             sendShutdownCommand(), diLink5Selected)
-        // Same kill cascade as stop() above. cleanup() runs on ViewModel
-        // teardown so we don't need the disable sentinel here — the user
-        // is exiting the app, not telling the daemon to stay dead.
-        val killScript = buildString {
-            append("rm -f /data/local/tmp/start_cam_daemon.sh /data/local/tmp/cam_watchdog.pid 2>/dev/null\n")
-            append(gracefulExitWait)
-            append(com.overdrive.app.launcher.DaemonLauncher.psAwkKillLine("cam_daemon"))
-            if (diLink5Selected) {
-                append(com.overdrive.app.camera.dilink5.DiLink5CaptureStop.gracefulStopScript())
-            }
-            relatedProcesses(diLink5Selected).forEach { proc ->
-                append(com.overdrive.app.launcher.DaemonLauncher.psAwkKillLine(proc))
-                append("killall -9 $proc 2>/dev/null\n")
-            }
-            append("sleep 1\n")
-            append("rm -f /data/local/tmp/camera_daemon.lock 2>/dev/null\n")
-            append("rm -rf /data/local/tmp/cam_watchdog.lock 2>/dev/null\n")
-            append("echo done\n")
-        }
+        val killScript = buildStopScript(diLink5Selected, gracefulExitWait, disableRestart = false)
         adbLauncher.executeShellScript(
             killScript,
-            object : AdbDaemonLauncher.LaunchCallback {
-                override fun onLog(message: String) {}
-                override fun onLaunched() {}
-                override fun onError(error: String) {}
-            }
+            CleanupLaunchCallback
         )
     }
     

@@ -20,35 +20,13 @@ class TelegramDaemonController(
     override fun start(callback: DaemonCallback) {
         callback.onStatusChanged(DaemonStatus.STARTING, "Launching TelegramBotDaemon...")
         
-        adbLauncher.launchTelegramDaemon(object : AdbDaemonLauncher.LaunchCallback {
-            override fun onLog(message: String) {
-                // Optional logging
-            }
-            
-            override fun onLaunched() {
-                callback.onStatusChanged(DaemonStatus.RUNNING, "Running")
-            }
-            
-            override fun onError(error: String) {
-                callback.onError(error)
-            }
-        })
+        adbLauncher.launchTelegramDaemon(callback.startCallback(message = { "Running" }, reportProgress = false))
     }
     
     override fun stop(callback: DaemonCallback) {
         callback.onStatusChanged(DaemonStatus.STOPPING, "Stopping...")
         
-        adbLauncher.stopTelegramDaemon(object : AdbDaemonLauncher.LaunchCallback {
-            override fun onLog(message: String) {}
-            
-            override fun onLaunched() {
-                callback.onStatusChanged(DaemonStatus.STOPPED, "Stopped")
-            }
-
-            override fun onError(error: String) {
-                callback.onError(error)
-            }
-        })
+        adbLauncher.stopTelegramDaemon(callback.stopCallback("Stopped", reportFailureAsStopped = false))
     }
     
     override fun isRunning(callback: (Boolean) -> Unit) {
@@ -56,10 +34,6 @@ class TelegramDaemonController(
     }
     
     override fun cleanup() {
-        adbLauncher.stopTelegramDaemon(object : AdbDaemonLauncher.LaunchCallback {
-            override fun onLog(message: String) {}
-            override fun onLaunched() {}
-            override fun onError(error: String) {}
-        })
+        adbLauncher.stopTelegramDaemon(CleanupLaunchCallback)
     }
 }
