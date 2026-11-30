@@ -2286,6 +2286,14 @@ public class VehicleControlApiHandler {
                 return;
             }
         }
+        Integer fanLevel = null;
+        if (req.has("fanLevel") && !req.isNull("fanLevel")) {
+            fanLevel = jsonInteger(req, "fanLevel");
+            if (fanLevel == null || fanLevel.intValue() < 1 || fanLevel.intValue() > 7) {
+                sendClimateInputError(out, response, "fanLevel must be an integer from 1 to 7");
+                return;
+            }
+        }
         String driverHeat = req.optString("driverHeat", "keep").trim()
                 .toLowerCase(java.util.Locale.ROOT);
         String passengerHeat = req.optString("passengerHeat", "keep").trim()
@@ -2335,6 +2343,11 @@ public class VehicleControlApiHandler {
                     climatePresetAirflowResult(airflowMode.intValue()),
                     Messages.get("vehicle_control.climate_preset_airflow"));
         }
+        if (fanLevel != null) {
+            addClimatePresetOptionalResult(optionalResults, warnings,
+                    climatePresetFanSpeedResult(fanLevel.intValue()),
+                    Messages.get("vehicle_control.climate_preset_fan_speed"));
+        }
         if (!"keep".equals(driverHeat)) {
             addClimatePresetOptionalResult(optionalResults, warnings,
                     climatePresetSeatHeatResult(1, driverHeat),
@@ -2377,6 +2390,19 @@ public class VehicleControlApiHandler {
         } catch (Exception e) {
             logger.warn("Climate preset airflow failed: " + e.getMessage());
             return new JSONObject().put("setting", "airflow").put("success", false)
+                    .put("error", e.getMessage());
+        }
+    }
+
+    private static JSONObject climatePresetFanSpeedResult(int level) throws Exception {
+        try {
+            CommandResult result = VehicleCommandRouter.getInstance().execute(
+                    new VehicleCommandRouter.ClimateSetFanCommand(level));
+            invalidateClimateLiveReadbacks();
+            return routedResponse(result, "fan").put("setting", "fan speed");
+        } catch (Exception e) {
+            logger.warn("Climate preset fan speed failed: " + e.getMessage());
+            return new JSONObject().put("setting", "fan speed").put("success", false)
                     .put("error", e.getMessage());
         }
     }

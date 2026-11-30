@@ -54,7 +54,8 @@ public class AcFanStepTest {
 
     @Test
     public void climateEndpointAndKeyMappingExposeTheStep() throws Exception {
-        String handler = read("app/src/main/java/com/overdrive/app/server/VehicleControlApiHandler.java");
+        String handler = read(
+                "app/src/main/java/com/overdrive/app/server/VehicleControlApiHandler.java");
         assertTrue(handler.contains("case \"step_fan\": {"));
         assertTrue(handler.contains("new VehicleCommandRouter.ClimateStepFanCommand(delta)"));
 
@@ -72,6 +73,36 @@ public class AcFanStepTest {
         assertTrue(en.contains("\"act_ac_fan_step\": "));
         assertTrue(en.contains("\"fan_faster\": "));
         assertTrue(en.contains("\"fan_slower\": "));
+    }
+
+    @Test
+    public void climatePresetOffersOptionalAbsoluteFanSpeed() throws Exception {
+        String html = read("app/src/main/assets/web/local/key-mapping.html");
+        assertTrue(html.contains("id=\"kmClimatePresetFanSpeed\""));
+        assertTrue(html.contains("data-i18n=\"keymap.climate_preset_fan_speed\""));
+        assertTrue(html.contains("value=\"7\" data-i18n=\"keymap.climate_preset_fan_level_7\""));
+
+        String keymap = read("app/src/main/assets/web/shared/key-mapping.js");
+        assertTrue(keymap.contains("var fanSpeed = $('kmClimatePresetFanSpeed').value;"));
+        assertTrue(keymap.contains("presetBody.fanLevel = fanLevel;"));
+        assertTrue(keymap.contains("keymap.climate_preset_invalid_fan_speed"));
+
+        String handler = read("app/src/main/java/com/overdrive/app/server/VehicleControlApiHandler.java");
+        int start = handler.indexOf("private static void handleClimatePreset(");
+        int end = handler.indexOf("private static void addClimatePresetOptionalResult(", start);
+        assertTrue(start >= 0 && end > start);
+        String preset = handler.substring(start, end);
+        assertTrue(preset.contains("jsonInteger(req, \"fanLevel\")"));
+        assertTrue(preset.contains("fanLevel.intValue() < 1 || fanLevel.intValue() > 7"));
+        assertTrue(preset.contains("climatePresetFanSpeedResult(fanLevel.intValue())"));
+        assertTrue(handler.contains("new VehicleCommandRouter.ClimateSetFanCommand(level)"));
+        assertTrue(handler.contains("Messages.get(\"vehicle_control.climate_preset_fan_speed\")"));
+
+        String en = read("app/src/main/assets/web/i18n/en.json");
+        assertTrue(en.contains("\"climate_preset_fan_speed\": "));
+        assertTrue(en.contains("\"climate_preset_invalid_fan_speed\": "));
+        String serverEn = read("app/src/main/assets/server-i18n/en.json");
+        assertTrue(serverEn.contains("\"climate_preset_fan_speed\": \"AC fan speed\""));
     }
 
     @Test
