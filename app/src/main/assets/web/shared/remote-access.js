@@ -175,8 +175,11 @@ var RemoteAccess = (function () {
         return fetch(path, options).then(function (response) {
             if (response.status === 401) { redirectAuth(); throw new Error(tr('session_expired', 'Session expired')); }
             return response.json().then(function (data) {
-                if (!response.ok || data.success === false)
-                    throw new Error(serverText(data, 'error', tr('request_failed', 'Request failed ({status})', { status: response.status })));
+                if (!response.ok || data.success === false) {
+                    var failure = new Error(serverText(data, 'error', tr('request_failed', 'Request failed ({status})', { status: response.status })));
+                    failure.status = response.status;
+                    throw failure;
+                }
                 return data;
             });
         });
