@@ -8,11 +8,17 @@ import com.overdrive.app.navmap.cluster.ClusterCommContract.RESULT_INSTRUMENT_MO
 import com.overdrive.app.navmap.cluster.ClusterCommContract.RESULT_SENT
 import com.overdrive.app.navmap.cluster.ClusterCommDispatcher.Reply
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.Lifecycle
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.MARKER
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.Owner
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.WAKE_MARKER
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.loadOwner
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.ownerJournalValues
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.readDaemonSavedMode
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -410,6 +416,163 @@ class DiLink5InstrumentFullSessionTest {
         assertNull(Owner.decode(close.copy(rebootRestore = true, savedOffPending = true, closeNotSent = true).encode()))
         assertEquals(close, Owner.decode("""{"generation":42,"bootId":"boot-id","closing":true,"legacyMapFocus":false}"""))
         assertNull(Owner.decode("""{"generation":42,"bootId":"boot-id"}"""))
+
+        val wake = owner.copy(savedFullWake = true)
+        val wakeClose = wake.copy(closing = true)
+        val wakePending = wakeClose.copy(savedFullPending = true)
+        assertEquals(wake, Owner.decode(wake.encode()))
+        assertEquals(wakeClose, Owner.decode(wakeClose.encode()))
+        assertEquals(wakePending, Owner.decode(wakePending.encode()))
+        assertNull(Owner.decode(wake.copy(savedFullPending = true).encode()))
+        assertNull(Owner.decode(close.copy(savedFullPending = true).encode()))
+        assertNull(Owner.decode(wakeClose.copy(savedOffPending = true).encode()))
+        assertNull(Owner.decode(wake.copy(legacyMapFocus = true).encode()))
+        assertNull(Owner.decode(wakeClose.copy(rebootRestore = true).encode()))
+        assertNull(Owner.decode(wakeClose.copy(closeNotSent = true).encode()))
+    }
+
+    @Test
+    fun savedFullWithAccOnWakesQnxAndClosesThroughSavedSetting() {
+        val io = FakeIo().apply { mode = 4 }
+        val lifecycle = Lifecycle(io)
+        val wake = owner.copy(savedFullWake = true)
+        val wakeClose = wake.copy(closing = true)
+        val wakePending = wakeClose.copy(savedFullPending = true)
+        assertEquals(4, wake.expectedCommandCount)
+        assertEquals(0, wakeClose.expectedCommandCount)
+
+        assertTrue(lifecycle.start(owner.generation, owner.bootId) { true })
+        assertTrue(lifecycle.isSelectionCurrent(owner.generation))
+        assertEquals(wake, io.marker)
+        assertEquals(4, io.mode)
+
+        assertTrue(lifecycle.release(owner.generation, owner.bootId))
+        assertEquals(listOf(wake, wakeClose), io.commands)
+        assertEquals(listOf(wake, wakeClose, wakePending, null), io.writes)
+        assertNull(io.marker)
+        assertEquals(4, io.mode)
+        assertEquals(1, io.lowerAttempts)
+        assertEquals(1, io.savedFullAttempts)
+        assertEquals(0, io.raiseAttempts)
+        assertEquals(0, io.savedOffAttempts)
+    }
+
+    @Test
+    fun savedFullWakeAcrossRebootBeforeLowerClearsOwnerWithoutSettingChanges() {
+        for (closing in listOf(false, true)) {
+            val wake = owner.copy(closing = closing, savedFullWake = true)
+            val io = FakeIo().apply { marker = wake; mode = 4; acc = false }
+            assertTrue(Lifecycle(io).release(null, "next-boot"))
+            assertNull(io.marker)
+            assertTrue(io.commands.isEmpty())
+            assertEquals(0, io.lowerAttempts)
+            assertEquals(0, io.savedFullAttempts)
+            assertEquals(0, io.savedOffAttempts)
+            assertEquals(4, io.mode)
+        }
+    }
+
+    @Test
+    fun interruptedSavedFullLowerRestoresFullAfterRebootWithoutReLowering() {
+        val wake = owner.copy(savedFullWake = true)
+        val wakePending = wake.copy(closing = true, savedFullPending = true)
+        val io = FakeIo().apply {
+            mode = 4
+            modeAfterLower = -1
+        }
+        val lifecycle = Lifecycle(io)
+        assertTrue(lifecycle.start(owner.generation, owner.bootId) { true })
+        assertFalse(lifecycle.release(owner.generation, owner.bootId))
+        assertEquals(wakePending, io.marker)
+        assertEquals(1, io.lowerAttempts)
+        assertEquals(0, io.savedFullAttempts)
+
+        // Shutdown left the setting at Off; next boot waits for ACC on and restores Full directly.
+        io.mode = 1
+        io.acc = false
+        assertFalse(Lifecycle(io).release(null, "next-boot"))
+        assertEquals(wakePending, io.marker)
+
+        io.acc = true
+        assertTrue(Lifecycle(io).release(null, "next-boot"))
+        assertNull(io.marker)
+        assertEquals(4, io.mode)
+        assertEquals(1, io.lowerAttempts)
+        assertEquals(1, io.savedFullAttempts)
+
+        // If shutdown interrupted before Off landed (next boot reads Full), clear owner cleanly.
+        val alreadyFullIo = FakeIo().apply { marker = wakePending; mode = 4; acc = true }
+        assertTrue(Lifecycle(alreadyFullIo).release(null, "next-boot"))
+        assertNull(alreadyFullIo.marker)
+        assertEquals(0, alreadyFullIo.lowerAttempts)
+        assertEquals(0, alreadyFullIo.savedFullAttempts)
+    }
+
+    @Test
+    fun savedFullWakeDefersWhenDriverChangesModeAwayFromFull() {
+        val wake = owner.copy(savedFullWake = true)
+        val wakeClose = wake.copy(closing = true)
+        val io = FakeIo().apply { marker = wake; mode = 1 }
+        assertFalse(Lifecycle(io).isSelectionCurrent(owner.generation))
+        assertNull(io.marker)
+
+        for (mode in listOf(1, 2, 3)) {
+            assertEquals(RESULT_INSTRUMENT_MODE_CHANGED,
+                DiLink5InstrumentFullSession.savedModeDisposition(mode, wake))
+            assertEquals(RESULT_INSTRUMENT_MODE_CHANGED,
+                DiLink5InstrumentFullSession.savedModeDisposition(mode, wakeClose))
+        }
+        assertNull(DiLink5InstrumentFullSession.savedModeDisposition(4, wake))
+        assertNull(DiLink5InstrumentFullSession.savedModeDisposition(4, wakeClose))
+    }
+
+    @Test
+    fun savedFullWithBlankBootIdOrNonPositiveGenerationStillSucceedsWithoutOwnership() {
+        val io = FakeIo().apply { mode = 4; acc = true }
+        val lifecycle = Lifecycle(io)
+        assertTrue(lifecycle.start(owner.generation, "") { true })
+        assertTrue(lifecycle.start(0L, owner.bootId) { true })
+        assertFalse(lifecycle.start(owner.generation, "") { false })
+        assertTrue(io.commands.isEmpty())
+        assertTrue(io.writes.isEmpty())
+    }
+
+    @Test
+    fun savedFullWakeUsesSeparateJournalKeySoDowngradesLeaveSettingAlone() {
+        val wake = owner.copy(savedFullWake = true)
+        val wakePending = wake.copy(closing = true, savedFullPending = true)
+
+        val offValues = ownerJournalValues(owner)
+        assertEquals(owner.encode(), offValues[MARKER])
+        assertEquals("", offValues[WAKE_MARKER])
+        assertEquals(owner, loadOwner(JSONObject(offValues)))
+
+        for (candidate in listOf(wake, wakePending)) {
+            val wakeValues = ownerJournalValues(candidate)
+            assertEquals("", wakeValues[MARKER])
+            assertEquals(candidate.encode(), wakeValues[WAKE_MARKER])
+            assertEquals(candidate, loadOwner(JSONObject(wakeValues)))
+        }
+
+        val clearedValues = ownerJournalValues(null)
+        assertEquals("", clearedValues[MARKER])
+        assertEquals("", clearedValues[WAKE_MARKER])
+        assertNull(loadOwner(JSONObject(clearedValues)))
+        assertNull(loadOwner(null))
+
+        val bothSet = JSONObject()
+            .put(MARKER, owner.encode())
+            .put(WAKE_MARKER, wake.encode())
+        assertThrows(IllegalStateException::class.java) { loadOwner(bothSet) }
+
+        val wakeUnderOffKey = JSONObject().put(MARKER, wake.encode())
+        assertThrows(IllegalStateException::class.java) { loadOwner(wakeUnderOffKey) }
+
+        val offUnderWakeKey = JSONObject().put(WAKE_MARKER, owner.encode())
+        assertThrows(IllegalStateException::class.java) { loadOwner(offUnderWakeKey) }
+
+        val corruptWake = JSONObject().put(WAKE_MARKER, "{not-json")
+        assertThrows(IllegalStateException::class.java) { loadOwner(corruptWake) }
     }
 
     @Test
@@ -438,8 +601,12 @@ class DiLink5InstrumentFullSessionTest {
         var modeReads = 0
         var savedOffAttempts = 0
         var raiseAttempts = 0
+        var lowerAttempts = 0
+        var savedFullAttempts = 0
         var modeAfterPut = 1
         var modeAfterRaise = 4
+        var modeAfterLower = 1
+        var modeAfterFullRestore = 4
         var acc = true
         var canWrite = true
         var writeAllowed: (Owner?) -> Boolean = { true }
@@ -478,6 +645,24 @@ class DiLink5InstrumentFullSessionTest {
             savedOffAttempts++
             mode = modeAfterPut
             return true
+        }
+
+        override fun lowerSavedFullToOff(): Boolean {
+            assertEquals(true, marker?.savedFullPending)
+            assertEquals(true, marker?.savedFullWake)
+            assertEquals(4, mode)
+            lowerAttempts++
+            mode = modeAfterLower
+            return modeAfterLower == 1
+        }
+
+        override fun restoreSavedFullIfOff(): Boolean {
+            assertEquals(true, marker?.savedFullPending)
+            assertEquals(true, marker?.savedFullWake)
+            assertEquals(1, mode)
+            savedFullAttempts++
+            mode = modeAfterFullRestore
+            return modeAfterFullRestore == 4
         }
 
         override fun accOn() = acc
