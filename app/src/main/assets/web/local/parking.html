@@ -124,6 +124,12 @@
         .filter-tab + .filter-tab { margin-left: 2px; }
         [dir="rtl"] .filter-tab + .filter-tab { margin-left: 0; margin-right: 2px; }
         .filter-tab.active { background: var(--secondary-container); color: var(--on-secondary-container); }
+        /* The base 2px outline sits outside the pill, so the rounded, scrolling well clipped it.
+           Draw the same ring inside instead; engines with :focus-visible still drop it after a tap. */
+        .filter-tab:focus { outline: none; box-shadow: inset 0 0 0 2px var(--primary); }
+        @supports selector(:focus-visible) {
+            .filter-tab:focus:not(:focus-visible) { box-shadow: none; }
+        }
         /* The selected range carries a check, so state is not colour-only. */
         .filter-tab.active::before {
             content: ""; display: inline-block; flex: 0 0 auto;
