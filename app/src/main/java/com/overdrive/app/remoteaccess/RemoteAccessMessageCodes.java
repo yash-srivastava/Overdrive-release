@@ -102,9 +102,10 @@ public final class RemoteAccessMessageCodes {
         exact("Proximity is disabled", "proximity_disabled");
         exact("Automatic action paused until a fresh, reliable GPS position is available", "gps_unavailable");
         // A GPS pause with ParkedPosition's reason appended (RemoteAccessApiHandler.withoutParkedPosition).
-        rule("(.+); no parked position \\(car has driven (\\S+) km since its last GPS fix\\)",
+        // No ';' in {message}: nested in a cloud-leg outcome, it is left to the outcome rules below.
+        rule("([^;]+); no parked position \\(car has driven (\\S+) km since its last GPS fix\\)",
                 "no_parked_position_driven", "message", "km");
-        rule("(.+); no parked position \\((.+)\\)", "no_parked_position", "message", "reason");
+        rule("([^;]+); no parked position \\((.+)\\)", "no_parked_position", "message", "reason");
         exact("Driver door is already locked; the key fob search is paused while locked", "keyfob_search_paused_locked");
         exact("Every active Bluetooth phone must confirm Away; a nearby key prevents locking", "phones_must_confirm_away");
         exact("Fresh confirmed keyfob departure is required", "keyfob_departure_required");
@@ -264,6 +265,8 @@ public final class RemoteAccessMessageCodes {
     /**
      * Adds {@code <field>Key}, {@code <field>Args} and {@code <field>ArgKeys} for {@code message}
      * to {@code target} when it has a code; otherwise leaves {@code target} untouched. Never throws.
+     * An argument that is itself a coded text with arguments also gets {@code <field>ArgCodes.<name>}
+     * ({@code key}, {@code args}, {@code argKeys}), one level deep.
      */
     public static JSONObject annotate(JSONObject target, String field, String message) {
         if (target == null) return null;
@@ -273,6 +276,15 @@ public final class RemoteAccessMessageCodes {
             target.put(field + "Key", code.key);
             if (!code.args.isEmpty()) target.put(field + "Args", new JSONObject(code.args));
             if (!code.argKeys.isEmpty()) target.put(field + "ArgKeys", new JSONObject(code.argKeys));
+            JSONObject argCodes = new JSONObject();
+            for (Map.Entry<String, String> arg : code.args.entrySet()) {
+                if (code.argKeys.containsKey(arg.getKey()) || "doors".equals(arg.getKey())) continue;
+                Code nested = classify(arg.getValue());
+                if (nested == null) continue;
+                argCodes.put(arg.getKey(), new JSONObject().put("key", nested.key)
+                        .put("args", new JSONObject(nested.args)).put("argKeys", new JSONObject(nested.argKeys)));
+            }
+            if (argCodes.length() > 0) target.put(field + "ArgCodes", argCodes);
         } catch (Exception ignored) {
             // Display metadata only: the English text alone is still a complete answer.
         }
