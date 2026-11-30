@@ -1,5 +1,6 @@
 #include "../../../app/src/main/cpp/surveillance/motion_flow_sad.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <chrono>
@@ -59,6 +60,12 @@ void checkStride(const Samples& samples, const Reference& ref, int height,
         std::cerr << "SAD displacement mismatch at height " << height << '\n';
         std::exit(1);
     }
+    motion_flow::bestDisplacementSerial<Radius>(samples.data(), gray.data(), GrayStride,
+            height, dx, dy);
+    if (std::make_pair(dx, dy) != expected) {
+        std::cerr << "Serial SAD displacement mismatch at height " << height << '\n';
+        std::exit(1);
+    }
 }
 
 void check(const Samples& samples, const Reference& ref, int height) {
@@ -67,8 +74,8 @@ void check(const Samples& samples, const Reference& ref, int height) {
     checkStride<Width>(samples, ref, height, expected);
 }
 
-// Same binary, same input corpus, original search vs candidate-lane search.
-// Use on ARM64; on other architectures both calls use the portable path.
+// Same binary and corpus: portable vs dispatched candidate-lane search.
+// On other architectures both calls use the portable path.
 struct BenchCase {
     std::array<uint8_t, Width * Width> gray;
     Samples samples;
@@ -99,20 +106,26 @@ void benchmark(const std::vector<BenchCase>& cases) {
 
 void runBenchmark() {
     std::mt19937 rng(732);
-    for (int mode = 0; mode < 3; ++mode) {
+    for (int mode = 0; mode < 4; ++mode) {
         std::vector<BenchCase> cases(256);
         for (auto& c : cases) {
             for (auto& b : c.gray) b = static_cast<uint8_t>(rng());
-            const int dx = mode == 1 ? 0 : static_cast<int>(rng() % 13) - Radius;
-            const int dy = mode == 1 ? 0 : static_cast<int>(rng() % 13) - Radius;
+            const int span = mode == 3 ? 2 : Radius;
+            const int dx = mode == 1 ? 0 : static_cast<int>(rng() % (2 * span + 1)) - span;
+            const int dy = mode == 1 ? 0 : static_cast<int>(rng() % (2 * span + 1)) - span;
             for (int y = 0; y < 8; ++y) {
                 for (int x = 0; x < 8; ++x) {
                     c.samples[y * 8 + x] = mode == 0 ? static_cast<uint8_t>(rng())
                             : c.gray[(y * 4 + dy + Radius) * Width + x * 4 + dx + Radius];
+                    if (mode == 3) {
+                        const int noisy = c.samples[y * 8 + x] + static_cast<int>(rng() % 11) - 5;
+                        c.samples[y * 8 + x] = static_cast<uint8_t>(std::clamp(noisy, 0, 255));
+                    }
                 }
             }
         }
-        std::cout << (mode == 0 ? "random" : mode == 1 ? "center match" : "shifted match") << '\n';
+        const char* labels[] = {"random", "center match", "shifted match", "near noisy match"};
+        std::cout << labels[mode] << '\n';
         benchmark<true>(cases);
         benchmark<false>(cases);
         benchmark<false>(cases);
@@ -161,6 +174,41 @@ int main(int argc, char** argv) {
         samples.fill(255);
         check(samples, ref, height);
         cases += 3;
+        // Repeated texture creates distinct equal-score candidates. A center
+        // seed or center-first traversal must still return the earliest dy/dx.
+        for (int y = 0; y < Width; ++y) {
+            for (int x = 0; x < Width; ++x) {
+                const uint8_t v = static_cast<uint8_t>(20 + (x % 3) * 60 + (y % 3) * 10);
+                for (int c = 0; c < 3; ++c) ref[y * Stride + x * 3 + c] = v;
+            }
+        }
+        for (int noise : {0, 1}) {
+            for (int y = 0; y < height; y += 4) {
+                for (int x = 0; x < 32; x += 4) {
+                    samples[(y / 4) * 8 + x / 4] =
+                            luma(ref.data() + (y + Radius) * Stride + (x + Radius) * 3) + noise;
+                }
+            }
+            check(samples, ref, height);
+            ++cases;
+        }
+        // Near-center translation with bounded noise exercises nonzero pruning
+        // bounds before the exact exhaustive reference picks the winner.
+        for (int trial = 0; trial < 100; ++trial) {
+            for (auto& b : ref) b = static_cast<uint8_t>(rng());
+            const int dx = static_cast<int>(rng() % 5) - 2;
+            const int dy = static_cast<int>(rng() % 5) - 2;
+            for (int y = 0; y < height; y += 4) {
+                for (int x = 0; x < 32; x += 4) {
+                    const int value = luma(ref.data() + (y + dy + Radius) * Stride
+                            + (x + dx + Radius) * 3);
+                    samples[(y / 4) * 8 + x / 4] = static_cast<uint8_t>(
+                            std::clamp(value + static_cast<int>(rng() % 11) - 5, 0, 255));
+                }
+            }
+            check(samples, ref, height);
+            ++cases;
+        }
         // A perfect match in an unused SIMD lane (dx = +7) must never win.
         // The 44-pixel reference window still contains all of its samples.
         for (auto& b : ref) b = static_cast<uint8_t>(rng());
