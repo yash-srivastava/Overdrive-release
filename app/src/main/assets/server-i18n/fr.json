@@ -325,7 +325,25 @@
     "surveillance_manual_camera_id_dilink5": "Les ID de caméra manuels ne sont pas disponibles en mode DiLink 5",
     "surveillance_camera_config_persist_failed": "Impossible d'enregistrer la configuration de la caméra (droits du système de fichiers ?)",
     "surveillance_dilink4_options_persist_failed": "Impossible d'enregistrer les options de compatibilité DiLink 4",
-    "surveillance_camera_mode_persist_failed": "Impossible d'enregistrer le mode caméra (droits du système de fichiers ?)"
+    "surveillance_camera_mode_persist_failed": "Impossible d'enregistrer le mode caméra (droits du système de fichiers ?)",
+    "trips_recovery_start_failed": "Impossible de lancer la récupération — réessayez.",
+    "trips_internal_error_with_detail": "Erreur interne : {0}",
+    "trips_database_unavailable": "Base de données des trajets non disponible",
+    "trips_storage_unavailable": "Stockage des trajets non disponible",
+    "trips_storage_card_missing": "Le stockage des trajets n'est pas disponible. Vos trajets sont enregistrés sur une carte amovible qui n'est pas détectée pour le moment — insérez-la et réessayez.",
+    "trips_storage_unavailable_now": "Le stockage des trajets n'est pas disponible pour le moment.",
+    "trips_not_found": "Trajet introuvable",
+    "trips_still_in_progress": "Le trajet est toujours en cours",
+    "trips_telemetry_unavailable": "Données de télémétrie indisponibles",
+    "trips_not_enough_telemetry": "Télémétrie insuffisante pour calculer les scores de ce trajet",
+    "trips_delete_failed": "Échec de la suppression du trajet",
+    "trips_no_gps_data": "Ce trajet n'a aucune donnée GPS",
+    "trips_analytics_disabled": "L'analyse des trajets est désactivée",
+    "trips_not_enough_data": "Pas assez de données",
+    "trips_range_pick_out_of_band": "La valeur choisie est hors de la plage confirmée par vos trajets",
+    "trips_range_calibration_save_failed": "Le calibrage n'a pas pu être enregistré",
+    "trips_range_calibration_remove_failed": "Le calibrage n'a pas pu être supprimé",
+    "trips_analytics_not_initialized": "L'analyse des trajets n'est pas initialisée"
   },
   "notifications": {
     "charging_started": "Recharge démarrée",
@@ -1753,7 +1771,15 @@
     "backup_credential_genai": "clé API du fournisseur GenAI",
     "backup_credential_safekeep": "connexions aux stockages SafeKeep",
     "update_recommend_in_app_reason": "BYD efface la liste blanche de démarrage automatique à chaque installation. Vérifiez que « Désactiver le démarrage automatique » est sur OFF dans l'application de la voiture ; la webapp ne peut pas le modifier.",
-    "safekeep_s3_write_only_note": "clé en écriture seule : l'objet de test reste en place (supprimez-le ou laissez une règle de cycle de vie le faire expirer)"
+    "safekeep_s3_write_only_note": "clé en écriture seule : l'objet de test reste en place (supprimez-le ou laissez une règle de cycle de vie le faire expirer)",
+    "trips_recover_recovered_one": "{0} trajet récupéré à partir des fichiers de télémétrie. La batterie, l'énergie et le coût de fin de trajet ne sont pas disponibles pour les trajets récupérés.",
+    "trips_recover_recovered_many": "{0} trajets récupérés à partir des fichiers de télémétrie. La batterie, l'énergie et le coût de fin de trajet ne sont pas disponibles pour les trajets récupérés.",
+    "trips_recover_also_rescored_one": "Les scores de conduite ont aussi été calculés pour {0} trajet antérieur.",
+    "trips_recover_also_rescored_many": "Les scores de conduite ont aussi été calculés pour {0} trajets antérieurs.",
+    "trips_recover_rescored_only_one": "Aucun trajet manquant trouvé. Les scores de conduite ont été calculés pour {0} trajet qui n'en avait pas.",
+    "trips_recover_rescored_only_many": "Aucun trajet manquant trouvé. Les scores de conduite ont été calculés pour {0} trajets qui n'en avaient pas.",
+    "trips_recover_no_files": "Aucun fichier de télémétrie trouvé dans le stockage des trajets.",
+    "trips_recover_nothing_missing": "Aucun trajet manquant à récupérer — votre historique est déjà complet."
   },
   "units": {
     "bar": "bar",
