@@ -175,15 +175,93 @@ class CanReceiveTableTest {
     }
 
     @Test
-    fun aSlowIdWaitsThreeOfItsPeriods() {
+    fun aSlowIdArrivesOnChangeAndIsNeverTimerWatched() {
         val writer = FakeWriter()
         val table = CanReceiveTable(writer, FakeMarkers()) {}
         table.own(setOf(sign), 0)
         for (t in 0L..4_000L step 1_000) table.onFrame(sign, t)
-        table.watchdog(7_000)
+        assertEquals(CanReceiveTable.Delivery.ON_CHANGE, table.delivery(sign))
+        for (t in 5_000L..120_000L step 1_000) table.watchdog(t)
         assertEquals(1, writer.log.size)
-        table.watchdog(7_001)
-        assertEquals(2, writer.log.size)
+    }
+
+    @Test
+    fun deliveryIsDecidedOnceFromTheFirstThreeSecondsAndLoggedOnce() {
+        val writer = FakeWriter()
+        val logs = ArrayList<String>()
+        val table = CanReceiveTable(writer, FakeMarkers()) { logs += it }
+        table.own(setOf(bsd, sign), 0)
+        for (t in 0L..2_950L step 50) table.onFrame(bsd, t)
+        table.onFrame(sign, 0)
+        table.onFrame(sign, 1_400)
+        table.onFrame(sign, 2_900)
+        table.onFrame(limit, 0)
+        assertEquals(CanReceiveTable.Delivery.UNKNOWN, table.delivery(bsd))
+        table.onFrame(bsd, 3_000)
+        assertEquals(CanReceiveTable.Delivery.PERIODIC, table.delivery(bsd))
+        assertEquals(CanReceiveTable.Delivery.UNKNOWN, table.delivery(sign))
+        table.watchdog(3_000)
+        assertEquals(CanReceiveTable.Delivery.ON_CHANGE, table.delivery(sign))
+        assertEquals(CanReceiveTable.Delivery.UNKNOWN, table.delivery(limit))
+        for (t in 3_050L..4_000L step 50) table.onFrame(bsd, t)
+        table.watchdog(4_000)
+        assertEquals(listOf("418/0 arrives every 50 ms", "2b4/0 arrives only on change"), logs)
+        assertEquals(4_000, table.lastFrameMs(bsd))
+        assertEquals(-1, table.lastFrameMs(limit))
+
+        table.clearFlows()
+        assertEquals(CanReceiveTable.Delivery.UNKNOWN, table.delivery(bsd))
+    }
+
+    @Test
+    fun aStalledStreamIsStillPeriodicAndASlowBurstIsNot() {
+        val table = CanReceiveTable(FakeWriter(), FakeMarkers()) {}
+        table.own(setOf(bsd, sign), 0)
+        for (t in 0L..1_000L step 100) table.onFrame(bsd, t)
+        for (t in longArrayOf(0, 100, 200, 300, 400, 500, 600, 1_700)) table.onFrame(sign, t)
+        table.watchdog(3_000)
+        assertEquals(CanReceiveTable.Delivery.PERIODIC, table.delivery(bsd))
+        assertEquals(CanReceiveTable.Delivery.ON_CHANGE, table.delivery(sign))
+    }
+
+    @Test
+    fun theFirstGapAfterAnAddIsIgnored() {
+        val logs = ArrayList<String>()
+        val table = CanReceiveTable(FakeWriter(), FakeMarkers()) { logs += it }
+        table.own(setOf(bsd), 0)
+        table.onFrame(bsd, 0)
+        for (t in 900L..3_000L step 300) table.onFrame(bsd, t)
+        assertEquals(CanReceiveTable.Delivery.PERIODIC, table.delivery(bsd))
+        assertEquals(listOf("418/0 arrives every 300 ms"), logs)
+    }
+
+    @Test
+    fun aSteadyStreamLaterInTheIgnitionPromotesAnOnChangeIdOnce() {
+        val logs = ArrayList<String>()
+        val table = CanReceiveTable(FakeWriter(), FakeMarkers()) { logs += it }
+        table.own(setOf(bsd), 0)
+        table.onFrame(bsd, 0)
+        table.onFrame(bsd, 1_500)
+        table.watchdog(3_000)
+        assertEquals(CanReceiveTable.Delivery.ON_CHANGE, table.delivery(bsd))
+        // A 5.9 s burst of changes is not enough; a 6 s steady run is.
+        for (t in 10_000L..15_900L step 100) table.onFrame(bsd, t)
+        assertEquals(CanReceiveTable.Delivery.ON_CHANGE, table.delivery(bsd))
+        for (t in 16_000L..20_000L step 100) table.onFrame(bsd, t)
+        assertEquals(CanReceiveTable.Delivery.PERIODIC, table.delivery(bsd))
+        table.watchdog(20_000)
+        assertEquals(listOf("418/0 arrives only on change", "418/0 now arrives every 100 ms"), logs)
+    }
+
+    @Test
+    fun anEventReAddSendsTheAddForAnOwnedEntryOnly() {
+        val writer = FakeWriter()
+        val table = CanReceiveTable(writer, FakeMarkers()) {}
+        table.own(setOf(bsd), 0)
+        assertTrue(table.reAdd(bsd))
+        assertFalse(table.reAdd(sign))
+        assertEquals(listOf("+418/0", "+418/0"), writer.log)
+        assertEquals(1, table.reAdds)
     }
 
     @Test

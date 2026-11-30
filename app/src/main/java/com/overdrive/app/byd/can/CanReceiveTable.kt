@@ -44,10 +44,19 @@ class CanReceiveTable internal constructor(
         var stalled = false
     }
 
+    /** How an owned ID's frames arrive, decided once per ignition, 3 s after its first frame. */
+    enum class Delivery { UNKNOWN, PERIODIC, ON_CHANGE }
+
     private class Flow {
+        var firstMs = -1L
         var lastMs = -1L
         var periodMs = 0L
         var window = 0
+        var delivery = Delivery.UNKNOWN
+        // The current run of frames at most 1 s apart. An add restarts it twice, which skips its initial report.
+        var runStartMs = -1L
+        var runFrames = 0
+        var restarts = 0
     }
 
     private val owned = LinkedHashMap<CanKey, Entry>()
@@ -131,17 +140,47 @@ class CanReceiveTable internal constructor(
     }
 
     /** Counts a frame for the rate; an owned key's frame also feeds the watchdog. Returns whether it is owned. */
-    fun onFrame(key: CanKey, nowMs: Long): Boolean = synchronized(flows) {
-        val flow = flows.getOrPut(key) { Flow() }
-        if (windowStartMs < 0) windowStartMs = nowMs
-        flow.window++
-        if (key !in ownedView) return@synchronized false
-        val gap = nowMs - flow.lastMs
-        if (flow.lastMs >= 0 && gap in 1..MAX_PERIOD_MS) {
-            flow.periodMs = if (flow.periodMs == 0L) gap else (flow.periodMs * 7 + gap) / 8
+    fun onFrame(key: CanKey, nowMs: Long): Boolean {
+        var decided: String? = null
+        val owned = synchronized(flows) {
+            val flow = flows.getOrPut(key) { Flow() }
+            if (windowStartMs < 0) windowStartMs = nowMs
+            flow.window++
+            if (key !in ownedView) return@synchronized false
+            if (flow.firstMs < 0) flow.firstMs = nowMs
+            val gap = if (flow.lastMs >= 0) nowMs - flow.lastMs else -1L
+            if (flow.restarts > 0 || gap !in 0..STEADY_GAP_MS) {
+                if (flow.restarts > 0) flow.restarts--
+                flow.runStartMs = nowMs
+                flow.runFrames = 1
+            } else {
+                flow.runFrames++
+                if (gap > 0) flow.periodMs = if (flow.periodMs == 0L) gap else (flow.periodMs * 7 + gap) / 8
+            }
+            flow.lastMs = nowMs
+            decided = classify(key, flow, nowMs)
+            true
         }
-        flow.lastMs = nowMs
-        true
+        decided?.let(log)
+        return owned
+    }
+
+    fun delivery(key: CanKey): Delivery = synchronized(flows) { flows[key]?.delivery ?: Delivery.UNKNOWN }
+
+    /** The time of [key]'s latest owned frame, or -1. */
+    fun lastFrameMs(key: CanKey): Long = synchronized(flows) { flows[key]?.lastMs ?: -1L }
+
+    /** Sends the add again for an owned entry, for an event that should have brought a frame. */
+    @Synchronized
+    fun reAdd(key: CanKey): Boolean {
+        val entry = owned[key] ?: return false
+        reAdds++
+        val sent = send(key, ADD)
+        if (sent) {
+            entry.accepted = true
+            markAdded(key)
+        }
+        return sent
     }
 
     /**
@@ -150,12 +189,16 @@ class CanReceiveTable internal constructor(
      */
     @Synchronized
     fun watchdog(nowMs: Long) {
+        synchronized(flows) { owned.keys.mapNotNull { key -> flows[key]?.let { classify(key, it, nowMs) } } }.forEach(log)
         for (entry in owned.values) {
             if (!entry.accepted) {
                 if (nowMs >= entry.nextAttemptMs) add(entry, nowMs)
                 continue
             }
-            val (lastMs, periodMs) = synchronized(flows) { flows[entry.key]?.let { it.lastMs to it.periodMs } } ?: continue
+            val flow = synchronized(flows) { flows[entry.key]?.let { Triple(it.lastMs, it.periodMs, it.delivery) } } ?: continue
+            val (lastMs, periodMs, delivery) = flow
+            // Silence means nothing changed for an on-change ID, and nothing yet for an unclassified one.
+            if (delivery != Delivery.PERIODIC) continue
             // An entry that never delivered gives no evidence that the car sends this ID.
             if (lastMs < entry.addedMs) continue
             val silentMs = nowMs - maxOf(lastMs, entry.watchFromMs)
@@ -170,7 +213,7 @@ class CanReceiveTable internal constructor(
                 if (nowMs >= entry.nextAttemptMs) {
                     entry.attempts++
                     reAdds++
-                    send(entry.key, ADD)
+                    if (send(entry.key, ADD)) markAdded(entry.key)
                     entry.nextAttemptMs = nowMs + BACKOFF_MS[minOf(entry.attempts - 1, BACKOFF_MS.lastIndex)]
                 }
             } else if (entry.stalled) {
@@ -204,6 +247,33 @@ class CanReceiveTable internal constructor(
         windowStartMs = -1L
     }
 
+    // 3 s after the first frame: periodic if the current run is steady, else on-change. Only a steady run lasting
+    // 6 s later in the ignition promotes an on-change ID, so a burst of changes does not; nothing demotes.
+    private fun classify(key: CanKey, flow: Flow, nowMs: Long): String? {
+        if (flow.firstMs < 0) return null
+        return when (flow.delivery) {
+            Delivery.UNKNOWN -> {
+                if (nowMs - flow.firstMs < CLASSIFY_MS) return null
+                flow.delivery = if (steady(flow)) Delivery.PERIODIC else Delivery.ON_CHANGE
+                if (flow.delivery == Delivery.PERIODIC) "$key arrives every ${runPeriod(flow)} ms" else "$key arrives only on change"
+            }
+            Delivery.ON_CHANGE -> {
+                if (!steady(flow) || flow.lastMs - flow.runStartMs < PROMOTE_MS) return null
+                flow.delivery = Delivery.PERIODIC
+                "$key now arrives every ${runPeriod(flow)} ms"
+            }
+            Delivery.PERIODIC -> null
+        }
+    }
+
+    // At least 8 frames in the run, about 300 ms apart or closer on average.
+    private fun steady(flow: Flow) =
+        flow.runFrames >= PERIODIC_FRAMES && flow.lastMs - flow.runStartMs <= PERIODIC_MAX_MS * (flow.runFrames - 1)
+
+    private fun runPeriod(flow: Flow) = (flow.lastMs - flow.runStartMs) / maxOf(1, flow.runFrames - 1)
+
+    private fun markAdded(key: CanKey) = synchronized(flows) { flows.getOrPut(key) { Flow() }.restarts = 2 }
+
     private fun publishOwned() {
         ownedView = owned.keys.toHashSet()
     }
@@ -222,6 +292,7 @@ class CanReceiveTable internal constructor(
             entry.attempts = 0
             entry.addedMs = nowMs
             entry.stalled = false
+            markAdded(entry.key)
         } else {
             entry.attempts++
             entry.nextAttemptMs = nowMs + BACKOFF_MS[minOf(entry.attempts - 1, BACKOFF_MS.lastIndex)]
@@ -254,7 +325,11 @@ class CanReceiveTable internal constructor(
         /** Owned by the drive-mode monitor and the key-fob monitor; never written here. */
         val RESERVED = setOf(0x180, 0x342)
         private const val MIN_STALL_MS = 2_000L
-        private const val MAX_PERIOD_MS = 10_000L
+        private const val CLASSIFY_MS = 3_000L
+        private const val PROMOTE_MS = 6_000L
+        private const val PERIODIC_FRAMES = 8
+        private const val PERIODIC_MAX_MS = 300L
+        private const val STEADY_GAP_MS = 1_000L
         private val BACKOFF_MS = longArrayOf(2_000L, 5_000L, 15_000L, 60_000L)
         private val KEY_ORDER = compareBy<CanKey>({ it.id }, { it.sel })
 
