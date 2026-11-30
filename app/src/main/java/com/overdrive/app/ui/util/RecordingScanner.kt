@@ -38,7 +38,7 @@ object RecordingScanner {
             return apiResult
         }
         Log.w(TAG, "API unreachable, falling back to direct filesystem scan")
-        return scanRecordingsDirect(context)
+        return scanRecordingsDirect()
     }
 
     /**
@@ -100,60 +100,26 @@ object RecordingScanner {
             RecordingsApiClient.Filter(date = ymd))
         if (apiResult != null) return apiResult
         Log.w(TAG, "getRecordingsForDate: API unreachable, falling back")
-        return getRecordingsForDateDirect(context, year, month, day)
+        return getRecordingsForDateDirect(year, month, day)
     }
 
     // ====================================================================
-    // Direct-FS fallback path — ALL the original implementation, kept verbatim
-    // (only renamed) so when the daemon is unreachable we still produce a
-    // usable list. This is the 2-minute path; we only hit it when /api is
-    // down.
+    // Direct-FS fallback: only used when the indexed API is unavailable.
     // ====================================================================
 
-    private fun scanRecordingsDirect(context: Context): List<RecordingFile> {
-        // Use StorageManager as single source of truth for all storage locations
+    private fun scanRecordingsDirect(): List<RecordingFile> {
         val sm = com.overdrive.app.storage.StorageManager.getInstance()
-
-        // Scan ALL locations for each type (active + alternate)
-        val normal = mutableListOf<RecordingFile>()
         val seenNormal = mutableSetOf<String>()
-        for (dir in sm.allRecordingsDirs) {
-            scanDirectoryDedup(dir, RecordingFile.RecordingType.NORMAL, normal, seenNormal)
-        }
-        val sentry = mutableListOf<RecordingFile>()
-        val seenSentry = mutableSetOf<String>()
-        for (dir in sm.allSurveillanceDirs) {
-            scanDirectoryDedup(dir, RecordingFile.RecordingType.SENTRY, sentry, seenSentry)
-        }
-        val proximity = mutableListOf<RecordingFile>()
-        val seenProximity = mutableSetOf<String>()
-        for (dir in sm.allProximityDirs) {
-            scanDirectoryDedup(dir, RecordingFile.RecordingType.PROXIMITY, proximity, seenProximity)
-        }
-        // OEM Dashcam clips (dvr_*.mp4) live in the same physical directory
-        // as cam_*.mp4 (StorageManager.allRecordingsDirs), but parse as a
-        // distinct type so the segmented control / library can show them
-        // separately. The scanner is type-aware: parseOemDashcamRecording
-        // only returns non-null for dvr_* files so the cam_* iteration
-        // above doesn't claim them.
-        val oemDashcam = mutableListOf<RecordingFile>()
+        val normal = scanDirectories(sm.allRecordingsDirs, RecordingFile.RecordingType.NORMAL, seenNormal)
+        val sentry = scanDirectories(sm.allSurveillanceDirs, RecordingFile.RecordingType.SENTRY)
+        val proximity = scanDirectories(sm.allProximityDirs, RecordingFile.RecordingType.PROXIMITY)
         val seenOemDashcam = mutableSetOf<String>()
-        for (dir in sm.allRecordingsDirs) {
-            scanDirectoryDedup(dir, RecordingFile.RecordingType.OEM_DASHCAM, oemDashcam, seenOemDashcam)
-        }
+        val oemDashcam = scanDirectories(sm.allRecordingsDirs, RecordingFile.RecordingType.OEM_DASHCAM, seenOemDashcam)
 
-        // Instant replays (replay_*.mp4) also live in the recordings dirs —
-        // same physical location as cam_*, own type so the Replays segment
-        // can list them separately (mirrors the OEM dashcam arrangement).
-        // Seed `seen` with the names the NORMAL/OEM passes already claimed:
-        // parseFallbackRecording tags an UNKNOWN-prefixed .mp4 with whatever
-        // type the pass asked for, so without the seed a foo.mp4 in these
-        // shared dirs would be claimed a third time here.
-        val replay = mutableListOf<RecordingFile>()
+        // Replay shares the normal/OEM directories. Preserve the existing seed so
+        // unknown-prefix MP4s already claimed by those passes aren't claimed again.
         val seenReplay = (seenNormal + seenOemDashcam).toMutableSet()
-        for (dir in sm.allRecordingsDirs) {
-            scanDirectoryDedup(dir, RecordingFile.RecordingType.REPLAY, replay, seenReplay)
-        }
+        val replay = scanDirectories(sm.allRecordingsDirs, RecordingFile.RecordingType.REPLAY, seenReplay)
 
         val allFiles = (normal + sentry + proximity + oemDashcam + replay).sortedByDescending { it.timestamp }
 
@@ -162,6 +128,18 @@ object RecordingScanner {
             "oemDashcam=${oemDashcam.size}, replay=${replay.size})")
 
         return allFiles
+    }
+
+    private fun scanDirectories(
+        directories: Iterable<File>,
+        type: RecordingFile.RecordingType,
+        seen: MutableSet<String> = mutableSetOf()
+    ): List<RecordingFile> {
+        val results = mutableListOf<RecordingFile>()
+        for (dir in directories) {
+            scanDirectoryDedup(dir, type, results, seen)
+        }
+        return results
     }
 
     /**
@@ -382,7 +360,7 @@ object RecordingScanner {
 
     // -- Date-query fallbacks ---------------------------------------------
 
-    private fun getRecordingsForDateDirect(context: Context, year: Int, month: Int, day: Int): List<RecordingFile> {
+    private fun getRecordingsForDateDirect(year: Int, month: Int, day: Int): List<RecordingFile> {
         val calendar = Calendar.getInstance().apply {
             set(year, month, day, 0, 0, 0)
             set(Calendar.MILLISECOND, 0)
@@ -391,7 +369,7 @@ object RecordingScanner {
         calendar.add(Calendar.DAY_OF_MONTH, 1)
         val endOfDay = calendar.timeInMillis
 
-        return scanRecordingsDirect(context).filter {
+        return scanRecordingsDirect().filter {
             it.timestamp in startOfDay until endOfDay
         }
     }

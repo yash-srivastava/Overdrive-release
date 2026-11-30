@@ -110,11 +110,6 @@ object RecordingsApiClient {
          */
         val parkingSessionId: String? = null
     ) {
-        /**
-         * Build the query string for /api/recordings. CSV joins to match
-         * the server's parseQuery (which splits on `,` and treats spaces
-         * as `%20`).
-         */
         /** Resolve which type param to send: types takes precedence over type. */
         private fun typeParam(): String? = when {
             types.isNotEmpty() -> types.joinToString(",")
@@ -122,26 +117,15 @@ object RecordingsApiClient {
             else -> null
         }
 
-        fun toQuery(page: Int, pageSize: Int): String {
-            val sb = StringBuilder()
-            sb.append("page=").append(page)
-            sb.append("&pageSize=").append(pageSize)
-            typeParam()?.let { sb.append("&type=").append(enc(it)) }
-            if (!date.isNullOrEmpty()) sb.append("&date=").append(enc(date))
-            if (classes.isNotEmpty()) sb.append("&class=").append(enc(classes.joinToString(",")))
-            if (severities.isNotEmpty()) sb.append("&severity=").append(enc(severities.joinToString(",")))
-            if (proximities.isNotEmpty()) sb.append("&proximity=").append(enc(proximities.joinToString(",")))
-            if (!place.isNullOrEmpty()) sb.append("&place=").append(enc(place))
-            if (!placeContains.isNullOrEmpty()) sb.append("&placeContains=").append(enc(placeContains))
-            if (!country.isNullOrEmpty()) sb.append("&country=").append(enc(country))
-            if (storages.isNotEmpty()) sb.append("&storage=").append(enc(storages.joinToString(",")))
-            if (!parkingSessionId.isNullOrEmpty()) sb.append("&parkingSessionId=").append(enc(parkingSessionId))
-            return sb.toString()
+        fun toQuery(page: Int, pageSize: Int): String = buildString {
+            append("page=").append(page).append("&pageSize=").append(pageSize)
+            appendFilters(this)
         }
 
         /** Same as toQuery but without paging — for /places. */
-        fun toContextQuery(): String {
-            val sb = StringBuilder()
+        fun toContextQuery(): String = buildString { appendFilters(this) }
+
+        private fun appendFilters(sb: StringBuilder) {
             typeParam()?.let { appendParam(sb, "type", it) }
             if (!date.isNullOrEmpty()) appendParam(sb, "date", date)
             if (classes.isNotEmpty()) appendParam(sb, "class", classes.joinToString(","))
@@ -152,7 +136,6 @@ object RecordingsApiClient {
             if (!country.isNullOrEmpty()) appendParam(sb, "country", country)
             if (storages.isNotEmpty()) appendParam(sb, "storage", storages.joinToString(","))
             if (!parkingSessionId.isNullOrEmpty()) appendParam(sb, "parkingSessionId", parkingSessionId)
-            return sb.toString()
         }
 
         private fun appendParam(sb: StringBuilder, k: String, v: String) {
@@ -224,16 +207,15 @@ object RecordingsApiClient {
      * failure — caller decides whether to surface the skeleton or wait.
      */
     fun fetchRecordings(filter: Filter, page: Int, pageSize: Int): Page? {
-        return try {
-            val url = "$BASE_URL/api/recordings?" + filter.toQuery(page, pageSize)
-            val body = httpGet(url) ?: return null
-            val root = JSONObject(body)
+        return fetchJson("fetchRecordings", {
+            "$BASE_URL/api/recordings?" + filter.toQuery(page, pageSize)
+        }) { root ->
             // Index-down is a distinct, retryable state — surface it instead
             // of collapsing to null (which the caller treats as "daemon
             // unreachable" and answers with a latched direct-FS fallback).
             if (root.optBoolean("indexUnavailable", false)) {
                 Log.w(TAG, "fetchRecordings: recordings index unavailable, retryable")
-                return Page(
+                return@fetchJson Page(
                     recordings = emptyList(),
                     totalCount = 0,
                     totalPages = 1,
@@ -248,7 +230,7 @@ object RecordingsApiClient {
             }
             if (!root.optBoolean("success", false)) {
                 Log.w(TAG, "fetchRecordings success=false: ${root.optString("error")}")
-                return null
+                return@fetchJson null
             }
             val warming = root.optBoolean("warming", false)
             val progress = root.optJSONObject("progress")
@@ -273,9 +255,6 @@ object RecordingsApiClient {
                 reconciling = root.optBoolean("reconciling", false),
                 retryAfterMs = root.optLong("retryAfterMs", 1500L)
             )
-        } catch (t: Throwable) {
-            Log.w(TAG, "fetchRecordings failed: ${t.message}")
-            null
         }
     }
 
@@ -323,14 +302,8 @@ object RecordingsApiClient {
      * volume is active; this app UID can't, so sizing them here gave "0 B used" and internal free
      * space. Null on failure.
      */
-    fun fetchStorageVolume(): StorageVolume? {
-        return try {
-            val body = httpGet("$BASE_URL/api/settings/storage") ?: return null
-            parseStorageVolume(JSONObject(body))
-        } catch (_: Throwable) {
-            null
-        }
-    }
+    fun fetchStorageVolume(): StorageVolume? =
+        fetchJson(null, { "$BASE_URL/api/settings/storage" }, ::parseStorageVolume)
 
     /** Used = recordings, plus sentry clips when they share the volume; free/total of that volume. */
     internal fun parseStorageVolume(root: JSONObject): StorageVolume? {
@@ -351,9 +324,7 @@ object RecordingsApiClient {
 
     /** /api/recordings/stats. Null on failure. */
     fun fetchStats(): StatsPayload? {
-        return try {
-            val body = httpGet("$BASE_URL/api/recordings/stats") ?: return null
-            val root = JSONObject(body)
+        return fetchJson("fetchStats", { "$BASE_URL/api/recordings/stats" }) { root ->
             // Index down: report it explicitly rather than collapsing to null.
             // null means "daemon unreachable", which sends the caller down a
             // direct-FS aggregate that (on SD/USB, or when the walk finds
@@ -361,7 +332,7 @@ object RecordingsApiClient {
             // same lie this whole fix exists to remove, and it would sit
             // directly above the library's honest "index unavailable" card.
             if (root.optBoolean("indexUnavailable", false)) {
-                return StatsPayload(
+                return@fetchJson StatsPayload(
                     totalCount = 0, totalSize = 0, totalToday = 0,
                     normalCount = 0, normalSize = 0, normalToday = 0,
                     sentryCount = 0, sentrySize = 0, sentryToday = 0,
@@ -371,7 +342,7 @@ object RecordingsApiClient {
                     indexUnavailable = true
                 )
             }
-            if (!root.optBoolean("success", false)) return null
+            if (!root.optBoolean("success", false)) return@fetchJson null
             val warmObj = root.optJSONObject("indexState")
             StatsPayload(
                 totalCount = root.optLong("totalCount", 0),
@@ -393,20 +364,16 @@ object RecordingsApiClient {
                 warmingDone = warmObj?.optInt("done", 0) ?: 0,
                 warmingTotal = warmObj?.optInt("total", 0) ?: 0
             )
-        } catch (t: Throwable) {
-            Log.w(TAG, "fetchStats failed: ${t.message}")
-            null
         }
     }
 
     /** /api/recordings/places. Null on failure. */
     fun fetchPlaces(filter: Filter): List<PlaceBucket>? {
-        return try {
+        return fetchJson("fetchPlaces", {
             val ctx = filter.toContextQuery()
-            val url = "$BASE_URL/api/recordings/places" + (if (ctx.isEmpty()) "" else "?$ctx")
-            val body = httpGet(url) ?: return null
-            val root = JSONObject(body)
-            if (!root.optBoolean("success", false)) return null
+            "$BASE_URL/api/recordings/places" + (if (ctx.isEmpty()) "" else "?$ctx")
+        }) { root ->
+            if (!root.optBoolean("success", false)) return@fetchJson null
             val arr = root.optJSONArray("places") ?: JSONArray()
             val out = ArrayList<PlaceBucket>(arr.length())
             for (i in 0 until arr.length()) {
@@ -418,9 +385,6 @@ object RecordingsApiClient {
                 ))
             }
             out
-        } catch (t: Throwable) {
-            Log.w(TAG, "fetchPlaces failed: ${t.message}")
-            null
         }
     }
 
@@ -648,6 +612,21 @@ object RecordingsApiClient {
     // -------------------------------------------------------------------
     // Internals
     // -------------------------------------------------------------------
+
+    /** Keep transport and parse failures at one boundary; callers interpret JSON status. */
+    private inline fun <T> fetchJson(
+        operation: String?,
+        url: () -> String,
+        parse: (JSONObject) -> T?
+    ): T? {
+        return try {
+            val body = httpGet(url()) ?: return null
+            parse(JSONObject(body))
+        } catch (t: Throwable) {
+            if (operation != null) Log.w(TAG, "$operation failed: ${t.message}")
+            null
+        }
+    }
 
     private fun httpGet(url: String): String? {
         val req = Request.Builder().url(url).get().build()
