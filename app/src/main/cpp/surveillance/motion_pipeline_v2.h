@@ -22,6 +22,7 @@
 #include <cstring>
 #include <cmath>
 #include <algorithm>
+#include "motion_sampled_luma.h"
 
 // ============================================================================
 // Constants
@@ -223,6 +224,7 @@ struct QuadrantState {
     // Stage 2: ROI mask (future: per-quadrant user-drawn polygon)
     bool  blockRoiMask[V2_TOTAL_BLOCKS];
     bool  hasCustomRoi;
+    motion_luma::RatioGate ratioGate;  // Internal cache, not part of the JNI ABI.
     
     // Stage 3: Per-block temporal confidence
     float blockConfidence[V2_TOTAL_BLOCKS];
