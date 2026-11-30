@@ -1544,4 +1544,26 @@ Questa azione non puo essere annullata.</string>
     <string name="projection_target_standard">Pannello standard</string>
     <string name="projection_target_full">Pannello completo</string>
     <string name="projection_path_active">Percorso attivo: %1$s · pannello %2$d · contenuto %3$d. Il successo di risorse e attività non verifica l’uscita visibile.</string>
+    <string name="action_create_evidence_pack">Crea un pacchetto di prove</string>
+    <string name="action_share_evidence_pack">Condivide pacchetto di prove</string>
+    <string name="overlay_recording_mode_failed">Modifica della modalità di registrazione non riuscita</string>
+    <string name="overlay_recording_mode_failed_fmt">Modifica della modalità di registrazione non riuscita: %1$s</string>
+    <string name="tailscale_enable_https">Servire l\'interfaccia web tramite HTTPS</string>
+    <string name="tailscale_https_explainer">Pubblica la dashboard esclusivamente all\'interno della tua tailnet, su un indirizzo https://…ts.net attendibile. MagicDNS e i certificati HTTPS devono essere già abilitati nella console di amministrazione di Tailscale.</string>
+    <string name="toast_tailscale_https_enabled">HTTPS abilitato per la Tailnet</string>
+    <string name="toast_tailscale_https_disabled">HTTPS disabilitato per la Tailnet</string>
+    <string name="toast_tailscale_https_save_failed">Impossibile modificare HTTPS. Avvia Tailscale ed effettua l\'accesso, abilita MagicDNS e i certificati HTTPS, e assicurati che sulla porta 443 non sia presente nessun\'altra regola \"Serve\".</string>
+    <string name="tailscale_enable_adb">Consenti ADB remoto tramite Tailscale</string>
+    <string name="tailscale_adb_explainer">Aggiunge l\'accessibilità tramite Tailnet per ADB (non tramite la rete internet pubblica). Qualsiasi dispositivo nella tailnet dotato di una chiave ADB autorizzata ottiene un accesso completo alla shell di questa unità principale. Si noti che ADB accetta già connessioni dalla rete locale; disattivare questa funzione non preclude tali connessioni.</string>
+    <string name="tailscale_adb_endpoint">adb connesso %1$s</string>
+    <string name="tailscale_adb_endpoint_copied">Endpoint copiato</string>
+    <string name="toast_tailscale_adb_enabled">Remote ADB abilitato su Tailnet</string>
+    <string name="toast_tailscale_adb_disabled">Remote ADB disabilitato su Tailnet</string>
+    <string name="toast_tailscale_adb_save_failed">Impossibile modificare l\'impostazione ADB remota</string>
+    <string name="camera_mode_option_dilink5">DiLink 5 — Sealion 7 / SA8155P</string>
+    <string name="camera_mode_current_dilink5">Corrente: DiLink 5</string>
+    <string name="camera_mode_option_camera2">Camera2 360 — DiLink 100</string>
+    <string name="camera_mode_current_camera2">Corrente: Camera2 360</string>
+    <string name="camera_dilink5_mapping_title">DiLink 5 ordine Camera</string>
+    <string name="camera_dilink5_mapping_subtitle">Gli ID delle telecamere fisiche sono elencati come anteriore, destra, posteriore, sinistra. Mantenere l\'impostazione \"Auto\", a meno che le anteprime dei dati grezzi (raw) non dimostrino che il veicolo utilizza un ordine diverso.</string>
 </resources>
