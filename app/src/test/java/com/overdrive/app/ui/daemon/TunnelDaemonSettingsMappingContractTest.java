@@ -86,7 +86,16 @@ public class TunnelDaemonSettingsMappingContractTest {
                 "app/src/main/java/com/overdrive/app/ui/fragment/settings/"
                         + "SettingsDaemonsFragment.kt");
 
-        assertTrue(settingsHost.contains("replace(HOST_ID, DaemonsFragment()"));
+        assertTrue(settingsHost.contains("InlinePaneFragment("));
+        assertTrue(settingsHost.contains("0x0F100003, \"settings_daemons_inner\""));
+        assertTrue(settingsHost.contains("override fun createChildFragment() = DaemonsFragment()"));
+
+        String sharedHost = read(
+                "app/src/main/java/com/overdrive/app/ui/fragment/InlinePaneFragment.kt");
+        assertTrue(sharedHost.contains("if (childFragmentManager.findFragmentById(hostId) != null) return"));
+        assertTrue(sharedHost.contains("val child = createChildFragment()"));
+        assertTrue(sharedHost.contains("childFragmentManager.commitNow"));
+        assertTrue(sharedHost.contains("replace(hostId, child, childTag)"));
     }
 
     private static void assertControllerType(String file, String type)
