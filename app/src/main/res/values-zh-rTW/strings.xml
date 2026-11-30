@@ -1613,9 +1613,9 @@
     <string name="toast_safekeep_lock_full">鎖定片段空間已滿——請解鎖部分片段或在 SafeKeep 中提高上限。</string>
     <string name="toast_safekeep_action_failed">SafeKeep 無法執行該操作：%1$s</string>
     <string name="toast_safekeep_open_failed">沒有應用可以開啟此連結</string>
-    <string name="daemons_wifi_auto_enable_title">Wi&amp;#8209;Fi</string>
-    <string name="daemons_wifi_auto_enable_subtitle">立即開啟或關閉 Wi&amp;#8209;Fi。關閉後，OverDrive 的哨兵守護處理程序不會將其重新開啟。</string>
-    <string name="daemons_wifi_auto_enable_save_failed">無法更改 Wi&amp;#8209;Fi 狀態。</string>
+    <string name="daemons_wifi_auto_enable_title">Wi&#8209;Fi</string>
+    <string name="daemons_wifi_auto_enable_subtitle">立即開啟或關閉 Wi&#8209;Fi。關閉後，OverDrive 的哨兵守護處理程序不會將其重新開啟。</string>
+    <string name="daemons_wifi_auto_enable_save_failed">無法更改 Wi&#8209;Fi 狀態。</string>
     <string name="toast_traffic_monitor_persist_failed">已應用，但無法儲存該偏好設定——韌體更新後將失效。</string>
     <string name="toast_token_regenerate_failed">無法更改令牌。未做任何更改，請重試。</string>
     <string name="dashboard_tunnel_failed">隧道錯誤</string>
@@ -1728,7 +1728,7 @@
     <string name="settings_about_vehicle_vin_show_a11y">顯示車輛辨識碼</string>
     <string name="settings_about_vehicle_vin_hide_a11y">隱藏車輛辨識碼</string>
     <string name="settings_about_vehicle_vin_hidden_a11y">車輛辨識碼已隱藏</string>
-    <string name="settings_about_vehicle_loading">正在載入&amp;#8230;</string>
+    <string name="settings_about_vehicle_loading">正在載入&#8230;</string>
     <string name="settings_about_vehicle_unavailable">不可用</string>
     <string name="settings_about_tier_diamond">鑽石</string>
     <string name="settings_about_tier_platinum">鉑金</string>

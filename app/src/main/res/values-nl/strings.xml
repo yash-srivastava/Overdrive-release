@@ -1644,9 +1644,9 @@
     <string name="toast_safekeep_lock_full">De opslagruimte voor vergrendelde clips is vol. Ontgrendel een clip of verhoog de limiet in SafeKeep.</string>
     <string name="toast_safekeep_action_failed">SafeKeep kon deze actie niet uitvoeren: %1$s</string>
     <string name="toast_safekeep_open_failed">Geen app kan deze link openen</string>
-    <string name="daemons_wifi_auto_enable_title">Wi&amp;#8209;Fi</string>
-    <string name="daemons_wifi_auto_enable_subtitle">Schakelt Wi&amp;#8209;Fi direct in of uit. Als Wi&amp;#8209;Fi uit staat, schakelen de bewakingsdaemons van OverDrive het niet opnieuw in.</string>
-    <string name="daemons_wifi_auto_enable_save_failed">De status van Wi&amp;#8209;Fi kon niet worden gewijzigd.</string>
+    <string name="daemons_wifi_auto_enable_title">Wi&#8209;Fi</string>
+    <string name="daemons_wifi_auto_enable_subtitle">Schakelt Wi&#8209;Fi direct in of uit. Als Wi&#8209;Fi uit staat, schakelen de bewakingsdaemons van OverDrive het niet opnieuw in.</string>
+    <string name="daemons_wifi_auto_enable_save_failed">De status van Wi&#8209;Fi kon niet worden gewijzigd.</string>
     <string name="toast_traffic_monitor_persist_failed">Toegepast, maar de instelling kon niet worden opgeslagen. Deze gaat verloren bij een firmware-update.</string>
     <string name="toast_token_regenerate_failed">Het token kon niet worden gewijzigd. Er is niets veranderd. Probeer het opnieuw.</string>
     <string name="dashboard_tunnel_failed">Tunnelfout</string>
@@ -1759,7 +1759,7 @@
     <string name="settings_about_vehicle_vin_show_a11y">VIN tonen</string>
     <string name="settings_about_vehicle_vin_hide_a11y">VIN verbergen</string>
     <string name="settings_about_vehicle_vin_hidden_a11y">VIN verborgen</string>
-    <string name="settings_about_vehicle_loading">Laden&amp;#8230;</string>
+    <string name="settings_about_vehicle_loading">Laden&#8230;</string>
     <string name="settings_about_vehicle_unavailable">Niet beschikbaar</string>
     <string name="settings_about_tier_hall_of_fame">Eregalerij</string>
     <string name="settings_about_tier_diamond">Diamant</string>
