@@ -59,119 +59,43 @@ public class QualitySettingsApiHandler {
      * @return true if handled
      */
     public static boolean handle(String method, String path, String body, OutputStream out) throws Exception {
-        if (path.equals("/api/settings/quality") && method.equals("GET")) {
-            sendQualitySettings(out);
-            return true;
-        }
-        if (path.equals("/api/settings/quality") && method.equals("POST")) {
-            handleQualitySettingsPost(out, body);
-            return true;
-        }
-        // SOTA: Storage limit settings
-        if (path.equals("/api/settings/storage") && method.equals("GET")) {
-            sendStorageSettings(out);
-            return true;
-        }
-        if (path.equals("/api/settings/storage") && method.equals("POST")) {
-            handleStorageSettingsPost(out, body);
-            return true;
-        }
-        // SOTA: Unified config endpoint for cross-UID sync (proximityGuard, recording, streaming)
-        if (path.equals("/api/settings/unified") && method.equals("GET")) {
-            sendUnifiedConfig(out);
-            return true;
-        }
-        if (path.equals("/api/settings/unified") && method.equals("POST")) {
-            handleUnifiedConfigPost(out, body);
-            return true;
-        }
-        // Telemetry overlay settings
-        if (path.equals("/api/settings/telemetry-overlay") && method.equals("GET")) {
-            sendTelemetryOverlaySettings(out);
-            return true;
-        }
-        if (path.equals("/api/settings/telemetry-overlay") && method.equals("POST")) {
-            handleTelemetryOverlayPost(out, body);
-            return true;
-        }
-        // Audio recording toggle (mic capture in app process, muxed into clips)
-        if (path.equals("/api/settings/audio-recording") && method.equals("GET")) {
-            sendAudioRecordingSettings(out);
-            return true;
-        }
-        if (path.equals("/api/settings/audio-recording") && method.equals("POST")) {
-            handleAudioRecordingPost(out, body);
-            return true;
-        }
-        // Place tagging (reverse geocoding) — per-flow split so dashcam and
-        // surveillance can be enabled independently. GET returns the full
-        // schema; POST accepts a flow-keyed delta (recording / surveillance
-        // / advanced sub-objects).
-        if (path.equals("/api/settings/geocoding") && method.equals("GET")) {
-            sendGeocodingSettings(out);
-            return true;
-        }
-        if (path.equals("/api/settings/geocoding") && method.equals("POST")) {
-            handleGeocodingPost(out, body);
-            return true;
-        }
-        // Recording composition layout (standard 360 mosaic / dashcam)
-        if (path.equals("/api/settings/recording-layout") && method.equals("GET")) {
-            sendRecordingLayoutSettings(out);
-            return true;
-        }
-        if (path.equals("/api/settings/recording-layout") && method.equals("POST")) {
-            handleRecordingLayoutPost(out, body);
-            return true;
-        }
-        // Sentry (surveillance) composition layout — independent of the
-        // dashcam layout above so sentry and dashcam can use different layouts.
-        if (path.equals("/api/settings/surveillance-layout") && method.equals("GET")) {
-            sendSurveillanceLayoutSettings(out);
-            return true;
-        }
-        if (path.equals("/api/settings/surveillance-layout") && method.equals("POST")) {
-            handleSurveillanceLayoutPost(out, body);
-            return true;
-        }
-        // Shared native/WebUI dashboard range headline choice.
-        if (path.equals("/api/settings/range-display") && method.equals("GET")) {
-            sendRangeDisplay(out);
-            return true;
-        }
-        if (path.equals("/api/settings/range-display") && method.equals("POST")) {
-            handleRangeDisplayPost(out, body);
-            return true;
-        }
-        // Web-shell appearance (theme picker shipped on every page).
-        // Same UnifiedConfigManager-backed pattern as the rest of /api/settings.
-        if (path.equals("/api/settings/appearance") && method.equals("GET")) {
-            sendAppearance(out);
-            return true;
-        }
-        if (path.equals("/api/settings/appearance") && method.equals("POST")) {
-            handleAppearancePost(out, body);
-            return true;
-        }
-        // Floating status-pill controls shared by the Android settings screen and WebUI.
-        if (path.equals("/api/settings/status-overlay") && method.equals("GET")) {
-            sendStatusOverlaySettings(out);
-            return true;
-        }
-        if (path.equals("/api/settings/status-overlay") && method.equals("POST")) {
-            handleStatusOverlayPost(out, body);
-            return true;
-        }
-        // Telegram bot status — used by the surveillance settings UI to
-        // grey-out the per-tier filter toggles when the bot isn\'t paired,
-        // so the user understands why the toggles do nothing instead of
-        // silently configuring a feature that can never fire.
-        if (path.equals("/api/settings/telegram-status") && method.equals("GET")) {
-            sendTelegramStatus(out);
-            return true;
-        }
         if (path.equals("/api/settings/logging")) {
             return LogsApiHandler.handleLevel(method, body, out);
+        }
+        if (method.equals("GET")) {
+            switch (path) {
+                case "/api/settings/quality": sendQualitySettings(out); break;
+                case "/api/settings/storage": sendStorageSettings(out); break;
+                case "/api/settings/unified": sendUnifiedConfig(out); break;
+                case "/api/settings/telemetry-overlay": sendTelemetryOverlaySettings(out); break;
+                case "/api/settings/audio-recording": sendAudioRecordingSettings(out); break;
+                case "/api/settings/geocoding": sendGeocodingSettings(out); break;
+                case "/api/settings/recording-layout": sendLayoutSettings(out, false); break;
+                case "/api/settings/surveillance-layout": sendLayoutSettings(out, true); break;
+                case "/api/settings/range-display": sendRangeDisplay(out); break;
+                case "/api/settings/appearance": sendAppearance(out); break;
+                case "/api/settings/status-overlay": sendStatusOverlaySettings(out); break;
+                case "/api/settings/telegram-status": sendTelegramStatus(out); break;
+                default: return false;
+            }
+            return true;
+        }
+        if (method.equals("POST")) {
+            switch (path) {
+                case "/api/settings/quality": handleQualitySettingsPost(out, body); break;
+                case "/api/settings/storage": handleStorageSettingsPost(out, body); break;
+                case "/api/settings/unified": handleUnifiedConfigPost(out, body); break;
+                case "/api/settings/telemetry-overlay": handleTelemetryOverlayPost(out, body); break;
+                case "/api/settings/audio-recording": handleAudioRecordingPost(out, body); break;
+                case "/api/settings/geocoding": handleGeocodingPost(out, body); break;
+                case "/api/settings/recording-layout": handleLayoutPost(out, body, false); break;
+                case "/api/settings/surveillance-layout": handleLayoutPost(out, body, true); break;
+                case "/api/settings/range-display": handleRangeDisplayPost(out, body); break;
+                case "/api/settings/appearance": handleAppearancePost(out, body); break;
+                case "/api/settings/status-overlay": handleStatusOverlayPost(out, body); break;
+                default: return false;
+            }
+            return true;
         }
         return false;
     }
@@ -583,15 +507,7 @@ public class QualitySettingsApiHandler {
         try {
             File unifiedFile = new File(UNIFIED_CONFIG_FILE);
             if (RemovableStorageFs.exists(unifiedFile)) {
-                BufferedReader reader = new BufferedReader(new FileReader(unifiedFile));
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    sb.append(line);
-                }
-                reader.close();
-                
-                JSONObject config = new JSONObject(sb.toString());
+                JSONObject config = readSettingsFile(unifiedFile);
                 // (never the device secret: it's the login code, and loopback callers get here without one)
                 JSONObject auth = config.optJSONObject("auth");
                 if (auth != null) auth.remove("deviceSecret");
@@ -612,11 +528,7 @@ public class QualitySettingsApiHandler {
                 streaming.put("quality", StreamingApiHandler.getStreamingQuality());
                 config.put("streaming", streaming);
                 
-                JSONObject proximityGuard = new JSONObject();
-                proximityGuard.put("triggerLevel", "RED");
-                proximityGuard.put("preRecordSeconds", 5);
-                proximityGuard.put("postRecordSeconds", 10);
-                config.put("proximityGuard", proximityGuard);
+                config.put("proximityGuard", defaultProximityGuard());
                 
                 response.put("config", config);
                 response.put("lastModified", System.currentTimeMillis());
@@ -625,17 +537,32 @@ public class QualitySettingsApiHandler {
             CameraDaemon.log("sendUnifiedConfig: Error reading config: " + e.getMessage());
             // Return minimal default
             JSONObject config = new JSONObject();
-            JSONObject proximityGuard = new JSONObject();
-            proximityGuard.put("triggerLevel", "RED");
-            proximityGuard.put("preRecordSeconds", 5);
-            proximityGuard.put("postRecordSeconds", 10);
-            config.put("proximityGuard", proximityGuard);
+            config.put("proximityGuard", defaultProximityGuard());
             response.put("config", config);
         }
         
         HttpResponse.sendJson(out, response.toString());
     }
     
+    private static JSONObject defaultProximityGuard() throws Exception {
+        JSONObject proximityGuard = new JSONObject();
+        proximityGuard.put("triggerLevel", "RED");
+        proximityGuard.put("preRecordSeconds", 5);
+        proximityGuard.put("postRecordSeconds", 10);
+        return proximityGuard;
+    }
+
+    private static JSONObject readSettingsFile(File file) throws Exception {
+        StringBuilder contents = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new FileReader(file))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                contents.append(line);
+            }
+        }
+        return new JSONObject(contents.toString());
+    }
+
     /**
      * Handle unified config POST - updates a specific section.
      * Body format: { "section": "proximityGuard", "data": { ... } }
@@ -1146,9 +1073,7 @@ public class QualitySettingsApiHandler {
         response.put("success", true);
         
         // Read from unified config for cross-UID sync
-        String currentBitrate = recordingBitrate;
         String currentCodec = recordingCodec;
-        String currentRecQuality = recordingQuality;
         String currentStreamQuality = StreamingApiHandler.getStreamingQuality();
         long lastModified = System.currentTimeMillis();
         
@@ -1157,15 +1082,7 @@ public class QualitySettingsApiHandler {
             if (RemovableStorageFs.exists(unifiedFile)) {
                 lastModified = RemovableStorageFs.lastModified(unifiedFile);
                 
-                BufferedReader reader = new BufferedReader(new FileReader(unifiedFile));
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    sb.append(line);
-                }
-                reader.close();
-                
-                JSONObject unified = new JSONObject(sb.toString());
+                JSONObject unified = readSettingsFile(unifiedFile);
                 
                 JSONObject recording = unified.optJSONObject("recording");
                 if (recording != null) {
@@ -1181,29 +1098,19 @@ public class QualitySettingsApiHandler {
                     String fileTier = recording.optString("recordingQuality",
                         recording.optString("quality", ""));
                     if (isKnownTier(fileTier)) {
-                        currentRecQuality = fileTier;
                         recordingQuality = fileTier;
                         recordingBitrate = fileTier;
                     } else if (recording.has("bitrate")) {
                         String fileBitrate = recording.optString("bitrate", "").toUpperCase(Locale.ROOT);
-                        String tier;
-                        switch (fileBitrate) {
-                            case "LOW":    tier = "ECONOMY"; break;
-                            case "MEDIUM": tier = "STANDARD"; break;
-                            case "HIGH":   tier = "HIGH"; break;
-                            default:       tier = ""; break;
-                        }
+                        String tier = legacyBitrateTier(fileBitrate, "");
                         if (!tier.isEmpty()) {
-                            currentRecQuality = tier;
                             recordingQuality = tier;
                             recordingBitrate = tier;
                         }
                     } else if (!fileTier.isEmpty()) {
-                        currentRecQuality = "STANDARD";
                         recordingQuality = "STANDARD";
                         recordingBitrate = "STANDARD";
                     }
-                    currentBitrate = recordingBitrate;
                 }
                 
                 JSONObject streaming = unified.optJSONObject("streaming");
@@ -1504,9 +1411,7 @@ public class QualitySettingsApiHandler {
             String pendingQuality = null;
             if (settings.has("recordingQuality")) {
                 String tier = settings.getString("recordingQuality").toUpperCase(Locale.ROOT);
-                if (tier.equals("ECONOMY") || tier.equals("STANDARD")
-                        || tier.equals("HIGH") || tier.equals("PREMIUM")
-                        || tier.equals("MAX")) {
+                if (isKnownTier(tier)) {
                     pendingQuality = tier;
                     recordingQuality = tier;
                     CameraDaemon.log("Recording quality set to: " + tier);
@@ -1524,13 +1429,7 @@ public class QualitySettingsApiHandler {
             // directly going forward; this branch only catches old clients.
             if (pendingQuality == null && settings.has("recordingBitrate")) {
                 String legacy = settings.getString("recordingBitrate").toUpperCase(Locale.ROOT);
-                String tier;
-                switch (legacy) {
-                    case "LOW":    tier = "ECONOMY"; break;
-                    case "MEDIUM": tier = "STANDARD"; break;
-                    case "HIGH":   tier = "HIGH"; break;
-                    default:       tier = "STANDARD"; break;
-                }
+                String tier = legacyBitrateTier(legacy, "STANDARD");
                 CameraDaemon.log("Legacy recordingBitrate=" + legacy + " → recordingQuality=" + tier);
                 pendingQuality = tier;
                 recordingQuality = tier;
@@ -1833,15 +1732,7 @@ public class QualitySettingsApiHandler {
         try {
             File unifiedFile = new File(UNIFIED_CONFIG_FILE);
             if (RemovableStorageFs.exists(unifiedFile)) {
-                BufferedReader reader = new BufferedReader(new FileReader(unifiedFile));
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    sb.append(line);
-                }
-                reader.close();
-                
-                JSONObject unified = new JSONObject(sb.toString());
+                JSONObject unified = readSettingsFile(unifiedFile);
                 
                 JSONObject recording = unified.optJSONObject("recording");
                 if (recording != null) {
@@ -1855,12 +1746,7 @@ public class QualitySettingsApiHandler {
                         CameraDaemon.log("Restored recording tier from unified: " + tier);
                     } else if (recording.has("bitrate")) {
                         String legacyBitrate = recording.getString("bitrate").toUpperCase(Locale.ROOT);
-                        switch (legacyBitrate) {
-                            case "LOW":    tier = "ECONOMY"; break;
-                            case "MEDIUM": tier = "STANDARD"; break;
-                            case "HIGH":   tier = "HIGH"; break;
-                            default:       tier = ""; break;
-                        }
+                        tier = legacyBitrateTier(legacyBitrate, "");
                         if (!tier.isEmpty()) {
                             recordingQuality = tier;
                             recordingBitrate = tier;
@@ -1900,15 +1786,7 @@ public class QualitySettingsApiHandler {
             File file = new File(LEGACY_SETTINGS_FILE);
             CameraDaemon.log("Loading settings from legacy: " + LEGACY_SETTINGS_FILE + " (exists=" + RemovableStorageFs.exists(file) + ")");
             if (RemovableStorageFs.exists(file)) {
-                BufferedReader reader = new BufferedReader(new FileReader(file));
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    sb.append(line);
-                }
-                reader.close();
-                
-                JSONObject settings = new JSONObject(sb.toString());
+                JSONObject settings = readSettingsFile(file);
                 
                 // Canonical recordingQuality first; fall back to legacy bitrate.
                 if (settings.has("recordingQuality")) {
@@ -1919,13 +1797,7 @@ public class QualitySettingsApiHandler {
                     }
                 } else if (settings.has("recordingBitrate")) {
                     String bitrate = settings.getString("recordingBitrate").toUpperCase(Locale.ROOT);
-                    String tier;
-                    switch (bitrate) {
-                        case "LOW":    tier = "ECONOMY"; break;
-                        case "MEDIUM": tier = "STANDARD"; break;
-                        case "HIGH":   tier = "HIGH"; break;
-                        default:       tier = ""; break;
-                    }
+                    String tier = legacyBitrateTier(bitrate, "");
                     if (!tier.isEmpty()) {
                         recordingQuality = tier;
                         recordingBitrate = tier;
@@ -2006,14 +1878,18 @@ public class QualitySettingsApiHandler {
     @Deprecated
     public static void setRecordingBitrate(String bitrate) {
         if (bitrate == null) return;
-        String tier;
-        switch (bitrate.toUpperCase(Locale.ROOT)) {
-            case "LOW":    tier = "ECONOMY"; break;
-            case "MEDIUM": tier = "STANDARD"; break;
-            case "HIGH":   tier = "HIGH"; break;
-            default:       tier = "STANDARD"; break;
-        }
+        String tier = legacyBitrateTier(bitrate.toUpperCase(Locale.ROOT), "STANDARD");
         setRecordingQuality(tier);
+    }
+
+    /** Translate upper-case legacy bitrates; the caller chooses the unknown-value fallback. */
+    static String legacyBitrateTier(String bitrate, String fallback) {
+        switch (bitrate) {
+            case "LOW": return "ECONOMY";
+            case "MEDIUM": return "STANDARD";
+            case "HIGH": return "HIGH";
+            default: return fallback;
+        }
     }
 
     /** Validates a tier name without depending on the enum class (this
@@ -2239,141 +2115,81 @@ public class QualitySettingsApiHandler {
         HttpResponse.sendJson(out, response.toString());
     }
 
-    /**
-     * GET /api/settings/recording-layout — read the recording composition
-     * layout ("standard" 360 mosaic, default, or "dashcam": forward view on
-     * top with 360 left/rear/right below). Recordings only.
-     */
-    private static void sendRecordingLayoutSettings(OutputStream out) throws Exception {
+    /** Read either layout; unset sentry settings inherit the recording layout. */
+    private static void sendLayoutSettings(OutputStream out, boolean sentry) throws Exception {
+        JSONObject surveillance = sentry
+            ? com.overdrive.app.config.UnifiedConfigManager.getSurveillance() : null;
         JSONObject recording = com.overdrive.app.config.UnifiedConfigManager.getRecording();
-        com.overdrive.app.camera.ResolvedCameraConfig camera =
-            com.overdrive.app.camera.CameraConfigResolver.resolve();
-        int windshieldCameraId = camera.getDirectCameraIdForRole(
-            com.overdrive.app.camera.CameraRole.WINDSHIELD);
-        JSONObject response = new JSONObject();
-        response.put("success", true);
-        response.put("layout", recording.optString("recordingLayout", "standard"));
-        response.put("dashcamUseWindshield", recording.optBoolean("dashcamUseWindshield", false));
-        response.put("windshieldAvailable", windshieldCameraId >= 0);
-        response.put("windshieldCameraId", windshieldCameraId);
-        HttpResponse.sendJson(out, response.toString());
+        int windshieldCameraId = windshieldCameraId();
+        HttpResponse.sendJson(out, layoutSettingsView(recording, surveillance, windshieldCameraId).toString());
     }
 
-    /**
-     * POST /api/settings/recording-layout — set the recording layout.
-     * Hot-applies to the live recorder via the pipeline (gated GPU uniform,
-     * no recompile) and persists for daemon restarts / later recorders.
-     */
-    private static void handleRecordingLayoutPost(OutputStream out, String body) throws Exception {
+    /** A null surveillance section selects the recording-only view. */
+    static JSONObject layoutSettingsView(JSONObject recording, JSONObject surveillance,
+            int windshieldCameraId) throws Exception {
+        String layout = recording.optString("recordingLayout", "standard");
+        boolean useWindshield = recording.optBoolean("dashcamUseWindshield", false);
+        if (surveillance != null) {
+            layout = surveillance.optString("recordingLayout", layout);
+            if (surveillance.has("useWindshield")) {
+                useWindshield = surveillance.optBoolean("useWindshield", false);
+            }
+        }
+        return layoutResponse(layout, useWindshield, windshieldCameraId);
+    }
+
+    /** Persist and hot-apply only the requested flow's composition settings. */
+    private static void handleLayoutPost(OutputStream out, String body, boolean sentry) throws Exception {
         try {
             JSONObject settings = new JSONObject(body);
-            String layout = "dashcam".equals(settings.optString("layout", "standard"))
-                ? "dashcam" : "standard";
-            com.overdrive.app.camera.ResolvedCameraConfig camera =
-                com.overdrive.app.camera.CameraConfigResolver.resolve();
-            int windshieldCameraId = camera.getDirectCameraIdForRole(
-                com.overdrive.app.camera.CameraRole.WINDSHIELD);
-            boolean windshieldAvailable = windshieldCameraId >= 0;
+            boolean dashcam = "dashcam".equals(settings.optString("layout", "standard"));
+            String layout = dashcam ? "dashcam" : "standard";
+            int windshieldCameraId = windshieldCameraId();
             boolean useWindshield = settings.optBoolean("dashcamUseWindshield", false)
-                && windshieldAvailable;
+                && windshieldCameraId >= 0;
 
             JSONObject delta = new JSONObject();
             delta.put("recordingLayout", layout);
-            delta.put("dashcamUseWindshield", useWindshield);
-            com.overdrive.app.config.UnifiedConfigManager.setRecording(delta);
-
-            com.overdrive.app.surveillance.GpuSurveillancePipeline pipeline =
-                CameraDaemon.getGpuPipeline();
-            if (pipeline != null) {
-                pipeline.setRecordingLayout("dashcam".equals(layout) ? 1 : 0);
-                pipeline.setDashcamUseWindshield(useWindshield);
+            if (sentry) {
+                delta.put("useWindshield", useWindshield);
+                com.overdrive.app.config.UnifiedConfigManager.setSurveillance(delta);
+            } else {
+                delta.put("dashcamUseWindshield", useWindshield);
+                com.overdrive.app.config.UnifiedConfigManager.setRecording(delta);
             }
 
-            JSONObject response = new JSONObject();
-            response.put("success", true);
-            response.put("layout", layout);
-            response.put("dashcamUseWindshield", useWindshield);
-            response.put("windshieldAvailable", windshieldAvailable);
-            response.put("windshieldCameraId", windshieldCameraId);
-            HttpResponse.sendJson(out, response.toString());
+            GpuSurveillancePipeline pipeline = CameraDaemon.getGpuPipeline();
+            if (pipeline != null) {
+                if (sentry) {
+                    pipeline.setSurveillanceRecordingLayout(dashcam ? 1 : 0);
+                    pipeline.setSurveillanceUseWindshield(useWindshield);
+                } else {
+                    pipeline.setRecordingLayout(dashcam ? 1 : 0);
+                    pipeline.setDashcamUseWindshield(useWindshield);
+                }
+            }
+            HttpResponse.sendJson(out, layoutResponse(layout, useWindshield, windshieldCameraId).toString());
         } catch (Exception e) {
-            CameraDaemon.log("Error setting recording layout: " + e.getMessage());
+            CameraDaemon.log("Error setting " + (sentry ? "surveillance" : "recording")
+                + " layout: " + e.getMessage());
             HttpResponse.sendJsonError(out, e.getMessage());
         }
     }
 
-    /**
-     * GET /api/settings/surveillance-layout — read the SENTRY composition
-     * layout ("standard" 360 mosaic, default, or "dashcam"). Independent of the
-     * dashcam recording-layout. When the sentry keys are unset we fall back to
-     * the dashcam values so existing installs keep their current sentry
-     * appearance until the user explicitly diverges.
-     */
-    private static void sendSurveillanceLayoutSettings(OutputStream out) throws Exception {
-        JSONObject surveillance = com.overdrive.app.config.UnifiedConfigManager.getSurveillance();
-        JSONObject recording = com.overdrive.app.config.UnifiedConfigManager.getRecording();
-        com.overdrive.app.camera.ResolvedCameraConfig camera =
-            com.overdrive.app.camera.CameraConfigResolver.resolve();
-        int windshieldCameraId = camera.getDirectCameraIdForRole(
+    private static int windshieldCameraId() {
+        return CameraConfigResolver.resolve().getDirectCameraIdForRole(
             com.overdrive.app.camera.CameraRole.WINDSHIELD);
-        String layout = surveillance.optString("recordingLayout",
-            recording.optString("recordingLayout", "standard"));
-        boolean useWindshield = surveillance.has("useWindshield")
-            ? surveillance.optBoolean("useWindshield", false)
-            : recording.optBoolean("dashcamUseWindshield", false);
+    }
+
+    private static JSONObject layoutResponse(String layout, boolean useWindshield,
+            int windshieldCameraId) throws Exception {
         JSONObject response = new JSONObject();
         response.put("success", true);
         response.put("layout", layout);
         response.put("dashcamUseWindshield", useWindshield);
         response.put("windshieldAvailable", windshieldCameraId >= 0);
         response.put("windshieldCameraId", windshieldCameraId);
-        HttpResponse.sendJson(out, response.toString());
-    }
-
-    /**
-     * POST /api/settings/surveillance-layout — set the sentry layout. Hot-
-     * applies to the live recorder (only while in surveillance mode) via the
-     * pipeline and persists under surveillance.* for daemon restarts / later
-     * recorders. Mirrors {@link #handleRecordingLayoutPost} for the dashcam
-     * flow; the request/response use the same {@code dashcamUseWindshield}
-     * key so the web layer can reuse the recording-layout client code.
-     */
-    private static void handleSurveillanceLayoutPost(OutputStream out, String body) throws Exception {
-        try {
-            JSONObject settings = new JSONObject(body);
-            String layout = "dashcam".equals(settings.optString("layout", "standard"))
-                ? "dashcam" : "standard";
-            com.overdrive.app.camera.ResolvedCameraConfig camera =
-                com.overdrive.app.camera.CameraConfigResolver.resolve();
-            int windshieldCameraId = camera.getDirectCameraIdForRole(
-                com.overdrive.app.camera.CameraRole.WINDSHIELD);
-            boolean windshieldAvailable = windshieldCameraId >= 0;
-            boolean useWindshield = settings.optBoolean("dashcamUseWindshield", false)
-                && windshieldAvailable;
-
-            JSONObject delta = new JSONObject();
-            delta.put("recordingLayout", layout);
-            delta.put("useWindshield", useWindshield);
-            com.overdrive.app.config.UnifiedConfigManager.setSurveillance(delta);
-
-            com.overdrive.app.surveillance.GpuSurveillancePipeline pipeline =
-                CameraDaemon.getGpuPipeline();
-            if (pipeline != null) {
-                pipeline.setSurveillanceRecordingLayout("dashcam".equals(layout) ? 1 : 0);
-                pipeline.setSurveillanceUseWindshield(useWindshield);
-            }
-
-            JSONObject response = new JSONObject();
-            response.put("success", true);
-            response.put("layout", layout);
-            response.put("dashcamUseWindshield", useWindshield);
-            response.put("windshieldAvailable", windshieldAvailable);
-            response.put("windshieldCameraId", windshieldCameraId);
-            HttpResponse.sendJson(out, response.toString());
-        } catch (Exception e) {
-            CameraDaemon.log("Error setting surveillance layout: " + e.getMessage());
-            HttpResponse.sendJsonError(out, e.getMessage());
-        }
+        return response;
     }
 
     /**
