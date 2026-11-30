@@ -130,23 +130,7 @@ public final class LocationSidecarWriter {
             // geo write nothing (identical to the pre-feature shape).
             boolean geoOk = isGeocodingEnabledForFlow(flow)
                     && effectiveStart != null && effectiveStart.hasFix();
-            if (!geoOk) {
-                if (dashcam || lens != null || grid != null) {
-                    JSONObject layoutOnly = new JSONObject();
-                    layoutOnly.put("version", 3);
-                    if (dashcam) layoutOnly.put("layout", layout);
-                    if (lens != null) layoutOnly.put("lens", lens);
-                    if (grid != null) layoutOnly.put(com.overdrive.app.surveillance.LensTag.GRID, grid);
-                    writeJsonAtomic(mp4File, layoutOnly);
-                    try {
-                        com.overdrive.app.server.RecordingsIndex.getInstance().upsert(mp4File);
-                    } catch (Throwable t) {
-                        logger.warn("Index upsert after layout sidecar write failed for "
-                                + mp4File.getName() + ": " + t.getMessage());
-                    }
-                }
-                return;
-            }
+            if (!geoOk && !dashcam && lens == null && grid == null) return;
 
             // ---- JSON sidecar (v3-compatible subset) ----
             JSONObject root = new JSONObject();
@@ -157,30 +141,33 @@ public final class LocationSidecarWriter {
             // durationMs unknown to this writer — the recorder owns it.
             // Readers tolerate absence; if a sentry reader tries
             // durationMs/0 they'll just get the default.
-            JSONObject geo = new JSONObject();
-            geo.put("start", effectiveStart.toJson());
-            // For cam_*/proximity_* clips we don't have a "peak" event
-            // (no actor tracking) — capture the recording-end fix as
-            // {@code geo.end} so e.g. a long dashcam clip carries the
-            // trip-end coordinate.
-            GeoSnapshot endGeo = GeoSnapshot.capture(0L);
-            if (endGeo.hasFix()) {
-                geo.put("end", endGeo.toJson());
+            if (geoOk) {
+                JSONObject geo = new JSONObject();
+                geo.put("start", effectiveStart.toJson());
+                // For cam_*/proximity_* clips we don't have a "peak" event
+                // (no actor tracking) — capture the recording-end fix as
+                // {@code geo.end} so e.g. a long dashcam clip carries the
+                // trip-end coordinate.
+                GeoSnapshot endGeo = GeoSnapshot.capture(0L);
+                if (endGeo.hasFix()) {
+                    geo.put("end", endGeo.toJson());
+                }
+                root.put("geo", geo);
             }
-            root.put("geo", geo);
 
             writeJsonAtomic(mp4File, root);
 
-            // Re-upsert the index so the just-written geo.start (and any
-            // geo.end) lands in /api/recordings without waiting on the
-            // FileObserver to spot the sidecar mtime change. The
-            // SidecarGeoUpdater's later mergePlace fires its own upsert.
+            // Re-upsert the index so the just-written metadata lands in
+            // /api/recordings without waiting on the FileObserver.
+            // The SidecarGeoUpdater's later mergePlace fires its own upsert.
             try {
                 com.overdrive.app.server.RecordingsIndex.getInstance().upsert(mp4File);
             } catch (Throwable t) {
-                logger.warn("Index upsert after geo sidecar write failed for "
-                        + mp4File.getName() + ": " + t.getMessage());
+                logger.warn("Index upsert after " + (geoOk ? "geo" : "layout")
+                        + " sidecar write failed for " + mp4File.getName() + ": " + t.getMessage());
             }
+
+            if (!geoOk) return;
 
             // ---- SRT prefix (location label at t=0 only) ----
             // Mirrors sentry: cache-only resolve, frozen-at-write. A
