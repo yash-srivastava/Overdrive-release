@@ -1375,7 +1375,6 @@
     <string name="projection_preset_right">右半分</string>
     <string name="projection_preset_center">中央揃え</string>
     <string name="projection_lock_aspect">クラスターの側面を維持する</string>
-    <string name="dashboard_modern_vehicle_status">車両ステータス</string>
     <string name="vehicle_dialog_detection">検出: %1$s</string>
     <string name="vehicle_dialog_detection_auto">自動</string>
     <string name="vehicle_dialog_detection_manual">手動</string>

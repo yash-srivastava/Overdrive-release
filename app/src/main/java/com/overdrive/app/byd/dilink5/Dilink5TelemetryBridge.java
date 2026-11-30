@@ -28,6 +28,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class Dilink5TelemetryBridge {
     public static final String TELEMETRY_COMMAND = "DILINK5_TELEMETRY";
     public static final String EVENT_COMMAND = "DILINK5_VEHICLE_EVENT";
+    public static final String POWER_EVENT = "enginePower";
 
     private static final DaemonLogger logger =
             DaemonLogger.getInstance("Dilink5TelemetryBridge");
@@ -43,6 +44,8 @@ public final class Dilink5TelemetryBridge {
             new AtomicReference<>();
     private static final LinkedBlockingDeque<JSONObject> pendingEvents =
             new LinkedBlockingDeque<>(128);
+    // Latest-only power sample, kept out of the event queue so it never pushes out real events.
+    private static final AtomicReference<JSONObject> pendingPower = new AtomicReference<>();
     private static final Object eventEnqueueLock = new Object();
     private static final AtomicBoolean drainScheduled = new AtomicBoolean();
     private static final ScheduledExecutorService io =
@@ -207,12 +210,32 @@ public final class Dilink5TelemetryBridge {
         }
     }
 
+    /** Sealion 7 live power, kW. Shares the event numbering, so it is sent after queued events. */
+    public static void publishPower(int kw) {
+        if (!isActiveProcess()) return;
+        try {
+            synchronized (eventEnqueueLock) {
+                JSONObject request = baseRequest(
+                        EVENT_COMMAND, eventSequence.incrementAndGet());
+                request.put("event", POWER_EVENT);
+                request.put("area", 0);
+                request.put("value", kw);
+                active = true;
+                pendingPower.set(request);
+            }
+            scheduleDrain(0L);
+        } catch (Exception e) {
+            logger.debug("Power sample encode failed: " + e.getMessage());
+        }
+    }
+
     public static void stop() {
         active = false;
         lifecycleGeneration.incrementAndGet();
         closeSocket();
         pendingTelemetry.set(null);
         pendingEvents.clear();
+        pendingPower.set(null);
     }
 
     private static JSONObject baseRequest(String command, long sequence)
@@ -253,6 +276,16 @@ public final class Dilink5TelemetryBridge {
                     continue;
                 }
 
+                // A failed power sample is dropped: the next one is a second away.
+                JSONObject power = pendingPower.getAndSet(null);
+                if (power != null) {
+                    if (!send(power, generation)) {
+                        retry = isLifecycleActive(generation);
+                        break;
+                    }
+                    continue;
+                }
+
                 JSONObject telemetry = pendingTelemetry.getAndSet(null);
                 if (telemetry == null) break;
                 if (!send(telemetry, generation)) {
@@ -266,7 +299,8 @@ public final class Dilink5TelemetryBridge {
             }
         } finally {
             drainScheduled.set(false);
-            if (active && (!pendingEvents.isEmpty() || pendingTelemetry.get() != null)) {
+            if (active && (!pendingEvents.isEmpty() || pendingTelemetry.get() != null
+                    || pendingPower.get() != null)) {
                 scheduleDrain(retry ? 1000L : 0L);
             }
         }

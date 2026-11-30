@@ -1385,7 +1385,6 @@
     <string name="projection_preset_right">Rechte Hälfte</string>
     <string name="projection_preset_center">Zentriert</string>
     <string name="projection_lock_aspect">Cluster-Aspekt behalten</string>
-    <string name="dashboard_modern_vehicle_status">Fahrzeugstatus</string>
     <string name="vehicle_dialog_detection">Erkennung: %1$s</string>
     <string name="vehicle_dialog_detection_auto">Automatisch</string>
     <string name="vehicle_dialog_detection_manual">Manuell</string>

@@ -45,7 +45,7 @@ class GlassSeatsView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
     private var more = 0
     private val lines = Array(PILLS) { arrayOf("", "") }
     private var moreText = ""
-    private var header = TITLE
+    private var header = gs(com.overdrive.app.R.string.glass_w_seats)
     private var failLine = ""
     private val emptyA: String
     private val emptyB: String
@@ -96,8 +96,8 @@ class GlassSeatsView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
     private val keyShaders = GlassKeyShaders()
 
     init {
-        emptyA = ellipsize(EMPTY_A, EMPTY_W, emptyP)
-        emptyB = ellipsize(EMPTY_B, EMPTY_W, noteP)
+        emptyA = ellipsize(gs(com.overdrive.app.R.string.glass_seats_empty), EMPTY_W, emptyP)
+        emptyB = ellipsize(gs(com.overdrive.app.R.string.glass_seats_empty_hint), EMPTY_W, noteP)
     }
 
     private val blocked get() = state.blocked || env.driving
@@ -136,15 +136,15 @@ class GlassSeatsView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
 
     private fun refreshHeader() {
         shownBlocked = blocked
-        header = ellipsize(if (shownBlocked) hint(state.blockReason) else TITLE, headW(), head)
+        header = ellipsize(if (shownBlocked) hint(state.blockReason) else gs(com.overdrive.app.R.string.glass_w_seats), headW(), head)
     }
 
     // the daemon's reason codes read as a short hint; any other text shows as it is
     private fun hint(reason: String?): String {
         val why = reason?.trim().orEmpty()
         return when {
-            why == "gear_unknown" || why == "speed_unknown" || why == "state_unknown" -> "Waiting for the car"
-            why.isEmpty() || why.all { it in 'a'..'z' || it == '_' } -> "Park to change seats"
+            why == "gear_unknown" || why == "speed_unknown" || why == "state_unknown" -> gs(com.overdrive.app.R.string.glass_seats_waiting)
+            why.isEmpty() || why.all { it in 'a'..'z' || it == '_' } -> gs(com.overdrive.app.R.string.glass_seats_park)
             else -> why
         }
     }
@@ -164,7 +164,7 @@ class GlassSeatsView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
         val l = lines[i]
         val e = state.entries.getOrNull(i)
         if (e == null || i >= shown) { l[0] = ""; l[1] = ""; return }
-        val words = e.name.trim().ifEmpty { "Seat position" }.split(SPACES)
+        val words = e.name.trim().ifEmpty { gs(com.overdrive.app.R.string.glass_seats_unnamed) }.split(SPACES)
         var a = ""; var idx = 0
         while (idx < words.size) {
             val t = if (a.isEmpty()) words[idx] else "$a ${words[idx]}"
@@ -485,9 +485,6 @@ class GlassSeatsView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
         private const val FAIL_MS = 3000L
         private const val LOOP_MS = 1100L
         private const val TAP_GUARD_MS = 600L
-        private const val TITLE = "Seat positions"
-        private const val EMPTY_A = "No saved seat positions yet"
-        private const val EMPTY_B = "Save them on the Seat Positions page"
         private const val K_SEAT = "seats.seat"
         private const val K_SEAT_RTL = "seats.seat.rtl"
         private val SPACES = Regex("\\s+")

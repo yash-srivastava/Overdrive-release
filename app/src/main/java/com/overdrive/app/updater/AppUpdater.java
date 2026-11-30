@@ -8,6 +8,8 @@ import android.os.StatFs;
 import android.util.Log;
 
 import com.overdrive.app.BuildConfig;
+import com.overdrive.app.server.Messages;
+import com.overdrive.app.util.ShellProcessScripts;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -145,50 +147,6 @@ public class AppUpdater {
     // Sentinels for the post-update handshake (see UpdateLifecycle).
     private static final String UPDATE_IN_PROGRESS_FILE = UpdateLifecycle.UPDATE_IN_PROGRESS_FILE;
 
-    /**
-     * Build a ps+awk+kill snippet that kills processes whose argv contains
-     * {@code pattern}, excluding the calling shell's own PID. Replaces
-     * every {@code pkill -9 -f '<pattern>'} that used to live in shell
-     * payloads — pkill -f matches against /proc/&lt;pid&gt;/cmdline, so the
-     * calling sh -c wrapper (whose cmdline contains the literal pattern)
-     * self-matches and gets SIGKILLed before subsequent commands run.
-     * ps+awk+kill keys on PID instead, with a {@code $$} guard.
-     */
-    private static String psAwkKillLine(String pattern) {
-        return "MY_PID=$$; ps -A -o PID,ARGS | grep -F '" + pattern + "' | grep -v grep "
-            + "| awk '{print $1}' | while read pid; do "
-            + "if [ \"$pid\" != \"$MY_PID\" ]; then kill -9 $pid 2>/dev/null; fi; done\n";
-    }
-
-    private static boolean isDiLink5ModeSelected() {
-        try {
-            com.overdrive.app.camera.dilink5.DiLink5Platform
-                    .refreshActiveMode();
-            return com.overdrive.app.camera.dilink5.DiLink5Platform
-                    .isSelected();
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    private static String diLink5CaptureKillScript() {
-        if (!isDiLink5ModeSelected()) return "";
-        return com.overdrive.app.camera.dilink5.DiLink5CaptureStop.gracefulStopScript()
-                + psAwkKillLine("fast_cam_capture")
-                + psAwkKillLine("qcarcam_test")
-                + "killall -9 fast_cam_capture 2>/dev/null\n"
-                + "killall -9 qcarcam_test 2>/dev/null\n";
-    }
-
-    private static String diLink5CaptureVerificationScript() {
-        if (!isDiLink5ModeSelected()) return "";
-        return "CAPTURE_PIDS=$(ps -A -o PID,ARGS | awk -v self=$$ "
-                + "'$1 != self && ($0 ~ /fast_cam_capture/ || "
-                + "$0 ~ /qcarcam_test/) {print $1}')\n"
-                + "if [ -n \"$CAPTURE_PIDS\" ]; then "
-                + "echo \"camera capture child still running: $CAPTURE_PIDS\" >&2; "
-                + "exit 1; fi\n";
-    }
     private static final String POST_UPDATE_FILE = UpdateLifecycle.POST_UPDATE_FILE;
 
     private final Context context;
@@ -810,9 +768,8 @@ public class AppUpdater {
 
             long requiredMiB = (required + MIB - 1L) / MIB;
             long availableMiB = Math.max(0L, available) / MIB;
-            return "Not enough storage to update Overdrive. Only " + availableMiB
-                    + " MB is free; " + requiredMiB
-                    + " MB is required. Free space on the head unit and try again.";
+            return Messages.get("errors.update_storage_low_with_sizes",
+                    String.valueOf(availableMiB), String.valueOf(requiredMiB));
         } catch (Exception e) {
             // A failed stat must not block updates on vendor ROMs with unusual
             // /data/local/tmp permissions; the download/install errors remain
@@ -1266,7 +1223,7 @@ public class AppUpdater {
             String preparedPriorDisplayVersion = null;
             try {
                 if (latestDownloadUrl == null) {
-                    postInstallError(callback, "No download URL");
+                    postInstallError(callback, Messages.get("errors.update_no_download_url"));
                     return;
                 }
                 if (guard != null && (!guard.canInstall() || !isEligibleForAutomaticInstall()
@@ -1378,7 +1335,7 @@ public class AppUpdater {
                     } else if (guard != null && dlOutput.startsWith("ERROR: Automatic update deferred:")) {
                         postInstallError(callback, dlOutput.substring("ERROR: ".length()));
                     } else {
-                        postInstallError(callback, "Download failed: " + dlOutput);
+                        postInstallError(callback, Messages.get("errors.update_download_failed_with_detail", dlOutput));
                     }
                     return;
                 }
@@ -1414,7 +1371,7 @@ public class AppUpdater {
                         @Override public void onLaunched() {}
                         @Override public void onError(String e) {}
                     });
-                    postInstallError(callback, "Invalid APK (size: " + fileSize + ")");
+                    postInstallError(callback, Messages.get("errors.update_invalid_apk_size", String.valueOf(fileSize)));
                     return;
                 }
 
@@ -1699,7 +1656,7 @@ public class AppUpdater {
                     // A daemon that survived the stop sweep must not stay start-latched.
                     if (cameraPrepareAttempted) abortPreparedCameraRestart();
                     abortCameraOnException = false;
-                    postInstallError(callback, "Install failed: " + output);
+                    postInstallError(callback, Messages.get("errors.update_install_failed_with_detail", output));
                 } else {
                     // Install succeeded — NOW advance the persisted display label
                     // (the pre-install write at step 3 was removed so a failed
@@ -1951,7 +1908,7 @@ public class AppUpdater {
      * @return true when a release was requested, so a failed handoff can resume the camera
      */
     private boolean prepareDiLink5CameraForInstall() {
-        if (!isDiLink5ModeSelected()) return false;
+        if (!com.overdrive.app.camera.dilink5.DiLink5CaptureStop.isDiLink5Selected()) return false;
         String failure = prepareCameraDaemonForUpdate();
         if (failure == null) {
             Log.i(TAG, "DiLink 5 camera released before install");
@@ -2221,7 +2178,8 @@ public class AppUpdater {
                                        String priorDisplayVersion, boolean automatic) {
         String scriptPath = com.overdrive.app.util.ScratchRoot.path("overdrive_install.sh");
         String logPath = com.overdrive.app.util.ScratchRoot.path("overdrive_install.log");
-        String diLink5CaptureCleanup = diLink5CaptureKillScript();
+        String diLink5CaptureCleanup = com.overdrive.app.camera.dilink5.DiLink5CaptureStop
+                .updateKillScriptIfSelected();
 
         StringBuilder script = new StringBuilder();
         script.append("#!/system/bin/sh\n");
@@ -2260,23 +2218,23 @@ public class AppUpdater {
         script.append("[ -f /data/local/tmp/acc_sentry_daemon.disabled ] || "
                 + "echo \"disabled for update at $(date)\" > /data/local/tmp/acc_sentry_daemon.disabled\n");
         script.append("chmod 666 /data/local/tmp/acc_sentry_daemon.disabled 2>/dev/null\n");
-        script.append(psAwkKillLine("cam_daemon"));
+        script.append(ShellProcessScripts.psAwkKillLine("cam_daemon"));
         script.append(diLink5CaptureCleanup);
-        script.append(psAwkKillLine("acc_sentry"));
-        script.append(psAwkKillLine("start_telegram"));
+        script.append(ShellProcessScripts.psAwkKillLine("acc_sentry"));
+        script.append(ShellProcessScripts.psAwkKillLine("start_telegram"));
         script.append("killall -9 byd_cam_daemon 2>/dev/null\n");
-        script.append(psAwkKillLine("sentry_daemon"));
-        script.append(psAwkKillLine("telegram_bot_daemon"));
-        script.append(psAwkKillLine("sentry_proxy"));
-        script.append(psAwkKillLine("cloudflared"));
+        script.append(ShellProcessScripts.psAwkKillLine("sentry_daemon"));
+        script.append(ShellProcessScripts.psAwkKillLine("telegram_bot_daemon"));
+        script.append(ShellProcessScripts.psAwkKillLine("sentry_proxy"));
+        script.append(ShellProcessScripts.psAwkKillLine("cloudflared"));
         script.append("killall -9 cloudflared 2>/dev/null\n");
-        script.append(psAwkKillLine("zrok"));
+        script.append(ShellProcessScripts.psAwkKillLine("zrok"));
         script.append("killall -9 zrok 2>/dev/null\n");
-        script.append(psAwkKillLine("sing-box"));
+        script.append(ShellProcessScripts.psAwkKillLine("sing-box"));
         script.append("killall -9 sing-box 2>/dev/null\n");
-        script.append(psAwkKillLine("tailscaled"));
+        script.append(ShellProcessScripts.psAwkKillLine("tailscaled"));
         script.append("killall -9 tailscaled 2>/dev/null\n");
-        script.append(psAwkKillLine("wgproxy"));
+        script.append(ShellProcessScripts.psAwkKillLine("wgproxy"));
         script.append("killall -9 wgproxy 2>/dev/null\n");
         script.append("rm -f /data/local/tmp/start_cam_daemon.sh "
                 + com.overdrive.app.util.ScratchRoot.path("cam_watchdog.pid") + " 2>/dev/null\n");
@@ -2540,7 +2498,8 @@ public class AppUpdater {
             return true;
         } catch (Exception e) {
             Log.e(TAG, "Detached install failed: " + e.getMessage());
-            postInstallError(callback, "Detached install failed: " + e.getMessage());
+            postInstallError(callback, Messages.get("errors.update_detached_install_failed_with_detail",
+                    String.valueOf(e.getMessage())));
             return false;
         }
     }
@@ -2559,9 +2518,11 @@ public class AppUpdater {
         Log.i(TAG, "Stopping all daemons...");
 
         com.overdrive.app.launcher.AdbDaemonLauncher launcher = getAdbLauncher();
-        String diLink5CaptureCleanup = diLink5CaptureKillScript();
+        String diLink5CaptureCleanup = com.overdrive.app.camera.dilink5.DiLink5CaptureStop
+                .updateKillScriptIfSelected();
         String diLink5CaptureVerification =
-                diLink5CaptureVerificationScript();
+                com.overdrive.app.camera.dilink5.DiLink5CaptureStop
+                        .updateVerificationScriptIfSelected();
 
         // Step 0: Plant the post-update sentinels so the new process knows to
         // run a hard-reset before starting daemons (see UpdateLifecycle). The
@@ -2609,9 +2570,9 @@ public class AppUpdater {
         String killWatchdogsCmd =
                 "[ -f /data/local/tmp/camera_daemon.disabled ] || " +
                 "echo 'disabled for update at $(date)' > /data/local/tmp/camera_daemon.disabled\n" +
-                psAwkKillLine("cam_daemon") +
+                ShellProcessScripts.psAwkKillLine("cam_daemon") +
                 diLink5CaptureCleanup +
-                psAwkKillLine("acc_sentry") +
+                ShellProcessScripts.psAwkKillLine("acc_sentry") +
                 "rm -f /data/local/tmp/start_cam_daemon.sh /data/local/tmp/cam_watchdog.pid /data/local/tmp/camera_daemon.lock 2>/dev/null\n" +
                 "rm -rf /data/local/tmp/cam_watchdog.lock 2>/dev/null\n" +
                 "rm -f /data/local/tmp/start_acc_sentry.sh /data/local/tmp/acc_sentry_daemon.lock 2>/dev/null\n" +
@@ -2712,20 +2673,20 @@ public class AppUpdater {
                 "chmod 666 /data/local/tmp/telegram_bot_daemon.disabled 2>/dev/null\n" +
                 "rm -f /data/local/tmp/cam_watchdog.pid 2>/dev/null\n" +
                 "rm -f /data/local/tmp/start_cam_daemon.sh /data/local/tmp/start_acc_sentry.sh /data/local/tmp/start_zrok.sh /data/local/tmp/start_telegram.sh 2>/dev/null\n" +
-                psAwkKillLine("cam_daemon") +
+                ShellProcessScripts.psAwkKillLine("cam_daemon") +
                 diLink5CaptureCleanup +
-                psAwkKillLine("acc_sentry") +
-                psAwkKillLine("sentry_daemon") +
-                psAwkKillLine("telegram_bot_daemon") +
-                psAwkKillLine("sentry_proxy") +
-                psAwkKillLine("cloudflared") +
-                psAwkKillLine("zrok") +
-                psAwkKillLine("sing-box") +
-                psAwkKillLine("tailscaled") +
+                ShellProcessScripts.psAwkKillLine("acc_sentry") +
+                ShellProcessScripts.psAwkKillLine("sentry_daemon") +
+                ShellProcessScripts.psAwkKillLine("telegram_bot_daemon") +
+                ShellProcessScripts.psAwkKillLine("sentry_proxy") +
+                ShellProcessScripts.psAwkKillLine("cloudflared") +
+                ShellProcessScripts.psAwkKillLine("zrok") +
+                ShellProcessScripts.psAwkKillLine("sing-box") +
+                ShellProcessScripts.psAwkKillLine("tailscaled") +
                 "killall -9 cloudflared 2>/dev/null\n" +
                 "killall -9 zrok 2>/dev/null\n" +
                 "killall -9 tailscaled 2>/dev/null\n" +
-                psAwkKillLine("wgproxy") +
+                ShellProcessScripts.psAwkKillLine("wgproxy") +
                 "killall -9 wgproxy 2>/dev/null\n" +
                 "killall -9 sing-box 2>/dev/null\n" +
                 "sleep 1\n" +
@@ -3122,11 +3083,20 @@ public class AppUpdater {
         runCallback(() -> cb.onError(msg));
     }
     private void postInstallError(InstallCallback cb, String msg) {
-        String error = userFacingInstallError(msg);
+        // Matched in English (the install script embeds STORAGE_ERROR_MESSAGE); shown in the app language.
+        String mapped = userFacingInstallError(msg);
+        String error = STORAGE_ERROR_MESSAGE.equals(mapped) ? Messages.get("errors.update_storage_low")
+                : UPDATE_FAILED_MESSAGE.equals(mapped) ? Messages.get("errors.update_failed") : mapped;
         runCallback(() -> cb.onError(error));
     }
+    private static final String UPDATE_FAILED_MESSAGE = "Update failed";
+
+    /** The detached install script records the storage error in English; readers show it in the app language. */
+    public static boolean isStorageError(String error) {
+        return error != null && error.trim().startsWith("Not enough storage to update Overdrive.");
+    }
     static String userFacingInstallError(String msg) {
-        String error = msg == null || msg.trim().isEmpty() ? "Update failed" : msg.trim();
+        String error = msg == null || msg.trim().isEmpty() ? UPDATE_FAILED_MESSAGE : msg.trim();
         if (error.startsWith("Not enough storage to update Overdrive.")) return error;
         String lower = error.toLowerCase(java.util.Locale.ROOT);
         if (lower.contains("no space left")

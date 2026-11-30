@@ -1807,5 +1807,4 @@
         <item quantity="few">%1$d извештаја</item>
         <item quantity="other">%1$d извештаја</item>
     </plurals>
-    <string name="dashboard_modern_vehicle_status">Vehicle status</string>
 </resources>

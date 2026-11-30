@@ -1,6 +1,7 @@
 package com.overdrive.app.launcher
 
 import android.content.Context
+import com.overdrive.app.R
 import com.overdrive.app.byd.cloud.crypto.CredentialCipher
 import com.overdrive.app.logging.LogManager
 import com.overdrive.app.mqtt.ProxyHelper
@@ -30,6 +31,9 @@ class ZrokLauncher(
     private val adbShellExecutor: AdbShellExecutor,
     private val logManager: LogManager
 ) {
+    // Error texts follow the in-app language, not the system locale.
+    private val strings: Context get() = com.overdrive.app.util.AppLocaleContext.of(context)
+
     companion object {
         private const val TAG = "ZrokLauncher"
         
@@ -63,9 +67,6 @@ class ZrokLauncher(
         
         // Unique name file - stores the generated unique name
         private val ZROK_UNIQUE_NAME_FILE: String get() = com.overdrive.app.util.ScratchRoot.path(".zrok/unique_name")
-        
-        // Process name for identification
-        private const val ZROK_PROCESS = "zrok"
         
         // Default enable token - can be overridden via setEnableToken()
         // This is loaded from unified storage at runtime
@@ -223,7 +224,7 @@ class ZrokLauncher(
          * Must be lowercase alphanumeric only, 4-32 chars (zrok requirement).
          * Returns a NEW random value each time called.
          */
-        fun generateUniqueName(context: Context): String {
+        fun generateUniqueName(): String {
             // Generate random 6-char alphanumeric string (lowercase only, no hyphens)
             val chars = "abcdefghijklmnopqrstuvwxyz0123456789"
             val random = java.util.Random()
@@ -256,7 +257,7 @@ class ZrokLauncher(
         ensureTokenLoaded { hasToken ->
             if (!hasToken) {
                 logManager.error(TAG, "No enable token configured!")
-                callback.onError("❌ No Zrok token configured. Please set your token in Daemons settings.")
+                callback.onError(strings.getString(R.string.daemon_err_zrok_no_token))
                 return@ensureTokenLoaded
             }
             
@@ -426,7 +427,7 @@ class ZrokLauncher(
                         "refreshed" -> callback.onLog("zrok updated")
                         "existing" -> callback.onLog("Using existing zrok binary")
                         else -> {
-                            callback.onError("Failed to prepare zrok")
+                            callback.onError(strings.getString(R.string.daemon_err_zrok_prepare_failed))
                             return
                         }
                     }
@@ -434,7 +435,7 @@ class ZrokLauncher(
                 }
 
                 override fun onError(error: String) {
-                    callback.onError("Failed to prepare zrok: $error")
+                    callback.onError(strings.getString(R.string.daemon_err_zrok_prepare_failed_detail, error))
                 }
             }
         )
@@ -476,9 +477,9 @@ class ZrokLauncher(
         logManager.error(TAG, "Failed to enable zrok: $detail")
         val lower = detail.lowercase()
         if (lower.contains("limit") || lower.contains("maximum")) {
-            callback.onError("❌ Zrok environment limit reached: $detail")
+            callback.onError(strings.getString(R.string.daemon_err_zrok_env_limit, detail))
         } else {
-            callback.onError("Failed to enable zrok: $detail")
+            callback.onError(strings.getString(R.string.daemon_err_zrok_enable_failed, detail))
         }
     }
     
@@ -486,7 +487,7 @@ class ZrokLauncher(
         // Check for token first
         if (zrokToken.isEmpty()) {
             logManager.error(TAG, "No enable token configured!")
-            callback.onError("❌ No Zrok token configured. Please set your token in Daemons settings.")
+            callback.onError(strings.getString(R.string.daemon_err_zrok_no_token))
             return
         }
         
@@ -636,7 +637,7 @@ class ZrokLauncher(
                 }
                 override fun onError(error: String) {
                     logManager.error(TAG, "Failed to launch zrok watchdog: $error")
-                    callback.onError("Watchdog launch failed: $error")
+                    callback.onError(strings.getString(R.string.daemon_err_watchdog_launch_failed, error))
                 }
             }
         )
@@ -694,7 +695,7 @@ class ZrokLauncher(
 
                 override fun onError(error: String) {
                     logManager.error(TAG, "Failed to launch reserved share: $error")
-                    callback.onError("Launch failed: $error")
+                    callback.onError(strings.getString(R.string.cloudflared_error_spawn_failed, error))
                 }
             }
         )
@@ -738,7 +739,7 @@ class ZrokLauncher(
 
                 override fun onError(error: String) {
                     logManager.error(TAG, "Failed to launch public share: $error")
-                    callback.onError("Launch failed: $error")
+                    callback.onError(strings.getString(R.string.cloudflared_error_spawn_failed, error))
                 }
             }
         )
@@ -859,7 +860,7 @@ class ZrokLauncher(
                         "refreshed" -> callback.onLog("zrok updated")
                         "existing" -> callback.onLog("Using existing zrok binary")
                         else -> {
-                            callback.onError("Failed to prepare zrok")
+                            callback.onError(strings.getString(R.string.daemon_err_zrok_prepare_failed))
                             return
                         }
                     }
@@ -868,7 +869,7 @@ class ZrokLauncher(
 
                 override fun onError(error: String) {
                     logManager.error(TAG, "Failed to prepare zrok: $error")
-                    callback.onError("Failed to prepare zrok: $error")
+                    callback.onError(strings.getString(R.string.daemon_err_zrok_prepare_failed_detail, error))
                 }
             }
         )
@@ -891,7 +892,7 @@ class ZrokLauncher(
                 logManager.info(TAG, "Loaded saved unique name: $uniqueName")
             } else {
                 // Generate new unique name for this device
-                uniqueName = generateUniqueName(context)
+                uniqueName = generateUniqueName()
                 logManager.info(TAG, "Generated unique name: $uniqueName")
                 saveUniqueName(uniqueName)
             }
@@ -1023,7 +1024,7 @@ class ZrokLauncher(
                         logManager.error(TAG, "Reserved token present but could not be decrypted; "
                                 + "not re-reserving to preserve the permanent URL. Retry after the "
                                 + "device id file is readable, or re-set the token from the app UI.")
-                        callback.onError("Reserved token could not be decrypted. Retry shortly, or re-set it from the app UI.")
+                        callback.onError(strings.getString(R.string.daemon_err_zrok_token_undecryptable))
                     } else {
                         // No reserved token - need to reserve first (ONE TIME)
                         logManager.info(TAG, "⚠️ No reserved token. Reserving permanent URL...")
@@ -1055,7 +1056,7 @@ class ZrokLauncher(
     private fun executeAutoReserve(useProxy: Boolean, callback: ZrokCallback, retryCount: Int = 0) {
         if (retryCount > 3) {
             logManager.error(TAG, "Reserve failed after 3 retries")
-            callback.onError("Failed to reserve URL after multiple attempts")
+            callback.onError(strings.getString(R.string.daemon_err_zrok_reserve_retries))
             return
         }
         
@@ -1116,16 +1117,16 @@ class ZrokLauncher(
                         // Name already taken - generate new name and retry
                         logManager.warn(TAG, "Name '$uniqueName' already taken, generating new name...")
                         callback.onLog("⚠️ Name taken, trying new name...")
-                        uniqueName = generateUniqueName(context)
+                        uniqueName = generateUniqueName()
                         saveUniqueName(uniqueName)
                         executeAutoReserve(useProxy, callback, 0) // Reset retry count for new name
                     } else if (output.contains("error") || output.contains("failed") || output.contains("ERROR")) {
                         logManager.error(TAG, "Reserve failed: $safeOutput")
-                        callback.onError("Failed to reserve URL: $safeOutput")
+                        callback.onError(strings.getString(R.string.daemon_err_zrok_reserve_url_failed, safeOutput))
                     } else {
                         // Unexpected output - try to extract token anyway or fail
                         logManager.warn(TAG, "Unexpected reserve output: $safeOutput")
-                        callback.onError("Reserve failed: $safeOutput")
+                        callback.onError(strings.getString(R.string.daemon_err_zrok_reserve_failed, safeOutput))
                     }
                 }
                 
@@ -1136,7 +1137,7 @@ class ZrokLauncher(
                         callback.onLog("⚠️ Connection issue, retrying...")
                         executeAutoReserve(useProxy, callback, retryCount + 1)
                     } else {
-                        callback.onError("Reserve failed: $error")
+                        callback.onError(strings.getString(R.string.daemon_err_zrok_reserve_failed, error))
                     }
                 }
             }
@@ -1161,7 +1162,7 @@ class ZrokLauncher(
         // First ensure we have a token
         if (zrokToken.isEmpty()) {
             logManager.error(TAG, "No enable token configured!")
-            callback.onError("❌ No Zrok token configured. Please set your token in Daemons settings.")
+            callback.onError(strings.getString(R.string.daemon_err_zrok_no_token))
             return
         }
         
@@ -1231,11 +1232,11 @@ class ZrokLauncher(
                 callback = object : AdbShellExecutor.ShellCallback {
                     override fun onSuccess(output: String) {
                         logManager.error(TAG, "Zrok timed out. Log: ${output.takeLast(500)}")
-                        callback.onError("Failed to get URL. Log tail:\n${output.takeLast(500)}")
+                        callback.onError(strings.getString(R.string.cloudflared_error_no_url, output.takeLast(500)))
                     }
 
                     override fun onError(error: String) {
-                        callback.onError("Timed out waiting for tunnel URL")
+                        callback.onError(strings.getString(R.string.cloudflared_error_url_timeout))
                     }
                 }
             )
@@ -1274,14 +1275,14 @@ class ZrokLauncher(
                     if (logContent.contains("proxyconnect") ||
                         (logContent.contains("proxy") && logContent.contains("refused"))) {
                         logManager.error(TAG, "Proxy error - is sing-box running?")
-                        callback.onError("Proxy Error: Is sing-box running on port $PROXY_PORT?\n${logContent.takeLast(200)}")
+                        callback.onError(strings.getString(R.string.cloudflared_error_proxy, logContent.takeLast(200)))
                         return
                     }
                     
                     // Check for connection errors
                     if (logContent.contains("connection refused") || logContent.contains("dial tcp")) {
                         logManager.error(TAG, "Connection error: $logContent")
-                        callback.onError("Zrok connection error: ${logContent.takeLast(300)}")
+                        callback.onError(strings.getString(R.string.daemon_err_zrok_connection, logContent.takeLast(300)))
                         return
                     }
                     
@@ -1289,14 +1290,14 @@ class ZrokLauncher(
                     val lowerContent = logContent.lowercase()
                     if (lowerContent.contains("invalid") && lowerContent.contains("token")) {
                         logManager.error(TAG, "Invalid token: $logContent")
-                        callback.onError("Invalid zrok token. Please check your token.")
+                        callback.onError(strings.getString(R.string.daemon_err_zrok_invalid_token))
                         return
                     }
                     
                     // Check for identity not found (need to re-enable)
                     if (lowerContent.contains("identity") && lowerContent.contains("not found")) {
                         logManager.error(TAG, "Identity not found - need to re-enable")
-                        callback.onError("Identity not found. Device may need re-registration.")
+                        callback.onError(strings.getString(R.string.daemon_err_zrok_identity_missing))
                         return
                     }
                     
@@ -1455,7 +1456,7 @@ class ZrokLauncher(
                 
                 override fun onError(error: String) {
                     logManager.warn(TAG, "Failed to disable zrok: $error")
-                    callback?.onError("Failed to disable: $error")
+                    callback?.onError(strings.getString(R.string.daemon_err_disable_failed, error))
                 }
             }
         )

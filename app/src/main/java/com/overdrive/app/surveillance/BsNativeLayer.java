@@ -15,9 +15,7 @@ import com.overdrive.app.logging.DaemonLogger;
  * layer's {@link Surface} via {@code EGLCore.createWindowSurface} — GPU → screen
  * with NO encoder, NO WebSocket, NO MediaCodec decoder. Everything here runs in
  * the daemon (UID 2000), which owns the GL context and the hidden-API
- * SurfaceControl reflection (validated on this firmware by BsSurfaceControlSpike:
- * non-fullscreen layers composite, EGL-on-SurfaceControl works, and
- * setGeometry/setPosition exist).
+ * SurfaceControl reflection.
  *
  * <p>Reflection mirrors {@link ScreenDeterrent}'s proven path. SurfaceControl
  * layers have no InputChannel, so position/size come from config (UCM

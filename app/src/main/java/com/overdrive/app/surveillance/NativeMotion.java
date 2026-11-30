@@ -210,7 +210,13 @@ public class NativeMotion {
      *                  Pass null to clear ROI (all blocks enabled).
      */
     public static native void setQuadrantRoi(int quadrant, byte[] blockMask);
-    
+
+    /**
+     * Returns and clears what made blocks fire on NIGHT frames since the last call
+     * (the five most frequent blocks), or null when none fired.
+     */
+    public static native String drainNightBlockDiag(int quadrant);
+
     // ========================================================================
     // Texture Tracker (YOLO + NCC Hybrid VOT)
     // ========================================================================

@@ -7,8 +7,8 @@
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#00876C">
-    <script src="../shared/theme.js?v=12"></script>
-    <script src="../shared/app-shell.js?v=26"></script>
+    <script src="../shared/theme.js?v=13"></script>
+    <script src="../shared/app-shell.js?v=27"></script>
     <!--
       Bottom-tab manifest — two task-based tabs:
         Bindings — the enable switch + list of current key bindings
@@ -662,6 +662,91 @@
                         <div id="kmQcEmpty" class="setting-hint" style="margin-top:8px;display:none;" data-i18n="keymap.qc_empty">No dashboard buttons yet.</div>
                     </div>
                 </div>
+
+                <div class="card" data-tab="add">
+                    <div class="card-header">
+                        <div class="card-title">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l2-7 4 14 2-7h7"/><path d="M4 4h16v16H4z" opacity="0.25"/></svg>
+                            <span data-i18n="keymap.climate_preset_title">Climate preconditioning preset</span>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div class="setting-hint" style="margin-bottom:12px;" data-i18n="keymap.climate_preset_desc">Create a one-tap dashboard button to start the climate, choose its airflow and optionally heat either front seat. The climate switches off after the selected duration.</div>
+                        <div class="md-field">
+                            <div class="md-field-box">
+                                <input type="text" class="md-input" id="kmClimatePresetName" placeholder=" " autocomplete="off" maxlength="40">
+                                <label class="md-label" for="kmClimatePresetName" data-i18n="keymap.climate_preset_name">Preset name</label>
+                            </div>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" id="kmClimatePresetTempLabel" data-i18n="keymap.climate_preset_temp">Target temperature (°C)</div>
+                                <div class="setting-desc" data-i18n="keymap.climate_preset_temp_hint">17–31 °C is supported by both local and remote preconditioning.</div>
+                            </div>
+                            <div class="setting-control">
+                                <input type="number" class="select-control" id="kmClimatePresetTemp" aria-labelledby="kmClimatePresetTempLabel" min="17" max="31" step="1" value="22" inputmode="numeric">
+                            </div>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-info"><div class="setting-name" data-i18n="keymap.climate_preset_duration">Run time</div></div>
+                            <div class="setting-control">
+                                <select class="select-control" id="kmClimatePresetDuration">
+                                    <option value="10" data-i18n="keymap.climate_preset_minutes_10">10 minutes</option>
+                                    <option value="15" data-i18n="keymap.climate_preset_minutes_15">15 minutes</option>
+                                    <option value="20" selected data-i18n="keymap.climate_preset_minutes_20">20 minutes</option>
+                                    <option value="25" data-i18n="keymap.climate_preset_minutes_25">25 minutes</option>
+                                    <option value="30" data-i18n="keymap.climate_preset_minutes_30">30 minutes</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="keymap.climate_preset_airflow">Airflow direction</div>
+                                <div class="setting-desc" data-i18n="keymap.climate_preset_airflow_hint">Modes 6 and 7 are available only on vehicles that support seven airflow modes.</div>
+                            </div>
+                            <div class="setting-control">
+                                <select class="select-control" id="kmClimatePresetAirflow">
+                                    <option value="keep" data-i18n="keymap.climate_preset_keep">Keep current</option>
+                                    <option value="1" data-i18n="keymap.airflow_face">Face</option>
+                                    <option value="2" selected data-i18n="keymap.airflow_face_feet">Face + feet</option>
+                                    <option value="3" data-i18n="keymap.airflow_feet">Feet</option>
+                                    <option value="4" data-i18n="keymap.airflow_feet_windscreen">Feet + windscreen</option>
+                                    <option value="5" data-i18n="keymap.airflow_windscreen">Windscreen</option>
+                                    <option value="6" data-i18n="keymap.airflow_face_feet_windscreen">Face + feet + windscreen</option>
+                                    <option value="7" data-i18n="keymap.airflow_face_windscreen">Face + windscreen</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-info"><div class="setting-name" data-i18n="keymap.climate_preset_driver_heat">Driver seat heating</div></div>
+                            <div class="setting-control">
+                                <select class="select-control" id="kmClimatePresetDriverHeat">
+                                    <option value="keep" selected data-i18n="keymap.climate_preset_keep">Keep current</option>
+                                    <option value="off" data-i18n="keymap.off">Off</option>
+                                    <option value="low" data-i18n="keymap.climate_preset_level_1">Level 1</option>
+                                    <option value="high" data-i18n="keymap.climate_preset_level_2">Level 2</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="setting-row" style="border-bottom:none;">
+                            <div class="setting-info"><div class="setting-name" data-i18n="keymap.climate_preset_passenger_heat">Passenger seat heating</div></div>
+                            <div class="setting-control">
+                                <select class="select-control" id="kmClimatePresetPassengerHeat">
+                                    <option value="keep" selected data-i18n="keymap.climate_preset_keep">Keep current</option>
+                                    <option value="off" data-i18n="keymap.off">Off</option>
+                                    <option value="low" data-i18n="keymap.climate_preset_level_1">Level 1</option>
+                                    <option value="high" data-i18n="keymap.climate_preset_level_2">Level 2</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="byd-action-row" style="margin-top:12px;">
+                            <button class="btn btn-primary" id="kmClimatePresetSaveBtn" onclick="KM.saveClimatePreset()" style="flex:1;">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px;"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+                                <span data-i18n="keymap.climate_preset_save">Add climate preset to dashboard</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
             </div>
         </main>
     </div>
@@ -672,8 +757,8 @@
     <script src="../shared/auth.js?v=18"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
     <script src="../shared/core.js?v=31"></script>
-    <script src="../shared/update-flow.js?v=6"></script>
-    <script src="../shared/key-mapping.js?v=44"></script>
+    <script src="../shared/update-flow.js?v=7"></script>
+    <script src="../shared/key-mapping.js?v=45"></script>
     <script src="../shared/cluster-projection.js?v=3"></script>
     <script>
         function toggleSidebar() {

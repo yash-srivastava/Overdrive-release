@@ -1843,11 +1843,11 @@ BYD.performance = {
             ctx.fillRect(hcx - slot / 2, padding.top, slot, chartHeight);
             var lines = [
                 (hd.date || ''),
-                'Total: ' + this.formatBytes(hd.total),
-                'WiFi: ' + this.formatBytes(hd.wifi),
-                'Mobile: ' + this.formatBytes(hd.mobile)
+                BYD.i18n.t('performance.data_usage_total') + ': ' + this.formatBytes(hd.total),
+                BYD.i18n.t('performance.data_usage_wifi') + ': ' + this.formatBytes(hd.wifi),
+                BYD.i18n.t('performance.data_usage_mobile') + ': ' + this.formatBytes(hd.mobile)
             ];
-            if (hd.other > 0) lines.push('Other: ' + this.formatBytes(hd.other));
+            if (hd.other > 0) lines.push(BYD.i18n.t('performance.data_usage_other') + ': ' + this.formatBytes(hd.other));
             ctx.font = '11px Inter, sans-serif';
             var boxW = 0;
             lines.forEach(function (l) { boxW = Math.max(boxW, ctx.measureText(l).width); });
@@ -3386,7 +3386,7 @@ BYD.performance = {
                     done(data.error || ('HTTP ' + xhr.status));
                 }
             };
-            xhr.onerror = function() { done('Network error'); };
+            xhr.onerror = function() { done(BYD.i18n.t('errors.network')); };
             xhr.send(JSON.stringify(payload));
         }
 

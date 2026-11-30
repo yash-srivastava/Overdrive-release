@@ -36,6 +36,13 @@ public final class Messages {
 
     public static String get(String key) { return get(key, (Object[]) null); }
 
+    /** True when the active locale's own catalog has [key], not just the English fallback. */
+    public static boolean hasOwnTranslation(String key) {
+        String lang = REQUEST_LOCALE.get();
+        if (lang == null) lang = LocaleManager.get();
+        return "en".equals(lang) || lookup(lang, key) != null || lookupAsset(lang, key) != null;
+    }
+
     public static String get(String key, Object... args) {
         String lang = REQUEST_LOCALE.get();
         if (lang == null) lang = LocaleManager.get();

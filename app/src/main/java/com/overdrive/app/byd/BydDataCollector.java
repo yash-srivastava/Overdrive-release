@@ -5,6 +5,9 @@ import android.content.Intent;
 import android.os.SystemClock;
 
 import com.overdrive.app.byd.bodywork.BodyworkConstants;
+import com.overdrive.app.byd.can.AdasCanMonitor;
+import com.overdrive.app.byd.can.AdasCanSnapshot;
+import com.overdrive.app.byd.can.BlindSpotReading;
 import com.overdrive.app.byd.routing.DrivingSafetyGuard;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.server.Messages;
@@ -455,6 +458,9 @@ public class BydDataCollector {
     // Volatile so requestDiLink5CarSvcLockBurst can enqueue on it without the collector monitor.
     private volatile java.util.concurrent.ScheduledExecutorService diLink5CarSvcChargingPoller;
     private volatile Sealion7DisplayPower diLink5DisplayPower;
+    // Daemon: bridged Sealion 7 getEnginePower() samples. App: the poller that produces them.
+    private final Sealion7EnginePower sealion7EnginePower = new Sealion7EnginePower();
+    private Sealion7EnginePowerPoller sealion7PowerPoller;
     // carsvc lock rail state (daemon). Burst deadline and settings mirror are volatile, written on
     // the "DI5CarSvcCharging" thread (deadline also by requestDiLink5CarSvcLockBurst callers).
     private volatile long diLink5CarSvcLockBurstUntilElapsedMs;
@@ -1016,6 +1022,7 @@ public class BydDataCollector {
     }
 
     private synchronized void stopDiLink5CarSvcChargingPoll() {
+        if (isDiLink5Vehicle()) sealion7EnginePower.invalidate();
         if (diLink5DisplayPower != null) {
             com.overdrive.app.config.UnifiedConfigManager.removeListener(diLink5DisplayPower);
             diLink5DisplayPower = null;
@@ -1660,6 +1667,8 @@ public class BydDataCollector {
                 com.overdrive.app.automation.condition.BydEvent
                         .publishDriverOccupancy(value);
                 return true;
+            case com.overdrive.app.byd.dilink5.Dilink5TelemetryBridge.POWER_EVENT:
+                return sealion7EnginePower.accept(value, sampleElapsed);
             case com.overdrive.app.byd.dilink5.Dilink5RadarBridge.EVENT:
                 return com.overdrive.app.byd.dilink5.Dilink5RadarBridge.accept(
                         area, value, sourceEpoch, sequence, remainingMs);
@@ -2909,8 +2918,20 @@ public class BydDataCollector {
         diLink5BridgeConsumer = bridgeConsumer;
         diLink5ProducerActive = isDiLink5ProducerProcess();
         this.context = context;
+        if (diLink5ProducerActive && sealion7PowerPoller == null) {
+            sealion7PowerPoller = new Sealion7EnginePowerPoller(context,
+                    () -> accIsOn && isDiLink5ProducerActive(),
+                    kw -> {
+                        com.overdrive.app.byd.dilink5.Dilink5TelemetryBridge.publishPower(kw);
+                        return kotlin.Unit.INSTANCE;
+                    });
+            sealion7PowerPoller.start();
+        }
         closeDriveModeMonitor();
-        if (!isDiLink5Vehicle()) driveModeReportMonitor = new DriveModeReportMonitor(context);
+        if (!isDiLink5Vehicle()) {
+            driveModeReportMonitor = new DriveModeReportMonitor(context);
+            openAdasCanMonitor(context);
+        }
         if (bridgeConsumer) startDiLink5CarSvcChargingPoll();
         if (isDiLink5Vehicle()) {
             resetDiLink5TyreFreshness();
@@ -3825,15 +3846,15 @@ public class BydDataCollector {
                     brake = readBrakeNow();
                     gear = readGearNow();
                 } else if (speedDevice != null) {
-                    speedKmh = readSdkSpeedKmh();
+                    // Publish the same live sample used by other short-lived readers.
+                    speedKmh = readSpeedNowKmh();
                     accel = normalizePedalPercent(BydDeviceHelper.callGetter(
                             speedDevice, "getAccelerateDeepness"));
                     brake = normalizePedalPercent(BydDeviceHelper.callGetter(
                             speedDevice, "getBrakeDeepness"));
                 }
                 if (!isDiLink5Vehicle() && gearboxDevice != null) {
-                    Object g = BydDeviceHelper.callGetter(gearboxDevice, "getGearboxAutoModeType");
-                    if (g instanceof Number) gear = ((Number) g).intValue();
+                    gear = readGearNow();
                 }
                 // Fall back to the last main-snapshot value for any field the fast
                 // read couldn't get, so a momentary SDK miss doesn't blank a signal.
@@ -4078,7 +4099,8 @@ public class BydDataCollector {
 
     /**
      * Live ADAS warning state. Returns -1 when the ADAS device is unavailable so
-     * callers can distinguish "no data" from "no alert".
+     * callers can distinguish "no data" from "no alert". {@link #BS_AGGREGATE_KNOWN_BIT} marks a
+     * read where the BSD state answered, so a read with it and without {@link #BS_ANY_BIT} is quiet.
      *
      * <p>Always reads the two dedicated FL/FR level alarms. The six LCA/RCTA/DOW
      * counters are read ONLY while the ADAS event callback has not been seen
@@ -4118,13 +4140,15 @@ public class BydDataCollector {
             // a car sat in the blind spot, so the next genuine counter step was measured against a
             // stale value and re-fired as a phantom alert once the level alarm cleared.
             // the side alarms answering at all decides whether the BSD state below is needed
-            boolean[] levelOk = new boolean[1];
-            boolean leftLevel = accOn && anyLevelActive(device, BS_LEVEL_IDS_LEFT, levelOk);
+            boolean[] leftLevelOk = new boolean[1];
+            boolean leftLevel = accOn && anyLevelActive(device, BS_LEVEL_IDS_LEFT, leftLevelOk);
             boolean leftCounter = accOn
                     && anyCounterAdvanced(device, BS_COUNTER_IDS_LEFT, readOk);
             if (leftLevel || leftCounter) packed |= BS_LEFT_BIT;
-            boolean rightLevel = accOn && anyLevelActive(device, BS_LEVEL_IDS_RIGHT, levelOk);
-            if (levelOk[0]) readOk[0] = true;
+            boolean[] rightLevelOk = new boolean[1];
+            boolean rightLevel = accOn && anyLevelActive(device, BS_LEVEL_IDS_RIGHT, rightLevelOk);
+            boolean levelOk = leftLevelOk[0] || rightLevelOk[0];
+            if (levelOk) readOk[0] = true;
             boolean rightCounter = accOn
                     && anyCounterAdvanced(device, BS_COUNTER_IDS_RIGHT, readOk);
             if (rightLevel || rightCounter) packed |= BS_RIGHT_BIT;
@@ -4142,27 +4166,104 @@ public class BydDataCollector {
             }
             // where the side alarms don't answer, the BSD state reads 2 while a vehicle is in a
             // blind spot (proven on DiLink 3.0); a car whose side alarms work keeps to those
-            if (accOn && !isDiLink5Vehicle() && !levelOk[0]) {
-                int bsd = readAdasAlertRaw(device, BydFeatureIds.ADAS_BSD_STATE);
-                if (bsd != BydVehicleData.UNAVAILABLE) {
-                    readOk[0] = true;
-                    if (bsd == 2) packed |= BS_ANY_BIT;
-                }
+            boolean aggregateRead = false;
+            int bsd = BydVehicleData.UNAVAILABLE;
+            if (accOn && !isDiLink5Vehicle() && !levelOk) {
+                bsd = readObservedBlindSpotState(device);
+                aggregateRead = true;
+                if (bsd != BydVehicleData.UNAVAILABLE) readOk[0] = true;
+                packed |= blindSpotStateBits(bsd);
             }
             // Exception: when every polled id is event-proven the poll deliberately reads nothing,
             // and that is a healthy state, not a dead device — the callback carries the alerts.
             if (!readOk[0] && !allBsIdsEventProven(accOn)) return -1;
-            return packed;
+            if (!accOn) return packed;
+            int state = bsd;
+            IntSupplier aggregate = aggregateRead ? () -> state
+                    : () -> readObservedBlindSpotState(device);
+            return withCanBlindSpotSides(packed, leftLevelOk[0], rightLevelOk[0], aggregateRead, aggregate);
         } catch (Throwable t) {
             logger.debug("readAdasWarningsNow error: " + t.getMessage());
             return -1;
         }
     }
 
+    /**
+     * The warnings read's bits for one BSD state reading: {@link #BS_AGGREGATE_KNOWN_BIT} when the state answered
+     * (0 off, 1 idle, 2 occupied), with {@link #BS_ANY_BIT} at 2. Anything else is no reading.
+     */
+    static int blindSpotStateBits(int state) {
+        if (state < 0 || state > 2) return 0;
+        return state == 2 ? BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT : BS_AGGREGATE_KNOWN_BIT;
+    }
+
     /** Compatibility view for callers interested only in the blind-spot/lane-change family. */
     public int readBlindSpotNow() {
         int packed = readAdasWarningsNow();
         return packed < 0 ? packed : packed & (BS_LEFT_BIT | BS_RIGHT_BIT);
+    }
+
+    /** The ADAS report monitor whose fresh, trusted CAN levels may fill a side. Never on DiLink 5. */
+    private AdasCanMonitor canBlindSpotMonitor() {
+        return isDiLink5Vehicle() ? null : adasCanMonitor;
+    }
+
+    /**
+     * Reads the BSD state for the ADAS report monitor's episode and event checks too, stamped before the binder
+     * call so a read in flight across a 0x418 frame is not taken for a newer one. No effect on the value.
+     */
+    private int readObservedBlindSpotState(Object device) {
+        AdasCanMonitor monitor = canBlindSpotMonitor();
+        long startedAt = monitor == null ? 0L : monitor.clockMs();
+        int state = readAdasAlertRaw(device, BydFeatureIds.ADAS_BSD_STATE);
+        if (monitor != null) monitor.observeBlindSpotState(state, startedAt);
+        return state;
+    }
+
+    // SDK side alarms stay primary; a CAN level may only add an occupied side that did not answer.
+    private int withCanBlindSpotSides(int packed, boolean leftAnswered, boolean rightAnswered,
+                                      boolean aggregateRead, IntSupplier aggregate) {
+        AdasCanMonitor monitor = canBlindSpotMonitor();
+        BlindSpotReading can = monitor == null ? null : monitor.blindSpotReading();
+        if (can == null) return packed;
+        return fillCanBlindSpotWarnings(packed, leftAnswered, rightAnswered, aggregateRead, aggregate,
+                can.getLevels().getLeft(), can.getLevels().getRight(), can.getHeld(), monitor::noteBlindSpotAggregate);
+    }
+
+    /** {@link #fillCanBlindSpotWarnings(int, boolean, boolean, boolean, IntSupplier, int, int, boolean, CanBlindSpotCheck)} without a state check. */
+    static int fillCanBlindSpotWarnings(int packed, boolean leftAnswered, boolean rightAnswered,
+                                        int canLeft, int canRight) {
+        return fillCanBlindSpotWarnings(packed, leftAnswered, rightAnswered, false,
+                () -> BydVehicleData.UNAVAILABLE, canLeft, canRight, false, null);
+    }
+
+    /** A fresh CAN level: {@link #fillCanBlindSpotWarnings(int, boolean, boolean, boolean, IntSupplier, int, int, boolean, CanBlindSpotCheck)}. */
+    static int fillCanBlindSpotWarnings(int packed, boolean leftAnswered, boolean rightAnswered,
+                                        boolean aggregateRead, IntSupplier aggregate,
+                                        int canLeft, int canRight, CanBlindSpotCheck check) {
+        return fillCanBlindSpotWarnings(packed, leftAnswered, rightAnswered, aggregateRead, aggregate,
+                canLeft, canRight, false, check);
+    }
+
+    /**
+     * Adds the side bit of a CAN-occupied side whose alarm did not answer, and never removes a bit. A fresh CAN
+     * warning is checked against the BSD state, read here only if the poll did not read it. A held warning, from an
+     * on-change report older than 1 s, counts only while the state reads 2.
+     */
+    static int fillCanBlindSpotWarnings(int packed, boolean leftAnswered, boolean rightAnswered,
+                                        boolean aggregateRead, IntSupplier aggregate,
+                                        int canLeft, int canRight, boolean held, CanBlindSpotCheck check) {
+        if (leftAnswered && rightAnswered) return packed;
+        boolean left = !leftAnswered && canLeft > 0;
+        boolean right = !rightAnswered && canRight > 0;
+        if (!left && !right && !aggregateRead) return packed;
+        int state = aggregate.getAsInt();
+        // A held level is no evidence either way, so it neither feeds nor resets the 3 s check.
+        if (check != null && !held) check.note(left || right, state);
+        if (held && state != 2) return packed;
+        if (left) packed |= BS_LEFT_BIT;
+        if (right) packed |= BS_RIGHT_BIT;
+        return packed;
     }
 
     /** The subscribable subset of {@code ids} — an id this SDK does not publish must not be sent in
@@ -4297,10 +4398,16 @@ public class BydDataCollector {
         return out;
     }
 
-    /** Signed power for displays, with a Sealion 7 gauge fallback when the pack is unreadable. */
+    /**
+     * Signed power for displays. Without a pack reading a Sealion 7 uses getEnginePower() (fresh
+     * within 3 s), then the gauge.
+     */
     public double displayPackPowerKw(double packKw) {
         Sealion7DisplayPower fallback = diLink5DisplayPower;
         if (fallback == null || !accIsOn || !isDiLink5Vehicle()) return packKw;
+        if (!Double.isNaN(packKw)) return packKw;
+        double sdk = sealion7EnginePower.current();
+        if (!Double.isNaN(sdk)) return sdk;
         return fallback.resolve(packKw);
     }
 
@@ -4625,6 +4732,15 @@ public class BydDataCollector {
     // call at a fast cadence. Each returns UNAVAILABLE on a miss so the caller skips the
     // publish rather than manufacturing a spurious edge.
 
+    /** Reuse a recent DiLink 3/4 gearbox sample when the caller accepts its age. */
+    public int readGearNow(long maxAgeMs) {
+        if (sharesLegacyDynamics() && gearboxDevice != null) {
+            double shared = signalHub.fresh(VehicleSignalHub.GEAR, 1.0, maxAgeMs);
+            if (!Double.isNaN(shared)) return (int) shared;
+        }
+        return readGearNow();
+    }
+
     /** Live gearbox mode (raw SDK enum for {@link com.overdrive.app.monitor.GearMonitor}),
      *  or UNAVAILABLE on a miss. Uses the same getter the 5s poll (collectGearbox) and the
      *  fast-dynamics poll already call — NOT the learningEPB() listener path. */
@@ -4648,9 +4764,13 @@ public class BydDataCollector {
         }
         if (gearboxDevice != null) {
             try {
+                long at = signalHub.now();
                 Object g = BydDeviceHelper.callGetter(gearboxDevice, "getGearboxAutoModeType");
                 if (g instanceof Number) {
                     int gear = ((Number) g).intValue();
+                    if (sharesLegacyDynamics()) {
+                        signalHub.offer(VehicleSignalHub.GEAR, gear, 1.0, at);
+                    }
                     return isDiLink5Vehicle()
                             ? selectDiLink5ChargingGear(
                                     gear, BydVehicleData.UNAVAILABLE)
@@ -4965,6 +5085,14 @@ public class BydDataCollector {
         return readLegacyInt(instrumentDevice, "getAccCruisingSpeedValue", 0, 250);
     }
 
+    /**
+     * ACC set-speed display status ({@code getAccCruisingSpeed}): 1 shown, 0 hidden, or UNAVAILABLE. BYD's cluster
+     * draws the set speed exactly while its status reads "display"; the raw values are unverified while cruising.
+     */
+    public int readAccSetSpeedShownNow() {
+        return normalizeInstrumentLamp(readLegacyInt(instrumentDevice, "getAccCruisingSpeed", 0, 15));
+    }
+
     /** Plain cruise-control lamp: 1 lit, 0 off, or UNAVAILABLE. */
     public int readCruiseLampNow() {
         return normalizeInstrumentLamp(readLegacyInt(instrumentDevice, "getCruiseCtrlIndicatorState", 0, 15));
@@ -5183,11 +5311,57 @@ public class BydDataCollector {
                     clusterSideAlarmsRetryAtMs = nowMs + 60_000L;
                 }
             }
-            return packClusterBlindSpotLevels(left, right, () -> readAdasAlertRaw(device, BydFeatureIds.ADAS_BSD_STATE));
+            IntSupplier aggregate = () -> readObservedBlindSpotState(device);
+            AdasCanMonitor monitor = canBlindSpotMonitor();
+            BlindSpotReading can = monitor == null ? null : monitor.blindSpotReading();
+            if (can == null) return packClusterBlindSpotLevels(left, right, aggregate);
+            return packClusterBlindSpotLevels(left, right, aggregate, can.getLevels().getLeft(),
+                    can.getLevels().getRight(), can.getHeld(), monitor::noteBlindSpotAggregate);
         } catch (Throwable t) {
             logger.debug("readBlindSpotLevelsNow error: " + t.getMessage());
             return -1;
         }
+    }
+
+    /** Receives each SDK blind-spot state read taken while CAN filled a side. */
+    interface CanBlindSpotCheck {
+        void note(boolean canWarns, int aggregate);
+    }
+
+    /** Fresh CAN levels: {@link #packClusterBlindSpotLevels(int, int, IntSupplier, int, int, boolean, CanBlindSpotCheck)}. */
+    static int packClusterBlindSpotLevels(int left, int right, IntSupplier aggregate,
+                                          int canLeft, int canRight, CanBlindSpotCheck check) {
+        return packClusterBlindSpotLevels(left, right, aggregate, canLeft, canRight, false, check);
+    }
+
+    /**
+     * {@link #packClusterBlindSpotLevels(int, int, IntSupplier)} with CAN levels (-1 unknown) for sides whose
+     * alarm did not answer. A CAN-occupied side is added as located; a held one, from an on-change report older
+     * than 1 s, only while the BSD state reads 2. A CAN-clear side is known only while the state reads 1 (on,
+     * idle); while it reads 2 (occupied), 0 (off) or nothing valid, that side stays unknown, and state 2 keeps
+     * {@link #BS_ANY_BIT}.
+     */
+    static int packClusterBlindSpotLevels(int left, int right, IntSupplier aggregate,
+                                          int canLeft, int canRight, boolean held, CanBlindSpotCheck check) {
+        boolean fillLeft = left == BydVehicleData.UNAVAILABLE && canLeft >= 0;
+        boolean fillRight = right == BydVehicleData.UNAVAILABLE && canRight >= 0;
+        if (!fillLeft && !fillRight) return packClusterBlindSpotLevels(left, right, aggregate);
+        // Every CAN-filled side needs the state: it checks a fresh warning and gates the rest.
+        int state = aggregate.getAsInt();
+        if (check != null && !held) check.note((fillLeft && canLeft > 0) || (fillRight && canRight > 0), state);
+        int packed = clusterSide(left, fillLeft, canLeft, held, state, BS_LEFT_BIT, BS_LEFT_KNOWN_BIT)
+                | clusterSide(right, fillRight, canRight, held, state, BS_RIGHT_BIT, BS_RIGHT_KNOWN_BIT);
+        if (state == 0 || state == 1) packed |= BS_AGGREGATE_KNOWN_BIT;
+        if (state == 2) packed |= BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT;
+        if ((packed & BS_LEFT_KNOWN_BIT) != 0 && (packed & BS_RIGHT_KNOWN_BIT) != 0) packed |= BS_SIDES_KNOWN_BIT;
+        return packed == 0 ? -1 : packed;
+    }
+
+    private static int clusterSide(int sdk, boolean fill, int can, boolean held, int state, int bit, int knownBit) {
+        if (sdk != BydVehicleData.UNAVAILABLE) return sdk > 0 ? bit | knownBit : knownBit;
+        if (!fill) return 0;
+        if (can > 0) return !held || state == 2 ? bit | knownBit : 0;
+        return state == 1 ? knownBit : 0;
     }
 
     static int packClusterBlindSpotLevels(int left, int right, IntSupplier aggregate) {
@@ -5354,6 +5528,11 @@ public class BydDataCollector {
         deactivateCallbackPublication();
         diLink5ProducerActive = false;
         diLink5BridgeConsumer = false;
+        if (sealion7PowerPoller != null) {
+            sealion7PowerPoller.stop();
+            sealion7PowerPoller = null;
+        }
+        if (isDiLink5Vehicle()) sealion7EnginePower.invalidate();
         closeDriveModeMonitor();
         if (resetDiLink5State) {
             diLink5BridgeReceivedAtElapsedMs = 0L;
@@ -5822,8 +6001,12 @@ public class BydDataCollector {
 
         if (wasOn != isOn) {
             if (diLink5DisplayPower != null) diLink5DisplayPower.invalidate();
+            if (isDiLink5Vehicle()) sealion7EnginePower.invalidate();
+            Sealion7EnginePowerPoller poller = sealion7PowerPoller;
+            if (poller != null) poller.resetNeighbours();
             clearDriveModeReadings();
             updateDriveModeMonitorPower();
+            if (!isOn) endAdasCanIgnitionCycle();
             clusterWarnings.reset();
             clearClusterCrossTraffic();
             if (isDiLink5ProducerActive()) {
@@ -25270,6 +25453,7 @@ public class BydDataCollector {
     private volatile int lastCommandedDriveMode = -1;
     private volatile long lastCommandedDriveModeAtMs = 0L;
     private volatile DriveModeReportMonitor driveModeReportMonitor;
+    private volatile AdasCanMonitor adasCanMonitor;
     private volatile int driveModePowerLevel = BydVehicleData.UNAVAILABLE;
     private volatile int lastSdkDriveMode = -1;
     private volatile int lastInstrumentDriveMode = -1;
@@ -25302,7 +25486,36 @@ public class BydDataCollector {
         driveModeReportMonitor = null;
         driveModePowerLevel = BydVehicleData.UNAVAILABLE;
         if (monitor != null) monitor.close();
+        AdasCanMonitor adas = adasCanMonitor;
+        if (adas != null) adas.close();
         clearDriveModeReadings();
+    }
+
+    // One instance per daemon, so readers' demands survive a re-init. Never on DiLink 5.
+    private void openAdasCanMonitor(Context context) {
+        if (isMainAppProcess()) return;
+        AdasCanMonitor monitor = adasCanMonitor;
+        if (monitor == null) {
+            monitor = AdasCanMonitor.create(this::readAccLampNow);
+            adasCanMonitor = monitor;
+        }
+        monitor.open(context);
+    }
+
+    private void endAdasCanIgnitionCycle() {
+        AdasCanMonitor monitor = adasCanMonitor;
+        if (monitor != null) monitor.endIgnitionCycle();
+    }
+
+    /** The ADAS CAN report monitor on legacy units, or null on DiLink 5 and before init. */
+    public AdasCanMonitor adasCan() {
+        return adasCanMonitor;
+    }
+
+    /** The fresh ADAS CAN fields; {@link AdasCanSnapshot#EMPTY} while the reports are off or unavailable. */
+    public AdasCanSnapshot adasCanSnapshot() {
+        AdasCanMonitor monitor = adasCanMonitor;
+        return monitor == null ? AdasCanSnapshot.EMPTY : monitor.snapshot();
     }
 
     private void clearDriveModeReadings() {
@@ -25326,6 +25539,8 @@ public class BydDataCollector {
         int previous = driveModePowerLevel;
         driveModePowerLevel = level;
         monitor.setAccOn(level > 0);
+        AdasCanMonitor adas = adasCanMonitor;
+        if (adas != null) adas.setAccOn(level > 0);
         if (level == 0 && previous != 0) clearDriveModeReadings();
     }
 

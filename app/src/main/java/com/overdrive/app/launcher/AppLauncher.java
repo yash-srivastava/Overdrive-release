@@ -686,6 +686,15 @@ public final class AppLauncher {
         }
     }
 
+    /** {@code am stack move-task} for exactly {@code taskId} into display 0's fullscreen stack, in the background. */
+    static boolean moveTaskToDisplay0Background(int taskId) {
+        if (taskId <= 0) return false;
+        synchronized (APP_LAUNCH_LOCK) {
+            int stack = findFullscreenStackIdOnDisplay(0);
+            return stack >= 0 && runShell("am stack move-task " + taskId + " " + stack + " false");
+        }
+    }
+
     private static boolean reparentToDisplay0Locked(String pkg) {
         if (pkg == null || pkg.trim().isEmpty() || !isValidPackageName(pkg.trim())) {
             logger.warn("reparentToDisplay0: missing/invalid package");

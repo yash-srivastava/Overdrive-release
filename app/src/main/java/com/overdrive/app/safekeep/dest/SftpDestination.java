@@ -15,6 +15,7 @@ import com.jcraft.jsch.SftpStatVFS;
 import com.overdrive.app.mqtt.ProxyHelper;
 import com.overdrive.app.safekeep.SafeKeepSecrets;
 import com.overdrive.app.safekeep.net.HttpFactory;
+import com.overdrive.app.server.Messages;
 
 import org.json.JSONObject;
 
@@ -171,7 +172,7 @@ final class SftpDestination implements Destination {
     /** Opens a session; the pinned host key is enforced during key exchange, before login. */
     private Conn open() throws DestError {
         if (pin.isEmpty()) {
-            throw new DestError(DestError.Kind.PERMANENT, "SFTP host key not confirmed yet — run Test");
+            throw new DestError(DestError.Kind.PERMANENT, Messages.get("errors.safekeep_sftp_host_key_unconfirmed"));
         }
         JSONObject s = SafeKeepSecrets.get(destId);
         List<Proxy> routes = proxies();
@@ -210,7 +211,7 @@ final class SftpDestination implements Destination {
                 }
                 String msg = String.valueOf(e.getMessage());
                 if (msg.contains("Auth fail") || msg.contains("auth")) {
-                    throw new DestError(DestError.Kind.AUTH_EXPIRED, "SFTP login failed: " + msg);
+                    throw new DestError(DestError.Kind.AUTH_EXPIRED, Messages.get("errors.safekeep_sftp_login_failed_with_detail", msg));
                 }
                 last = new DestError(DestError.Kind.NETWORK, "SFTP: " + msg);
             }
@@ -296,10 +297,10 @@ final class SftpDestination implements Destination {
 
     private static DestError map(String ctx, SftpException e) {
         if (e.id == ChannelSftp.SSH_FX_PERMISSION_DENIED) {
-            return new DestError(DestError.Kind.PERMANENT, ctx + ": permission denied");
+            return new DestError(DestError.Kind.PERMANENT, Messages.get("errors.safekeep_permission_denied", ctx));
         }
         String m = String.valueOf(e.getMessage()).toLowerCase(java.util.Locale.ROOT);
-        if (m.contains("no space") || m.contains("quota")) return new DestError(DestError.Kind.QUOTA_FULL, ctx + ": disk full");
+        if (m.contains("no space") || m.contains("quota")) return new DestError(DestError.Kind.QUOTA_FULL, Messages.get("errors.safekeep_disk_full", ctx));
         return new DestError(DestError.Kind.NETWORK, ctx + ": " + e.getMessage());
     }
 
@@ -379,7 +380,7 @@ final class SftpDestination implements Destination {
             SftpStatVFS v = c.sftp.statVFS(dir);
             long frag = v.getFragmentSize() > 0 ? v.getFragmentSize() : v.getBlockSize();
             if (v.getBlocks() > 0 && v.getAvailBlocks() * frag < job.length - offset) {
-                return new DestError(DestError.Kind.QUOTA_FULL, "SFTP: the server's disk is full", 0, 0);
+                return new DestError(DestError.Kind.QUOTA_FULL, Messages.get("errors.safekeep_sftp_server_disk_full"), 0, 0);
             }
         } catch (Throwable ignored) {
         }
@@ -525,7 +526,7 @@ final class SftpDestination implements Destination {
         Conn c = open();
         try {
             long s = size(c.sftp, abs(remoteRef));
-            if (s > maxBytes) throw new DestError(DestError.Kind.PERMANENT, "file too large to restore");
+            if (s > maxBytes) throw new DestError(DestError.Kind.PERMANENT, Messages.get("errors.safekeep_file_too_large_to_restore"));
             ByteArrayOutputStream bos = new ByteArrayOutputStream((int) Math.max(0, s));
             c.sftp.get(abs(remoteRef), bos);
             return bos.toByteArray();

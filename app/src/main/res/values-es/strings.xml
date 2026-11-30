@@ -1422,7 +1422,6 @@
     <string name="projection_preset_right">Mitad derecha</string>
     <string name="projection_preset_center">Centro</string>
     <string name="projection_lock_aspect">Mantener la proporción del cuadro de instrumentos</string>
-    <string name="dashboard_modern_vehicle_status">Estado del vehículo</string>
     <string name="vehicle_dialog_detection">Detección: %1$s</string>
     <string name="vehicle_dialog_detection_auto">Automática</string>
     <string name="vehicle_dialog_detection_manual">Manual</string>

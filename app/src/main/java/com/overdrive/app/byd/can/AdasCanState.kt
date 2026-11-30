@@ -1,0 +1,238 @@
+package com.overdrive.app.byd.can
+
+import java.util.Collections
+import java.util.EnumMap
+import java.util.EnumSet
+
+/**
+ * The latest ADAS readings with their frame times. Frames arrive on the SDK callback thread and readers take
+ * snapshots on any thread. A distrusted group reads as absent until [endIgnitionCycle].
+ */
+class AdasCanState internal constructor(private val log: (String) -> Unit) {
+    private class Stamped<out T>(val value: T, val atMs: Long)
+
+    private val lock = Any()
+    private var blindSpot: Stamped<BlindSpotLevels>? = null
+    private var acc: Stamped<AccState>? = null
+    private var laneState: Stamped<AdasCanReading.LaneState>? = null
+    private var laneLeft: Stamped<AdasCanReading.Lane>? = null
+    private var laneRight: Stamped<AdasCanReading.Lane>? = null
+    private var limit: Stamped<Int?>? = null
+    private var sign: Stamped<AdasCanReading.TrafficSign>? = null
+    private val slots = EnumMap<TargetSlot, Stamped<AdasCanReading.Slot>>(TargetSlot::class.java)
+    private val demoted = EnumMap<AdasCanGroup, String>(AdasCanGroup::class.java)
+    private var unknownClasses = 0
+    // A non-2 SDK state read that started after the latest 0x418 frame ends the episode its warnings belong to.
+    private var bsdEpisodeEnded = false
+    private var bsdUnknownReads = 0
+    // The cruise check runs on the 1 s tick; blind-spot readers sample several times a second.
+    private val accLamp = Disagreement(HOLD_MS, 2_500L)
+    private val bsdAggregate = Disagreement(HOLD_MS, 1_000L)
+
+    /** Decodes and stores one whole report. */
+    fun accept(frame: ByteArray, nowMs: Long) {
+        val readings = AdasCanDecoder.decode(frame)
+        if (readings.isEmpty()) return
+        synchronized(lock) { for (reading in readings) store(reading, nowMs) }
+    }
+
+    private fun store(reading: AdasCanReading, nowMs: Long) {
+        when (reading) {
+            is AdasCanReading.BlindSpot -> {
+                blindSpot = Stamped(reading.levels, nowMs)
+                bsdEpisodeEnded = false
+                bsdUnknownReads = 0
+            }
+            is AdasCanReading.Acc -> acc = Stamped(reading.state, nowMs)
+            is AdasCanReading.LaneState -> laneState = Stamped(reading, nowMs)
+            is AdasCanReading.SpeedLimit -> limit = Stamped(reading.kmh, nowMs)
+            is AdasCanReading.TrafficSign -> sign = Stamped(reading, nowMs)
+            is AdasCanReading.Lane -> {
+                val current = if (reading.left) laneLeft else laneRight
+                // Legacy frames never replace a fresh current-format reading.
+                if (reading.legacy && current != null && !current.value.legacy && fresh(current, nowMs, LANE_MS)) return
+                if (reading.left) laneLeft = Stamped(reading, nowMs) else laneRight = Stamped(reading, nowMs)
+            }
+            is AdasCanReading.Slot -> {
+                val current = slots[reading.slot]
+                if (reading.legacy && current != null && !current.value.legacy && fresh(current, nowMs, TARGET_MS)) return
+                slots[reading.slot] = Stamped(reading, nowMs)
+                if (reading.classRaw != 0 && TargetClass.of(reading.classRaw) == null) {
+                    unknownClasses = unknownClasses or (1 shl reading.classRaw)
+                }
+            }
+        }
+    }
+
+    fun snapshot(nowMs: Long): AdasCanSnapshot = synchronized(lock) {
+        val states = AdasCanGroup.LANES !in demoted
+        AdasCanSnapshot(
+            atMs = nowMs,
+            sign = speedSign(nowMs),
+            acc = if (AdasCanGroup.ACC in demoted) null else acc?.fresh(nowMs, STATE_MS, AdasCanSource.ACC) { it },
+            ldw = if (!states) null else laneState?.fresh(nowMs, STATE_MS, AdasCanSource.LANE_STATE) { it.departure },
+            iccEngaged = if (!states) null else laneState?.fresh(nowMs, STATE_MS, AdasCanSource.LANE_STATE) { it.iccEngaged },
+            laneLeft = if (!states) null else laneLeft?.let { lane(it, nowMs) },
+            laneRight = if (!states) null else laneRight?.let { lane(it, nowMs) },
+            bsd = if (AdasCanGroup.BSD in demoted) null else blindSpot?.fresh(nowMs, BSD_MS, AdasCanSource.BLIND_SPOT) { it },
+            targets = if (AdasCanGroup.TARGETS in demoted) emptyList() else Collections.unmodifiableList(
+                slots.values.mapNotNull { stamped ->
+                    val target = stamped.value.target ?: return@mapNotNull null
+                    stamped.fresh(nowMs, TARGET_MS, targetSource(stamped.value)) { target }
+                }),
+            demoted = Collections.unmodifiableSet(EnumSet.noneOf(AdasCanGroup::class.java).apply { addAll(demoted.keys) }),
+            signState = if (AdasCanGroup.SIGN in demoted) null else sign?.fresh(nowMs, STATE_MS, AdasCanSource.TSR) { it.state },
+        )
+    }
+
+    /** Fresh and trusted blind-spot levels, or null. */
+    fun blindSpotLevels(nowMs: Long): BlindSpotLevels? = synchronized(lock) {
+        if (AdasCanGroup.BSD in demoted) null else blindSpot?.takeIf { fresh(it, nowMs, BSD_MS) }?.value
+    }
+
+    /**
+     * Trusted blind-spot levels from a frame within 1 s, or, when the report arrives [onChange], held from its
+     * last frame for up to 10 s. A held warning bridges only its own occupancy episode: once a blind-spot state
+     * read after that frame is not 2, the warning side reads -1. Readings are cleared when the ignition goes off.
+     */
+    fun blindSpotReading(nowMs: Long, onChange: Boolean): BlindSpotReading? = synchronized(lock) {
+        val stamped = blindSpot
+        when {
+            AdasCanGroup.BSD in demoted || stamped == null -> null
+            fresh(stamped, nowMs, BSD_MS) -> BlindSpotReading(stamped.value, held = false)
+            onChange && fresh(stamped, nowMs, BSD_HOLD_MS) -> {
+                val levels = if (bsdEpisodeEnded) withoutWarnings(stamped.value) else stamped.value
+                if (levels.left < 0 && levels.right < 0) null else BlindSpotReading(levels, held = true)
+            }
+            else -> null
+        }
+    }
+
+    /**
+     * One SDK blind-spot state read (0 off, 1 idle, 2 occupied, anything else unknown), stamped when it started.
+     * Only a read that started at least 50 ms after the latest 0x418 frame counts: a 0 or 1 ends that frame's
+     * episode, and so do two unknown reads in a row, but never a single one.
+     */
+    fun noteBlindSpotState(aggregate: Int, startedAtMs: Long) = synchronized(lock) {
+        val stamped = blindSpot ?: return@synchronized
+        if (startedAtMs < stamped.atMs + EPISODE_MARGIN_MS) return@synchronized
+        when (aggregate) {
+            2 -> bsdUnknownReads = 0
+            0, 1 -> bsdEpisodeEnded = true
+            else -> if (++bsdUnknownReads >= 2) bsdEpisodeEnded = true
+        }
+    }
+
+    /** Fresh and trusted cruise state, or null. */
+    fun accState(nowMs: Long): AccState? = synchronized(lock) {
+        if (AdasCanGroup.ACC in demoted) null else acc?.takeIf { fresh(it, nowMs, STATE_MS) }?.value
+    }
+
+    /** One cluster ACC lamp reading (1 lit, 0 off, other unknown) while CAN cruise is [canActive]. */
+    fun noteAccLamp(canActive: Boolean, lamp: Int, nowMs: Long) {
+        val contradicted = synchronized(lock) { accLamp.note(canActive && lamp == 0, nowMs) }
+        if (contradicted) demote(AdasCanGroup.ACC, "cruise reported active while the ACC lamp stayed off for over 3 s")
+    }
+
+    /** One SDK blind-spot state reading (0 off, 1 idle, 2 occupied) taken while CAN filled a side. */
+    fun noteBlindSpotAggregate(canWarns: Boolean, aggregate: Int, nowMs: Long) {
+        val contradicted = synchronized(lock) { bsdAggregate.note(canWarns && (aggregate == 0 || aggregate == 1), nowMs) }
+        if (contradicted) demote(AdasCanGroup.BSD, "a side reported occupied while the blind-spot state stayed idle for over 3 s")
+    }
+
+    /** Distrusts [group] for the rest of this ignition cycle. */
+    fun demote(group: AdasCanGroup, reason: String) {
+        val first = synchronized(lock) { demoted.putIfAbsent(group, reason) == null }
+        if (first) log("Distrusting CAN $group for this ignition cycle: $reason")
+    }
+
+    fun demotions(): Map<AdasCanGroup, String> = synchronized(lock) { EnumMap(demoted) }
+
+    /** Raw class codes seen in empty slots since the previous call, one bit per code. */
+    fun drainUnknownClasses(): Int = synchronized(lock) { unknownClasses.also { unknownClasses = 0 } }
+
+    /** Drops every reading. Demotions stay for the ignition cycle. */
+    fun clearReadings() = synchronized(lock) {
+        blindSpot = null
+        acc = null
+        laneState = null
+        laneLeft = null
+        laneRight = null
+        limit = null
+        sign = null
+        slots.clear()
+        bsdEpisodeEnded = false
+        bsdUnknownReads = 0
+        accLamp.reset()
+        bsdAggregate.reset()
+    }
+
+    /** Starts a new ignition cycle: readings, contradictions and demotions are cleared. */
+    fun endIgnitionCycle() {
+        clearReadings()
+        val restored = synchronized(lock) { demoted.keys.toList().also { demoted.clear() } }
+        if (restored.isNotEmpty()) log("Trust restored for CAN ${restored.joinToString()} on a new ignition cycle")
+    }
+
+    private fun withoutWarnings(levels: BlindSpotLevels) =
+        BlindSpotLevels(if (levels.left > 0) -1 else levels.left, if (levels.right > 0) -1 else levels.right)
+
+    private fun speedSign(nowMs: Long): Fresh<Int>? {
+        if (AdasCanGroup.SIGN in demoted) return null
+        sign?.let { s ->
+            val kmh = s.value.kmh
+            if (s.value.shown && kmh != null && fresh(s, nowMs, STATE_MS)) return Fresh(kmh, s.atMs, nowMs - s.atMs, AdasCanSource.TSR)
+        }
+        limit?.let { l ->
+            val kmh = l.value
+            if (kmh != null && kmh > 0 && fresh(l, nowMs, STATE_MS)) return Fresh(kmh, l.atMs, nowMs - l.atMs, AdasCanSource.LIMIT)
+        }
+        return null
+    }
+
+    private fun lane(stamped: Stamped<AdasCanReading.Lane>, nowMs: Long): Fresh<LaneLine>? =
+        stamped.fresh(nowMs, LANE_MS, if (stamped.value.legacy) AdasCanSource.LANES_LEGACY else AdasCanSource.LANES) { it.line }
+
+    private fun targetSource(slot: AdasCanReading.Slot) = when {
+        slot.slot.rear && slot.legacy -> AdasCanSource.REAR_TARGETS_LEGACY
+        slot.slot.rear -> AdasCanSource.REAR_TARGETS
+        slot.legacy -> AdasCanSource.FRONT_TARGETS_LEGACY
+        else -> AdasCanSource.FRONT_TARGETS
+    }
+
+    private inline fun <T, R> Stamped<T>.fresh(nowMs: Long, windowMs: Long, source: AdasCanSource, value: (T) -> R): Fresh<R>? =
+        if (fresh(this, nowMs, windowMs)) Fresh(value(this.value), atMs, nowMs - atMs, source) else null
+
+    companion object {
+        const val TARGET_MS = 1_000L
+        const val LANE_MS = 1_500L
+        const val STATE_MS = 3_000L
+        const val BSD_MS = 1_000L
+        const val BSD_HOLD_MS = 10_000L
+        private const val EPISODE_MARGIN_MS = 50L
+        private const val HOLD_MS = 3_000L
+
+        private fun fresh(stamped: Stamped<*>, nowMs: Long, windowMs: Long) = nowMs - stamped.atMs in 0..windowMs
+    }
+}
+
+/** One plausibility contradiction: true once it has held for over [holdMs] with no gap above [maxGapMs]. */
+internal class Disagreement(private val holdMs: Long, private val maxGapMs: Long) {
+    private var sinceMs = -1L
+    private var lastMs = -1L
+
+    fun note(disagrees: Boolean, nowMs: Long): Boolean {
+        if (!disagrees) {
+            reset()
+            return false
+        }
+        if (sinceMs < 0 || nowMs < lastMs || nowMs - lastMs > maxGapMs) sinceMs = nowMs
+        lastMs = nowMs
+        return nowMs - sinceMs > holdMs
+    }
+
+    fun reset() {
+        sinceMs = -1L
+        lastMs = -1L
+    }
+}

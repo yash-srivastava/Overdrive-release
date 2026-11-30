@@ -36,7 +36,7 @@ public class MqttApiHandler {
 
         // POST /api/mqtt/connections — add new
         if (path.equals("/api/mqtt/connections") && method.equals("POST")) {
-            if (!StepUpGate.requireBundle("config", "Change MQTT connections", out)) return true;
+            if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_mqtt_connections"), out)) return true;
             handleConnectionChange(out, "ADD_MQTT_CONNECTION", null, body);
             return true;
         }
@@ -48,7 +48,7 @@ public class MqttApiHandler {
                 HttpResponse.sendJsonError(out, Messages.get("errors.mqtt_invalid_connection_id"));
                 return true;
             }
-            if (!StepUpGate.requireBundle("config", "Change MQTT connections", out)) return true;
+            if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_mqtt_connections"), out)) return true;
             handleConnectionChange(out, "UPDATE_MQTT_CONNECTION", id, body);
             return true;
         }

@@ -753,6 +753,64 @@ static void writeHistorySlot(
             qs->sampledRgb[slot]);
 }
 
+// Night block diagnostic: sums over NIGHT frames for each block that passed
+// Stage 2, drained (and cleared) by NativeMotion.drainNightBlockDiag. Kept out
+// of QuadrantState so the hot per-quadrant layout is unchanged.
+struct NightBlockDiag {
+    uint32_t frames;
+    int      shadow, edge, density;            // thresholds last used
+    uint16_t fires[V2_TOTAL_BLOCKS];
+    uint16_t sameSign[V2_TOTAL_BLOCKS];        // fires whose diffs mostly share one sign
+    uint8_t  maxAbs[V2_TOTAL_BLOCKS];
+    uint32_t sumOver[V2_TOTAL_BLOCKS];         // samples over the luma threshold
+    uint32_t sumLuma[V2_TOTAL_BLOCKS];         // block mean luma
+    int32_t  sumSigned[V2_TOTAL_BLOCKS];       // mean signed diff x16
+    uint32_t sumAbs[V2_TOTAL_BLOCKS];          // mean |diff| x16
+};
+static NightBlockDiag g_nightDiag[V2_NUM_QUADRANTS];
+
+// Night block diagnostic: for each block that passed Stage 2 on a NIGHT frame,
+// add what made it fire: samples over the luma threshold, block luma, the mean
+// signed and absolute luma difference, and whether the differences mostly share
+// one sign (a brightness step or flicker does; sensor grain does not). Runs only
+// on active blocks, a few per frame.
+static void nightDiagAccumulate(NightBlockDiag* nd, const bool activeBlocks[V2_TOTAL_BLOCKS],
+        const uint8_t* currentLuma, const uint8_t* referenceLuma,
+        const PipelineConfigV2* localConfig)
+{
+    nd->shadow = localConfig->shadowThreshold;
+    nd->edge = localConfig->edgeDiffThreshold;
+    nd->density = localConfig->densityThreshold;
+    for (int b = 0; b < V2_TOTAL_BLOCKS; b++) {
+        if (!activeBlocks[b] || nd->fires[b] == UINT16_MAX) continue;
+        const int startX = (b % V2_GRID_COLS) * V2_BLOCK_SIZE;
+        const int startY = (b / V2_GRID_COLS) * V2_BLOCK_SIZE;
+        const int blockHeight = std::min(V2_BLOCK_SIZE, V2_QUADRANT_HEIGHT - startY);
+        int sumSigned = 0, sumAbs = 0, sumLuma = 0, maxAbs = 0, over = 0, n = 0;
+        for (int y = 0; y < blockHeight; y += 4) {
+            const int base = ((startY + y) / 4) * V2_SAMPLED_WIDTH + startX / 4;
+            for (int x = 0; x < V2_BLOCK_SIZE / 4; x++) {
+                const int d = (int)currentLuma[base + x] - (int)referenceLuma[base + x];
+                const int a = std::abs(d);
+                sumSigned += d;
+                sumAbs += a;
+                sumLuma += currentLuma[base + x];
+                if (a > maxAbs) maxAbs = a;
+                if (a > localConfig->shadowThreshold) over++;
+                n++;
+            }
+        }
+        if (n == 0) continue;
+        nd->fires[b]++;
+        if (2 * std::abs(sumSigned) >= sumAbs) nd->sameSign[b]++;
+        if (maxAbs > nd->maxAbs[b]) nd->maxAbs[b] = (uint8_t)std::min(maxAbs, 255);
+        nd->sumOver[b] += over;
+        nd->sumLuma[b] += (uint32_t)(sumLuma / n);
+        nd->sumSigned[b] += (sumSigned * 16) / n;
+        nd->sumAbs[b] += (uint32_t)((sumAbs * 16) / n);
+    }
+}
+
 static void processQuadrant(
     QuadrantState* qs,
     const uint8_t* mosaic, int mosaicW, int mosaicH,
@@ -907,6 +965,13 @@ static void processQuadrant(
     int activeCount = stage2_blockAnalysis(currentRgb, referenceRgb, currentLuma, referenceLuma,
             qs, &localConfig, activeBlocks, &shadowSuppressed);
     result->activeBlocks = activeCount;
+    if (qs->exposureMode == EXPOSURE_NIGHT) {
+        g_nightDiag[quadrantIdx].frames++;
+        if (activeCount > 0) {
+            nightDiagAccumulate(&g_nightDiag[quadrantIdx], activeBlocks, currentLuma, referenceLuma,
+                    &localConfig);
+        }
+    }
     
     // Diagnostic: log block analysis results every 50 frames
     if (frameCount % 50 == 0) {
@@ -1338,6 +1403,42 @@ void v2_processFrame(
 // JNI Bridge
 // ============================================================================
 
+// Writes the night block diagnostic for one quadrant into buf (the five blocks
+// that fired most) and clears it. Returns false, writing nothing, when no block
+// fired on a NIGHT frame since the last drain.
+static bool v2_drainNightBlockDiag(NightBlockDiag* nd, char* buf, size_t cap)
+{
+    int top[5];
+    int count = 0;
+    for (int b = 0; b < V2_TOTAL_BLOCKS; b++) {
+        if (nd->fires[b] == 0) continue;
+        int pos = count < 5 ? count++ : 5;
+        while (pos > 0 && nd->fires[top[pos - 1]] < nd->fires[b]) {
+            if (pos < 5) top[pos] = top[pos - 1];
+            pos--;
+        }
+        if (pos < 5) top[pos] = b;
+    }
+    bool wrote = false;
+    if (count > 0 && cap > 0) {
+        int len = snprintf(buf, cap, "frames=%u thr(shadow=%d edge=%d density=%d)",
+                nd->frames, nd->shadow, nd->edge, nd->density);
+        for (int i = 0; i < count && len > 0 && (size_t)len < cap; i++) {
+            const int b = top[i];
+            const float f = nd->fires[b];
+            len += snprintf(buf + len, cap - len,
+                    " | b%d(r%d,c%d) fires=%u overThr=%.1f luma=%.0f"
+                    " d=%+.1f |d|=%.1f max=%u sameSign=%.0f%%",
+                    b, b / V2_GRID_COLS, b % V2_GRID_COLS, nd->fires[b],
+                    nd->sumOver[b] / f, nd->sumLuma[b] / f, nd->sumSigned[b] / (16.0f * f),
+                    nd->sumAbs[b] / (16.0f * f), nd->maxAbs[b], 100.0f * nd->sameSign[b] / f);
+        }
+        wrote = true;
+    }
+    memset(nd, 0, sizeof(*nd));
+    return wrote;
+}
+
 // PIPELINE MUTEX (audit R13-1b / ExtE-7). g_pipeline is mutated by THREE
 // entry points on different threads: processFrameV2 (engine/motion lane,
 // every frame), setQuadrantRoi (control thread, rewrites a quadrant's
@@ -1360,6 +1461,7 @@ Java_com_overdrive_app_surveillance_NativeMotion_initPipelineV2(
 {
     std::lock_guard<std::mutex> lock(g_pipeline_mutex);  // audit R13-1b
     v2_initPipeline(&g_pipeline);
+    memset(g_nightDiag, 0, sizeof(g_nightDiag));
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -1484,6 +1586,22 @@ Java_com_overdrive_app_surveillance_NativeMotion_setQuadrantRoi(
     }
     
     env->ReleaseByteArrayElements(blockMask, mask, JNI_ABORT);
+}
+
+// Returns and clears one quadrant's night block diagnostic, or null when no
+// block fired on a NIGHT frame since the last call.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_overdrive_app_surveillance_NativeMotion_drainNightBlockDiag(
+    JNIEnv* env, jclass clazz, jint quadrant)
+{
+    if (quadrant < 0 || quadrant >= V2_NUM_QUADRANTS) return nullptr;
+    char buf[1024];
+    bool wrote;
+    {
+        std::lock_guard<std::mutex> lock(g_pipeline_mutex);
+        wrote = v2_drainNightBlockDiag(&g_nightDiag[quadrant], buf, sizeof(buf));
+    }
+    return wrote ? env->NewStringUTF(buf) : nullptr;
 }
 
 // ============================================================================

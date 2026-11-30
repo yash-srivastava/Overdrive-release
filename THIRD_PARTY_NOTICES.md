@@ -27,7 +27,7 @@ own license — those licenses, not MIT, govern those components.
 |-----------|----------|---------|
 | OpenCV | https://github.com/opencv/opencv | Apache-2.0 |
 | OpenH264 | https://github.com/cisco/openh264 | BSD-2-Clause |
-| TensorFlow Lite | https://github.com/tensorflow/tensorflow | Apache-2.0 |
+| LiteRT (formerly TensorFlow Lite) | https://github.com/google-ai-edge/LiteRT | Apache-2.0 |
 
 ## Modifications (Apache-2.0 §4(b) notice of changes)
 

@@ -43,10 +43,15 @@ public class SurveillanceApiHandler {
             return true;
         }
         if (cleanPath.equals("/api/surveillance/impact/status") && method.equals("POST")) {
-            JSONObject report = new JSONObject(body == null ? "{}" : body);
-            com.overdrive.app.surveillance.impact.ParkedImpactController.onSensorStatus(
-                    report.optString("state", ""), report.optLong("samples", 0L),
-                    report.optString("sensor", ""));
+            try {
+                JSONObject report = new JSONObject(body == null ? "{}" : body);
+                com.overdrive.app.surveillance.impact.ParkedImpactController.onSensorStatus(
+                        report.optString("state", ""), report.optLong("samples", 0L),
+                        report.optString("sensor", ""));
+            } catch (Exception e) {
+                HttpResponse.sendJsonError(out, "Invalid JSON");
+                return true;
+            }
             HttpResponse.sendJsonSuccess(out);
             return true;
         }
@@ -1209,7 +1214,7 @@ public class SurveillanceApiHandler {
                     com.overdrive.app.camera.camera2.Camera2AvmBackend.CONFIG_SLICE_ORDER_KEY)) {
                 if (!com.overdrive.app.camera.camera2.Camera2Platform.isSelected()) {
                     HttpResponse.sendJsonError(out,
-                        "The 360 camera order is only available in Camera2 360 mode");
+                        Messages.get("errors.surveillance_camera_order_camera2_only"));
                     return;
                 }
                 String normalized = com.overdrive.app.camera.camera2.Camera2AvmBackend
@@ -1218,7 +1223,7 @@ public class SurveillanceApiHandler {
                             .CONFIG_SLICE_ORDER_KEY, ""));
                 if (normalized == null) {
                     HttpResponse.sendJsonError(out,
-                        "The 360 camera order must name F, R, L and B once each, e.g. B;L;R;F");
+                        Messages.get("errors.surveillance_camera_order_invalid"));
                     return;
                 }
                 org.json.JSONObject camCfg = new org.json.JSONObject();
@@ -1227,7 +1232,7 @@ public class SurveillanceApiHandler {
                     normalized);
                 if (!com.overdrive.app.config.UnifiedConfigManager
                         .updateSection("camera", camCfg)) {
-                    HttpResponse.sendJsonError(out, "Could not persist the 360 camera order");
+                    HttpResponse.sendJsonError(out, Messages.get("errors.surveillance_camera_order_persist_failed"));
                     return;
                 }
                 CameraDaemon.log(normalized.isEmpty()
@@ -2149,8 +2154,8 @@ public class SurveillanceApiHandler {
                                 }
                                 sentryConfig.setRoiPolygon(q, polygon);
                                 // Per-quadrant versions preserve saved polygon rasterization.
-                                org.json.JSONObject survCfg =
-                                        com.overdrive.app.config.UnifiedConfigManager.getSurveillance();
+                                org.json.JSONObject survCfg = new org.json.JSONObject(
+                                        com.overdrive.app.config.UnifiedConfigManager.getSurveillance().toString());
                                 String gridVersionKey = "roiGridVersion_" + quadrantKeys[q];
                                 survCfg.put(gridVersionKey, configJson.optInt(gridVersionKey,
                                         configJson.optInt("roiGridVersion", 1)));
@@ -2196,8 +2201,8 @@ public class SurveillanceApiHandler {
                             sentryConfig.setRoiEnabled(q, false);
                             if (sentry != null) sentry.clearQuadrantRoi(q);
                             try {
-                                org.json.JSONObject survCfg =
-                                    com.overdrive.app.config.UnifiedConfigManager.getSurveillance();
+                                org.json.JSONObject survCfg = new org.json.JSONObject(
+                                    com.overdrive.app.config.UnifiedConfigManager.getSurveillance().toString());
                                 survCfg.put(enabledKey, false);
                                 com.overdrive.app.config.UnifiedConfigManager.setSurveillance(survCfg);
                             } catch (Exception e) {
@@ -2245,7 +2250,8 @@ public class SurveillanceApiHandler {
                             }
                             // Persist the block array in unified config
                             try {
-                                org.json.JSONObject survCfg = com.overdrive.app.config.UnifiedConfigManager.getSurveillance();
+                                org.json.JSONObject survCfg = new org.json.JSONObject(
+                                        com.overdrive.app.config.UnifiedConfigManager.getSurveillance().toString());
                                 survCfg.put(blocksKey, MotionPipelineV2.roiMaskToJson(blockMask));
                                 survCfg.put("roiEnabled_" + quadrantKeys[q], anyActive);
                                 com.overdrive.app.config.UnifiedConfigManager.setSurveillance(survCfg);
@@ -2275,7 +2281,8 @@ public class SurveillanceApiHandler {
                         }
                     }
                     // Persist schedule to unified config
-                    org.json.JSONObject survConfig = com.overdrive.app.config.UnifiedConfigManager.getSurveillance();
+                    org.json.JSONObject survConfig = new org.json.JSONObject(
+                            com.overdrive.app.config.UnifiedConfigManager.getSurveillance().toString());
                     org.json.JSONObject scheduleJson = schedule.toJson();
                     survConfig.put("scheduleEnabled", scheduleJson.optBoolean("scheduleEnabled", false));
                     survConfig.put("scheduleRules", scheduleJson.optJSONArray("scheduleRules"));
@@ -2335,7 +2342,7 @@ public class SurveillanceApiHandler {
             if (configJson.has("manualCameraId")) {
                 if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
                     HttpResponse.sendJsonError(out,
-                        "Manual camera IDs are unavailable in DiLink 5 mode");
+                        Messages.get("errors.surveillance_manual_camera_id_dilink5"));
                     return;
                 }
                 int camId = configJson.optInt("manualCameraId", -1);
@@ -2368,7 +2375,7 @@ public class SurveillanceApiHandler {
                         CameraDaemon.log("Failed to persist manual camera ID " + camId
                             + " — UnifiedConfigManager.updateSection returned false");
                         HttpResponse.sendJsonError(out,
-                            "Could not persist camera config (filesystem permission?)");
+                            Messages.get("errors.surveillance_camera_config_persist_failed"));
                         return;
                     }
                     CameraDaemon.log("Manual camera ID set: " + camId
@@ -2397,7 +2404,7 @@ public class SurveillanceApiHandler {
                         + laneEnabled
                         + " — UnifiedConfigManager.updateSection returned false");
                     HttpResponse.sendJsonError(out,
-                        "Could not persist camera config (filesystem permission?)");
+                        Messages.get("errors.surveillance_camera_config_persist_failed"));
                     return;
                 }
                 CameraDaemon.log("decoupledEncoderLane set to " + laneEnabled
@@ -2412,7 +2419,7 @@ public class SurveillanceApiHandler {
                 if (!com.overdrive.app.camera.CameraConfigResolver.saveRecordingEngineMode(engine)) {
                     CameraDaemon.log("Failed to persist recordingEngine=" + engine);
                     HttpResponse.sendJsonError(out,
-                        "Could not persist camera config (filesystem permission?)");
+                        Messages.get("errors.surveillance_camera_config_persist_failed"));
                     return;
                 }
                 CameraDaemon.log("recordingEngine set to " + (engine.isEmpty() ? "auto" : engine)
@@ -2423,7 +2430,7 @@ public class SurveillanceApiHandler {
                     && configJson.optBoolean("clearManualCameraId", false)) {
                 if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
                     HttpResponse.sendJsonError(out,
-                        "Manual camera IDs are unavailable in DiLink 5 mode");
+                        Messages.get("errors.surveillance_manual_camera_id_dilink5"));
                     return;
                 }
                 com.overdrive.app.camera.ResolvedCameraConfig resolvedCamera =
@@ -2447,7 +2454,7 @@ public class SurveillanceApiHandler {
                     CameraDaemon.log("Failed to clear manual camera ID — "
                         + "UnifiedConfigManager.updateSection returned false");
                     HttpResponse.sendJsonError(out,
-                        "Could not persist camera config (filesystem permission?)");
+                        Messages.get("errors.surveillance_camera_config_persist_failed"));
                     return;
                 }
                 CameraDaemon.log("Manual camera ID cleared — will auto-detect on next pipeline init");
@@ -2482,7 +2489,7 @@ public class SurveillanceApiHandler {
                     .updateSection("camera", camCfg);
                 if (!saved) {
                     HttpResponse.sendJsonError(out,
-                        "Could not persist DiLink 4 compatibility options");
+                        Messages.get("errors.surveillance_dilink4_options_persist_failed"));
                     return;
                 }
                 CameraDaemon.log("DiLink 4 compatibility options updated: " + camCfg);
@@ -2534,7 +2541,7 @@ public class SurveillanceApiHandler {
                     CameraDaemon.log("Failed to persist cameraMode=" + mode
                         + " — UnifiedConfigManager.updateSection returned false");
                     HttpResponse.sendJsonError(out,
-                        "Could not persist camera mode (filesystem permission?)");
+                        Messages.get("errors.surveillance_camera_mode_persist_failed"));
                     return;
                 }
                 CameraDaemon.log("Camera ingestion mode set: " + mode
@@ -2568,7 +2575,8 @@ public class SurveillanceApiHandler {
             boolean recordingChanged = false;
             if (configJson.has("recordingQuality") || configJson.has("recordingBitrate") || configJson.has("recordingCodec")) {
                 try {
-                    JSONObject recording = com.overdrive.app.config.UnifiedConfigManager.getRecording();
+                    JSONObject recording = new JSONObject(
+                            com.overdrive.app.config.UnifiedConfigManager.getRecording().toString());
                     String appliedTier = null;
                     if (configJson.has("recordingQuality")) {
                         appliedTier = configJson.optString("recordingQuality", "STANDARD");

@@ -47,8 +47,8 @@ public class NetworkMonitor {
     /**
      * Placeholder published as the SSID while the unit is on Wi-Fi but the network name is
      * hidden or unreadable. Shared contract: NetworkEvent publishes it unchanged into the
-     * automation state and {@code Policy.ssidKnown} treats it (together with "" and any
-     * value containing "unknown") as "name not known". There is no second placeholder.
+     * automation state and {@code Policy.ssidKnown} treats it (together with "" and exact
+     * Android redaction markers) as "name not known". There is no second placeholder.
      */
     public static final String SSID_UNKNOWN_PLACEHOLDER = "WiFi";
 
@@ -192,6 +192,7 @@ public class NetworkMonitor {
     private static void readWifiDetailsAndroid() {
         wifiMeteredHint = false; // only the shell probe below can read it
         wifiMeteredHintKnown = false;
+        signalPercent = -1;
         rssiDbm = Integer.MIN_VALUE;
         try {
             WifiManager wm = (WifiManager) appContext.getSystemService(Context.WIFI_SERVICE);
@@ -216,7 +217,7 @@ public class NetworkMonitor {
                 wifiSsid = ssid;
             }
             int rssi = info.getRssi();
-            signalPercent = Math.max(0, Math.min(100, (rssi + 90) * 100 / 60));
+            signalPercent = signalPercentForRssi(rssi);
             rssiDbm = usableRssi(rssi);
         } catch (Exception e) {
             CameraDaemon.log("NetworkMonitor: WifiInfo error: " + e.getMessage());
@@ -408,7 +409,7 @@ public class NetworkMonitor {
     private static void shellGetWifiSignal() {
         Integer probed = lastShellRssi;
         if (probed != null) {
-            signalPercent = Math.max(0, Math.min(100, (probed + 90) * 100 / 60));
+            signalPercent = signalPercentForRssi(probed);
             rssiDbm = usableRssi(probed);
             return;
         }
@@ -417,7 +418,7 @@ public class NetworkMonitor {
         if (wpa.startsWith("RSSI=")) {
             try {
                 int rssi = Integer.parseInt(wpa.substring(5).trim());
-                signalPercent = Math.max(0, Math.min(100, (rssi + 90) * 100 / 60));
+                signalPercent = signalPercentForRssi(rssi);
                 rssiDbm = usableRssi(rssi);
                 return;
             } catch (NumberFormatException ignored) {}
@@ -429,6 +430,13 @@ public class NetworkMonitor {
     // -127 is Android's "no reading"; anything at or above 0 dBm is not a real signal.
     private static int usableRssi(int rssi) {
         return rssi > -127 && rssi < 0 ? rssi : Integer.MIN_VALUE;
+    }
+
+    /** Keep unavailable RSSI distinct from a genuine zero-percent signal. */
+    static int signalPercentForRssi(int rssi) {
+        int usable = usableRssi(rssi);
+        return usable == Integer.MIN_VALUE
+                ? -1 : Math.max(0, Math.min(100, (usable + 90) * 100 / 60));
     }
 
     private static String firstLine(String text) {

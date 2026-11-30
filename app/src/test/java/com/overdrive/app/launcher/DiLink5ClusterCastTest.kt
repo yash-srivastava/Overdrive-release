@@ -209,7 +209,7 @@ class DiLink5ClusterCastTest {
         assertEquals(1L, nextPositiveGeneration(Long.MAX_VALUE))
         val source = File("src/main/java/com/overdrive/app/launcher/DiLink5ClusterCast.kt").readText()
         assertTrue(source.contains("prepareHostedOwnershipForAdmission()"))
-        assertTrue(source.contains("previous hosted projection ownership is unresolved"))
+        assertTrue(source.contains("userReason(\"hosted_ownership_unresolved\")"))
         assertTrue(source.contains("DiLink5ProjectionOwnership.loadAll()"))
         assertTrue(source.contains("nextHostedResourceGeneration()"))
     }

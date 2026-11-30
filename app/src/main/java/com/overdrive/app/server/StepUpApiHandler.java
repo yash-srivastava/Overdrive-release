@@ -226,7 +226,7 @@ public final class StepUpApiHandler {
             sendStatus(out);
             return;
         }
-        if (!authorizeChange("Change the Face ID or fingerprint lock", out)) return;
+        if (!authorizeChange(Messages.get("stepup.change_lock"), out)) return;
         StepUpStore.Change c = StepUpStore.update(enabled, actions);
         if (c.error != null) {
             changeError(out, c.error);
@@ -250,7 +250,7 @@ public final class StepUpApiHandler {
             refuseUnreadable(out);
             return;
         }
-        if (!authorizeChange("Remove a phone", out)) return;
+        if (!authorizeChange(Messages.get("stepup.remove_a_phone"), out)) return;
         StepUpStore.Change c = StepUpStore.removeCredential(id);
         if (c.error != null) {
             changeError(out, c.error);

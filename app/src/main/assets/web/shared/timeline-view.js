@@ -8,7 +8,7 @@
     var LS = {
         mode: 'byd.events.view', speed: 'byd.tlview.speed', skip: 'byd.tlview.skipQuiet',
         cont: 'byd.tlview.continue', prefer: 'byd.tlview.prefer', filter: 'byd.tlview.filter', tz: 'byd.tlview.tz',
-        dash: 'byd.tlview.dashView'
+        dash: 'byd.tlview.dashView', volume: 'byd.events.volume', unmuted: 'byd.events.unmuted'
     };
     var SEC = 1000, MIN = 60 * SEC, HOUR = 60 * MIN, DAY = 24 * HOUR;
     var ZOOMS = [['zoomDay', DAY], ['zoom6h', 6 * HOUR], ['zoom1h', HOUR], ['zoom10m', 10 * MIN]];
@@ -85,7 +85,7 @@
         ariaStrip: 'Timeline at {time}', ariaStripNearest: 'Timeline at {time}, nearest moment {moment}',
         ariaPlay: 'Play', ariaPause: 'Pause', ariaPrev: 'Previous event', ariaNext: 'Next event',
         ariaSpeed: 'Playback speed {speed}', ariaDate: 'Choose date and time', ariaFilter: 'Filter', ariaListView: 'List view',
-        fullscreen: 'Fullscreen', exitFullscreen: 'Exit fullscreen', share: 'Share segment', shareUnavailable: 'No clip to share',
+        fullscreen: 'Fullscreen', exitFullscreen: 'Exit fullscreen', share: 'Share segment', volumeTitle: 'Volume', shareUnavailable: 'No clip to share',
         shareCopied: 'Download link copied', shareFailed: "Couldn't share this clip",
         shareRecording: "This clip is still recording. Share it once it's saved.",
         durHm: '{h} h {m} min', durM: '{m} min', durS: '{s} s',
@@ -584,7 +584,7 @@
         data: null, dataRev: 0, stripMoments: null, moments: [], momentsById: {}, activeId: null, rowEls: {}, listSig: '', titleSig: '',
         camLayout: null, objSig: '', menu: null, menuAnchor: null, hideTimer: null, uiTimer: null, uiAt: 0, rowsRaf: 0,
         userScrollAt: 0, refreshTimer: null, liveKey: null, daysInfo: null, daysAt: 0, hintTo: null, bannerTimer: null,
-        rowDrag: null, suppressClickUntil: 0, fullscreen: false
+        rowDrag: null, suppressClickUntil: 0, fullscreen: false, volume: 100, muted: false, volumeAdjustable: null
     };
     var els = {};
     var store = null;
@@ -741,6 +741,7 @@
         els.root.hidden = false;
         V.active = true;
         if (!V.built) build();
+        else syncVolumePreference();
         applyLayout(true);
         if (!V.started) start();
         else {
@@ -789,6 +790,7 @@
                         '<button type="button" class="tlv-b2" data-tlv="fullscreen">' + ICON.fullscreen + '</button>' +
                         '<button type="button" class="tlv-b2" data-tlv="share">' + ICON.share + '</button>' +
                         '<button type="button" class="tlv-spd" data-tlv="speed" aria-haspopup="dialog" aria-expanded="false">1×</button>' +
+                        '<input type="range" class="tlv-volume" min="0" max="100" step="1" value="100" title="' + esc(tr('volumeTitle')) + '" aria-label="' + esc(tr('volumeTitle')) + '" hidden>' +
                     '</div>' +
                     '<div class="tlv-spdpop tlv-menu" role="dialog" tabindex="-1" hidden></div>' +
                 '</div>' +
@@ -810,7 +812,8 @@
         els.gapCard = q('.tlv-gapcard');
         els.hint = q('.tlv-nexthint'); els.ctl = q('.tlv-ctl'); els.prev = q('[data-tlv="prev"]'); els.play = q('[data-tlv="play"]');
         els.next = q('[data-tlv="next"]'); els.fs = q('[data-tlv="fullscreen"]'); els.share = q('[data-tlv="share"]');
-        els.spd = q('[data-tlv="speed"]'); els.spdpop = q('.tlv-spdpop');
+        els.spd = q('[data-tlv="speed"]'); els.spdpop = q('.tlv-spdpop'); els.volume = q('.tlv-volume');
+        initVolumeControl();
         doc.addEventListener('fullscreenchange', onFsChange);
         doc.addEventListener('webkitfullscreenchange', onFsChange);
         doc.addEventListener('fullscreenerror', onFsError);
@@ -1377,6 +1380,57 @@
 
     // ------------------------------------------------------------------ player
 
+    function volumeAdjustable() {
+        if (typeof V.volumeAdjustable === 'boolean') return V.volumeAdjustable;
+        var ok = false;
+        try {
+            var probe = doc.createElement('video');
+            probe.volume = 0.5;
+            ok = Math.abs(probe.volume - 0.5) < 0.01;
+        } catch (e) { ok = false; }
+        V.volumeAdjustable = ok;
+        return ok;
+    }
+    function syncVolumePreference() {
+        var saved = Number(lsGet(LS.volume));
+        V.volume = isFinite(saved) && saved >= 1 && saved <= 100 ? saved : 100;
+        V.muted = lsGet(LS.unmuted) === '0';
+        if (els.volume) els.volume.value = String(V.muted ? 0 : V.volume);
+        if (V.volumeAdjustable) call(P(), 'setVolume', V.volume / 100);
+        call(P(), 'setMuted', V.muted);
+    }
+    function initVolumeControl() {
+        V.volumeAdjustable = volumeAdjustable();
+        if (els.volume) {
+            els.volume.hidden = !V.volumeAdjustable;
+            if (V.volumeAdjustable) {
+                els.volume.addEventListener('input', onVolumeInput);
+                els.volume.addEventListener('click', onVolumeClick);
+                els.volume.addEventListener('pointerdown', onVolumePointerDown);
+                els.volume.addEventListener('pointerup', showControls);
+                els.volume.addEventListener('pointercancel', showControls);
+            }
+        }
+        syncVolumePreference();
+    }
+    function onVolumeInput() {
+        var level = Math.max(0, Math.min(100, Math.round(Number(els.volume.value) || 0)));
+        V.muted = level === 0;
+        if (level > 0) {
+            V.volume = level;
+            lsSet(LS.volume, level);
+            call(P(), 'setVolume', level / 100);
+        }
+        lsSet(LS.unmuted, V.muted ? '0' : '1');
+        call(P(), 'setMuted', V.muted);
+        showControls();
+    }
+    function onVolumeClick(e) { if (e) e.stopPropagation(); }
+    function onVolumePointerDown() {
+        clearTimeout(V.hideTimer);
+        if (els.ctl) els.ctl.classList.remove('tlv-hide');
+    }
+
     function createPlayer() {
         if (V.player || !BYD.tlplayer || typeof BYD.tlplayer.create !== 'function') {
             if (!V.player) showBanner(tr('clipError'));
@@ -1397,7 +1451,8 @@
         call(p, 'setContinue', V.cont);
         V.dashOn = call(p, 'setDashcamView', V.dashOn, V.dashPref) === true;
         call(p, 'setPrefer', effPrefer());
-        call(p, 'setMuted', false);
+        if (V.volumeAdjustable) call(p, 'setVolume', V.volume / 100);
+        call(p, 'setMuted', V.muted);
         readDashPref();
     }
     /** The player's window is a store day: it gets the store's copy (re-read unless a few seconds old), never a second fetch. */
@@ -1785,7 +1840,7 @@
         var p = P();
         if (!p) return;
         // A press is a user gesture: sound that autoplay rules forced off may come back now.
-        call(p, 'setMuted', false);
+        call(p, 'setMuted', V.muted);
         if (V.playing) { V.waitTail = null; V.wasWaiting = false; V.wasPlaying = false; call(p, 'pause'); setPlaying(false); return; }
         V.nextAt = null;
         if (V.waitTail != null) {

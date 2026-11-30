@@ -26,14 +26,18 @@ final class CpuMosaicCompositor {
 
     static native int nativeVersion();
 
-    /** Copies the four strip tiles into the 2x2 grid; elapsed ns, or negative on reject. */
+    /**
+     * Copies the four strip tiles into the 2x2 grid; elapsed ns, or negative on reject.
+     * {@code overlay} (nullable) is the table nativeBlendOverlay will blend into this
+     * frame next: top rows it overwrites whole are skipped, so it must be blended.
+     */
     static native long nativeCompose(
             ByteBuffer srcY, ByteBuffer srcU, ByteBuffer srcV,
             int srcRowY, int srcRowUV, int srcPixUV, int srcW, int srcH,
             ByteBuffer dstY, ByteBuffer dstU, ByteBuffer dstV,
             int dstRowY, int dstRowUV, int dstPixUV, int dstW, int dstH,
             int xTopLeft, int xTopRight, int xBottomLeft, int xBottomRight,
-            int camW, int camH);
+            int camW, int camH, ByteBuffer overlay);
 
     /**
      * GpuMosaicRecorder's shader on the CPU: 2x2 grid or dashcam layout (0/1),

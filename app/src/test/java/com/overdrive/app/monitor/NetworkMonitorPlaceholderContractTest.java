@@ -45,6 +45,18 @@ public class NetworkMonitorPlaceholderContractTest {
     }
 
     @Test
+    public void wifiSignalIsUnknownWhenConnectionDetailsCannotBeRead() throws IOException {
+        String nm = read(MONITOR);
+        int start = nm.indexOf("private static void readWifiDetailsAndroid()");
+        int end = nm.indexOf("private static void clearWifiDetails()", start);
+        assertTrue(start >= 0 && end > start);
+        String body = nm.substring(start, end);
+        int reset = body.indexOf("signalPercent = -1;");
+        int attempt = body.indexOf("try {");
+        assertTrue("signal must be cleared before any optional Wi-Fi read", reset >= 0 && reset < attempt);
+    }
+
+    @Test
     public void networkCacheRefreshesWithoutAnInitialSample() {
         assertTrue(NetworkMonitor.needsNetworkRefresh(-1L, 0L));
         assertTrue(NetworkMonitor.needsNetworkRefresh(-1L, 1_000L));

@@ -1385,7 +1385,6 @@
     <string name="projection_preset_right">Metade direita</string>
     <string name="projection_preset_center">Centro</string>
     <string name="projection_lock_aspect">Manter aspecto do painel</string>
-    <string name="dashboard_modern_vehicle_status">Status do veículo</string>
     <string name="vehicle_dialog_detection">Detecção: %1$s</string>
     <string name="vehicle_dialog_detection_auto">Automática</string>
     <string name="vehicle_dialog_detection_manual">Manual</string>

@@ -44,6 +44,7 @@ import java.util.Map;
  *   POST /api/vehicle/power-off     — SDK_ONLY, blocked unless parked and stationary
  *   POST /api/vehicle/climate       — power=SDK_FIRST with cloud fallback, set_temp/set_fan=SDK_ONLY
  *                                     vent_mode/vent_direction=SDK_ONLY (DiLink 3)
+ *   POST /api/vehicle/climate-preset — timed preconditioning with optional airflow and seat heat
  *   GET  /api/vehicle/climate-schedule — BOOKINGAIR booking list (cloud reported)
  *   POST /api/vehicle/climate-schedule — BOOKINGAIR create/update/delete, CLOUD_ONLY
  *   POST /api/vehicle/seat          — SDK_FIRST with guarded cloud fallback
@@ -390,6 +391,12 @@ public class VehicleControlApiHandler {
             return true;
         }
 
+        // POST /api/vehicle/climate-preset
+        if (cleanPath.equals("/api/vehicle/climate-preset") && method.equals("POST")) {
+            handleClimatePreset(out, body);
+            return true;
+        }
+
         // GET /api/vehicle/climate-schedule
         if (cleanPath.equals("/api/vehicle/climate-schedule") && method.equals("GET")) {
             handleGetClimateSchedule(out);
@@ -447,7 +454,7 @@ public class VehicleControlApiHandler {
         if (cleanPath.equals("/api/vehicle/play-audio") && method.equals("POST")) {
             // Sound in the cabin could be heard by the car's own voice assistant.
             if (isRemoteCaller()
-                    && !StepUpGate.requireBundle("cabinAudio", "Play sound in the car", out)) return true;
+                    && !StepUpGate.requireBundle("cabinAudio", Messages.get("stepup.play_sound_in_the_car"), out)) return true;
             handlePlayAudio(out, body);
             return true;
         }
@@ -463,7 +470,7 @@ public class VehicleControlApiHandler {
         // same bridge as play-audio; the daemon can't run TTS). Body { text, channel? }.
         if (cleanPath.equals("/api/vehicle/speak") && method.equals("POST")) {
             if (isRemoteCaller()
-                    && !StepUpGate.requireBundle("cabinAudio", "Speak in the car", out)) return true;
+                    && !StepUpGate.requireBundle("cabinAudio", Messages.get("stepup.speak_in_the_car"), out)) return true;
             handleSpeak(out, body);
             return true;
         }
@@ -554,7 +561,7 @@ public class VehicleControlApiHandler {
         }
         // POST /api/vehicle/cluster-cast — cast a package onto the cluster
         if (cleanPath.equals("/api/vehicle/cluster-cast") && method.equals("POST")) {
-            if (!StepUpGate.requireBundle("screenControl", "Show an app on the cluster screen", out)) return true;
+            if (!StepUpGate.requireBundle("screenControl", Messages.get("stepup.show_app_on_cluster"), out)) return true;
             handleClusterCast(out, body);
             return true;
         }
@@ -626,7 +633,7 @@ public class VehicleControlApiHandler {
         // POST /api/vehicle/cluster-touch — { type: tap|swipe, sx,sy[,sx2,sy2,ms] } in
         // mirror-SURFACE px (NOT normalized); the relay inverts them to cluster px.
         if (cleanPath.equals("/api/vehicle/cluster-touch") && method.equals("POST")) {
-            if (!StepUpGate.requireBundle("screenControl", "Control the cluster screen", out)) return true;
+            if (!StepUpGate.requireBundle("screenControl", Messages.get("stepup.control_the_cluster_screen"), out)) return true;
             handleClusterTouch(out, body);
             return true;
         }
@@ -758,7 +765,7 @@ public class VehicleControlApiHandler {
                                         .currentActiveMode()
                                 + "; select DiLink 5 and restart the camera service"
                             : (detail == null || detail.isEmpty()
-                                ? "could not cast (unresolved component or projection failed)"
+                                ? Messages.get("projection.cast_unresolved")
                                 : detail)));
             }
         } catch (Exception e) {
@@ -2238,6 +2245,179 @@ public class VehicleControlApiHandler {
     }
 
     /**
+     * Run a saved dashboard climate preset as one command. The climate start is the
+     * required operation; airflow and seat heating are optional follow-up settings.
+     * Optional failures are reported as a partial result instead of making a successful
+     * remote preconditioning start look like a failed button press.
+     */
+    private static void handleClimatePreset(OutputStream out, String body) throws Exception {
+        JSONObject response = new JSONObject();
+        JSONObject req;
+        try {
+            req = new JSONObject(body == null ? "{}" : body);
+        } catch (Exception e) {
+            HttpResponse.sendJsonError(out, "Invalid JSON");
+            return;
+        }
+
+        Double suppliedTemp = jsonNumber(req, "temp");
+        if (suppliedTemp == null || !isValidClimateStartTemperature(suppliedTemp.doubleValue())
+                || suppliedTemp.doubleValue() < 17D || suppliedTemp.doubleValue() > 31D) {
+            sendClimateInputError(out, response,
+                    "temp must be a whole number from 17 to 31 C for local and remote preconditioning");
+            return;
+        }
+        if (suppliedTemp.doubleValue() != Math.rint(suppliedTemp.doubleValue())) {
+            sendClimateInputError(out, response, "temp must be a whole number");
+            return;
+        }
+        Integer duration = jsonInteger(req, "durationMinutes");
+        if (duration == null || !isValidRemoteClimateDuration(duration.intValue())) {
+            sendClimateInputError(out, response,
+                    "durationMinutes must be 10, 15, 20, 25 or 30");
+            return;
+        }
+
+        Integer airflowMode = null;
+        if (req.has("airflowMode") && !req.isNull("airflowMode")) {
+            airflowMode = jsonInteger(req, "airflowMode");
+            if (airflowMode == null || airflowMode.intValue() < 1 || airflowMode.intValue() > 7) {
+                sendClimateInputError(out, response, "airflowMode must be an integer from 1 to 7");
+                return;
+            }
+        }
+        String driverHeat = req.optString("driverHeat", "keep").trim()
+                .toLowerCase(java.util.Locale.ROOT);
+        String passengerHeat = req.optString("passengerHeat", "keep").trim()
+                .toLowerCase(java.util.Locale.ROOT);
+        if (!isValidClimatePresetSeatHeat(driverHeat)
+                || !isValidClimatePresetSeatHeat(passengerHeat)) {
+            sendClimateInputError(out, response,
+                    "driverHeat and passengerHeat must be keep, off, low or high");
+            return;
+        }
+
+        if (!StepUpGate.require(StepUpGate.POWER_ON, out)) return;
+
+        VehicleCommandRouter router = VehicleCommandRouter.getInstance();
+        CommandResult climateResult;
+        try {
+            climateResult = router.execute(new VehicleCommandRouter.ClimateOnCommand(
+                    suppliedTemp.doubleValue(), duration.intValue()));
+        } catch (Exception e) {
+            logger.warn("Climate preset start failed: " + e.getMessage());
+            HttpResponse.sendJsonError(out, e.getMessage() == null ? "Climate start failed" : e.getMessage());
+            return;
+        }
+        logger.info("Climate preset: start temp=" + suppliedTemp + "C duration=" + duration
+                + "m " + climateResult.outcome + " path=" + climateResult.pathString());
+        JSONObject result = routedResponse(climateResult, "climate-preset");
+        if (climateResult.outcome != VehicleCommandRouter.Outcome.SUCCESS) {
+            HttpResponse.sendJson(out, result.toString());
+            return;
+        }
+
+        JSONArray optionalResults = new JSONArray();
+        java.util.List<String> warnings = new java.util.ArrayList<>();
+        boolean timerArmed = false;
+        try {
+            timerArmed = com.overdrive.app.byd.AcAutoOffTimer.arm(duration.intValue());
+        } catch (Exception e) {
+            logger.warn("Climate preset auto-off timer failed: " + e.getMessage());
+        }
+        addClimatePresetOptionalResult(optionalResults, warnings,
+                new JSONObject().put("setting", "automatic shutoff").put("success", timerArmed),
+                Messages.get("vehicle_control.climate_preset_auto_off_timer"));
+        invalidateClimateLiveReadbacks();
+
+        if (airflowMode != null) {
+            addClimatePresetOptionalResult(optionalResults, warnings,
+                    climatePresetAirflowResult(airflowMode.intValue()),
+                    Messages.get("vehicle_control.climate_preset_airflow"));
+        }
+        if (!"keep".equals(driverHeat)) {
+            addClimatePresetOptionalResult(optionalResults, warnings,
+                    climatePresetSeatHeatResult(1, driverHeat),
+                    Messages.get("vehicle_control.climate_preset_driver_seat_heat"));
+        }
+        if (!"keep".equals(passengerHeat)) {
+            addClimatePresetOptionalResult(optionalResults, warnings,
+                    climatePresetSeatHeatResult(2, passengerHeat),
+                    Messages.get("vehicle_control.climate_preset_passenger_seat_heat"));
+        }
+
+        result.put("temp", suppliedTemp.doubleValue());
+        result.put("durationMinutes", duration.intValue());
+        result.put("optionalResults", optionalResults);
+        result.put("partial", !warnings.isEmpty());
+        if (!warnings.isEmpty()) {
+            result.put("message", Messages.get("vehicle_control.climate_preset_partial",
+                    String.join(", ", warnings)));
+        }
+        HttpResponse.sendJson(out, result.toString());
+    }
+
+    private static void addClimatePresetOptionalResult(JSONArray results,
+            java.util.List<String> warnings, JSONObject stepResult, String warning) throws Exception {
+        results.put(stepResult);
+        if (!stepResult.optBoolean("success", false)) warnings.add(warning);
+    }
+
+    private static JSONObject climatePresetAirflowResult(int mode) throws Exception {
+        try {
+            int modeCount = BydDataCollector.getInstance().readAcWindModeCountNow();
+            if (!com.overdrive.app.byd.AcVentControl.isValidWindMode(mode, modeCount)) {
+                return new JSONObject().put("setting", "airflow").put("success", false)
+                        .put("error", Messages.get("vehicle_control.airflow_mode_unsupported"));
+            }
+            CommandResult result = VehicleCommandRouter.getInstance().execute(
+                    new VehicleCommandRouter.AcAirflowCommand(mode));
+            invalidateClimateLiveReadbacks();
+            return routedResponse(result, "airflow").put("setting", "airflow");
+        } catch (Exception e) {
+            logger.warn("Climate preset airflow failed: " + e.getMessage());
+            return new JSONObject().put("setting", "airflow").put("success", false)
+                    .put("error", e.getMessage());
+        }
+    }
+
+    private static JSONObject climatePresetSeatHeatResult(int position, String level) throws Exception {
+        String setting = position == 1 ? "driver seat heating" : "passenger seat heating";
+        try {
+            CommandResult result = runClimatePresetSeatHeat(position, climatePresetSeatLevel(level));
+            return routedResponse(result, position == 1 ? "driver-seat-heating" : "passenger-seat-heating")
+                    .put("setting", setting);
+        } catch (Exception e) {
+            logger.warn("Climate preset " + setting + " failed: " + e.getMessage());
+            return new JSONObject().put("setting", setting).put("success", false)
+                    .put("error", e.getMessage());
+        }
+    }
+
+    private static boolean isValidClimatePresetSeatHeat(String value) {
+        return "keep".equals(value) || "off".equals(value)
+                || "low".equals(value) || "high".equals(value);
+    }
+
+    private static int climatePresetSeatLevel(String value) {
+        if ("off".equals(value)) return 0;
+        if ("low".equals(value)) return 1;
+        return 2;
+    }
+
+    private static CommandResult runClimatePresetSeatHeat(int position, int level) {
+        BydVehicleData snapshot = BydDataCollector.getInstance().getData();
+        boolean fresh = hasFreshCompleteSeatState(snapshot);
+        int[] cloudState = fresh
+                ? seatStateWithTarget(snapshot.seatHeat, snapshot.seatCool, false, position, level)
+                : new int[] { 0, 0, 0, 0 };
+        VehicleCommandRouter.SeatHeatCommand command = new VehicleCommandRouter.SeatHeatCommand(
+                position, level, cloudState[0], cloudState[1], cloudState[2], cloudState[3],
+                true, fresh ? snapshot.seatClimateAtMs : 0L);
+        return VehicleCommandRouter.getInstance().execute(command);
+    }
+
+    /**
      * Climate control routed through the command router.
      * power_on / power_off → SDK_FIRST (local HVAC, then OPENAIR / CLOSEAIR fallback).
      * set_temp / set_fan   → SDK_ONLY (no granular cloud command exposed).
@@ -3652,7 +3832,7 @@ public class VehicleControlApiHandler {
                     String pkg = req.optString("package", "");
                     int display = req.optInt("display", 0);
                     if (display == 1 && !StepUpGate.requireBundle(
-                            "screenControl", "Show an app on the cluster screen", out)) return;
+                            "screenControl", Messages.get("stepup.show_app_on_cluster"), out)) return;
                     boolean moved;
                     if (display == 1) {
                         // Driver cluster: the fission display doesn't exist until the OEM
@@ -3849,7 +4029,7 @@ public class VehicleControlApiHandler {
             java.io.File resolvedFile = new java.io.File(resolved);
             if (!resolvedFile.isFile() || resolvedFile.length() == 0) {
                 response.put("success", false);
-                response.put("error", "sound not found (deleted, or never picked): " + resolved);
+                response.put("error", Messages.get("errors.vehicle_play_audio_not_found_with_path", resolved));
                 response.put("path", resolved);
                 HttpResponse.sendJson(out, response.toString());
                 return;
@@ -3860,7 +4040,7 @@ public class VehicleControlApiHandler {
             response.put("success", ok);
             response.put("path", resolved);
             response.put("channel", channel);
-            if (!ok) response.put("error", "could not play (missing/unreadable file, or playback unavailable)");
+            if (!ok) response.put("error", Messages.get("errors.vehicle_play_audio_failed"));
             HttpResponse.sendJson(out, response.toString());
         } catch (Exception e) {
             logger.warn("play-audio failed: " + e.getMessage());

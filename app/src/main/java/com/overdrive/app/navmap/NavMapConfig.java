@@ -142,9 +142,17 @@ public final class NavMapConfig {
         UnifiedConfigManager.updateSection(SECTION, navMap);
     }
 
-    /** Load the current section as a mutable object so a partial save preserves other keys. */
+    /**
+     * A copy of the current section, so a partial save preserves other keys without writing
+     * into the shared config cache (an aborted save would otherwise leave it changed).
+     */
     private static JSONObject currentSection() {
         JSONObject existing = UnifiedConfigManager.loadConfig().optJSONObject(SECTION);
-        return existing != null ? existing : new JSONObject();
+        if (existing == null) return new JSONObject();
+        try {
+            return new JSONObject(existing.toString());
+        } catch (org.json.JSONException e) {
+            return new JSONObject();
+        }
     }
 }

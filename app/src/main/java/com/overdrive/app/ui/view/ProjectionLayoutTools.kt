@@ -640,7 +640,23 @@ object ProjectionLayoutTools {
         if (reason == "stop_current_cluster_projection_before_starting_layout") {
             return fragment.getString(R.string.cluster_layouts_stop_projection_first)
         }
-        return reason.replace('_', ' ')
+        val known = when (reason) {
+            "active" -> R.string.cluster_layouts_running
+            "stopped" -> R.string.cluster_layouts_reason_stopped
+            "preparing_layout" -> R.string.cluster_layouts_reason_preparing
+            "invalid_preset" -> R.string.cluster_layouts_reason_invalid_preset
+            "layouts_require_verified_di3_platform" -> R.string.cluster_layouts_unavailable
+            "layout_cleanup_or_activation_in_progress", "another_cluster_mode_is_starting" ->
+                R.string.cluster_layouts_wait
+            "activation_cancelled", "acc_off_or_activation_cancelled" -> R.string.cluster_layouts_reason_cancelled
+            "projection_closed" -> R.string.cluster_layouts_reason_projection_closed
+            "cluster_projection_did_not_open" -> R.string.cluster_layouts_reason_projection_not_open
+            "cluster_display_not_ready" -> R.string.cluster_layouts_reason_display_not_ready
+            "previous_layout_cleanup_pending", "previous_layout_recovery_pending" ->
+                R.string.cluster_layouts_reason_previous_pending
+            else -> null
+        }
+        return known?.let { fragment.getString(it) } ?: reason.replace('_', ' ')
     }
 
     private fun toast(fragment: Fragment, text: Int) {

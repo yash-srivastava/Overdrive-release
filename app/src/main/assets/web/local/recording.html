@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title data-i18n="app.recordings_title">Recordings - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
-    <script src="../shared/theme.js?v=12"></script>
-    <script src="../shared/app-shell.js?v=26"></script>
+    <script src="../shared/theme.js?v=13"></script>
+    <script src="../shared/app-shell.js?v=27"></script>
     <!--
       Bottom-tab manifest. 4 tabs grouping the settings cards:
         Status      — live recording status pill
@@ -793,7 +793,7 @@
                             </div>
                             <div class="info-row rec-info-minor">
                                 <span class="label" data-i18n="recording.native_resolution">Native</span>
-                                <span class="value" id="nativeResolution">2560×1920 mosaic · 4 × 1280×960 cameras</span>
+                                <span class="value" id="nativeResolution" data-i18n="surveillance.native_mosaic_spec">2560×1920 mosaic · 4 × 1280×960 cameras</span>
                             </div>
                             <div class="info-row rec-info-minor" id="fpsClampRow" style="display: none;">
                                 <span class="label" data-i18n="recording.fps_actual">Measured FPS</span>
@@ -974,9 +974,9 @@
     <script src="../shared/auth.js?v=18"></script>
     <script src="../shared/core.js?v=31"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
-    <script src="../shared/update-flow.js?v=6"></script>
+    <script src="../shared/update-flow.js?v=7"></script>
     <script src="../shared/storage-budget.js?v=9"></script>
-    <script src="../shared/recording.js?v=codecavailability4"></script>
+    <script src="../shared/recording.js?v=codecavailability5"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

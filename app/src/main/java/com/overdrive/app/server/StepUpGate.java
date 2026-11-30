@@ -210,11 +210,11 @@ public final class StepUpGate {
     }
 
     static String describe(String action) {
-        if (UNLOCK.equals(action)) return "Unlock the car";
-        if (TRUNK_OPEN.equals(action)) return "Open the trunk";
-        if (POWER_OFF.equals(action)) return "Switch the car off";
-        if (POWER_ON.equals(action)) return "Switch the car on";
-        return "Confirm this action";
+        if (UNLOCK.equals(action)) return Messages.get("stepup.unlock_car");
+        if (TRUNK_OPEN.equals(action)) return Messages.get("stepup.open_trunk");
+        if (POWER_OFF.equals(action)) return Messages.get("stepup.power_off");
+        if (POWER_ON.equals(action)) return Messages.get("stepup.power_on");
+        return Messages.get("stepup.confirm_action");
     }
 
     static String sessionHash(String token) {
@@ -412,14 +412,14 @@ public final class StepUpGate {
     }
 
     private static String clip(String description) {
-        if (description == null) return "Confirm this action";
+        if (description == null) return Messages.get("stepup.confirm_action");
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < description.length() && sb.length() < MAX_DESCRIPTION; i++) {
             char c = description.charAt(i);
             if (!Character.isISOControl(c)) sb.append(c);
         }
         String out = sb.toString().trim();
-        return out.isEmpty() ? "Confirm this action" : out;
+        return out.isEmpty() ? Messages.get("stepup.confirm_action") : out;
     }
 
     private static void reply(OutputStream out, int status, String error, String message, JSONObject stepUp)

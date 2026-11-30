@@ -121,4 +121,7 @@
         <item quantity="one">%d alerte</item>
         <item quantity="other">%d alertes</item>
     </plurals>
+    <string name="timeline_source_dashcam_view">Vue dashcam</string>
+    <string name="timeline_dashcam_view">Vue dashcam</string>
+    <string name="timeline_dashcam_view_desc">Caméra de pare-brise en haut, caméras latérales et arrière en dessous, comme la disposition dashcam. Composée à partir de vos enregistrements pendant la lecture : la voiture ne fait aucun travail supplémentaire en roulant. Désactivez pour regarder un seul flux caméra à la fois.</string>
 </resources>

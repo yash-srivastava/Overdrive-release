@@ -9,6 +9,7 @@ import com.overdrive.app.safekeep.dest.Destination;
 import com.overdrive.app.safekeep.net.HttpFactory;
 import com.overdrive.app.safekeep.util.QrPng;
 import com.overdrive.app.server.HttpResponse;
+import com.overdrive.app.server.Messages;
 import com.overdrive.app.trips.TripDatabase;
 import com.overdrive.app.trips.TripRecord;
 
@@ -67,7 +68,7 @@ public final class SafeKeepApi {
 
             Engine e = SafeKeep.engine();
             if (e == null) {
-                HttpResponse.sendJson(out, 409, err("disabled", "Turn SafeKeep on first").toString());
+                HttpResponse.sendJson(out, 409, err("disabled", Messages.get("errors.safekeep_disabled")).toString());
                 return true;
             }
             switch (op) {
@@ -87,7 +88,7 @@ public final class SafeKeepApi {
                     if (!post) return false;
                     if (!e.links.cancel(new JSONObject(safe(body)).optString("id"))) {
                         HttpResponse.sendJson(out, 409, err("link_commit_started",
-                                "Sign-in is already being saved; check its status").toString());
+                                Messages.get("errors.safekeep_link_commit_started")).toString());
                         return true;
                     }
                     return json(out, ok());
@@ -139,7 +140,7 @@ public final class SafeKeepApi {
                 case "restore/settings":
                     if (post && restoreAppliesSettings(body)
                             && !com.overdrive.app.server.StepUpGate.requireBundle(
-                                    "config", "Restore a backup", out)) return true;
+                                    "config", com.overdrive.app.server.Messages.get("stepup.restore_a_backup"), out)) return true;
                     return post && restoreSettings(e, body, out);
                 case "keys/check":
                     return post && checkKey(body, out);
@@ -153,7 +154,7 @@ public final class SafeKeepApi {
             return true;
         } catch (org.json.JSONException je) {
             // org.json messages quote the input, which may hold passwords or keys: never log or echo them.
-            HttpResponse.sendJson(out, 400, err("bad_json", "Malformed request").toString());
+            HttpResponse.sendJson(out, 400, err("bad_json", Messages.get("errors.safekeep_malformed_request")).toString());
             return true;
         } catch (DestError de) {
             logger.warn("SafeKeep API " + op + " failed: " + de.kind);
@@ -161,7 +162,7 @@ public final class SafeKeepApi {
             return true;
         } catch (Exception ex) {
             logger.warn("SafeKeep API " + op + " failed: " + ex.getClass().getSimpleName());
-            HttpResponse.sendJson(out, 500, err("internal", "Internal error").toString());
+            HttpResponse.sendJson(out, 500, err("internal", Messages.get("errors.safekeep_internal_error")).toString());
             return true;
         }
     }
@@ -581,7 +582,7 @@ public final class SafeKeepApi {
             if (url == null) url = e.webLink(it);
             if (url != null) return json(out, new JSONObject().put("success", true).put("url", url));
         }
-        return json(out, err("no_link", "No shareable copy yet"));
+        return json(out, err("no_link", Messages.get("errors.safekeep_no_shareable_copy")));
     }
 
     // ── restore ──────────────────────────────────────────────────────────────

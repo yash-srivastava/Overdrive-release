@@ -2,6 +2,7 @@ package com.overdrive.app.safekeep.dest;
 
 import com.overdrive.app.safekeep.Ledger;
 import com.overdrive.app.safekeep.SafeKeepSecrets;
+import com.overdrive.app.server.Messages;
 
 import org.json.JSONObject;
 import org.xmlpull.v1.XmlPullParser;
@@ -103,7 +104,7 @@ final class WebDavDestination implements Destination {
                 }
             }
             if (job.length > Integer.MAX_VALUE) {
-                throw new DestError(DestError.Kind.PERMANENT, "This WebDAV server takes files up to 2 GB in one piece");
+                throw new DestError(DestError.Kind.PERMANENT, Messages.get("errors.safekeep_webdav_file_too_large"));
             }
             String tmp = Http.parent(job.remotePath) + "/." + Http.name(job.remotePath) + ".odpart";
             job.state.put("mode", "single").put("tmp", tmp);
@@ -130,7 +131,8 @@ final class WebDavDestination implements Destination {
             String body = Http.body(r);
             if (r.code() == 404) {
                 if (committing && size(job, job.remotePath) == job.length) return job.length;
-                throw new DestError(DestError.Kind.SESSION_GONE, "Nextcloud upload expired", 404, 0);
+                throw new DestError(DestError.Kind.SESSION_GONE,
+                        Messages.get("errors.safekeep_nextcloud_upload_expired"), 404, 0);
             }
             if (!r.isSuccessful()) throw Http.error("Nextcloud status", r, body);
             int contiguous = 0;
@@ -172,7 +174,8 @@ final class WebDavDestination implements Destination {
                     .put(job.body(offset, len, "application/octet-stream")).build();
             try (Response r = Http.execute(http, job, r0)) {
                 String body = Http.body(r);
-                if (r.code() == 404) throw new DestError(DestError.Kind.SESSION_GONE, "Nextcloud upload expired", 404, 0);
+                if (r.code() == 404) throw new DestError(DestError.Kind.SESSION_GONE,
+                        Messages.get("errors.safekeep_nextcloud_upload_expired"), 404, 0);
                 if (!r.isSuccessful()) throw Http.error("Nextcloud chunk", r, body);
                 return offset + len;
             }
@@ -182,7 +185,7 @@ final class WebDavDestination implements Destination {
             String body = Http.body(r);
             if (r.code() == 409) {
                 ledger.dropFolderIds(destId);
-                throw new DestError(DestError.Kind.SESSION_GONE, "WebDAV folder missing; recreating", 409, 0);
+                throw new DestError(DestError.Kind.SESSION_GONE, Messages.get("errors.safekeep_webdav_folder_missing"), 409, 0);
             }
             if (!r.isSuccessful()) throw Http.error("WebDAV upload", r, body);
             return job.length;

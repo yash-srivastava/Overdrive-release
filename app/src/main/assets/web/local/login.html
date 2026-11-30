@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title data-i18n="app.login_title">Login - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
-    <script src="../shared/theme.js?v=12"></script>
+    <script src="../shared/theme.js?v=13"></script>
     <link rel="stylesheet" href="../shared/design-tokens.css">
     <style>
         /* Muted text at 4.5:1 on the light surface (ui-ux-pro-max). */
@@ -308,11 +308,23 @@
 
             <div class="form-group">
                 <label class="form-label" data-i18n="common.access_code">Access Code</label>
+                <!-- Password-manager hint (#1483): the device ID is the "username" and the
+                     access code the password, so iOS Keychain / browsers offer to save the code
+                     and fill it next time instead of it being retyped on every login. -->
                 <input type="text"
+                       id="usernameHint"
+                       name="username"
+                       autocomplete="username"
+                       tabindex="-1"
+                       aria-hidden="true"
+                       style="position:absolute; width:1px; height:1px; opacity:0; pointer-events:none;">
+                <input type="password"
                        id="tokenInput"
+                       name="password"
                        class="form-input"
                        placeholder=""
-                       autocomplete="off"
+                       autocomplete="current-password"
+                       autocapitalize="off"
                        spellcheck="false"
                        maxlength="32"
                        style="text-align: center; font-size: 20px; letter-spacing: 0.2em;">
@@ -388,6 +400,7 @@
                 const displayEl = document.getElementById('deviceIdDisplay');
                 if (data.deviceId && data.deviceId !== 'unknown') {
                     deviceId = data.deviceId;
+                    document.getElementById('usernameHint').value = deviceId;
                     updateDeviceIdDisplay();
                 } else {
                     displayEl.textContent = t('login.unknown_device', 'Unknown device');

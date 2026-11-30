@@ -796,6 +796,10 @@ public class GpuDownscaler {
      * a synchronization point on Adreno when an OpenCL job is in the same
      * hardware queue. PBO + fence-sync gives the driver complete freedom
      * to pipeline the readback against unrelated GPU work.
+     *
+     * <p>The returned RGB array is owned and reused by {@link DirectRgbReadback}.
+     * The caller must finish consuming it before requesting another frame;
+     * {@code AiLaneGl} enforces this with the worker-busy gate.
      */
     public byte[] readPixelsDirect(int cameraTextureId) {
         if (!directInitialized) initDirectFbo();
@@ -1030,12 +1034,12 @@ public class GpuDownscaler {
                     + DIRECT_PBO_RING_SIZE + ", " + WIDTH + "×" + HEIGHT + " RGBA)");
         } catch (Exception e) {
             logger.error("Failed to init direct FBO: " + e.getMessage());
+            releaseDirectResources();
         }
     }
 
     public int getWidth() { return WIDTH; }
     public int getHeight() { return HEIGHT; }
-    public void recycleBuffer(byte[] buffer) { }
 
     /**
      * Publishes the SurfaceTexture transform matrix that subsequent draws

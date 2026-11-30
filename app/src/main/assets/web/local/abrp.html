@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title data-i18n="app.abrp_title">ABRP - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
-    <script src="../shared/theme.js?v=12"></script>
-    <script src="../shared/app-shell.js?v=26"></script>
+    <script src="../shared/theme.js?v=13"></script>
+    <script src="../shared/app-shell.js?v=27"></script>
     <!--
       Bottom-tab manifest for ABRP. Three task-based tabs:
         Status    — Vehicle telemetry summary + service on/off + connection state
@@ -111,10 +111,10 @@
                                     <span id="vehicleSpeed" style="font-family:'JetBrains Mono',monospace;color:var(--text-primary);">-- km/h</span>
                                 </div>
                                 <div style="font-size:13px;color:var(--text-secondary);">
-                                    <span id="vehicleTemp" style="font-family:'JetBrains Mono',monospace;color:var(--text-primary);">-- °C</span> ext
+                                    <span id="vehicleTemp" style="font-family:'JetBrains Mono',monospace;color:var(--text-primary);">-- °C</span> <span data-i18n="abrp.temp_ext">ext</span>
                                 </div>
                                 <div style="font-size:13px;color:var(--text-secondary);">
-                                    <span id="vehicleBattTemp" style="font-family:'JetBrains Mono',monospace;color:var(--chart-warning);">-- °C</span> battery
+                                    <span id="vehicleBattTemp" style="font-family:'JetBrains Mono',monospace;color:var(--chart-warning);">-- °C</span> <span data-i18n="abrp.temp_battery">battery</span>
                                 </div>
                             </div>
                         </div>
@@ -299,7 +299,7 @@
     <script src="../shared/auth.js?v=18"></script>
     <script src="../shared/core.js?v=31"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
-    <script src="../shared/update-flow.js?v=6"></script>
+    <script src="../shared/update-flow.js?v=7"></script>
     <script src="../shared/abrp.js?v=toggle3"></script>
     <script>
         function toggleSidebar() {

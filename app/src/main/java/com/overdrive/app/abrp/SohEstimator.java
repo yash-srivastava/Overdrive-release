@@ -3276,41 +3276,6 @@ public class SohEstimator {
             : PersistenceOutcome.FAILED;
     }
 
-    /**
-     * Write a fresh schema-reset snapshot, preserving only a validated nominal
-     * capacity when migration retained one.
-     */
-    private void writeSchemaStamp() {
-        synchronized (autoDetectLock) {
-            try {
-                // Start fresh rather than loading and pruning the legacy file.
-                // Unknown/stale keys must not survive a schema reset and later
-                // become meaningful again.
-                long replacementEpoch = resetModelEpoch > 0
-                    ? nextResetModelEpoch(resetModelEpoch)
-                    : initialResetModelEpoch();
-                RestoredState replacement = new RestoredState();
-                replacement.nominalCapacityKwh = nominalCapacityKwh;
-                replacement.nominalSource = nominalSource;
-                replacement.resetModelEpoch = replacementEpoch;
-                Properties props =
-                    nominalOnlyProperties(replacement, true);
-                if (nominalCapacityKwh > 0) {
-                    putNominalIdentity(
-                        props, nominalCapacityKwh, nominalSource);
-                }
-                PersistenceOutcome outcome =
-                    publishPropertiesWithDurabilityRetries(
-                        props, "stamp SOH schema");
-                if (outcome.wasCommitted()) {
-                    resetModelEpoch = replacementEpoch;
-                }
-            } catch (Exception e) {
-                logger.error("Failed to stamp schema version: " + e.getMessage());
-            }
-        }
-    }
-
     private void persistEstimate() {
         persistEstimateWithOutcome();
     }

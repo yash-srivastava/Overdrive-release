@@ -191,7 +191,12 @@ public class HttpServer {
             if (!cacheHit && expectedStamp != null) {
                 writeWebAssetStamp(webRoot, expectedStamp, manifest);
             }
-            if (!cacheHit) CameraDaemon.log("Web assets extracted to " + WEB_ROOT);
+            if (!cacheHit) {
+                // Catalogs looked up before this point (boot recovery) came from the previous
+                // build's copy; drop them so this build's server-i18n keys resolve from now on.
+                Messages.invalidate();
+                CameraDaemon.log("Web assets extracted to " + WEB_ROOT);
+            }
         } catch (Exception e) {
             CameraDaemon.log("Failed to extract web assets: " + e.getMessage());
         }
@@ -580,6 +585,8 @@ public class HttpServer {
         MarkerHeaderOutputStream marked = null;
         int routinePoll = RoutinePollLog.NONE;
         String routineLine = null;
+        // Only a routed HTTP request gets an error reply; idle or upgraded sockets do not.
+        boolean routed = false;
         try {
             client.setSoTimeout(15000);
             try { client.setTcpNoDelay(true); } catch (Exception ignored) {}
@@ -769,6 +776,7 @@ public class HttpServer {
             String body = framing.isChunked()
                     ? HttpRequestHead.readChunkedUtf8Body(input, maxBodyBytes)
                     : HttpRequestHead.readUtf8Body(input, contentLength);
+            routed = true;
 
             String[] parts = requestLine.split(" ");
             if (parts.length < 2) {
@@ -805,6 +813,7 @@ public class HttpServer {
                     || wsPathOnly.equals(RemoteDevViewWebSocketStream.PATH))
                     && websocketKey != null
                     && "websocket".equalsIgnoreCase(upgradeHeader)) {
+                routed = false;
                 if (GenAiRequestSecurity.isGenAiPath(wsPathOnly)
                         && !GenAiRequestSecurity.isAllowedOrigin(
                                 originHeader, hostHeader, forwardedHostHeader)) {
@@ -1290,6 +1299,11 @@ public class HttpServer {
             }
         } catch (Exception e) {
             CameraDaemon.log("HTTP error: " + e.getMessage());
+            if (routed && marked != null && marked.status() < 0) {
+                try {
+                    HttpResponse.sendJsonError(out, "Internal server error");
+                } catch (Exception ignored) { /* peer may have disconnected */ }
+            }
         } finally {
             if (routinePoll != RoutinePollLog.NONE) {
                 try { RoutinePollLog.onResponse(routinePoll, routineLine, marked != null ? marked.status() : -1); }
@@ -2021,17 +2035,6 @@ public class HttpServer {
             return AdasDebugApiHandler.handle(method, path, body, out);
         }
 
-        // THROWAWAY de-risk spike for the native SurfaceControl blind-spot path:
-        // proves whether a non-fullscreen, GL-fed, positioned SurfaceControl layer
-        // composites on this firmware. Renders a red 400x300 box at (100,100) for
-        // ~6s and returns a capability report. Remove with BsSurfaceControlSpike.
-        if (path.startsWith("/api/debug/bs-spike")) {
-            org.json.JSONObject report =
-                com.overdrive.app.surveillance.BsSurfaceControlSpike.run();
-            HttpResponse.sendJson(out, report.toString());
-            return true;
-        }
-
         // Performance API
         if (path.startsWith("/api/performance")) {
             return PerformanceApiHandler.handle(method, path, body, out);
@@ -2044,7 +2047,7 @@ public class HttpServer {
         }
 
         // The car's Wi-Fi client radio for the web dashboard (separate from the hotspot).
-        if (path.equals("/api/network/wifi")) {
+        if (path.equals("/api/network/wifi") || path.equals("/api/network/wifi/auto-enable")) {
             return WifiClientApiHandler.handle(method, path, body, out);
         }
 

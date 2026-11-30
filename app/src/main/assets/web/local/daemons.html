@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title data-i18n="daemons.page_title">Daemons — OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
-    <script src="../shared/theme.js?v=12"></script>
-    <script src="../shared/app-shell.js?v=26"></script>
+    <script src="../shared/theme.js?v=13"></script>
+    <script src="../shared/app-shell.js?v=27"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=38">
     <link rel="stylesheet" href="../shared/revamp.css?v=3">
     <link rel="stylesheet" href="../shared/daemons.css?v=2">
@@ -41,11 +41,30 @@
                 </div>
                 <div class="card">
                     <div class="card-header">
+                        <div class="card-title"><span data-i18n="daemons.wifi_auto_enable_title">Wi-Fi</span></div>
+                    </div>
+                    <div class="card-body">
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" id="wifiAutoEnableLabel" data-i18n="daemons.wifi_auto_enable_title">Wi-Fi</div>
+                                <div class="setting-desc" id="wifiAutoEnableDesc" data-i18n="daemons.wifi_auto_enable_desc">Turns Wi-Fi on or off now. When off, OverDrive's sentry daemons will not turn it back on.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="wifiAutoEnable" aria-labelledby="wifiAutoEnableLabel" aria-describedby="wifiAutoEnableDesc" disabled onchange="toggleWifiAutoEnable()">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="card">
+                    <div class="card-header">
                         <div class="card-title"><span data-i18n="daemons.tunnel_title">Remote access tunnel</span></div>
                     </div>
                     <div class="card-body">
                         <div id="tunnelList"><p class="pr-note">—</p></div>
-                        <p class="pr-note" data-i18n="daemons.readonly_note">This page only shows status. To start, stop or set up a service, use Settings → Daemons in the OverDrive app in the car.</p>
+                        <p class="pr-note" data-i18n="daemons.service_setup_note">Service start, stop and setup remain in Settings → Daemons in the OverDrive app in the car.</p>
                     </div>
                 </div>
             </div>
@@ -55,8 +74,8 @@
     <div id="toastContainer" class="toast-container"></div>
     <script src="../shared/auth.js?v=18"></script>
     <script src="../shared/core.js?v=31"></script>
-    <script src="../shared/update-flow.js?v=6"></script>
-    <script src="../shared/daemons.js?v=2"></script>
+    <script src="../shared/update-flow.js?v=7"></script>
+    <script src="../shared/daemons.js?v=3"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
@@ -119,6 +138,59 @@
                 box.appendChild(row);
             });
         }
+        var wifiAutoEnableBusy = false;
+        var wifiAutoEnableAvailable = false;
+        var wifiAutoEnableReadGeneration = 0;
+        function refreshWifiAutoEnable() {
+            var input = document.getElementById('wifiAutoEnable');
+            if (!input || wifiAutoEnableBusy) return;
+            var generation = ++wifiAutoEnableReadGeneration;
+            input.disabled = true;
+            D.loadWifiAutoEnable().then(function (data) {
+                if (generation !== wifiAutoEnableReadGeneration || wifiAutoEnableBusy) return;
+                input.checked = data.autoEnable;
+                wifiAutoEnableAvailable = true;
+                input.disabled = false;
+            }).catch(function () {
+                if (generation !== wifiAutoEnableReadGeneration || wifiAutoEnableBusy) return;
+                wifiAutoEnableAvailable = false;
+                input.disabled = true;
+            });
+        }
+        function toggleWifiAutoEnable() {
+            var input = document.getElementById('wifiAutoEnable');
+            if (!input || wifiAutoEnableBusy || !wifiAutoEnableAvailable) return;
+            var enabled = input.checked;
+            var previous = !enabled;
+            if (!enabled && !window.confirm(t('daemons.wifi_auto_enable_off_confirm',
+                    'Turn Wi-Fi off? If you reach the car over Wi-Fi, this page will disconnect.'))) {
+                input.checked = previous;
+                return;
+            }
+            wifiAutoEnableBusy = true;
+            ++wifiAutoEnableReadGeneration;
+            input.disabled = true;
+            D.setWifiAutoEnable(enabled).then(function (data) {
+                if (!data || typeof data.autoEnable !== 'boolean') throw new Error('Unavailable');
+                input.checked = data.autoEnable;
+                wifiAutoEnableAvailable = true;
+                if (data.success !== true) throw new Error('Could not change Wi-Fi state');
+            }).catch(function () {
+                if (window.BYD && BYD.core && BYD.core.toast) {
+                    BYD.core.toast(t('daemons.wifi_auto_enable_failed', 'Could not change the Wi-Fi state.'), 'error');
+                }
+                return D.loadWifiAutoEnable().then(function (data) {
+                    input.checked = data.autoEnable;
+                    wifiAutoEnableAvailable = true;
+                }).catch(function () {
+                    input.checked = previous;
+                    wifiAutoEnableAvailable = false;
+                });
+            }).then(function () {
+                wifiAutoEnableBusy = false;
+                input.disabled = !wifiAutoEnableAvailable;
+            });
+        }
         var loading = false;
         function refresh() {
             if (loading) return;
@@ -132,10 +204,13 @@
                 BYD.i18n.init().then(function () {
                     BYD.core.init();
                     refresh();
+                    refreshWifiAutoEnable();
                 });
             }
             document.getElementById('refreshBtn').addEventListener('click', refresh);
             setInterval(function () { if (!document.hidden) refresh(); }, 5000);
+            document.addEventListener('visibilitychange', function () { if (!document.hidden) refreshWifiAutoEnable(); });
+            window.addEventListener('focus', refreshWifiAutoEnable);
         });
     </script>
 </body>

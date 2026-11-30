@@ -37,6 +37,18 @@ public class ZrokRuntimeProbeTest {
     }
 
     @Test
+    public void proxyWaitDeadlineUsesMonotonicElapsedTime() {
+        assertFalse(ZrokRuntimeProbe.hasWaitExpired(100L, 199L, 100L));
+        assertTrue(ZrokRuntimeProbe.hasWaitExpired(100L, 200L, 100L));
+        assertTrue(ZrokRuntimeProbe.hasWaitExpired(100L, 100L, 0L));
+        // System.nanoTime() is allowed to wrap; subtracting the start still yields elapsed time.
+        assertTrue(ZrokRuntimeProbe.hasWaitExpired(Long.MAX_VALUE - 10L,
+                Long.MIN_VALUE + 10L, 21L));
+        assertFalse(ZrokRuntimeProbe.hasWaitExpired(Long.MAX_VALUE - 10L,
+                Long.MIN_VALUE + 10L, 22L));
+    }
+
+    @Test
     public void latestPublicShareUrlWins() {
         String log = "ready https://old-name.share.zrok.io then "
                 + "https://new-name.share.zrok.io";

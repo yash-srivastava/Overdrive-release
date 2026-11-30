@@ -1,7 +1,6 @@
 /*
- * Helpers for the Daemons status page.
- * Reads GET /api/daemons (read-only; see DaemonsApiHandler). ES5 only: the head-unit
- * browser floor is Chrome 58.
+ * Helpers for the Daemons page: read-only service status plus the separate Wi-Fi radio
+ * preference control. ES5 only: the head-unit browser floor is Chrome 58.
  */
 (function () {
     'use strict';
@@ -21,6 +20,26 @@
             if (!r.ok) throw new Error('HTTP ' + r.status);
             return r.json();
         });
+    }
+
+    function loadWifiAutoEnable() {
+        return fetch('/api/network/wifi/auto-enable', { credentials: 'same-origin', cache: 'no-store' }).then(function (r) {
+            if (r.status === 401) { window.location.href = '/login.html?redirect=' + encodeURIComponent(location.pathname); throw new Error('Unauthorized'); }
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json();
+        }).then(function (data) {
+            if (!data || data.success !== true || typeof data.autoEnable !== 'boolean') throw new Error('Unavailable');
+            return data;
+        });
+    }
+
+    function setWifiAutoEnable(enabled) {
+        return fetch('/api/network/wifi', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: enabled })
+        }).then(function (r) { return r.json(); });
     }
 
     /** running | user_stopped | starting | stopped | unknown */
@@ -58,5 +77,13 @@
         return e;
     }
 
-    BYD.daemons = { t: t, load: load, stateOf: stateOf, tunnelNote: tunnelNote, el: el };
+    BYD.daemons = {
+        t: t,
+        load: load,
+        loadWifiAutoEnable: loadWifiAutoEnable,
+        setWifiAutoEnable: setWifiAutoEnable,
+        stateOf: stateOf,
+        tunnelNote: tunnelNote,
+        el: el
+    };
 })();

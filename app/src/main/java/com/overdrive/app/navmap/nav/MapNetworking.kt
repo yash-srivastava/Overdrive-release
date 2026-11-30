@@ -138,17 +138,17 @@ object MapNetworking {
      *   metric:   <10m "Now"; ≤50m → nearest 10m; <1km → nearest 50m; else "x.x km"
      *   imperial: <50ft "Now"; <0.1mi → nearest 50ft; else "x.x mi"
      */
-    fun formatTurnDistance(meters: Double): String {
+    fun formatTurnDistance(meters: Double, now: String): String {
         if (useMiles) {
             val feet = meters / M_PER_FOOT
             return when {
-                feet < 50 -> "Now"
+                feet < 50 -> now
                 feet < 528 -> "${(Math.round(feet / 50.0) * 50).toInt()} ft"   // <0.1 mi
                 else -> String.format("%.1f mi", meters / M_PER_MILE)
             }
         }
         return when {
-            meters < 10 -> "Now"
+            meters < 10 -> now
             meters <= 50 -> "${(Math.round(meters / 10.0) * 10).toInt()} m"
             meters < 1000 -> "${(Math.round(meters / 50.0) * 50).toInt()} m"
             else -> String.format("%.1f km", meters / 1000.0)

@@ -195,7 +195,7 @@ public final class PositionsApiHandler {
         if (com.overdrive.app.config.ServiceModeFeatureGate.isPaused("seat_positions")) {
             HttpResponse.sendJson(out, 423, new JSONObject()
                     .put("success", false)
-                    .put("error", "Seat Positions are paused by Service Mode.").toString());
+                    .put("error", Messages.get("errors.seatpos_paused_by_service_mode")).toString());
             return true;
         }
         if (pathOnly.equals("/api/positions/capture")) return handleCapture(out, q);

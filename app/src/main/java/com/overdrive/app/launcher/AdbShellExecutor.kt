@@ -123,13 +123,6 @@ class AdbShellExecutor @JvmOverloads constructor(
          */
         private val probeInFlight = AtomicBoolean(false)
 
-        /** Process-wide rate limit for [requestDiLink5AdbReenable]. */
-        private const val DI5_ADB_REENABLE_INTERVAL_MS = 60_000L
-        // A connection after the last re-apply means ADB was switched off again (com.byd.ota does
-        // it once, ~18 s after boot), so the next re-apply may come sooner.
-        private const val DI5_ADB_REENABLE_AFTER_CONNECT_MS = 10_000L
-        private val di5ConnectedSinceReenable = AtomicBoolean(false)
-
         // DiLink 5 user builds boot with adb_enabled=0 (BYD AdbService.systemReady).
         private const val DI5_PORT_WATCH_POLL_MS = 2_000L
         private const val DI5_PORT_WATCH_FAST_MS = 15L * 60_000L
@@ -791,7 +784,6 @@ class AdbShellExecutor @JvmOverloads constructor(
         }
         logger.info(TAG, "ADB connection established successfully (gen=$gen)")
         notifyConnectionState(ConnectionState.CONNECTED, gen)
-        if (di5PortClosedSeen) di5ConnectedSinceReenable.set(true)
         authCallback?.onAuthGranted()
         // DiLink 5's first connection after a closed port is the one the listeners wait for.
         if (gen > 1 || di5PortClosedSeen) {

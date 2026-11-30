@@ -1721,10 +1721,10 @@ class GlassWidgetsOverlayService : Service() {
         val shell = surface?.shells()?.get("seats") ?: return
         closePicker()
         val items = list.entries.map { GlassPickerSheet.Item(it.id, it.name, "manual", GlassPickerSheet.SEAT) }
-        val sheet = GlassPickerSheet(this, env, ticker, "Seat positions", items, false, null,
+        val sheet = GlassPickerSheet(this, env, ticker, gs(R.string.glass_w_seats), items, false, null,
             onPick = { item -> closePicker(); applySeat(item.id) },
             onRemove = { closePicker() },
-            subtitle = "Tap one to move the seat", badges = false, icon = GlassPickerSheet.SEAT)
+            subtitle = gs(R.string.glass_seats_pick_hint), badges = false, icon = GlassPickerSheet.SEAT)
         placePicker(sheet, shell, shell.centerX())
     }
 

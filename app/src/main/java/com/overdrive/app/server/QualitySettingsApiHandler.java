@@ -153,6 +153,15 @@ public class QualitySettingsApiHandler {
             handleAppearancePost(out, body);
             return true;
         }
+        // Floating status-pill controls shared by the Android settings screen and WebUI.
+        if (path.equals("/api/settings/status-overlay") && method.equals("GET")) {
+            sendStatusOverlaySettings(out);
+            return true;
+        }
+        if (path.equals("/api/settings/status-overlay") && method.equals("POST")) {
+            handleStatusOverlayPost(out, body);
+            return true;
+        }
         // Telegram bot status — used by the surveillance settings UI to
         // grey-out the per-tier filter toggles when the bot isn\'t paired,
         // so the user understands why the toggles do nothing instead of
@@ -677,7 +686,7 @@ public class QualitySettingsApiHandler {
                 return;
             }
             if (STEP_UP_SECTIONS.contains(section)
-                    && !StepUpGate.requireBundle("config", "Change settings", out)) {
+                    && !StepUpGate.requireBundle("config", Messages.get("stepup.change_settings"), out)) {
                 return;
             }
             // Collect first: removing during keys() iteration would throw.
@@ -2055,6 +2064,87 @@ public class QualitySettingsApiHandler {
     public static void setRecordingCodecStatic(String codec) {
         if (codec.equals("H264") || codec.equals("H265")) {
             recordingCodec = codec;
+        }
+    }
+
+    /** GET /api/settings/status-overlay — shared floating status-pill preferences. */
+    private static void sendStatusOverlaySettings(OutputStream out) throws Exception {
+        JSONObject saved = com.overdrive.app.config.UnifiedConfigManager.getStatusOverlay();
+        JSONObject response = new JSONObject();
+        response.put("success", true);
+        response.put("cameraVisible", saved.optBoolean("cameraVisible", true));
+        response.put("replayVisible", saved.optBoolean("replayVisible", true));
+        response.put("tripVisible", saved.optBoolean("tripVisible", true));
+        response.put("chipOpacity", com.overdrive.app.overlay.StatusOverlayIconAppearance
+                .clampStoredOpacity(saved.optInt("chipOpacity", 100)));
+        response.put("iconOpacity", com.overdrive.app.overlay.StatusOverlayIconAppearance
+                .clampStoredOpacity(saved.optInt("iconOpacity", 100)));
+        response.put("iconSizeDp", com.overdrive.app.overlay.StatusOverlayIconAppearance
+                .clampStoredSizeDp(saved.optInt("iconSizeDp", 18)));
+        HttpResponse.sendJson(out, response.toString());
+    }
+
+    /**
+     * Validate a partial status-overlay update before it reaches the shared config.
+     * Package-visible so the accepted key/type/range contract can be tested without
+     * starting the daemon or changing a device's persisted settings.
+     */
+    static String validateStatusOverlaySettings(JSONObject data) {
+        if (data == null || data.length() == 0) return "No status overlay settings supplied";
+        java.util.Iterator<String> keys = data.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            Object raw = data.opt(key);
+            if ("cameraVisible".equals(key) || "replayVisible".equals(key)
+                    || "tripVisible".equals(key)) {
+                if (!(raw instanceof Boolean)) return key + " must be a boolean";
+                continue;
+            }
+            if (!("chipOpacity".equals(key) || "iconOpacity".equals(key)
+                    || "iconSizeDp".equals(key))) {
+                return "Unknown status overlay setting: " + key;
+            }
+            if (!(raw instanceof Number)
+                    || ((Number) raw).doubleValue() != ((Number) raw).intValue()) {
+                return key + " must be a whole number";
+            }
+            int value = ((Number) raw).intValue();
+            if ("iconSizeDp".equals(key)) {
+                if (value < com.overdrive.app.overlay.StatusOverlayIconAppearance.SIZE_MIN_DP
+                        || value > com.overdrive.app.overlay.StatusOverlayIconAppearance.SIZE_MAX_DP
+                        || (value - com.overdrive.app.overlay.StatusOverlayIconAppearance.SIZE_MIN_DP) % 2 != 0) {
+                    return key + " must be an even value from 12 to 32";
+                }
+            } else if (value < com.overdrive.app.overlay.StatusOverlayIconAppearance.OPACITY_MIN
+                    || value > com.overdrive.app.overlay.StatusOverlayIconAppearance.OPACITY_MAX
+                    || value % 5 != 0) {
+                return key + " must be a multiple of 5 from 20 to 100";
+            }
+            try { data.put(key, value); } catch (Exception ignored) {
+                return "Could not normalize " + key;
+            }
+        }
+        return null;
+    }
+
+    /** POST /api/settings/status-overlay — accepts only the native UI's controls and ranges. */
+    private static void handleStatusOverlayPost(OutputStream out, String body) throws Exception {
+        try {
+            JSONObject update = new JSONObject(body == null ? "{}" : body);
+            String error = validateStatusOverlaySettings(update);
+            if (error != null) {
+                HttpResponse.sendJsonError(out, error);
+                return;
+            }
+            if (!com.overdrive.app.config.UnifiedConfigManager.setStatusOverlay(update)) {
+                HttpResponse.sendJsonError(out, "Could not save status overlay settings");
+                return;
+            }
+            // The overlay service reads this shared section on its normal poll; no
+            // restart is needed and remote changes take effect on the next poll.
+            sendStatusOverlaySettings(out);
+        } catch (Exception e) {
+            HttpResponse.sendJsonError(out, "Invalid status overlay settings: " + e.getMessage());
         }
     }
 

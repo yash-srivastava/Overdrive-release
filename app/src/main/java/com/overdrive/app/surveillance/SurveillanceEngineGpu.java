@@ -584,8 +584,6 @@ public class SurveillanceEngineGpu {
     private byte[] roiMask = null;
     private int roiPixelCount = 0;  // Number of pixels in ROI (for normalization)
     
-    // Reference to downscaler for buffer recycling
-    private GpuDownscaler downscaler;
     
     // Reference to mosaic recorder for triggering recording
     private GpuMosaicRecorder recorder;
@@ -706,10 +704,15 @@ public class SurveillanceEngineGpu {
     private boolean yoloReleased = false;
     // Drive-time unload: YOLO only runs while armed with ACC off, so after
     // YOLO_IDLE_RELEASE_MS of ACC on (disarmed) the interpreter is closed and
-    // enable() reloads it before arming. Both guarded by yoloLifecycleLock.
+    // enable() reloads it before arming. The same applies when the car is parked
+    // with sentry disarmed (a safe location, sentry off) for YOLO_IDLE_RELEASE_MS.
+    // All guarded by yoloLifecycleLock.
     private static final long YOLO_IDLE_RELEASE_MS = 5 * 60_000L;
     private java.util.concurrent.ScheduledFuture<?> yoloIdleCheck = null;
     private boolean yoloClosedForDrive = false;
+    // elapsedRealtime since when the loaded detector has been unused (engine
+    // disarmed); 0 while armed.
+    private long yoloIdleSinceMs = 0L;
     
     // Object detection filters (SOTA: Quadrant-relative height filter in YoloDetector)
     private float minObjectSize = 0.12f;  // 12% of QUADRANT height (~8m for person in 2x2 grid)
@@ -1194,6 +1197,20 @@ public class SurveillanceEngineGpu {
     private boolean aiQuadrantQueueIsEmpty() {
         synchronized (aiQuadrantQueueLock) {
             return aiQuadrantQueue.isEmpty();
+        }
+    }
+
+    // Night block diagnostic, logged with the V2 stats; off for good if the
+    // loaded native library predates it.
+    private boolean nightBlockDiagUnavailable = false;
+
+    private String drainNightBlockDiag(int q) {
+        if (nightBlockDiagUnavailable) return null;
+        try {
+            return NativeMotion.drainNightBlockDiag(q);
+        } catch (UnsatisfiedLinkError e) {
+            nightBlockDiagUnavailable = true;
+            return null;
         }
     }
     
@@ -1880,36 +1897,14 @@ public class SurveillanceEngineGpu {
     
     /**
      * Initializes the surveillance engine.
-     * 
+     *
      * @param eventDir Directory for saving event recordings
-     * @param downscaler GPU downscaler reference for buffer recycling
-     */
-    public void init(File eventDir, GpuDownscaler downscaler) {
-        init(eventDir, downscaler, null, null);
-    }
-    
-    /**
-     * Initializes the surveillance engine with optional AssetManager for YOLO loading.
-     * 
-     * @param eventDir Directory for saving event recordings
-     * @param downscaler GPU downscaler reference for buffer recycling
      * @param assetManager Android AssetManager for loading YOLO model (null = skip YOLO)
-     */
-    public void init(File eventDir, GpuDownscaler downscaler, android.content.res.AssetManager assetManager) {
-        init(eventDir, downscaler, assetManager, null);
-    }
-    
-    /**
-     * Initializes the surveillance engine with Context for Java TFLite.
-     * 
-     * @param eventDir Directory for saving event recordings
-     * @param downscaler GPU downscaler reference for buffer recycling
-     * @param assetManager Android AssetManager (unused, kept for compatibility)
      * @param context Android Context for TFLite initialization
      */
-    public void init(File eventDir, GpuDownscaler downscaler, android.content.res.AssetManager assetManager, android.content.Context context) {
+    public void init(File eventDir, android.content.res.AssetManager assetManager,
+                     android.content.Context context) {
         this.eventOutputDir = eventDir;
-        this.downscaler = downscaler;
         // Retain for lazy YOLO re-init (Bug B fix path)
         this.yoloContext = context;
         this.yoloAssetManager = assetManager;
@@ -2278,15 +2273,12 @@ public class SurveillanceEngineGpu {
     
     /**
      * Processes a frame from the GPU downscaler.
-     * 
+     *
      * This is called at 2 FPS during idle mode. When motion is detected,
-     * it can be called at 5 FPS for more responsive AI.
-     * 
-     * CRITICAL: This method receives a BORROWED buffer from the pool.
-     * The buffer MUST be recycled in a finally block to prevent pool exhaustion.
-     * If async AI is needed, the data must be copied before recycling.
-     * 
-     * @param smallRgbFrame 320x240 RGB frame from GPU (borrowed from pool)
+     * it can be called at 5 FPS for more responsive AI. The downscaler owns
+     * and reuses its readback arrays, so this method must not retain the frame.
+     *
+     * @param smallRgbFrame 320x240 RGB frame from GPU (borrowed readback array)
      */
     public void processFrame(byte[] smallRgbFrame) {
         // ADMISSION PROTOCOL (audit R13-3 / ExtE-4): increment the in-flight
@@ -2303,10 +2295,6 @@ public class SurveillanceEngineGpu {
         motionFramesInFlight.incrementAndGet();
         if (!active) {
             motionFramesInFlight.decrementAndGet();
-            // Still need to recycle even if not active
-            if (downscaler != null) {
-                downscaler.recycleBuffer(smallRgbFrame);
-            }
             return;
         }
 
@@ -2321,13 +2309,9 @@ public class SurveillanceEngineGpu {
 
         // Continuous mode: encoder is fed by the GL→encoder surface chain
         // independently of this method, so skip every CPU-side stage
-        // (mosaic snapshot, motion throttle, V2 pipeline, YOLO). Still
-        // recycle the borrowed buffer or the downscaler pool starves.
+        // (mosaic snapshot, motion throttle, V2 pipeline, YOLO).
         if (continuousMode) {
             motionFramesInFlight.decrementAndGet();
-            if (downscaler != null) {
-                downscaler.recycleBuffer(smallRgbFrame);
-            }
             return;
         }
 
@@ -2340,18 +2324,12 @@ public class SurveillanceEngineGpu {
             // drain doesn't count this thread's own admission (audit R13-3).
             motionFramesInFlight.decrementAndGet();
             disable();
-            if (downscaler != null) {
-                downscaler.recycleBuffer(smallRgbFrame);
-            }
             return;
         }
         
         if (smallRgbFrame == null || smallRgbFrame.length != FRAME_SIZE) {
             logger.warn( "Invalid frame size: " + (smallRgbFrame != null ? smallRgbFrame.length : 0));
             motionFramesInFlight.decrementAndGet();
-            if (downscaler != null && smallRgbFrame != null) {
-                downscaler.recycleBuffer(smallRgbFrame);
-            }
             return;
         }
         
@@ -2431,11 +2409,6 @@ public class SurveillanceEngineGpu {
             
         } finally {
             motionFramesInFlight.decrementAndGet(); // audit R11-6 / ExtD-6
-            // CRITICAL: Always recycle buffer back to pool
-            // This MUST happen in finally block to prevent pool exhaustion
-            if (downscaler != null) {
-                downscaler.recycleBuffer(smallRgbFrame);
-            }
         }
     }
     
@@ -5209,6 +5182,11 @@ public class SurveillanceEngineGpu {
                 logger.info(String.format("  Q%d[%s]: %s active=%d confirmed=%d component=%d luma=%.0f",
                         q, MotionPipelineV2.QUADRANT_NAMES[q], status,
                         r.activeBlocks, r.confirmedBlocks, r.componentSize, r.meanLuma));
+                String night = drainNightBlockDiag(q);
+                if (night != null) {
+                    logger.info(String.format("  Q%d[%s] night blocks: %s",
+                            q, MotionPipelineV2.QUADRANT_NAMES[q], night));
+                }
             }
             
             // SOTA: Auto day/night mode switch based on ambient light.
@@ -8187,6 +8165,9 @@ public class SurveillanceEngineGpu {
             if (yoloIdleCheck != null) yoloIdleCheck.cancel(false);
             yoloIdleCheck = null;
             if (yoloReleased || yoloDetector == null) return;
+            if (!active && yoloIdleSinceMs == 0L) {
+                yoloIdleSinceMs = android.os.SystemClock.elapsedRealtime();
+            }
             try {
                 yoloIdleCheck = aiScheduler.schedule(this::yoloIdleCheckTick,
                         Math.max(60_000L, delayMs), java.util.concurrent.TimeUnit.MILLISECONDS);
@@ -8198,8 +8179,8 @@ public class SurveillanceEngineGpu {
 
     /**
      * ACC on and disarmed: drop the heap scratch (first tick, >=60 s), close the interpreter
-     * once ACC has been on for YOLO_IDLE_RELEASE_MS. Armed or parked: keep it
-     * (disable() re-arms the check). Under stateTransitionLock so it can never
+     * once ACC has been on for YOLO_IDLE_RELEASE_MS. Parked and disarmed: close it once
+     * unused for YOLO_IDLE_RELEASE_MS. Armed: keep it (disable() re-arms the check). Under stateTransitionLock so it can never
      * close the detector between enable()'s reload and active=true.
      */
     private void yoloIdleCheckTick() {
@@ -8231,10 +8212,33 @@ public class SurveillanceEngineGpu {
                         logger.warn("YOLO scratch release failed: " + t.getMessage());
                     }
                     if (onSince > 0) nextDelay = YOLO_IDLE_RELEASE_MS - onFor;
+                } else {
+                    // Parked and disarmed: nothing runs YOLO until the next arm, which
+                    // reloads it (preloadYoloForArm / ensureYoloForArm).
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    long idleFor = yoloIdleSinceMs > 0L ? now - yoloIdleSinceMs : 0L;
+                    if (parkedYoloIdleExpired(yoloIdleSinceMs, now)) {
+                        try {
+                            det.close();
+                        } catch (Throwable t) {
+                            logger.warn("YoloDetector close failed: " + t.getMessage());
+                        }
+                        yoloDetector = null;
+                        yoloClosedForDrive = true;
+                        logger.info("YOLO detector closed: parked with sentry disarmed for "
+                                + (idleFor / 1000) + " s (reloaded before next arm)");
+                        return;
+                    }
+                    if (yoloIdleSinceMs > 0L) nextDelay = YOLO_IDLE_RELEASE_MS - idleFor;
                 }
                 scheduleYoloIdleCheck(nextDelay);
             }
         }
+    }
+
+    /** True once a parked, disarmed engine has left YOLO unused for YOLO_IDLE_RELEASE_MS. */
+    static boolean parkedYoloIdleExpired(long idleSinceMs, long nowMs) {
+        return idleSinceMs > 0L && nowMs - idleSinceMs >= YOLO_IDLE_RELEASE_MS;
     }
 
     private boolean yoloNeedsArmReload() {
@@ -8275,6 +8279,7 @@ public class SurveillanceEngineGpu {
         synchronized (yoloLifecycleLock) {
             if (yoloIdleCheck != null) yoloIdleCheck.cancel(false);
             yoloIdleCheck = null;
+            yoloIdleSinceMs = 0L;
         }
         if (continuousMode || !aiEnabled || !yoloNeedsArmReload()) return;
         if (!preloadTried) {
@@ -8885,13 +8890,30 @@ public class SurveillanceEngineGpu {
         return "Motion at " + camHint;
     }
 
-    private static String notifText(String key, String fallback) {
+    /** Catalog text with {n} args; the English fallback is formatted the same way. */
+    private static String notifText(String key, String fallback, Object... args) {
         try {
-            String v = com.overdrive.app.server.Messages.get(key);
+            String v = com.overdrive.app.server.Messages.get(key, args);
             if (v != null && !v.equals(key)) return v;
         } catch (Throwable ignored) {
         }
-        return fallback;
+        return com.overdrive.app.util.MessageFormatSafe.format(fallback, java.util.Locale.ROOT, args);
+    }
+
+    /**
+     * Text for the final motion push. A locale that translates the older camera/motion keys but
+     * not yet the motion templates would mix languages ("CRITICAL · Person at avant"), so until
+     * its sheet adds them the whole push stays English, as before.
+     */
+    private static String motionText(String key, String fallback, Object... args) {
+        boolean own;
+        try {
+            own = com.overdrive.app.server.Messages.hasOwnTranslation("notifications.motion.actor_at");
+        } catch (Throwable t) {
+            own = true;
+        }
+        if (own) return notifText(key, fallback, args);
+        return com.overdrive.app.server.Messages.withLocale("en", () -> notifText(key, fallback, args));
     }
 
     /** Camera name for a caption — the actor's CURRENT (last-seen) quadrant, NOT
@@ -9161,12 +9183,30 @@ public class SurveillanceEngineGpu {
     private static String proximityPhrase(Actor.Proximity p) {
         if (p == null) return "";
         switch (p) {
-            case VERY_CLOSE: return "Very close";
-            case CLOSE:      return "Close";
-            case MID:        return "Mid range";
-            case FAR:        return "Far";
+            case VERY_CLOSE: return motionText("notifications.motion.proximity_very_close", "Very close");
+            case CLOSE:      return motionText("notifications.motion.proximity_close", "Close");
+            case MID:        return motionText("notifications.motion.proximity_mid", "Mid range");
+            case FAR:        return motionText("notifications.motion.proximity_far", "Far");
             default:         return "";
         }
+    }
+
+    /** Capitalised title word. Display only: Actor.groupLabel stays the machine id. */
+    private static String actorTitleLabel(Actor.ClassGroup g) {
+        switch (g) {
+            case PERSON:  return motionText("notifications.motion.actor_person", "Person");
+            case VEHICLE: return motionText("notifications.motion.actor_vehicle", "Vehicle");
+            case BIKE:    return motionText("notifications.motion.actor_bike", "Bike");
+            case ANIMAL:  return motionText("notifications.motion.actor_animal", "Animal");
+            default:      return motionText("notifications.motion.actor_object", "Object");
+        }
+    }
+
+    /** "{0} person" / "{0} people": keyPrefix + "_one" or "_many". */
+    private static String countPart(int n, String keyPrefix, String one, String many) {
+        return n == 1
+                ? motionText(keyPrefix + "_one", one, String.valueOf(n))
+                : motionText(keyPrefix + "_many", many, String.valueOf(n));
     }
 
     /**
@@ -9178,10 +9218,10 @@ public class SurveillanceEngineGpu {
      */
     private static String formatActorCounts(int persons, int vehicles, int bikes, int animals) {
         java.util.List<String> parts = new java.util.ArrayList<>(4);
-        if (persons > 0)  parts.add(persons  + " " + (persons  == 1 ? "person"  : "people"));
-        if (vehicles > 0) parts.add(vehicles + " " + (vehicles == 1 ? "vehicle" : "vehicles"));
-        if (bikes > 0)    parts.add(bikes    + " " + (bikes    == 1 ? "bike"    : "bikes"));
-        if (animals > 0)  parts.add(animals  + " " + (animals  == 1 ? "animal"  : "animals"));
+        if (persons > 0)  parts.add(countPart(persons, "notifications.motion.count_person", "{0} person", "{0} people"));
+        if (vehicles > 0) parts.add(countPart(vehicles, "notifications.motion.count_vehicle", "{0} vehicle", "{0} vehicles"));
+        if (bikes > 0)    parts.add(countPart(bikes, "notifications.motion.count_bike", "{0} bike", "{0} bikes"));
+        if (animals > 0)  parts.add(countPart(animals, "notifications.motion.count_animal", "{0} animal", "{0} animals"));
         return String.join(", ", parts);
     }
 
@@ -9550,16 +9590,18 @@ public class SurveillanceEngineGpu {
             if (threat == null) {
                 title = motionTitle(camHint);
             } else {
-                StringBuilder sb = new StringBuilder();
-                if (peakSev == Actor.Severity.CRITICAL) sb.append("CRITICAL · ");
-                else if (peakSev == Actor.Severity.ALERT) sb.append("Alert · ");
-                String label = Actor.groupLabel(threat.classGroup);
-                if (!label.isEmpty()) {
-                    label = Character.toUpperCase(label.charAt(0)) + label.substring(1);
+                // Display text only: data.camera / data.severity keep the raw values.
+                String label = actorTitleLabel(threat.classGroup);
+                if (camHint != null) {
+                    label = motionText("notifications.motion.actor_at", "{0} at {1}", label,
+                            motionText("notifications.camera_" + camHint, camHint));
                 }
-                sb.append(label);
-                if (camHint != null) sb.append(" at ").append(camHint);
-                title = sb.toString();
+                if (peakSev == Actor.Severity.CRITICAL) {
+                    label = motionText("notifications.motion.tier_critical", "CRITICAL · {0}", label);
+                } else if (peakSev == Actor.Severity.ALERT) {
+                    label = motionText("notifications.motion.tier_alert", "Alert · {0}", label);
+                }
+                title = label;
             }
 
             // ---- Body (proximity phrase + counts when relevant) ----
@@ -9580,8 +9622,9 @@ public class SurveillanceEngineGpu {
                 // reads as an unactionable non-event and undersells an Alert-tier
                 // push. Otherwise keep the neutral phrasing for plain motion.
                 body = eventTriggerWasStrongThreat
-                        ? "Movement near vehicle — tap to review"
-                        : "Motion recorded";
+                        ? motionText("notifications.motion.body_strong_threat",
+                                "Movement near vehicle — tap to review")
+                        : motionText("notifications.motion.body_recorded", "Motion recorded");
             } else {
                 StringBuilder sb = new StringBuilder();
                 if (closest != null && closest != Actor.Proximity.UNKNOWN) {
@@ -9591,8 +9634,10 @@ public class SurveillanceEngineGpu {
                     if (sb.length() > 0) sb.append(" · ");
                     sb.append(formatActorCounts(persons, vehicles, bikes, animals));
                 }
-                if (sb.length() == 0) sb.append("Motion detected");
-                if (hasHero) sb.append(" · close-up view");
+                if (sb.length() == 0) sb.append(motionText("notifications.motion_detected", "Motion detected"));
+                if (hasHero) {
+                    sb.append(" · ").append(motionText("notifications.motion.close_up_view", "close-up view"));
+                }
                 body = sb.toString();
             }
             // Before the place suffix: the Notification Log clamps to two lines.
@@ -9601,8 +9646,11 @@ public class SurveillanceEngineGpu {
             final boolean cloudDeterrentFired = firedDeterrents != null
                     && firedDeterrents.contains(EventTimelineCollector.DETERRENT_CLOUD);
             if (screenDeterrentFired || cloudDeterrentFired) {
-                body = body + " · Deterrent triggered: " + (screenDeterrentFired && cloudDeterrentFired
-                        ? "Screen + Cloud" : screenDeterrentFired ? "Screen" : "Cloud");
+                String screen = motionText("notifications.motion.deterrent_screen", "Screen");
+                String cloud = motionText("notifications.motion.deterrent_cloud", "Cloud");
+                body = body + " · " + motionText("notifications.motion.deterrent_triggered",
+                        "Deterrent triggered: {0}", screenDeterrentFired && cloudDeterrentFired
+                                ? screen + " + " + cloud : screenDeterrentFired ? screen : cloud);
             }
 
             // Place suffix — appended only when the resolver has a synchronous
@@ -12775,7 +12823,14 @@ public class SurveillanceEngineGpu {
     }
 
     private void disableLocked() {
+        synchronized (yoloLifecycleLock) {
+            // A real disarm, or the first stamp; a repeated disable() keeps the window.
+            if (active || yoloIdleSinceMs == 0L) {
+                yoloIdleSinceMs = android.os.SystemClock.elapsedRealtime();
+            }
+        }
         // ACC-on disarm: drop YOLO scratch within a minute, unload it after the drive delay.
+        // Parked disarm: unload it after the same delay.
         scheduleYoloIdleCheck(com.overdrive.app.monitor.AccMonitor.isAccOn() ? 0 : YOLO_IDLE_RELEASE_MS);
         // Sentry disarmed → publish surveillanceArmed=off (before the continuous-mode
         // early return so both modes emit it). try/catch — never blocks teardown.

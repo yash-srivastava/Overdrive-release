@@ -20,6 +20,7 @@ import com.overdrive.app.launcher.dilink5.cluster.HostedProjectionGeometry
 import com.overdrive.app.launcher.dilink5.cluster.Sealion7HdmiProjection
 import com.overdrive.app.monitor.AccMonitor
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession
+import com.overdrive.app.server.Messages
 import com.overdrive.app.ui.view.AaosMapAreaCheck
 import com.overdrive.app.surveillance.ClusterMirrorController
 import com.overdrive.app.surveillance.ClusterProjectionController
@@ -320,7 +321,7 @@ object DiLink5ClusterCast {
         val startedAt = android.os.SystemClock.elapsedRealtime()
         val target = resolveAppTarget(pkg) ?: return false
         if (!awaitSettledBeforeStart(minOf(timeoutMs, OPERATION_TIMEOUT_MS + 2_500L))) {
-            lastFailureReason = "projection start cancelled"
+            lastFailureReason = userReason("start_cancelled")
             return false
         }
         val ticket = startTarget(target) ?: return false
@@ -334,7 +335,7 @@ object DiLink5ClusterCast {
         }
         if (!completed) {
             logger.warn("DI5 cluster cast: start timed out for ${target.pkg}")
-            lastFailureReason = "projection start timed out"
+            lastFailureReason = userReason("start_timed_out")
             Thread({
                 stopIfSession(ticket.generation)
             }, "DiLink5ProjectionTimeoutCleanup").apply {
@@ -385,22 +386,22 @@ object DiLink5ClusterCast {
         val normalized = pkg?.trim().orEmpty()
         if (!AppLauncher.isValidPackageName(normalized)) {
             logger.warn("DI5 cluster cast: missing or invalid package")
-            lastFailureReason = "missing or invalid package"
+            lastFailureReason = userReason("invalid_package")
             return null
         }
         if (isFactoryMapProvider(normalized)) {
-            lastFailureReason = "Factory navigation must stay on the head unit"
+            lastFailureReason = userReason("factory_navigation_stays")
             return null
         }
         if (normalized == DI5_MAP_PACKAGE) {
             logger.warn("DI5 cluster cast: self-cast is reserved for the cluster map")
-            lastFailureReason = "self-cast is reserved for the cluster map"
+            lastFailureReason = userReason("self_cast_reserved")
             return null
         }
         val component = AppLauncher.resolveLauncherComponent(normalized)
         if (component == null) {
             logger.warn("DI5 cluster cast: launcher component not found for $normalized")
-            lastFailureReason = "launcher component not found"
+            lastFailureReason = userReason("launcher_not_found")
             return null
         }
         try {
@@ -408,12 +409,12 @@ object DiLink5ClusterCast {
                 !com.overdrive.app.navmap.ClusterMapProjector.stop()
             ) {
                 logger.warn("DI5 cluster cast: active map projection did not stop cleanly")
-                lastFailureReason = "active map projection did not stop cleanly"
+                lastFailureReason = userReason("map_stop_unclean")
                 return null
             }
         } catch (t: Throwable) {
             logger.warn("DI5 cluster cast: active map projection stop failed: ${t.message}")
-            lastFailureReason = "active map projection stop failed"
+            lastFailureReason = userReason("map_stop_failed")
             return null
         }
         return LaunchTarget(normalized, component, SessionKind.APP)
@@ -455,7 +456,7 @@ object DiLink5ClusterCast {
     private fun startTarget(target: LaunchTarget, preempt: Boolean = true): StartTicket? {
         val admission = com.overdrive.app.launcher.layout.LayoutModeGate.enterStandard()
             ?: run {
-                lastFailureReason = "Stop Layouts before starting a single app or full cluster map"
+                lastFailureReason = userReason("stop_layouts_first")
                 return null
             }
         return try {
@@ -481,7 +482,7 @@ object DiLink5ClusterCast {
         synchronized(stateLock) {
             if (activeCleanup != null) {
                 lastFailureReason =
-                    "previous DI5 projection cleanup is still in progress"
+                    userReason("cleanup_in_progress")
                 logger.warn(
                     "DI5 cluster cast: refusing start while cleanup is active"
                 )
@@ -489,7 +490,7 @@ object DiLink5ClusterCast {
             }
             if (phase == SessionPhase.RECOVERING) {
                 lastFailureReason =
-                    "previous DI5 projection task recovery is still in progress"
+                    userReason("recovery_in_progress")
                 logger.warn(
                     "DI5 cluster cast: refusing start while task recovery is active"
                 )
@@ -524,7 +525,7 @@ object DiLink5ClusterCast {
             if (!recovered) {
                 synchronized(stateLock) {
                     lastFailureReason =
-                        "previous DI5 projection cleanup is incomplete; restart required"
+                        userReason("cleanup_restart_required")
                 }
                 logger.warn("DI5 cluster cast: refusing start with unresolved cleanup state")
                 return null
@@ -539,7 +540,7 @@ object DiLink5ClusterCast {
                         cleanupUncertain)
             ) {
                 lastFailureReason =
-                    "previous DI5 projection cleanup is incomplete; restart required"
+                    userReason("cleanup_restart_required")
                 logger.warn("DI5 cluster cast: refusing start with unresolved cleanup state")
                 return null
             }
@@ -561,7 +562,7 @@ object DiLink5ClusterCast {
                         DiLink5HostedProjectionBridge.withdrawMapArea(
                             live.hostedResourceGeneration, live.sealion7Hdmi,
                         )
-                        lastFailureReason = "The active cluster map area is no longer confirmed"
+                        lastFailureReason = userReason("map_area_unconfirmed")
                         return null
                     }
                 }
@@ -598,7 +599,7 @@ object DiLink5ClusterCast {
                 phase == SessionPhase.RECOVERING
             ) {
                 lastFailureReason =
-                    "DI5 projection state changed while start was being admitted"
+                    userReason("state_changed")
                 return null
             }
             nextGeneration = if (target.kind == SessionKind.CUSTOM) {
@@ -622,7 +623,7 @@ object DiLink5ClusterCast {
                 )
             ) {
                 logger.warn("DI5 cluster cast: recovery marker could not be persisted")
-                lastFailureReason = "recovery marker could not be persisted"
+                lastFailureReason = userReason("recovery_marker_not_persisted")
                 if (target.kind == SessionKind.CUSTOM) notifyCustomLayoutsEnded(nextGeneration, lastFailureReason)
                 return null
             }
@@ -865,7 +866,7 @@ object DiLink5ClusterCast {
                 },
             )
             if (lost.second == SessionKind.CUSTOM && ClusterTransport.isAaosHdmi() && loss.cleanupClaimed.get()) {
-                notifyCustomLayoutsEnded(lost.first, "The Sealion 7 cluster window was withdrawn")
+                notifyCustomLayoutsEnded(lost.first, userReason("sealion7_window_withdrawn"))
             }
         }, "DiLink5HostedSurfaceCleanup").apply {
             isDaemon = true
@@ -974,6 +975,15 @@ object DiLink5ClusterCast {
 
     @JvmStatic
     fun getLastFailureReason(): String = lastFailureReason
+
+    /** Reason shown to the user, in the app language. */
+    private fun userReason(key: String, vararg args: Any?): String = projectionReason(key, *args)
+
+    /** User-facing start failure: English message for the log, [localized] for the user. */
+    private class ProjectionFailure(key: String) :
+        IllegalStateException(Messages.withLocale("en") { projectionReason(key) }) {
+        val localized: String = projectionReason(key)
+    }
 
     private fun awaitCleanupCompletion(
         ticket: CleanupTicket,
@@ -1563,7 +1573,7 @@ object DiLink5ClusterCast {
                     cleanupUncertain = true
                     phase = SessionPhase.FAILED
                     lastFailureReason =
-                        "DI5 projection recovery marker could not be read"
+                        userReason("recovery_marker_unreadable")
                 }
             }
             logger.warn(
@@ -1639,10 +1649,9 @@ object DiLink5ClusterCast {
                         lastFailureReason = when {
                             legacyRecovered -> ""
                             legacyRecovery.unsupported ->
-                                "legacy cluster protocol unsupported on " +
-                                    "this firmware"
+                                userReason("legacy_unsupported")
                             else ->
-                                "legacy projection boot recovery incomplete"
+                                userReason("legacy_recovery_incomplete")
                         }
                         legacyProjectionRecoveryBlocked = !legacySettled
                         if (legacySettled) {
@@ -1692,7 +1701,7 @@ object DiLink5ClusterCast {
             }
             val next = nextGenerationLocked()
             generation = next
-            lastFailureReason = "recovering stale DI5 projection state"
+            lastFailureReason = userReason("recovering_stale")
             poweredGeneration = if (mayBePowered) next else 0L
             enableIndeterminateGeneration =
                 if (mayBePowered && enableMayStillComplete) next else 0L
@@ -1819,7 +1828,7 @@ object DiLink5ClusterCast {
                         lastFailureReason = if (recovered) {
                             ""
                         } else {
-                            "stale DI5 projection recovery incomplete"
+                            userReason("stale_recovery_incomplete")
                         }
                     }
                     if (activeCleanup === cleanupTicket) {
@@ -1861,11 +1870,9 @@ object DiLink5ClusterCast {
                             lastFailureReason = when {
                                 fullyRecovered -> ""
                                 legacyUnsupported ->
-                                    "legacy cluster protocol unsupported " +
-                                        "on this firmware"
+                                    userReason("legacy_unsupported")
                                 else ->
-                                    "legacy projection boot recovery " +
-                                        "incomplete"
+                                    userReason("legacy_recovery_incomplete")
                             }
                             legacyProjectionRecoveryBlocked = !legacySettled
                             if (legacySettled) {
@@ -2116,7 +2123,7 @@ object DiLink5ClusterCast {
                 cleanupUncertain = true
                 phase = SessionPhase.FAILED
                 lastFailureReason =
-                    "DI5 projection recovery marker could not be read"
+                    userReason("recovery_marker_unreadable")
             }
             logger.warn(
                 "DI5 cluster cast: refusing to report cleanup success while " +
@@ -2169,9 +2176,9 @@ object DiLink5ClusterCast {
                     cleanupUncertain = true
                     phase = SessionPhase.FAILED
                     lastFailureReason = if (!cleared) {
-                        "stale DI5 projection pending marker could not be cleared"
+                        userReason("stale_marker_not_cleared")
                     } else {
-                        "hosted projection ownership cleanup remains incomplete"
+                        userReason("hosted_cleanup_incomplete")
                     }
                 }
             }
@@ -2193,7 +2200,7 @@ object DiLink5ClusterCast {
             generation = next
             stopping = true
             phase = SessionPhase.STOPPING
-            lastFailureReason = "recovering orphaned DI5 projection state"
+            lastFailureReason = userReason("recovering_orphaned")
             poweredGeneration = if (needsPowerDown) next else 0L
             enableIndeterminateGeneration =
                 if (enableMayStillComplete) next else 0L
@@ -2287,7 +2294,7 @@ object DiLink5ClusterCast {
                     lastFailureReason = if (recovered) {
                         ""
                     } else {
-                        "orphaned DI5 projection cleanup incomplete"
+                        userReason("orphaned_cleanup_incomplete")
                     }
                 }
                 if (activeCleanup === cleanupTicket) {
@@ -2627,7 +2634,7 @@ object DiLink5ClusterCast {
                     applyInitialDirectBounds(live)
                 }
                 if (live.factoryMiniMap && !placed) {
-                    throw IllegalStateException("Could not verify the task's position in the factory mini-map window")
+                    throw ProjectionFailure("mini_map_position_unverified")
                 }
             }
             if (activeTarget.transport == "hosted") {
@@ -2648,12 +2655,12 @@ object DiLink5ClusterCast {
             if (live.sealion7Hdmi) {
                 synchronized(taskMutationLock.lock) {
                     if (!isCurrent(expectedGeneration, pkg)) return
-                    check(Sealion7HdmiProjection.isEnabled(context) &&
+                    if (!(Sealion7HdmiProjection.isEnabled(context) &&
                         DiLink5HostedProjectionBridge.isSurfaceAlive(live.hostedResourceGeneration) &&
                         DiLink5InstrumentFullSession.start(context, expectedGeneration, readCurrentBootId()) {
                             isCurrent(expectedGeneration, pkg)
-                        }
-                    ) { "Could not activate the Sealion 7 instrument display" }
+                        })
+                    ) throw ProjectionFailure("sealion7_activation_failed")
                 }
             }
             synchronized(stateLock) {
@@ -2703,13 +2710,13 @@ object DiLink5ClusterCast {
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
             if (isCurrent(expectedGeneration, pkg)) {
-                failCurrent(expectedGeneration, pkg, "projection start interrupted")
+                failCurrent(expectedGeneration, pkg, userReason("start_interrupted"))
             }
         } catch (t: Throwable) {
             val reason = t.message ?: t.javaClass.simpleName
             logger.warn("DI5 cluster cast failed: $reason")
             if (isCurrent(expectedGeneration, pkg)) {
-                failCurrent(expectedGeneration, pkg, reason)
+                failCurrent(expectedGeneration, pkg, (t as? ProjectionFailure)?.localized ?: reason)
             }
         }
     }
@@ -2740,7 +2747,7 @@ object DiLink5ClusterCast {
                     }) {
                     return LaunchVerification(
                         false,
-                        "Previous cluster density could not be restored",
+                        userReason("density_not_restored"),
                         definiteFailure = true,
                     )
                 }
@@ -2758,7 +2765,7 @@ object DiLink5ClusterCast {
                 }) {
                 return LaunchVerification(
                     false,
-                    "Previous cluster density could not be restored",
+                    userReason("density_not_restored"),
                     definiteFailure = true,
                 )
             }
@@ -2767,7 +2774,7 @@ object DiLink5ClusterCast {
             return LaunchVerification(
                 false,
                 lastFailureReason.ifEmpty {
-                    "app-move recovery marker could not be persisted"
+                    userReason("app_move_recovery_marker_not_persisted")
                 },
                 definiteFailure = true,
             )
@@ -2786,7 +2793,7 @@ object DiLink5ClusterCast {
 
         repeat(VERIFY_ATTEMPTS) {
             if (!isCurrent(expectedGeneration, target.pkg)) {
-                return LaunchVerification(false, "projection start superseded")
+                return LaunchVerification(false, userReason("start_superseded"))
             }
             if (!launchTarget(target, displayId, expectedGeneration)) launchCommandRejected = true
             val verification = awaitStableTargetForeground(
@@ -2983,15 +2990,13 @@ object DiLink5ClusterCast {
                 "OEM projection service repeatedly reclaimed display " +
                         "$displayId with $lastForeignPackage while projecting $pkg"
             } else {
-                "display $displayId foreground was repeatedly taken by " +
-                        "$lastForeignPackage while projecting $pkg"
+                userReason("foreground_taken", displayId.toString(), lastForeignPackage, pkg)
             }
         }
         return if (!stateKnown) {
-            "could not verify the resumed foreground activity on OEM display " +
-                    displayId
+            userReason("foreground_unverified", displayId.toString())
         } else {
-            "$pkg did not remain foreground on OEM display $displayId"
+            userReason("foreground_lost", pkg, displayId.toString())
         }
     }
 
@@ -3028,7 +3033,7 @@ object DiLink5ClusterCast {
                     pkg = pkg
                 )
             ) {
-                lastFailureReason = "app-move marker could not be persisted"
+                lastFailureReason = userReason("app_move_marker_not_persisted")
                 return false
             }
             appMovedGeneration = expectedGeneration
@@ -3609,14 +3614,14 @@ object DiLink5ClusterCast {
             ) {
                 phase = SessionPhase.FAILED
                 lastFailureReason = if (stopped) reason
-                else "$reason; cleanup incomplete"
+                else userReason("cleanup_incomplete_suffix", reason)
             }
         }
         if (live.kind == SessionKind.MAP) {
             com.overdrive.app.navmap.ClusterMapProjector
                 .onDiLink5ProjectionFailed()
         } else if (live.kind == SessionKind.CUSTOM) {
-            notifyCustomLayoutsEnded(live.generation, if (stopped) reason else "$reason; cleanup incomplete")
+            notifyCustomLayoutsEnded(live.generation, if (stopped) reason else userReason("cleanup_incomplete_suffix", reason))
         }
     }
 
@@ -3733,7 +3738,7 @@ object DiLink5ClusterCast {
             val finalReason = if (cleanupComplete) {
                 reason
             } else {
-                "$reason; cleanup incomplete"
+                userReason("cleanup_incomplete_suffix", reason)
             }
             synchronized(stateLock) {
                 if (generation == expectedGeneration &&
@@ -3843,7 +3848,7 @@ object DiLink5ClusterCast {
                     current = { hostedSurfaceLossScopeLocked(hostedSurfaceLoss) != null },
                     claim = {
                         hostedSurfaceLoss.cleanupClaimed.set(true)
-                        lastFailureReason = "hosted projection surface was lost"
+                        lastFailureReason = userReason("surface_lost")
                     },
                 )
             ) return true
@@ -4093,10 +4098,10 @@ object DiLink5ClusterCast {
                     } else if (deferredRehome) {
                         cleanupUncertain = false
                         lastFailureReason =
-                            "moving projected task safely back to the head unit"
+                            userReason("moving_task_back")
                     } else {
                         cleanupUncertain = true
-                        lastFailureReason = "DI5 projection cleanup incomplete"
+                        lastFailureReason = userReason("cleanup_incomplete")
                     }
                 }
                 if (!deferredRehome &&
@@ -4309,13 +4314,13 @@ object DiLink5ClusterCast {
                             lastFailureReason = when {
                                 completed -> ""
                                 !recovered ->
-                                    "projected task could not be recovered from OEM display"
+                                    userReason("task_not_recovered")
                                 !densityRecovered || !hostedRecovered ->
-                                    "hosted projection restoration is pending confirmed ACC-on and display cleanup"
+                                    userReason("hosted_restore_pending")
                                 !markerCleared ->
-                                    "projected task recovered but its marker could not be cleared"
+                                    userReason("marker_not_cleared")
                                 else ->
-                                    "DI5 compositor cleanup remains incomplete"
+                                    userReason("compositor_cleanup_incomplete")
                             }
                         }
                     }
@@ -4348,7 +4353,7 @@ object DiLink5ClusterCast {
                 phase = SessionPhase.FAILED
                 cleanupUncertain = true
                 lastFailureReason =
-                    "could not schedule projected task recovery"
+                    userReason("recovery_not_scheduled")
             }
             cleanupTicket.succeeded.set(false)
             cleanupTicket.completion.countDown()
@@ -4371,25 +4376,25 @@ object DiLink5ClusterCast {
         if (ClusterTransport.isAaosHdmi()) {
             if (Sealion7HdmiProjection.isEnabled(context)) {
                 val panel = Sealion7HdmiProjection.findDisplay(context)
-                    ?: throw IllegalStateException("The Sealion 7 cluster display is unavailable")
-                check(DiLink5InstrumentFullSession.isSupportedSelection(expectedGeneration)) {
-                    "Select Off or Full in the vehicle instrument navigation settings"
+                    ?: throw ProjectionFailure("sealion7_display_unavailable")
+                if (!DiLink5InstrumentFullSession.isSupportedSelection(expectedGeneration)) {
+                    throw ProjectionFailure("select_instrument_mode")
                 }
                 val size = displaySize(panel)
                 val target = ProjectionTarget(panel.displayId, panel.name, size.x, size.y, sealion7Hdmi = true)
                 return configureHostedProjectionTarget(context, target, expectedGeneration, config)
-                    ?: throw IllegalStateException("Could not create the Sealion 7 cluster window")
+                    ?: throw ProjectionFailure("sealion7_window_failed")
             }
-            check(kind != SessionKind.CUSTOM) { "Custom Layouts cannot use the HDMI map area" }
+            if (kind == SessionKind.CUSTOM) throw ProjectionFailure("custom_layouts_no_hdmi")
             val panel = manager.displays.singleOrNull { AaosMapAreaCheck.isTarget(context, it) }
-                ?: throw IllegalStateException("The supported HDMI cluster display is unavailable")
-            check(AaosNavigationPresentation.isOpen(context, panel.displayId)) {
-                "Open the factory navigation map on the instrument cluster"
+                ?: throw ProjectionFailure("hdmi_display_unavailable")
+            if (!AaosNavigationPresentation.isOpen(context, panel.displayId)) {
+                throw ProjectionFailure("open_factory_map")
             }
             val size = displaySize(panel)
             val direct = ProjectionTarget(panel.displayId, panel.name, size.x, size.y, aaosMapArea = true)
             return configureHostedProjectionTarget(context, direct, expectedGeneration, config)
-                ?: throw IllegalStateException("Could not create the hosted window on the confirmed cluster map area")
+                ?: throw ProjectionFailure("hdmi_window_failed")
         }
         if (factoryMiniMap) {
             // The native mini-map is already routed by the driver. Switching the
@@ -4404,7 +4409,7 @@ object DiLink5ClusterCast {
                 else null
             } ?: resolveFactoryMiniMapDisplay(readAuthoritativeDisplayLines().orEmpty())?.let {
                 ProjectionTarget(it.displayId, it.name, it.width, it.height)
-            } ?: throw IllegalStateException("Open the factory mini-map on the cluster. Its shared display is unavailable.")
+            } ?: throw ProjectionFailure("open_factory_mini_map")
             logger.info("DI5 factory mini-map: direct display ${target.displayId} (${target.name}), ${target.width}x${target.height}")
             return target
         }
@@ -4494,20 +4499,14 @@ object DiLink5ClusterCast {
                             "surface; visible=$inventory, authoritative=" +
                             authoritativeNames.joinToString()
                 )
-                throw IllegalStateException(
-                    "BYD AAOS HDMI cluster exposes OEM navigation only; " +
-                            "app projection is unavailable on this firmware"
-                )
+                throw ProjectionFailure("aaos_hdmi_oem_only")
             }
             DiLink5ProjectionTopology.SINGLE_OS_CLOSED -> {
                 logger.warn(
                     "DI5 cluster cast: fission_single_os=1 exposes no " +
                             "Android app-projection surface"
                 )
-                throw IllegalStateException(
-                    "BYD single-OS cluster has no Android app-projection " +
-                            "surface on this firmware"
-                )
+                throw ProjectionFailure("single_os_no_surface")
             }
             else -> Unit
         }
@@ -4539,10 +4538,7 @@ object DiLink5ClusterCast {
         if (!canDispatchDiLink5ContainerEnable(preEnableCandidate?.displayId ?: -1)) {
             if (topology == DiLink5ProjectionTopology.TRINKET_DEBUG_ONLY &&
                 Build.MODEL.orEmpty().startsWith("D50F_LC", ignoreCase = true)) {
-                throw IllegalStateException(
-                    "OverDrive found the cluster background. A visible app or map display is needed " +
-                        "to cast. For turn arrows, send a RoadSense destination to car navigation."
-                )
+                throw ProjectionFailure("cluster_background_only")
             }
             throw IllegalStateException(
                 "DI5 projection target was not resolved before container enable"
@@ -4619,10 +4615,7 @@ object DiLink5ClusterCast {
                 "DI5 cluster cast: no projection display after container " +
                         "bootstrap; inventory=$inventory"
             )
-            throw IllegalStateException(
-                "DI5 OEM container service unavailable and no production " +
-                "projection display exists"
-            )
+            throw ProjectionFailure("container_unavailable")
         }
         if (commandResult ==
             ClusterProjectionController.DiLink5CommandResult.TRANSPORT_FAILURE
@@ -4682,7 +4675,7 @@ object DiLink5ClusterCast {
             aaosMapArea = direct.aaosMapArea,
             sealion7Hdmi = direct.sealion7Hdmi,
         ) ?: if (direct.aaosMapArea) {
-            throw IllegalStateException("Enable the overlay permission and confirm both parked map-area checks before projecting")
+            throw ProjectionFailure("overlay_permission_required")
         } else return null
         val geometry = if (direct.sealion7Hdmi) {
             Sealion7HdmiProjection.geometry(appDisplay) ?: return null
@@ -5590,7 +5583,7 @@ object DiLink5ClusterCast {
             if (activeCleanup != null || stopping ||
                 phase == SessionPhase.STOPPING || phase == SessionPhase.RECOVERING
             ) {
-                lastFailureReason = "previous hosted projection cleanup is still in progress"
+                lastFailureReason = userReason("hosted_cleanup_in_progress")
                 return false
             }
         }
@@ -5598,7 +5591,7 @@ object DiLink5ClusterCast {
         recoverUnpublishedHostedResources()
         recoverPersistedHostedOwnership()
         if (!recoverInstrumentModeIfIdle()) {
-            lastFailureReason = "Previous Sealion 7 instrument mode is awaiting restoration"
+            lastFailureReason = userReason("instrument_restore_pending")
             return false
         }
         val currentBoot = readCurrentBootId()
@@ -5606,7 +5599,7 @@ object DiLink5ClusterCast {
             ownership.bootId.isEmpty() || currentBoot.isEmpty() || ownership.bootId == currentBoot
         }
         if (unresolved.isNotEmpty()) {
-            lastFailureReason = "previous hosted projection ownership is unresolved"
+            lastFailureReason = userReason("hosted_ownership_unresolved")
             logger.warn("DI5 cluster cast: refusing admission with ${unresolved.size} unresolved hosted owner(s)")
             return false
         }
@@ -6432,4 +6425,18 @@ internal fun prepareDiLink5AlternativeCompositor(
     if (!appDisplayVisible) return true
     check(enableResolvedTarget()) { "compositor enable failed before alternative direct placement" }
     return false
+}
+
+/**
+ * A projection failure reason in the app language. Boot recovery can run before the daemon has
+ * extracted this build's server-i18n catalogs; a key missing from the older copy then reads as its
+ * words, with any wrapped detail kept first, instead of a raw "projection.*" key.
+ */
+internal fun projectionReason(key: String, vararg args: Any?): String {
+    val full = "projection.$key"
+    val text = Messages.get(full, *args)
+    if (text != full) return text
+    val words = key.removeSuffix("_suffix").replace('_', ' ')
+    val detail = args.filterNotNull().joinToString("; ")
+    return if (detail.isEmpty()) words else "$detail; $words"
 }

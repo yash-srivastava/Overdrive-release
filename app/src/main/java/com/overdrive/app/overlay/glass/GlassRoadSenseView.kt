@@ -16,7 +16,6 @@ import android.graphics.Shader
 import kotlin.math.PI
 import kotlin.math.floor
 import kotlin.math.atan
-import kotlin.math.atan2
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos

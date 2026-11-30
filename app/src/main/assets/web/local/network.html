@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title data-i18n="app.network_title">Network &amp; Hotspot - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
-    <script src="../shared/theme.js?v=12"></script>
-    <script src="../shared/app-shell.js?v=26"></script>
+    <script src="../shared/theme.js?v=13"></script>
+    <script src="../shared/app-shell.js?v=27"></script>
     <!--
       Bottom-tab manifest for Network & Hotspot — three task-based tabs:
         Hotspot — master switch, live state, network name / password
@@ -275,7 +275,7 @@
                                 <div class="setting-name" data-i18n="network.proxy_clients">Give connected devices internet (proxy)</div>
                                 <!-- Replaced at runtime with the live gateway/port; this
                                      inline copy is what shows before the first poll. -->
-                                <div class="setting-desc" id="hsProxyClientsDesc">Connecting to the hotspot is not enough — this vehicle can't route devices to the internet on its own, so each device must be pointed at the car's proxy. On the device, after joining this hotspot: 1) open its Wi-Fi settings and edit this network, 2) set Proxy to Manual, 3) enter the hostname and port shown here, 4) save, then browse. The device keeps showing "no internet" and its own mobile-data icon even when this is working — that check ignores proxies.</div>
+                                <div class="setting-desc" id="hsProxyClientsDesc" data-i18n="network.proxy_clients_desc_static">Connecting to the hotspot is not enough — this vehicle can't route devices to the internet on its own, so each device must be pointed at the car's proxy. On the device, after joining this hotspot: 1) open its Wi-Fi settings and edit this network, 2) set Proxy to Manual, 3) enter the hostname and port shown here, 4) save, then browse. The device keeps showing "no internet" and its own mobile-data icon even when this is working — that check ignores proxies.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -308,8 +308,8 @@
 
     <script src="../shared/auth.js?v=18"></script>
     <script src="../shared/core.js?v=31"></script>
-    <script src="../shared/update-flow.js?v=6"></script>
-    <script src="../shared/network.js?v=5"></script>
+    <script src="../shared/update-flow.js?v=7"></script>
+    <script src="../shared/network.js?v=6"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

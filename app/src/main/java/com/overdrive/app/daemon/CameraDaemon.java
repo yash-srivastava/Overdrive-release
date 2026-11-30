@@ -1196,7 +1196,7 @@ public class CameraDaemon {
         // listener that start()s/stop()s it live when the user flips the toggle. No daemon
         // restart needed either way.
         try {
-            roadSense = new com.overdrive.app.roadsense.RoadSenseController(sharedAppContext);
+            roadSense = new com.overdrive.app.roadsense.RoadSenseController();
             roadSense.attach();
             log("RoadSense controller attached (starts iff enabled)");
         } catch (Throwable t) {
@@ -4839,26 +4839,27 @@ public class CameraDaemon {
                 log("Pre-init: Set quality to " + tier + " (" + effectiveBitrate / 1_000_000 + " Mbps for " +
                     freshPipeline.getConfig().getVideoCodec() + ")");
             } else {
-                // Fall back to legacy bitrate preset for installs that haven't
-                // migrated to the tier-based config yet.
+                // Resolve the legacy LOW/MEDIUM/HIGH override through the
+                // canonical tier without the retired BitratePreset wrapper.
                 String persistedBitrate = HttpServer.getRecordingBitrate();
                 if (persistedBitrate != null) {
-                    com.overdrive.app.surveillance.GpuPipelineConfig.BitratePreset preset;
+                    com.overdrive.app.surveillance.GpuPipelineConfig.RecordingQuality tier;
                     switch (persistedBitrate.toUpperCase(Locale.ROOT)) {
                         case "LOW":
-                            preset = com.overdrive.app.surveillance.GpuPipelineConfig.BitratePreset.LOW;
+                            tier = com.overdrive.app.surveillance.GpuPipelineConfig.RecordingQuality.ECONOMY;
                             break;
                         case "HIGH":
-                            preset = com.overdrive.app.surveillance.GpuPipelineConfig.BitratePreset.HIGH;
+                            tier = com.overdrive.app.surveillance.GpuPipelineConfig.RecordingQuality.HIGH;
                             break;
                         case "MEDIUM":
                         default:
-                            preset = com.overdrive.app.surveillance.GpuPipelineConfig.BitratePreset.MEDIUM;
+                            tier = com.overdrive.app.surveillance.GpuPipelineConfig.RecordingQuality.STANDARD;
                             break;
                     }
-                    freshPipeline.getConfig().setBitratePreset(preset);
+                    int legacyBitrate = tier.getBitrateForCodec(freshPipeline.getConfig().getVideoCodec());
+                    freshPipeline.getConfig().setCustomBitrate(legacyBitrate);
                     int effectiveBitrate = freshPipeline.getConfig().getEffectiveBitrate();
-                    log("Pre-init: Set bitrate to " + persistedBitrate + " (" + effectiveBitrate / 1_000_000 + " Mbps for " +
+                    log("Pre-init: Set legacy bitrate to " + tier + " (" + effectiveBitrate / 1_000_000 + " Mbps for " +
                         freshPipeline.getConfig().getVideoCodec() + ")");
                 }
             }
@@ -7215,8 +7216,6 @@ public class CameraDaemon {
     private static final int ACC_EFFECT_LEDGER_SIZE = 64;
     private static final AccEffectLedger persistedAccEventGenerations =
         new AccEffectLedger();
-    private static final AccEffectLedger notifiedTripAccGenerations =
-        new AccEffectLedger();
     // Once-per-generation guard for the RecordingModeManager ACC-OFF dispatch
     // (audit: arm/disarm notification storm). RMM's OFF handler activates mode
     // NONE and STOPS the whole pipeline — re-driving it on a reconciler retry
@@ -8311,10 +8310,19 @@ public class CameraDaemon {
     }
 
     public static void onSentryAccStateChanged(boolean accIsOff, long edgeElapsedMs) {
-        onAccStateChanged(accIsOff, 0L, edgeElapsedMs);
+        onSentryAccStateChanged(accIsOff, edgeElapsedMs, false);
+    }
+
+    public static boolean onSentryAccStateChanged(boolean accIsOff, long edgeElapsedMs, boolean heldStateReplay) {
+        return onAccStateChanged(accIsOff, 0L, edgeElapsedMs, heldStateReplay);
     }
 
     private static void onAccStateChanged(boolean accIsOff, long requiredGeneration, long edgeElapsedMs) {
+        onAccStateChanged(accIsOff, requiredGeneration, edgeElapsedMs, false);
+    }
+
+    private static boolean onAccStateChanged(
+            boolean accIsOff, long requiredGeneration, long edgeElapsedMs, boolean heldStateReplay) {
         if (!accIsOff) com.overdrive.app.surveillance.CameraLoadProbe.recordingStarting("acc_on");
         final long transitionGeneration;
         synchronized (parkTerminateLock) {
@@ -8324,7 +8332,16 @@ public class CameraDaemon {
                         || latestAccIsOff.booleanValue() != accIsOff)) {
                 log("Skipping stale pending ACC " + (accIsOff ? "OFF" : "ON")
                     + " replay gen=" + requiredGeneration);
-                return;
+                return false;
+            }
+            if (requiredGeneration == 0L && heldStateReplay && accIsOff && edgeElapsedMs > 0L
+                    && com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+                long newerOn = AccMonitor.newerDiLink5IgnitionOnAfter(edgeElapsedMs);
+                if (newerOn > 0L) {
+                    log("Ignoring stale held ACC OFF replay (edgeElapsedMs=" + edgeElapsedMs
+                        + " < admitted ON " + newerOn + ")");
+                    return false;
+                }
             }
             trustedAccHardwareRecoveryRequested = false;
 
@@ -8356,6 +8373,7 @@ public class CameraDaemon {
             transitionGeneration = accTransitionGeneration;
         }
         runAdmittedAccTransition(accIsOff, transitionGeneration);
+        return true;
     }
 
     /**
@@ -8993,8 +9011,7 @@ public class CameraDaemon {
                             transitionGeneration, true, "sentry pipeline initialization")) {
                         return;
                     }
-                    gpuPipeline.setRecordingMode(
-                        com.overdrive.app.surveillance.GpuPipelineConfig.RecordingMode.SENTRY);
+                    gpuPipeline.enableSentryMode();
                     // AVC keep-alive for sentry — same 60s poke we use during ACC-ON
                     // and streaming/recording-mode. See enableSurveillance() for why.
                     startAvcKeepAliveIfNeeded();

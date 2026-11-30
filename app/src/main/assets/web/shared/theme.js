@@ -581,7 +581,7 @@
         // Default popup direction; applyPickerAnchor() may override.
         wrap.setAttribute('data-popup', 'up');
         wrap.innerHTML =
-            '<button class="byd-theme-fab" type="button" aria-label="Theme">' +
+            '<button class="byd-theme-fab" type="button" aria-label="' + t('theme.picker_aria', 'Theme') + '" data-i18n-attr="aria-label:theme.picker_aria">' +
               '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">' +
                 '<circle cx="12" cy="12" r="4"></circle>' +
                 '<path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>' +

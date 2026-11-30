@@ -449,7 +449,7 @@ open class MainActivity : AppCompatActivity() {
                 // toast never fires on a failed install).
                 val installError = com.overdrive.app.updater.AppUpdater.consumeFailedUpdateError(this)
                 if (installError != null) {
-                    Toast.makeText(this, getString(R.string.toast_update_install_failed, installError), Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, getString(R.string.toast_update_install_failed, updateErrorText(installError)), Toast.LENGTH_LONG).show()
                 }
 
                 // Show post-update message if app was just updated.
@@ -794,13 +794,17 @@ open class MainActivity : AppCompatActivity() {
      * Both consume* methods clear their backing markers, so calling this
      * twice in one process lifetime fires toasts only once.
      */
+    // The detached install script records the storage error in English.
+    private fun updateErrorText(error: String): String =
+        if (com.overdrive.app.updater.AppUpdater.isStorageError(error)) getString(R.string.update_storage_low) else error
+
     private fun showPostUpdateToasts() {
         val installError = com.overdrive.app.updater.AppUpdater
             .consumeFailedUpdateError(this)
         if (installError != null) {
             runOnUiThread {
                 Toast.makeText(this,
-                    getString(R.string.toast_update_install_failed, installError),
+                    getString(R.string.toast_update_install_failed, updateErrorText(installError)),
                     Toast.LENGTH_LONG).show()
             }
         }
@@ -3399,7 +3403,7 @@ open class MainActivity : AppCompatActivity() {
         }
         manualCameraGroup.check(initialManualRadioId)
         currentManualCameraView.text = state.manualCameraId?.let {
-            getString(R.string.camera_mapping_current_format, "Camera $it")
+            getString(R.string.camera_mapping_current_format, getString(R.string.diagnostics_camera_value_camera_n, it))
         } ?: getString(R.string.camera_current_auto)
 
         saveManualCameraButton.setOnClickListener {
@@ -3424,7 +3428,7 @@ open class MainActivity : AppCompatActivity() {
                 saveManualCameraButton.isEnabled = legacyMappingEditable
                 if (success) {
                     currentManualCameraView.text = if (selectedId >= 0) {
-                        getString(R.string.camera_mapping_current_format, "Camera $selectedId")
+                        getString(R.string.camera_mapping_current_format, getString(R.string.diagnostics_camera_value_camera_n, selectedId))
                     } else {
                         getString(R.string.camera_current_auto)
                     }
@@ -3848,7 +3852,7 @@ open class MainActivity : AppCompatActivity() {
         ) {
             currentOemDashcamView.text = when {
                 isManual && dashcamId in 0..5 ->
-                    getString(R.string.camera_mapping_current_format, "Camera $dashcamId")
+                    getString(R.string.camera_mapping_current_format, getString(R.string.diagnostics_camera_value_camera_n, dashcamId))
                 isManual ->
                     getString(R.string.camera_current_auto)
                 else -> {
@@ -3887,10 +3891,8 @@ open class MainActivity : AppCompatActivity() {
             val manualOverride = selectedId >= 0
             val probeOptIn = concurrentProbeSwitch?.isChecked ?: false
             saveOemDashcamButton.isEnabled = false
-            // Background thread for the UCM write — updateSection rewrites
-            // the whole JSON file and is not safe on the UI looper (per
-            // feedback_no_unified_writes_on_ui_thread.md). Mirrors the
-            // performCameraReconfigure pattern.
+            // Keep the config write off the UI looper: the resolver updates
+            // UnifiedConfigManager, which rewrites the complete JSON file.
             Thread {
                 val ok = try {
                     com.overdrive.app.camera.CameraConfigResolver
@@ -4504,34 +4506,6 @@ open class MainActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * Clear saved camera config and restart the camera daemon.
-     */
-    private fun performCameraReconfigure() {
-        Toast.makeText(this, getString(R.string.toast_clearing_camera_config), Toast.LENGTH_SHORT).show()
-        
-        Thread {
-            try {
-                // Clear the camera section from unified config
-                val emptyCameraConfig = org.json.JSONObject()
-                emptyCameraConfig.put("probedCameraId", -1)
-                emptyCameraConfig.put("probedSurfaceMode", -1)
-                com.overdrive.app.config.UnifiedConfigManager.updateSection("camera", emptyCameraConfig)
-                
-                runOnUiThread {
-                    // Reuse the guarded settings flow: it checkpoints the open
-                    // trip and aborts on any prepare-restart failure before the
-                    // launcher is allowed to SIGKILL the daemon.
-                    restartCameraDaemonForCameraSettings()
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    Toast.makeText(this, getString(R.string.toast_failed_with_message_x, e.message ?: ""), Toast.LENGTH_LONG).show()
-                }
-            }
-        }.start()
-    }
-    
     // ==================== Battery Health (SOH) Dialog ====================
 
     /**

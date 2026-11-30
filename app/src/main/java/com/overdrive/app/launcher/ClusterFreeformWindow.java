@@ -1602,8 +1602,8 @@ final class ClusterFreeformWindow {
      * component line inside a task block to that task. On Android 12 the shared cluster
      * display's ROOT task keeps a {@code mLastPausedActivity: ActivityRecord{... <pkg>/...}}
      * line after the app's child task has been destroyed, so a force-stopped app was never
-     * "confirmed absent" (field log 2026-09-24 03:02: {@code task=11} reported for com.waze
-     * forever), the DI5 cleanup stayed incomplete and every following cast was refused.
+     * "confirmed absent" (field log 2026-09-24 03:02: {@code task=11} reported for a navigation
+     * app forever), the DI5 cleanup stayed incomplete and every following cast was refused.
      * Running tasks reported by ATM carry no such stale references.
      */
     static int liveTaskIdForPackage(String pkg) {
@@ -1855,7 +1855,7 @@ final class ClusterFreeformWindow {
     static int taskDisplayId(Object svc, Object task, int taskId) {
         // Root-task list FIRST: on Android 12 shared cluster displays RunningTaskInfo.displayId
         // reported 0 for a task that was resumed on display 4 (field log 2026-09-24 03:02:04,
-        // "task=42 from=0 to=4" with foreground=com.waze), which made the guardian relaunch a
+        // "task=42 from=0 to=4" with a navigation app in front), which made the guardian relaunch a
         // task the user was already looking at. Root tasks are direct display children, so
         // their displayId is authoritative; the field is only a fallback.
         int viaRoots = displayIdViaRootTasks(svc, taskId);

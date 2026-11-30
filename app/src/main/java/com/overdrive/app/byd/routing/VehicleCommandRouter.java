@@ -2443,8 +2443,7 @@ public final class VehicleCommandRouter {
             return null;
         }
         logger.warn("Refused " + cmd.name() + ": remote caller without Face ID / fingerprint approval");
-        return CommandResult.notSupported(
-                "This needs Face ID or fingerprint. Use your secure link or the car screen.");
+        return CommandResult.notSupported(msg("step_up_required"));
     }
 
     public CommandResult execute(VehicleCommand cmd) {
@@ -3072,7 +3071,7 @@ public final class VehicleCommandRouter {
             if (!cloudFailureAllowsSdkFallback(cr.mutationMayHaveRun)) {
                 return CommandResult.unknown(
                         Path.CLOUD,
-                        "Cloud request outcome is unknown; local fallback was suppressed",
+                        msg("cloud_outcome_unknown_no_fallback"),
                         elapsed,
                         cr.error);
             }
@@ -3157,7 +3156,7 @@ public final class VehicleCommandRouter {
         if (cr.mutationMayHaveRun) {
             return CommandResult.unknown(
                     Path.SDK_THEN_CLOUD,
-                    "Cloud request outcome is unknown",
+                    msg("cloud_outcome_unknown"),
                     elapsed,
                     cr.error);
         }
@@ -3173,7 +3172,7 @@ public final class VehicleCommandRouter {
         if (cr.mutationMayHaveRun && cr.outcome != CloudOutcomeKind.SUCCESS) {
             return CommandResult.unknown(
                     Path.CLOUD,
-                    "Cloud request outcome is unknown",
+                    msg("cloud_outcome_unknown"),
                     elapsed,
                     cr.error);
         }
@@ -3372,7 +3371,7 @@ public final class VehicleCommandRouter {
         if (cloud.mutationMayHaveRun) {
             return CommandResult.unknown(
                     cloudPath,
-                    "Cloud tailgate request outcome is unknown",
+                    msg("cloud_tailgate_outcome_unknown"),
                     elapsed,
                     cloud.error != null ? cloud.error : localError);
         }

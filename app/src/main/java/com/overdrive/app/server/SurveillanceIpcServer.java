@@ -674,6 +674,13 @@ public class SurveillanceIpcServer implements Runnable {
                     }
                     response.put("success", true);
                     response.put("message", "Config updated");
+                    if (config != null && config.optBoolean("accOff", false)
+                            && config.optBoolean("heldStateReplay", false)
+                            && com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+                        long newerOn = com.overdrive.app.monitor.AccMonitor.newerDiLink5IgnitionOnAfter(
+                                config.optLong("accEdgeElapsedMs", 0L));
+                        if (newerOn > 0L) response.put("newerAccOnElapsedMs", newerOn);
+                    }
                     break;
                 }
 
@@ -1261,8 +1268,12 @@ public class SurveillanceIpcServer implements Runnable {
             // Handle ACC state if provided
             if (config.has("accOff")) {
                 boolean accOff = config.getBoolean("accOff");
-                CameraDaemon.onSentryAccStateChanged(accOff, config.optLong("accEdgeElapsedMs", 0L));
-                logger.info("ACC state changed via IPC: " + (accOff ? "OFF" : "ON"));
+                long edgeElapsedMs = config.optLong("accEdgeElapsedMs", 0L);
+                boolean heldStateReplay = config.optBoolean("heldStateReplay", false);
+                boolean applied = CameraDaemon.onSentryAccStateChanged(accOff, edgeElapsedMs, heldStateReplay);
+                logger.info(applied
+                        ? "ACC state changed via IPC: " + (accOff ? "OFF" : "ON")
+                        : "Ignored stale held ACC OFF IPC (edgeElapsedMs=" + edgeElapsedMs + ")");
             }
             
             // Handle gear state if provided
@@ -2640,7 +2651,7 @@ public class SurveillanceIpcServer implements Runnable {
             // phase=error or installing@100), then falsely abort/short-circuit a
             // perfectly healthy install. Seeding queued first guarantees the first
             // poll sees THIS install's state.
-            writeInstallProgress("queued", 0, "Update queued", null);
+            writeInstallProgress("queued", 0, Messages.get("messages.update_queued"), null);
 
             // Start install on a background thread. The IPC reply returns now
             // because the daemon dies mid-install; Telegram polls progress via a
@@ -2672,19 +2683,22 @@ public class SurveillanceIpcServer implements Runnable {
                         dlLastPct = percent;
                         dlLastAt = now;
                         writeInstallProgress("downloading", percent,
-                                percent < 0 ? "Downloading…" : "Downloading " + percent + "%",
+                                percent < 0
+                                    ? Messages.get("messages.update_downloading_indeterminate")
+                                    : Messages.get("messages.update_downloading_with_percent", percent),
                                 null);
                     }
                     private int dlLastPct = -1;
                     private long dlLastAt = 0;
                     @Override public void onSuccess() {
-                        writeInstallProgress("installing", 100, "Update installed, restarting…", null);
+                        writeInstallProgress("installing", 100,
+                                Messages.get("messages.update_installing_finishing"), null);
                         // Leave the gate held — pm install kills us; INSTALL_STALE_MS
                         // self-recovers. close() is idempotent/defensive.
                         try { updater.close(); } catch (Exception ignored) {}
                     }
                     @Override public void onError(String error) {
-                        writeInstallProgress("error", -1, "Install failed", error);
+                        writeInstallProgress("error", -1, Messages.get("messages.update_install_failed"), error);
                         // Install failed before process death — release the gate so
                         // a retry isn't blocked for INSTALL_STALE_MS.
                         com.overdrive.app.updater.AppUpdater.endInstall();
@@ -2701,7 +2715,7 @@ public class SurveillanceIpcServer implements Runnable {
                     }
                     });
                 } catch (Exception e) {
-                    writeInstallProgress("error", -1, "Install crashed", e.getMessage());
+                    writeInstallProgress("error", -1, Messages.get("messages.update_install_crashed"), e.getMessage());
                     com.overdrive.app.updater.AppUpdater.endInstall();
                     // Same pre-kill cleanup + owner notify as the onError branch.
                     surfaceIpcInstallFailure(e.getMessage());
@@ -2827,7 +2841,11 @@ public class SurveillanceIpcServer implements Runnable {
             response.put("phase", phase);
             response.put("percent", parsed.optInt("percent", -1));
             response.put("message", parsed.optString("message", ""));
-            if (parsed.has("error")) response.put("error", parsed.optString("error"));
+            if (parsed.has("error")) {
+                String error = parsed.optString("error");
+                response.put("error", com.overdrive.app.updater.AppUpdater.isStorageError(error)
+                        ? Messages.get("errors.update_storage_low") : error);
+            }
         } catch (Exception e) {
             // Malformed JSON → report idle rather than wedge the app poll.
             response.put("phase", "idle");

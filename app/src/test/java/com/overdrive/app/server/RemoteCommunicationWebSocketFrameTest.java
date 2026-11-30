@@ -122,6 +122,16 @@ public class RemoteCommunicationWebSocketFrameTest {
     }
 
     @Test
+    public void closePayloadNeverSplitsALocalizedCharacter() {
+        char[] reason = new char[100];
+        java.util.Arrays.fill(reason, 'é');
+        byte[] payload = WebSocketFrames.closePayload(1000, new String(reason));
+        assertEquals(2 + 122, payload.length);
+        assertEquals(new String(reason, 0, 61), new String(
+                payload, 2, payload.length - 2, java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    @Test
     public void reusesHttpReadAheadAcrossUpgrade() throws Exception {
         byte[] wire = {'H', '\r', '\n', (byte) 0x82, (byte) 0x81, 1, 2, 3, 4, 11,
                 (byte) 0x89, (byte) 0x80, 1, 2, 3, 4};

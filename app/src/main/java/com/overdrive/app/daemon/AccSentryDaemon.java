@@ -5026,84 +5026,6 @@ public class AccSentryDaemon {
         return keyResult.success;
     }
 
-    /**
-     * Enforces strict power management state.
-     * Transitions the display to the OFF state while strictly prohibiting
-     * the operating system from entering deep sleep (Doze) modes.
-     * This maintains network and CPU availability while minimizing power draw.
-     */
-    private static void enforceSmartSleep() {
-        if (appContext == null) return;
-
-        // Yield to an active screen deterrent — the deterrent in
-        // byd_cam_daemon's process is currently driving the panel ON and
-        // would be clobbered by goToSleep / setBacklightState(false).
-        if (isScreenDeterrentActive()) {
-            return;
-        }
-
-        // DiLink 4/5: use the verified two-tier backlight path rather than
-        // goToSleep. goToSleep is a full AP sleep request, which the reference
-        // app reserves for its own shutdown path — for "dark panel, CPU alive"
-        // it uses TurnBacklightOff(+WithLock) and verifies with
-        // getPowerScreenStatus(). The setBacklightState(false) fallback below is
-        // tier-1-only and can be silently ignored on this firmware.
-        //
-        // This method currently has NO callers. The gate is here because it
-        // reads as the obvious helper to reach for ("enforce stealth power
-        // state"), so the next person to wire it up gets the verified path
-        // instead of an unverified one. Legacy pano_h/pano_l units are
-        // unaffected and keep the original goToSleep behaviour.
-        boolean dilink4 = isDilink4CameraMode();
-        if (!dilink4 && isDilink5CameraMode()) {
-            try {
-                boolean darkened =
-                        com.overdrive.app.power.StealthPanel
-                                .turnOff(appContext);
-                if (darkened) {
-                    log("enforceSmartSleep: used verified backlight-off path");
-                } else {
-                    log("enforceSmartSleep: panel-off verification failed; retrying");
-                    requestPanelForLatestTransition();
-                }
-            } catch (Throwable t) {
-                log("enforceSmartSleep backlight-off failed: " + t.getMessage());
-                requestPanelForLatestTransition();
-            }
-            return;
-        }
-        if (dilink4) {
-            try {
-                com.overdrive.app.power.StealthPanel.turnOff(appContext);
-                log("enforceSmartSleep: used verified backlight-off path");
-            } catch (Throwable t) {
-                log("enforceSmartSleep backlight-off failed: " + t.getMessage());
-            }
-            return;
-        }
-
-        try {
-            Context permissiveContext = new PermissionBypassContext(appContext);
-            PowerManager pm = (PowerManager) permissiveContext.getSystemService(Context.POWER_SERVICE);
-
-            // Method signature: goToSleep(long time, int reason, int flags)
-            Method method = PowerManager.class.getMethod("goToSleep", Long.TYPE, Integer.TYPE, Integer.TYPE);
-
-            // Dynamically retrieve the system-specific reason code (Compatibility Mode)
-            // This ensures the command is accepted by the Body Control Module
-            int reasonID = getSystemSleepReasonCode();
-
-            // Execute with Flag 1 (GO_TO_SLEEP_FLAG_NO_DOZE)
-            // Flag 1 is the critical component: Screen OFF, but CPU/Radio remain ACTIVE.
-            method.invoke(pm, android.os.SystemClock.uptimeMillis(), reasonID, 1);
-
-        } catch (Exception e) {
-            log("Smart sleep state enforcement failed: " + e.getMessage());
-            // Graceful fallback to basic backlight control if reflection fails
-            setBacklightState(false);
-        }
-    }
-
     // ==================== SYSTEM PERSISTENCE SERVICE ====================
 
     /**
@@ -7486,8 +7408,12 @@ public class AccSentryDaemon {
             SentryTransitionState latest =
                     latestSentryTransition;
             if (latest.sentryMode && !isAccOff && holdOnEdgeDuringDeterrentActuation(level)) return;
+            heldStateRepublishGeneration = 0L;
             if (sourceElapsedMs > 0L) {
                 com.overdrive.app.monitor.AccMonitor.noteDiLink5IgnitionAdmission(!isAccOff, sourceElapsedMs);
+            } else if (latest.sentryMode != isAccOff) {
+                com.overdrive.app.monitor.AccMonitor.noteDiLink5IgnitionAdmission(
+                        !isAccOff, android.os.SystemClock.elapsedRealtime());
             }
             if (latest.sentryMode != isAccOff) {
                 log("ACC heartbeat: HAL state disagrees with "
@@ -7728,6 +7654,8 @@ public class AccSentryDaemon {
         accHeartbeatThread.start();
     }
 
+    private static volatile long heldStateRepublishGeneration = 0L;
+
     /**
      * Re-deliver the last state admitted by AccSentry while the current DiLink
      * 5 observation is ambiguous. This is state replication, not transition
@@ -7748,6 +7676,7 @@ public class AccSentryDaemon {
             return false;
         }
 
+        heldStateRepublishGeneration = observedState.generation;
         notifyAccState(
                 observedState.generation,
                 observedState.sentryMode,
@@ -7820,10 +7749,15 @@ public class AccSentryDaemon {
             cmd.put("command", "SET_CONFIG");
             JSONObject config = new JSONObject();
             config.put("accOff", accOff);
-            if (isDilink5CameraMode()
-                    && com.overdrive.app.launcher.dilink5.cluster.Sealion7HdmiProjection.isIgnitionEvidenceEnabled()) {
+            boolean heldStateReplay = accOff && heldStateRepublishGeneration == transitionGeneration;
+            boolean sealion7Ignition = isDilink5CameraMode()
+                    && com.overdrive.app.launcher.dilink5.cluster.Sealion7HdmiProjection.isIgnitionEvidenceEnabled();
+            long admittedEdgeElapsedMs = sealion7Ignition
+                    ? com.overdrive.app.monitor.AccMonitor.diLink5IgnitionSince(!accOff) : 0L;
+            if (sealion7Ignition) {
                 // A held-state replay after a camera restart still belongs to the original edge.
-                config.put("accEdgeElapsedMs", com.overdrive.app.monitor.AccMonitor.diLink5IgnitionSince(!accOff));
+                config.put("accEdgeElapsedMs", admittedEdgeElapsedMs);
+                if (heldStateReplay) config.put("heldStateReplay", true);
             }
             cmd.put("config", config);
 
@@ -7852,6 +7786,20 @@ public class AccSentryDaemon {
                         + response.optString("error", "<no-error-field>")
                         + ") — heartbeat will retry");
                 return false;
+            }
+
+            long newerOnElapsedMs = heldStateReplay ? response.optLong("newerAccOnElapsedMs", 0L) : 0L;
+            if (sealion7Ignition && com.overdrive.app.monitor.AccMonitor.shouldReconcileHeldOffToNewerOn(
+                    heldStateReplay, accOff, newerOnElapsedMs, admittedEdgeElapsedMs,
+                    android.os.SystemClock.elapsedRealtime())) {
+                heldStateRepublishGeneration = 0L;
+                log("ACC state IPC: CameraDaemon holds newer admitted ACC ON (edge="
+                        + newerOnElapsedMs + " > off=" + admittedEdgeElapsedMs
+                        + "); reconciling out of sentry");
+                com.overdrive.app.monitor.AccMonitor.noteDiLink5IgnitionAdmission(true, newerOnElapsedMs);
+                lastPowerLevel = POWER_LEVEL_ON;
+                exitSentryMode();
+                return true;
             }
 
             synchronized (heartbeatPublishLock) {

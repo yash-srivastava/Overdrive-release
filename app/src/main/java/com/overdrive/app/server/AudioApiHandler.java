@@ -99,7 +99,7 @@ public class AudioApiHandler {
         // Preview an uploaded sound from the web UI (plays on the head unit).
         if (cleanPath.equals("/api/audio/library/play") && method.equals("POST")) {
             if (VehicleControlApiHandler.isRemoteCaller()
-                    && !StepUpGate.requireBundle("cabinAudio", "Play sound in the car", out)) return true;
+                    && !StepUpGate.requireBundle("cabinAudio", Messages.get("stepup.play_sound_in_the_car"), out)) return true;
             handleAudioLibraryPlay(out, body);
             return true;
         }
@@ -203,7 +203,7 @@ public class AudioApiHandler {
         try { req = new JSONObject(body); } catch (Exception e) { HttpResponse.sendJsonError(out, "Invalid JSON"); return; }
 
         String name = safeAudioName(req.optString("filename", ""));
-        if (name == null) { HttpResponse.sendJsonError(out, "Invalid filename (need .mp3/.wav/.mp4/.m4a/.aac/.ogg)"); return; }
+        if (name == null) { HttpResponse.sendJsonError(out, Messages.get("errors.audio_library_invalid_filename")); return; }
         String dataB64 = req.optString("dataBase64", "");
         if (dataB64.isEmpty()) { HttpResponse.sendJsonError(out, "Missing dataBase64"); return; }
         int comma = dataB64.indexOf(',');
@@ -212,8 +212,9 @@ public class AudioApiHandler {
         byte[] data;
         try { data = android.util.Base64.decode(dataB64, android.util.Base64.DEFAULT); }
         catch (Exception e) { HttpResponse.sendJsonError(out, "Invalid base64"); return; }
-        if (data.length == 0) { HttpResponse.sendJsonError(out, "Empty file"); return; }
-        if (data.length > MAX_AUDIO_BYTES) { HttpResponse.sendJsonError(out, "File too large (max 48MB)"); return; }
+        if (data.length == 0) { HttpResponse.sendJsonError(out, Messages.get("errors.audio_library_empty_file")); return; }
+        if (data.length > MAX_AUDIO_BYTES) { HttpResponse.sendJsonError(out, Messages.get("errors.audio_library_file_too_large_mb",
+                String.valueOf(MAX_AUDIO_BYTES / (1024 * 1024)))); return; }
 
         java.io.File dir = new java.io.File(AUDIO_DIR);
         if (!dir.exists()) {
@@ -255,13 +256,13 @@ public class AudioApiHandler {
             fos.getFD().sync();
         } catch (Throwable t) {
             try { tmpFile.delete(); } catch (Exception ignored) {}
-            HttpResponse.sendJsonError(out, "Write failed: " + t.getMessage());
+            HttpResponse.sendJsonError(out, Messages.get("errors.audio_library_write_failed_with_detail", t.getMessage()));
             return;
         }
         try { tmpFile.setReadable(true, false); } catch (Exception ignored) {}
         if (!tmpFile.renameTo(outFile)) {
             try { tmpFile.delete(); } catch (Exception ignored) {}
-            HttpResponse.sendJsonError(out, "Rename failed");
+            HttpResponse.sendJsonError(out, Messages.get("errors.audio_library_rename_failed"));
             return;
         }
         try { outFile.setReadable(true, false); } catch (Exception ignored) {}
@@ -325,7 +326,7 @@ public class AudioApiHandler {
         java.io.File f = new java.io.File(AUDIO_DIR, safe);
         boolean deleted = f.exists() && f.delete();
         resp.put("success", deleted);
-        if (!deleted) resp.put("error", "Not found");
+        if (!deleted) resp.put("error", Messages.get("errors.audio_library_not_found"));
         HttpResponse.sendJson(out, resp.toString());
     }
 
@@ -353,12 +354,12 @@ public class AudioApiHandler {
         // name — reported {"success":true} while nothing played, with only logcat
         // showing the app-side 404. Fail honestly instead.
         if (!f.isFile() || f.length() == 0) {
-            HttpResponse.sendJsonError(out, "Sound not found: " + safe);
+            HttpResponse.sendJsonError(out, Messages.get("errors.audio_library_sound_not_found_with_name", safe));
             return;
         }
         boolean ok = com.overdrive.app.byd.AudioPlaybackController.play(f.getAbsolutePath(), channel);
         resp.put("success", ok);
-        if (!ok) resp.put("error", "Could not play");
+        if (!ok) resp.put("error", Messages.get("errors.audio_library_play_failed"));
         HttpResponse.sendJson(out, resp.toString());
     }
 

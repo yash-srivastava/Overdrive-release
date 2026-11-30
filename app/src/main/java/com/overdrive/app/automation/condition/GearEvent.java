@@ -12,9 +12,10 @@ import com.overdrive.app.automation.Automations;
  * matters, so the trigger lagged the shift by up to ~5s. The gearbox HAL LISTENER can't be used
  * to close this gap: registering it invokes {@code BYDAutoGearboxDevice.learningEPB()}, which
  * crashes as shell-UID and cascades into a daemon restart loop (see
- * {@code BydDataCollector.registerAllListeners}). This poll instead reads the SAME safe getter
- * the 5s poll uses ({@code getGearboxAutoModeType} via
- * {@link com.overdrive.app.byd.BydDataCollector#readGearNow()}) directly at a fast cadence and
+ * {@code BydDataCollector.registerAllListeners}). This poll reuses a recent RoadSense sample
+ * when available, otherwise reads the SAME safe getter the 5s poll uses
+ * ({@code getGearboxAutoModeType} via
+ * {@link com.overdrive.app.byd.BydDataCollector#readGearNow(long)}) at a fast cadence. It
  * publishes through the same {@link BydEvent#GEAR} path, so the edge/dedup semantics are
  * identical — just sampled faster, and without the crashing listener.
  *
