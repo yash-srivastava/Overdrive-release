@@ -1391,8 +1391,8 @@
                 </div>
 
                 <!-- Parked impact watch (opt-in). Reads the head unit's accelerometer only while
-                     the car is off and sentry is armed; confirmed detections are sent as notifications
-                     and retained in the Notifications Log. -->
+                     the car is off and sentry is armed; confirmed detections create event clips,
+                     send notifications and may trigger the independent impact deterrent. -->
                 <div class="card" data-tab="general">
                     <div class="card-header">
                         <div class="card-title">
@@ -1413,8 +1413,8 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="setting-desc" style="margin: 0 0 6px 16px;" data-i18n="surveillance.impact_delivery_desc">Each detection is sent as a notification on your enabled channels and kept in Notifications → Log (filter: Parked impact). It does not create a camera recording or event clip.</div>
-                        <div style="margin: 0 0 12px 16px;"><a href="/notifications.html#log" style="color:var(--accent); text-decoration:underline;" data-i18n="surveillance.impact_history_link">Open Notifications Log →</a></div>
+                        <div class="setting-desc" style="margin: 0 0 6px 16px;" data-i18n="surveillance.impact_delivery_desc">Each detection starts or extends a sentry event clip using the configured pre-record and post-record footage. In continuous mode, the impact is captured in the rolling recording.</div>
+                        <div style="margin: 0 0 12px 16px;"><a href="/events.html?filter=surveillance" style="color:var(--accent); text-decoration:underline;" data-i18n="surveillance.impact_recordings_link">Open Event Recordings →</a> · <a href="/notifications.html#log" style="color:var(--accent); text-decoration:underline;" data-i18n="surveillance.impact_history_link">Open Notifications Log →</a></div>
                         <div class="setting-row" id="impactSensorStatusRow">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.impact_sensor_status">Motion sensor status</div>
@@ -1432,6 +1432,25 @@
                                     <option value="medium" data-i18n="surveillance.impact_sensitivity_medium">Medium</option>
                                     <option value="high" data-i18n="surveillance.impact_sensitivity_high">High</option>
                                 </select>
+                            </div>
+                        </div>
+                        <div class="setting-row" id="impactDeterrentRow" style="display:none;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.impact_deterrent">Impact deterrent</div>
+                                <div class="setting-desc" data-i18n="surveillance.impact_deterrent_desc">Choose what BYD Cloud does when an impact is detected. This action is separate from the motion-based Cloud Deterrent.</div>
+                            </div>
+                            <div class="setting-control">
+                                <select class="select-control" id="impactDeterrentAction" onchange="SurvSettings.updateImpact('impactDeterrentAction', this.value)">
+                                    <option value="silent" data-i18n="surveillance.impact_deterrent_off">Off</option>
+                                    <option value="flash_lights" data-i18n="surveillance.impact_deterrent_flash">Flash lights</option>
+                                    <option value="find_car" data-i18n="surveillance.impact_deterrent_horn">Horn + flash lights</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div id="impactDeterrentWarning" class="info-box surv-warn" style="display:none; margin-top:8px;">
+                            <div class="surv-warn-row">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:18px;height:18px;flex-shrink:0;"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                                <span><span data-i18n="surveillance.impact_deterrent_warning">BYD Cloud account setup required.</span> <a href="byd-cloud.html" style="color:var(--warning); text-decoration:underline;" data-i18n="surveillance.impact_deterrent_warning_link">Open BYD Cloud →</a></span>
                             </div>
                         </div>
                     </div>
@@ -1954,7 +1973,7 @@
     <script src="../shared/update-flow.js?v=7"></script>
     <script src="../shared/storage-budget.js?v=9"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
-    <script src="../shared/surveillance.js?v=di5sentrynotice1"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1"></script>
     <script src="../shared/safe-locations.js?v=6"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
     <script src="../shared/parking-settings.js?v=7"></script>

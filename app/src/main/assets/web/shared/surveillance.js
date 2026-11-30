@@ -76,6 +76,10 @@ BYD.surveillance = {
         // lock state is unreadable, default) | 'power' (arm immediately on
         // power-off, disarm on power-on). Both honor safe locations + schedules.
         armMode: 'lock',
+        // Parked impact watch and its independent BYD Cloud action.
+        impactDetection: false,
+        impactSensitivity: 'medium',
+        impactDeterrentAction: 'silent',
         // Operating mode: 'onAndOff' (default, full behaviour — keep-awake + post-OFF
         // surveillance run after the car is off) | 'onOnly' (let the head unit sleep
         // once parked; only-while-driving features run). Backward-compat: installs that
@@ -4647,7 +4651,10 @@ BYD.surveillance = {
 
     // Parked impact watch (opt-in). Saves immediately, like the deterrent settings.
     updateImpact(field, value) {
-        if (field !== 'impactDetection' && field !== 'impactSensitivity') return;
+        if (field !== 'impactDetection' && field !== 'impactSensitivity'
+                && field !== 'impactDeterrentAction') return;
+        if (field === 'impactDeterrentAction'
+                && ['silent', 'flash_lights', 'find_car'].indexOf(value) < 0) return;
         const previous = this.config[field];
         const writeVersion = this._nextImmediateWrite(field);
         this.config[field] = value;
@@ -4720,6 +4727,16 @@ BYD.surveillance = {
         if (row) row.style.display = enabled ? '' : 'none';
         const select = document.getElementById('impactSensitivity');
         if (select) select.value = this.config.impactSensitivity || 'medium';
+        const action = this.config.impactDeterrentAction || 'silent';
+        const actionRow = document.getElementById('impactDeterrentRow');
+        if (actionRow) actionRow.style.display = enabled ? '' : 'none';
+        const actionSelect = document.getElementById('impactDeterrentAction');
+        if (actionSelect) actionSelect.value = action;
+        const warning = document.getElementById('impactDeterrentWarning');
+        if (warning) {
+            warning.style.display = enabled && action !== 'silent' && !this.config.bydCloudEnabled
+                ? 'block' : 'none';
+        }
         this.refreshImpactSensorStatus();
     },
 

@@ -773,6 +773,7 @@ object UnifiedConfigManager {
         if (!surveillance.has("operatingMode")) surveillance.put("operatingMode", "onAndOff")
         if (!surveillance.has("deterrentAction")) surveillance.put("deterrentAction", "silent")
         if (!surveillance.has("deterrentCooldownSeconds")) surveillance.put("deterrentCooldownSeconds", 15)
+        if (!surveillance.has("impactDeterrentAction")) surveillance.put("impactDeterrentAction", "silent")
         if (!surveillance.has("screenDeterrentEnabled")) surveillance.put("screenDeterrentEnabled", false)
         if (!surveillance.has("screenDeterrentDurationSeconds")) surveillance.put("screenDeterrentDurationSeconds", 8)
         if (!surveillance.has("screenDeterrentImagePath")) surveillance.put("screenDeterrentImagePath", "")

@@ -637,7 +637,7 @@ public class SurveillanceEngineGpu {
     // Pre-record and post-record configuration (configurable via API)
     private long preRecordMs = 5000;    // 5 seconds before motion (default)
     private long postRecordMs = 10000;  // 10 seconds after motion (default)
-    private long recordingStopTime = 0;  // When to stop recording (motion time + post-record)
+    private volatile long recordingStopTime = 0;  // When to stop recording (motion time + post-record)
     private long lastRecordingStopTime = 0;  // When last recording stopped (for cooldown)
     // Monotonic twin of the above, for consumers that only measure an ELAPSED gap and
     // must not be fooled by a GPS/NTP wall-clock step (currently the salience min-gap).
@@ -1100,6 +1100,7 @@ public class SurveillanceEngineGpu {
     // the lock).
     private final Object recordingLifecycleLock = new Object();
     private boolean recordingStartInFlight = false;  // guarded by recordingLifecycleLock
+    private boolean impactTriggerPending = false;     // guarded by recordingLifecycleLock
     // STATE-TRANSITION MONITOR (audit R13-2 / ExtE-3). Serializes the three
     // arm/disarm entry points — enable(), disable(), and
     // resumeAfterCameraReacquire() — end-to-end, making each a single
@@ -1390,6 +1391,7 @@ public class SurveillanceEngineGpu {
     // read once in stopRecording's shouldDiscardEvent(). Volatile — written on the
     // engine + aiExecutor threads, read on the engine thread at stop.
     private volatile boolean eventTriggerWasMotionOnly = false;  // motion-source trigger, not tracker/deferred-person
+    private volatile boolean eventTriggerWasImpact = false;      // confirmed parked IMU impact; never discard this clip
     private volatile boolean eventEverApproaching = false;       // any non-static actor read APPROACHING this event
     private volatile boolean eventEverSawPerson = false;         // any YOLO-classified PERSON this event (any conf/sev/static) → hard KEEP
     private volatile boolean eventEverSawMovingObject = false;   // any YOLO-classified MOVING (!isStaticForTimeline) vehicle/bike/animal → hard KEEP (parked cars excluded — they are the FP target)
@@ -10802,6 +10804,35 @@ public class SurveillanceEngineGpu {
         return delay;
     }
 
+    /** Start or extend the current event clip for a confirmed parked impact. */
+    public boolean triggerImpactRecording() {
+        if (!active || com.overdrive.app.monitor.AccMonitor.isAccOn()) return false;
+        if (continuousMode) return recording;
+        synchronized (recordingLifecycleLock) {
+            if (recording) {
+                eventTriggerWasImpact = true;
+                recordingStopTime = Math.max(recordingStopTime,
+                        System.currentTimeMillis() + postRecordMs);
+                return true;
+            }
+            impactTriggerPending = true;
+            if (recordingStartInFlight) return true;
+        }
+
+        startRecording();
+        synchronized (recordingLifecycleLock) {
+            if (recording) {
+                eventTriggerWasImpact = true;
+                impactTriggerPending = false;
+                recordingStopTime = Math.max(recordingStopTime,
+                        System.currentTimeMillis() + postRecordMs);
+                return true;
+            }
+            if (!recordingStartInFlight) impactTriggerPending = false;
+            return recordingStartInFlight;
+        }
+    }
+
     /** @return recording generation started by this call, or -1 when no start occurred. */
     private long startRecording() {
         if (recorder == null) {
@@ -11107,6 +11138,8 @@ public class SurveillanceEngineGpu {
         eventPeakActors.clear();
         // Fresh event → reset the empty-bright-motion discard latches.
         eventTriggerWasMotionOnly = false;
+        eventTriggerWasImpact = impactTriggerPending;
+        impactTriggerPending = false;
         eventEverApproaching = false;
         eventEverSawPerson = false;
         eventEverSawMovingObject = false;
@@ -11345,6 +11378,7 @@ public class SurveillanceEngineGpu {
         return startedGeneration;
             } finally {
                 recordingStartInFlight = false;
+                if (!recording) impactTriggerPending = false;
             }
         }
     }
@@ -11367,6 +11401,7 @@ public class SurveillanceEngineGpu {
      *       (a parked car is NOT moving, so it stays discardable).</li>
      *   <li>A side-cam lateral proximity-mass trigger (fisheye YOLO may 0-detect
      *       a real close lateral actor) → keep.</li>
+     *   <li>A confirmed parked-impact sensor trigger → keep.</li>
      * </ul>
      * Then the discard conjunction (ALL must hold to delete):
      * <ul>
@@ -11409,12 +11444,12 @@ public class SurveillanceEngineGpu {
     private void logKeepReason(String reason) {
         logger.info(String.format(
                 "Discard check KEPT event (reason=%s): motionOnly=%b person=%b movingObj=%b "
-                + "approach=%b lateralMass=%b aiTimeout=%b yoloSawRaw=%b salience=%b vigilance=%b "
+                + "approach=%b lateralMass=%b aiTimeout=%b yoloSawRaw=%b salience=%b vigilance=%b impact=%b "
                 + "maxLuma=%.0f minLuma=%.0f peakActors=%d",
                 reason, eventTriggerWasMotionOnly, eventEverSawPerson,
                 eventEverSawMovingObject, eventEverApproaching, eventTriggerWasLateralMass,
                 eventTriggerWasAiTimeout, eventYoloSawRawDetections, eventTriggerWasSalience,
-                eventTriggerWasVigilance,
+                eventTriggerWasVigilance, eventTriggerWasImpact,
                 eventMaxLuma, (eventMinLuma == Float.MAX_VALUE ? -1f : eventMinLuma),
                 eventPeakActors.size()));
     }
@@ -11432,6 +11467,7 @@ public class SurveillanceEngineGpu {
             return false;
         }
         if (!enabled) return false;
+        if (eventTriggerWasImpact) { logKeepReason("impact"); return false; }
 
         // HARD KEEP (no detection available): a discard is only safe when YOLO
         // could actually have produced actor evidence. When detection is
@@ -12877,6 +12913,7 @@ public class SurveillanceEngineGpu {
             active = false;
             resetFrozenFeedDetector();
             synchronized (recordingLifecycleLock) {
+                if (armEpoch == disableEpoch) impactTriggerPending = false;
                 // Epoch re-check under the lock (audit R11-3 / ExtD-4): a new
                 // continuous enable() committing between our active=false and
                 // this block owns the rolling recording — stopping it here
@@ -12951,6 +12988,7 @@ public class SurveillanceEngineGpu {
         // active==false at its locked commit and unwinds itself — no
         // interleaving leaves the recorder live with the engine dead.
         synchronized (recordingLifecycleLock) {
+            if (armEpoch == disableEpoch) impactTriggerPending = false;
             // Epoch re-check under the lock (audit R11-3 / ExtD-4): if a new
             // enable() completed during the drain above, any live recording
             // belongs to the NEW session.

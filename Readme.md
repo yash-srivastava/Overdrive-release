@@ -75,6 +75,7 @@ Enable your preferred tunnel (Zrok, Cloudflared or Tailscale).
 - **Optimized Recording Pipeline** — <28% CPU, ~150MB memory, <3s boot time
 - **Proximity Recording (Market First)** — Uses BYD's 8 parking radar sensors to trigger recording only when objects approach. Configurable trigger levels, pre-event buffer, and 500ms debouncing.
 - **Advanced Sentry Mode** — 24/7 surveillance with motion detection and AI object recognition
+- **Parked Impact Detection** — Confirmed accelerometer impacts can start or extend a sentry event recording (or be captured in continuous mode), with optional BYD Cloud flash-lights or horn-and-lights deterrence.
 - **Real-time Performance Monitor** — CPU, GPU, memory usage, and battery voltage dashboard
 - **Tyre telemetry** — Dashboard shows each wheel's pressure in the selected unit and temperature in °C when available.
 - **Climate preconditioning presets** — Create named dashboard Quick Controls for a target cabin temperature, airflow direction and run time, with optional driver and passenger seat heating.

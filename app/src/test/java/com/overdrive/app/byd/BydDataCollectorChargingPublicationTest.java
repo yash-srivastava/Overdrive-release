@@ -43,6 +43,16 @@ import java.util.concurrent.atomic.AtomicReference;
 public class BydDataCollectorChargingPublicationTest {
 
     @Test
+    public void unknownDoorLockStateIsNotConfirmedLocked() {
+        assertTrue(BydDataCollector.isDoorStateConfirmedLocked(
+                BydDataCollector.DOOR_STATE_LOCK));
+        assertFalse(BydDataCollector.isDoorStateConfirmedLocked(
+                BydDataCollector.DOOR_STATE_UNLOCK));
+        assertFalse(BydDataCollector.isDoorStateConfirmedLocked(
+                BydDataCollector.DOOR_STATE_INVALID));
+    }
+
+    @Test
     public void preheatCompletionSurvivesAnOlderPollAndRetiredChargingListener() throws Exception {
         Object device = new CallbackOnlyChargingDevice();
         BydVehicleData initial = new BydVehicleData.Builder().build();

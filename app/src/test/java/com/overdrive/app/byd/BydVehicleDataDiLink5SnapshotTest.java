@@ -35,6 +35,7 @@ public class BydVehicleDataDiLink5SnapshotTest {
                 .enginePowerAtMs(5678L)
                 .chargingState(2)
                 .chargingStateAtMs(6789L)
+                .chargingGunState(1)
                 .chargingPowerKw(7.25)
                 .chargingPowerAtMs(7001L)
                 .chargingPowerChangedAtMs(7002L)
@@ -96,6 +97,11 @@ public class BydVehicleDataDiLink5SnapshotTest {
         assertEquals(5678L, parsed.enginePowerAtMs);
         assertEquals(2, parsed.chargingState);
         assertEquals(6789L, parsed.chargingStateAtMs);
+        assertEquals(1, parsed.chargingGunState);
+        assertTrue(source.chargingGunStateAtMs > 0L);
+        assertEquals(source.chargingGunStateAtMs, parsed.chargingGunStateAtMs);
+        BydVehicleData carried = parsed.toBuilder().socPercent(88.0).build();
+        assertEquals(parsed.chargingGunStateAtMs, carried.chargingGunStateAtMs);
         assertEquals(7.25, parsed.chargingPowerKw, 0.0);
         assertEquals(7001L, parsed.chargingPowerAtMs);
         assertEquals(7002L, parsed.chargingPowerChangedAtMs);
