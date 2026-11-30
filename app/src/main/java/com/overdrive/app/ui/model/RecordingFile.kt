@@ -152,18 +152,7 @@ data class RecordingFile(
             SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
         
         fun fromFile(file: File, type: RecordingType = RecordingType.NORMAL): RecordingFile? {
-            // Try type-specific parsing first
-            val result = when (type) {
-                RecordingType.NORMAL -> parseNormalRecording(file)
-                RecordingType.SENTRY -> parseSentryRecording(file)
-                RecordingType.PROXIMITY -> parseProximityRecording(file)
-                RecordingType.OEM_DASHCAM -> parseOemDashcamRecording(file)
-                RecordingType.REPLAY -> parseReplayRecording(file)
-            }
-
-            // If type-specific parsing failed, try fallback parsing
-            // This handles any .mp4 file that doesn't match expected patterns
-            val parsed = result ?: parseFallbackRecording(file, type)
+            val parsed = parseFileMetadata(file, type)
             // Tag the clip with where it actually lives, derived from its path.
             // Done once here (rather than in each per-type parser) so every
             // direct-FS row carries the storage badge, matching the API path's
@@ -171,6 +160,10 @@ data class RecordingFile(
             // failure must never drop the row.
             return parsed?.copy(storageType = classifyStorage(file))
         }
+
+        /** Parse file metadata without initializing the storage singleton. */
+        internal fun parseFileMetadata(file: File, type: RecordingType): RecordingFile? =
+            parseNamedRecording(file, type) ?: parseFallbackRecording(file, type)
 
         /** Classify a clip's storage volume from its path. Mirrors the
          *  server-side StorageManager.classifyStorageForPath so API rows and
@@ -193,7 +186,7 @@ data class RecordingFile(
          * would land here (regex miss) and emit a NORMAL row for the file —
          * the SAME file would also be added by the OEM_DASHCAM scan pass,
          * producing a 2× double-count with corrupt metadata. The scanner
-         * loops over all four types against {@code allRecordingsDirs}; only
+         * runs multiple type passes against {@code allRecordingsDirs}; only
          * fall back when the filename prefix doesn't claim a different type.
          */
         private fun parseFallbackRecording(file: File, type: RecordingType): RecordingFile? {
@@ -202,7 +195,7 @@ data class RecordingFile(
             // Reject mismatched prefixes. A file whose name claims a known
             // prefix is owned by THAT type — don't silently retag it as the
             // caller's type. Use prefix-only checks symmetrically across all
-            // four types: previously the cam branch additionally required
+            // types: previously the cam branch additionally required
             // CAM_FILENAME_PATTERN.matches, which let malformed cam-prefixed
             // files (cam.mp4, camcorder.mp4) fall through and get tagged
             // under whichever type the scanner asked for, double-counting
@@ -230,10 +223,21 @@ data class RecordingFile(
             )
         }
         
-        private fun parseNormalRecording(file: File): RecordingFile? {
-            val camMatch = CAM_FILENAME_PATTERN.matchEntire(file.name) ?: return null
-            val cameraId = camMatch.groupValues[1].toIntOrNull() ?: 0
-            val dateStr = "${camMatch.groupValues[2]}_${camMatch.groupValues[3]}"
+        /** Parse the writer's timestamp and optional camera id using the requested type. */
+        private fun parseNamedRecording(file: File, type: RecordingType): RecordingFile? {
+            val pattern = when (type) {
+                RecordingType.NORMAL -> CAM_FILENAME_PATTERN
+                RecordingType.SENTRY -> EVENT_FILENAME_PATTERN
+                RecordingType.PROXIMITY -> PROXIMITY_FILENAME_PATTERN
+                RecordingType.OEM_DASHCAM -> OEM_DASHCAM_FILENAME_PATTERN
+                RecordingType.REPLAY -> REPLAY_FILENAME_PATTERN
+            }
+            val match = pattern.matchEntire(file.name) ?: return null
+            // Only cam clips have an extra capture group for the camera id.
+            val normal = type == RecordingType.NORMAL
+            val dateGroup = if (normal) 2 else 1
+            val cameraId = if (normal) match.groupValues[1].toIntOrNull() ?: 0 else 0
+            val dateStr = "${match.groupValues[dateGroup]}_${match.groupValues[dateGroup + 1]}"
             val timestamp = try {
                 newDateFormat().parse(dateStr)?.time ?: file.lastModified()
             } catch (e: Exception) {
@@ -244,92 +248,12 @@ data class RecordingFile(
                 file = file,
                 cameraId = cameraId,
                 timestamp = timestamp,
-                durationMs = 0, // Would need MediaMetadataRetriever to get actual duration
-                sizeBytes = file.length(),
-                type = RecordingType.NORMAL
-            )
-        }
-
-        // replay_*.mp4 used to parse as NORMAL; it now carries its own type so
-        // the recordings library can list instant replays in a dedicated
-        // Replays segment instead of mixed with the dashcam loop. Mirrors the
-        // server-side RecordingsIndex v3 classification.
-        private fun parseReplayRecording(file: File): RecordingFile? {
-            val match = REPLAY_FILENAME_PATTERN.matchEntire(file.name) ?: return null
-            val dateStr = "${match.groupValues[1]}_${match.groupValues[2]}"
-            val timestamp = try {
-                newDateFormat().parse(dateStr)?.time ?: file.lastModified()
-            } catch (e: Exception) {
-                file.lastModified()
-            }
-
-            return RecordingFile(
-                file = file,
-                cameraId = 0,  // Replays remux the mosaic pre-record ring
-                timestamp = timestamp,
                 durationMs = 0,
                 sizeBytes = file.length(),
-                type = RecordingType.REPLAY
-            )
-        }
-        
-        private fun parseSentryRecording(file: File): RecordingFile? {
-            val match = EVENT_FILENAME_PATTERN.matchEntire(file.name) ?: return null
-            val dateStr = "${match.groupValues[1]}_${match.groupValues[2]}"
-            val timestamp = try {
-                newDateFormat().parse(dateStr)?.time ?: file.lastModified()
-            } catch (e: Exception) {
-                file.lastModified()
-            }
-            
-            return RecordingFile(
-                file = file,
-                cameraId = 0,  // Sentry events are mosaic recordings
-                timestamp = timestamp,
-                durationMs = 0,
-                sizeBytes = file.length(),
-                type = RecordingType.SENTRY
-            )
-        }
-        
-        private fun parseProximityRecording(file: File): RecordingFile? {
-            val match = PROXIMITY_FILENAME_PATTERN.matchEntire(file.name) ?: return null
-            val dateStr = "${match.groupValues[1]}_${match.groupValues[2]}"
-            val timestamp = try {
-                newDateFormat().parse(dateStr)?.time ?: file.lastModified()
-            } catch (e: Exception) {
-                file.lastModified()
-            }
-
-            return RecordingFile(
-                file = file,
-                cameraId = 0,  // Proximity events are mosaic recordings
-                timestamp = timestamp,
-                durationMs = 0,
-                sizeBytes = file.length(),
-                type = RecordingType.PROXIMITY
+                type = type
             )
         }
 
-        private fun parseOemDashcamRecording(file: File): RecordingFile? {
-            val match = OEM_DASHCAM_FILENAME_PATTERN.matchEntire(file.name) ?: return null
-            val dateStr = "${match.groupValues[1]}_${match.groupValues[2]}"
-            val timestamp = try {
-                newDateFormat().parse(dateStr)?.time ?: file.lastModified()
-            } catch (e: Exception) {
-                file.lastModified()
-            }
-
-            return RecordingFile(
-                file = file,
-                cameraId = 0,  // Single forward sensor; cameraId field is for AVM quadrant
-                timestamp = timestamp,
-                durationMs = 0,
-                sizeBytes = file.length(),
-                type = RecordingType.OEM_DASHCAM
-            )
-        }
-        
         /**
          * Extract camera ID from filename.
          */
