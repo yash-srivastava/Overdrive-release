@@ -60,12 +60,16 @@ inline void packHistory(const uint8_t* rgb, int rgbStride, uint8_t* gray,
             }
         }
 #else
+        // Keep the dense grayscale loop free of the stride-4 branch so
+        // portable compilers can vectorize it. The sampled row is still hot.
         for (int x = 0; x < Width; ++x) {
             const uint8_t* p = row + x * 3;
             dst[x] = (p[0] + 2 * p[1] + p[2]) >> 2;
-            if (sampledRow && x % 4 == 0) {
+        }
+        if (sampledRow) {
+            for (int x = 0; x < Width; x += 4) {
                 packedLuma[x / 4] = dst[x];
-                for (int c = 0; c < 3; ++c) packedRgb[(x / 4) * 3 + c] = p[c];
+                for (int c = 0; c < 3; ++c) packedRgb[(x / 4) * 3 + c] = row[x * 3 + c];
             }
         }
 #endif
