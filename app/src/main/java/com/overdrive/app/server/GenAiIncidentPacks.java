@@ -101,21 +101,25 @@ public final class GenAiIncidentPacks {
             throws PackException {
         if (!validRecordingId(recordingId)) {
             throw new PackException(400, "invalid_recording_id",
+                    "incident_error_invalid_recording_id",
                     "Recording id must be 32 lowercase hexadecimal characters.");
         }
         RecordingsIndex.RecordingRef ref =
                 RecordingsIndex.getInstance().resolveById(recordingId);
         if (ref == null) {
             throw new PackException(404, "recording_not_found",
+                    "incident_error_recording_not_found",
                     "Recording was not found.");
         }
         File video = ref.file();
         if (!RecordingsApiHandler.indexPathAllowed(video)) {
             throw new PackException(404, "recording_not_found",
+                    "incident_error_recording_not_found",
                     "Recording was not found.");
         }
         if (!RemovableStorageFs.isFile(video) || !RemovableStorageFs.canRead(video)) {
             throw new PackException(410, "recording_unavailable",
+                    "incident_error_recording_unavailable",
                     "Recording is no longer accessible.");
         }
         return createResolved(recordingId, video, runtime);
@@ -132,11 +136,13 @@ public final class GenAiIncidentPacks {
                 || !RemovableStorageFs.isFile(video) || !RemovableStorageFs.canRead(video)
                 || !video.getName().endsWith(".mp4")) {
             throw new PackException(400, "invalid_recording",
+                    "incident_error_invalid_recording",
                     "A finalized readable MP4 is required.");
         }
         if (!recordingId.equals(
                 RecordingIdentity.fromFile(video).recordingId)) {
             throw new PackException(409, "recording_identity_changed",
+                    "incident_error_recording_identity_changed",
                     "Recording identity no longer matches its indexed path.");
         }
 
@@ -158,7 +164,9 @@ public final class GenAiIncidentPacks {
         if (warnings.length() > 0) {
             putJson(evidence, "sourceWarnings", warnings);
         }
-        JSONObject report = buildReport(evidence, runtime);
+        String language = reportLanguage();
+        JSONObject report = Messages.withLocale(language,
+                () -> buildReport(evidence, runtime));
         JSONObject generation =
                 report.optJSONObject("generation");
 
@@ -211,14 +219,16 @@ public final class GenAiIncidentPacks {
         File target = new File(root, packId);
         if (!RemovableStorageFs.mkdir(temp)) {
             throw new PackException(500, "pack_store_failed",
+                    "incident_error_workspace_failed",
                     "Could not create the incident-pack workspace.");
         }
         ownerOnly(temp, true, true);
 
         try {
             byte[] sourceBytes = jsonBytes(source);
-            byte[] readmeBytes = humanReadableReport(
-                    metadata, evidence, report, preview.bytes != null);
+            byte[] readmeBytes = Messages.withLocale(language,
+                    () -> humanReadableReport(metadata, evidence, report,
+                            preview.bytes != null, Locale.forLanguageTag(language)));
             byte[] pdfBytes = pdfReport(readmeBytes);
             byte[] metadataBytes = jsonBytes(metadata);
             byte[] evidenceBytes = jsonBytes(evidence);
@@ -277,6 +287,7 @@ public final class GenAiIncidentPacks {
         } catch (Exception e) {
             deleteTree(temp);
             throw new PackException(500, "pack_store_failed",
+                    "incident_error_store_failed",
                     "Could not store the incident pack.", e);
         }
     }
@@ -328,6 +339,7 @@ public final class GenAiIncidentPacks {
                             new File(directory, MANIFEST_HASH_FILE)).trim());
         } catch (Exception e) {
             throw new PackException(500, "pack_corrupt",
+                    "incident_error_corrupt",
                     "Incident pack is incomplete or corrupt.", e);
         }
     }
@@ -337,6 +349,7 @@ public final class GenAiIncidentPacks {
         File directory = requirePack(packId);
         if (!deleteTree(directory)) {
             throw new PackException(500, "pack_delete_failed",
+                    "incident_error_delete_failed",
                     "Could not delete the incident pack.");
         }
         return json()
@@ -359,16 +372,19 @@ public final class GenAiIncidentPacks {
             video = new File(source.getString("absolutePath"));
             if (!RecordingsApiHandler.indexPathAllowed(video)) {
                 throw new PackException(404, "recording_not_found",
+                        "incident_error_source_outside_storage",
                         "Source recording is outside managed storage.");
             }
             if (!RemovableStorageFs.isFile(video) || !RemovableStorageFs.canRead(video)) {
                 throw new PackException(410, "recording_unavailable",
+                        "incident_error_source_unavailable",
                         "Source recording is no longer accessible.");
             }
             String recordingId = source.getString("recordingId");
             if (!recordingId.equals(
                     RecordingIdentity.fromFile(video).recordingId)) {
                 throw new PackException(409, "recording_changed",
+                        "incident_error_source_identity_changed",
                         "Source recording identity changed.");
             }
         }
@@ -920,27 +936,31 @@ public final class GenAiIncidentPacks {
         }
         if (place != null && !approximatePlace(place).isEmpty()) {
             observations.put(json()
-                    .put("text", "Approximate recording location: "
-                            + approximatePlace(place)
-                            + ". Exact coordinates are intentionally omitted.")
+                    .put("text", tr("incident_report_location_observation",
+                            "Approximate recording location: {0}. "
+                                    + "Exact coordinates are intentionally omitted.",
+                            approximatePlace(place)))
                     .put("confidence", "high")
                     .put("evidenceRefs", new JSONArray()));
         }
 
         SafeJson body = json()
-                .put("title", "OverDrive Incident Evidence Report")
+                .put("title", defaultTitle())
                 .put("summary", summary.toString())
                 .put("observations", observations)
                 .put("unknowns", new JSONArray()
-                        .put("The sidecar cannot establish identity, intent, "
+                        .put(tr("incident_report_unknown_identity",
+                                "The sidecar cannot establish identity, intent, "
                                 + "ownership, or whether a person contacted "
-                                + "the vehicle.")
-                        .put("Proximity values are categorical app bands, "
-                                + "not measured physical distances.")
-                        .put("No video or image was interpreted by the AI "
-                                + "provider (" + clean(reason, 80)
-                                + "); review the included preview and source "
-                                + "video for visual context."));
+                                + "the vehicle."))
+                        .put(tr("incident_report_unknown_proximity",
+                                "Proximity values are categorical app bands, "
+                                + "not measured physical distances."))
+                        .put(tr("incident_report_unknown_media",
+                                "No video or image was interpreted by the AI "
+                                + "provider ({0}); review the included preview "
+                                + "and source video for visual context.",
+                                clean(reason, 80))));
         JSONArray timeline = new JSONArray();
         if (events != null) {
             for (int i = 0;
@@ -1133,7 +1153,7 @@ public final class GenAiIncidentPacks {
                 .put("schemaVersion", SCHEMA_VERSION)
                 .put("createdAtMs", createdAt)
                 .put("generation", generation)
-                .put("title", "OverDrive Incident Evidence Report")
+                .put("title", defaultTitle())
                 .put("summary", body.optString("summary", ""))
                 .put("timeline", body.optJSONArray("timeline") == null
                         ? new JSONArray() : body.optJSONArray("timeline"))
@@ -1142,9 +1162,24 @@ public final class GenAiIncidentPacks {
                 .put("unknowns", body.optJSONArray("unknowns") == null
                         ? new JSONArray() : body.optJSONArray("unknowns"));
         return out.put("limitations", new JSONArray()
-                .put("The report was generated from recording metadata and sidecar evidence; no model received video or images.")
-                .put("Detection classes and confidence values may be inaccurate.")
-                .put("SHA-256 hashes detect later changes but are not a digital signature or legal chain-of-custody proof."));
+                .put(tr("incident_report_limit_metadata", "The report was generated from recording metadata and sidecar evidence; no model received video or images."))
+                .put(tr("incident_report_limit_detections", "Detection classes and confidence values may be inaccurate."))
+                .put(tr("incident_report_limit_hashes", "SHA-256 hashes detect later changes but are not a digital signature or legal chain-of-custody proof.")));
+    }
+
+    private static String defaultTitle() {
+        return tr("incident_default_title", "OverDrive Incident Evidence Report");
+    }
+
+    // The PDF uses Helvetica/WinAnsi, which has no glyphs for other scripts;
+    // those app languages keep the English report so the PDF stays readable.
+    private static final Set<String> PDF_SAFE_LANGUAGES = new HashSet<>(Arrays.asList(
+            "en", "fr", "de", "es", "it", "nl", "nb", "pt-BR"));
+
+    /** The app language when the PDF can render it, otherwise English. */
+    private static String reportLanguage() {
+        String language = LocaleManager.get();
+        return PDF_SAFE_LANGUAGES.contains(language) ? language : "en";
     }
 
     private static SidecarSnapshot snapshotSidecar(File video)
@@ -1181,6 +1216,7 @@ public final class GenAiIncidentPacks {
                 bytes = readBounded(sidecar, MAX_SIDECAR_BYTES);
             } catch (IOException e) {
                 throw new PackException(409, "sidecar_unavailable",
+                        "incident_error_sidecar_unavailable",
                         "Could not snapshot the event sidecar.", e);
             }
             if (size == RemovableStorageFs.length(sidecar)
@@ -1211,6 +1247,7 @@ public final class GenAiIncidentPacks {
             }
         }
         throw new PackException(409, "sidecar_changed",
+                "incident_error_sidecar_changed",
                 "Event metadata changed while it was being snapshotted; retry.");
     }
 
@@ -1343,11 +1380,13 @@ public final class GenAiIncidentPacks {
                     || !source.optString("sha256", "").equals(
                             manifestVideo.optString("sha256", ""))) {
                 throw new PackException(500, "pack_corrupt",
+                        "incident_error_source_snapshot_mismatch",
                         "Incident source snapshot does not match its manifest.");
             }
             if (includeVideo) {
                 if (video == null) {
                     throw new PackException(410, "recording_unavailable",
+                            "incident_error_source_missing",
                             "Source recording is unavailable.");
                 }
                 verifyVideo(source, video, true);
@@ -1357,6 +1396,7 @@ public final class GenAiIncidentPacks {
             throw e;
         } catch (Exception e) {
             throw new PackException(500, "pack_corrupt",
+                    "incident_error_corrupt",
                     "Incident pack is incomplete or corrupt.", e);
         }
     }
@@ -1370,6 +1410,7 @@ public final class GenAiIncidentPacks {
                     new File(directory, MANIFEST_HASH_FILE)).trim();
             if (!sha256(manifestBytes).equals(expectedManifestHash)) {
                 throw new PackException(500, "pack_corrupt",
+                        "incident_error_manifest_hash_mismatch",
                         "Incident manifest hash does not match.");
             }
             JSONObject manifest = new JSONObject(new String(
@@ -1381,6 +1422,7 @@ public final class GenAiIncidentPacks {
                     || !directory.getName().equals(
                             manifest.optString("packId", ""))) {
                 throw new PackException(500, "pack_corrupt",
+                        "incident_error_manifest_invalid",
                         "Incident manifest has an invalid pack id.");
             }
             File source = new File(directory, SOURCE_FILE);
@@ -1390,6 +1432,7 @@ public final class GenAiIncidentPacks {
                             manifest.optString(
                                     "sourceSnapshotSha256", ""))) {
                 throw new PackException(500, "pack_corrupt",
+                        "incident_error_source_snapshot_invalid",
                         "Incident source snapshot failed integrity validation.");
             }
             JSONArray entries = manifest.getJSONArray("entries");
@@ -1408,6 +1451,7 @@ public final class GenAiIncidentPacks {
                         || !hashFile(local).equals(
                                 entry.getString("sha256"))) {
                     throw new PackException(500, "pack_corrupt",
+                            "incident_error_entry_invalid",
                             "Incident pack entry failed integrity validation.");
                 }
             }
@@ -1416,6 +1460,7 @@ public final class GenAiIncidentPacks {
             throw e;
         } catch (Exception e) {
             throw new PackException(500, "pack_corrupt",
+                    "incident_error_corrupt",
                     "Incident pack is incomplete or corrupt.", e);
         }
     }
@@ -1426,6 +1471,7 @@ public final class GenAiIncidentPacks {
             return readJson(new File(directory, filename));
         } catch (Exception e) {
             throw new PackException(500, "pack_corrupt",
+                    "incident_error_corrupt",
                     "Incident pack is incomplete or corrupt.", e);
         }
     }
@@ -1439,6 +1485,7 @@ public final class GenAiIncidentPacks {
                 || RemovableStorageFs.length(video) != expectedSize
                 || RemovableStorageFs.lastModified(video) != expectedMtime) {
             throw new PackException(409, "recording_changed",
+                    "incident_error_source_changed",
                     "Source recording changed after the pack was created.");
         }
         if (verifyHash) {
@@ -1447,6 +1494,7 @@ public final class GenAiIncidentPacks {
                     video, expectedSize, expectedMtime,
                     "recording_changed"))) {
                 throw new PackException(409, "recording_changed",
+                        "incident_error_source_content_changed",
                         "Source recording content changed after pack creation.");
             }
         }
@@ -1497,6 +1545,7 @@ public final class GenAiIncidentPacks {
                 || java.nio.file.Files.isSymbolicLink(
                         root.toPath())) {
             throw new PackException(500, "pack_store_unavailable",
+                    "incident_error_storage_unavailable",
                     "Incident-pack storage is unavailable.");
         }
         ownerOnly(home, true, true);
@@ -1509,6 +1558,7 @@ public final class GenAiIncidentPacks {
         if (packId == null
                 || !PACK_ID.matcher(packId).matches()) {
             throw new PackException(400, "invalid_pack_id",
+                    "incident_error_invalid_pack_id",
                     "Incident pack id is invalid.");
         }
         try {
@@ -1517,12 +1567,14 @@ public final class GenAiIncidentPacks {
             if (java.nio.file.Files.isSymbolicLink(
                     candidate.toPath())) {
                 throw new PackException(404, "pack_not_found",
+                        "incident_error_pack_not_found",
                         "Incident pack was not found.");
             }
             File directory = candidate.getCanonicalFile();
             if (!root.equals(directory.getParentFile())
                     || !RemovableStorageFs.isDirectory(directory)) {
                 throw new PackException(404, "pack_not_found",
+                        "incident_error_pack_not_found",
                         "Incident pack was not found.");
             }
             return directory;
@@ -1530,6 +1582,7 @@ public final class GenAiIncidentPacks {
             throw e;
         } catch (IOException e) {
             throw new PackException(404, "pack_not_found",
+                    "incident_error_pack_not_found",
                     "Incident pack was not found.", e);
         }
     }
@@ -1549,6 +1602,7 @@ public final class GenAiIncidentPacks {
             File temporary, File target) throws PackException {
         if (RemovableStorageFs.exists(target)) {
             throw new PackException(409, "pack_already_exists",
+                    "incident_error_pack_exists",
                     "Incident pack already exists.");
         }
         try {
@@ -1557,9 +1611,11 @@ public final class GenAiIncidentPacks {
                     java.nio.file.StandardCopyOption.ATOMIC_MOVE);
         } catch (java.nio.file.AtomicMoveNotSupportedException e) {
             throw new PackException(500, "pack_store_failed",
+                    "incident_error_atomic_unavailable",
                     "Atomic incident-pack publication is unavailable.", e);
         } catch (IOException e) {
             throw new PackException(500, "pack_store_failed",
+                    "incident_error_publish_failed",
                     "Could not publish the incident pack atomically.", e);
         }
     }
@@ -1627,124 +1683,162 @@ public final class GenAiIncidentPacks {
 
     private static byte[] humanReadableReport(
             JSONObject metadata, JSONObject evidence,
-            JSONObject report, boolean previewIncluded) {
+            JSONObject report, boolean previewIncluded, Locale dateLocale) {
         StringBuilder text = new StringBuilder(8192);
         JSONObject video = metadata.optJSONObject("video");
         JSONObject generation = report.optJSONObject("generation");
         JSONObject stats = evidence.optJSONObject("stats");
         JSONObject place = evidence.optJSONObject("approximatePlace");
         List<String> cameras = evidenceCameras(evidence);
-        text.append("OverDrive Incident Evidence Pack\n")
-                .append("================================\n\n")
-                .append(clean(report.optString(
-                        "title", "OverDrive Incident Evidence Report"), 120))
-                .append("\n\nSUMMARY\n-------\n")
+        // Labels follow the report language; values, file names and hashes
+        // stay as stored.
+        text.append(heading("incident_report_pack_title",
+                        "OverDrive Incident Evidence Pack", '='))
+                .append('\n')
+                .append(clean(report.optString("title", defaultTitle()), 120))
+                .append("\n\n")
+                .append(heading("incident_report_heading_summary", "SUMMARY", '-'))
                 .append(clean(report.optString("summary", ""), 1200))
-                .append("\n\nRECORDING\n---------\n")
-                .append("Report generated: ")
-                .append(readableTime(metadata.optLong("createdAtMs", 0L)))
-                .append("\nRecording time: ")
-                .append(recordingTime(
-                        metadata.optString("filename", ""),
-                        video == null ? 0L
-                                : video.optLong("mtimeMs", 0L)))
-                .append("\nType: ")
-                .append(clean(metadata.optString(
-                        "recordingType", "unknown"), 40))
-                .append("\nFile: ")
-                .append(clean(metadata.optString("filename", ""), 240))
-                .append("\nVideo: media/recording.mp4 (when included)\n");
+                .append("\n\n")
+                .append(heading("incident_report_heading_recording", "RECORDING", '-'))
+                .append(tr("incident_report_generated", "Report generated: {0}",
+                        readableTime(metadata.optLong("createdAtMs", 0L), dateLocale)))
+                .append('\n')
+                .append(tr("incident_report_recording_time", "Recording time: {0}",
+                        recordingTime(
+                                metadata.optString("filename", ""),
+                                video == null ? 0L
+                                        : video.optLong("mtimeMs", 0L),
+                                dateLocale)))
+                .append('\n')
+                .append(tr("incident_report_type", "Type: {0}",
+                        clean(metadata.optString("recordingType", "unknown"), 40)))
+                .append('\n')
+                .append(tr("incident_report_file", "File: {0}",
+                        clean(metadata.optString("filename", ""), 240)))
+                .append('\n')
+                .append(tr("incident_report_video", "Video: {0} (when included)", ZIP_VIDEO))
+                .append('\n');
         long durationMs = evidence.optLong("durationMs", 0L);
         if (durationMs > 0L) {
-            text.append("Duration: ")
-                    .append(readableDuration(durationMs))
-                    .append('\n');
+            text.append(tr("incident_report_duration", "Duration: {0}",
+                    readableDuration(durationMs))).append('\n');
         }
         if (place != null && !approximatePlace(place).isEmpty()) {
-            text.append("Approximate location: ")
-                    .append(approximatePlace(place))
-                    .append('\n');
+            text.append(tr("incident_report_location", "Approximate location: {0}",
+                    approximatePlace(place))).append('\n');
         }
         if (!cameras.isEmpty()) {
-            text.append("Cameras with detections: ")
-                    .append(joinWords(cameras))
-                    .append('\n');
+            text.append(tr("incident_report_cameras", "Cameras with detections: {0}",
+                    listWords(cameras))).append('\n');
         }
         if (previewIncluded) {
-            text.append("Representative frame: ")
-                    .append(ZIP_PREVIEW)
-                    .append(" (included in this pack)\n");
+            text.append(tr("incident_report_preview",
+                    "Representative frame: {0} (included in this pack)",
+                    ZIP_PREVIEW)).append('\n');
         }
         if (video != null) {
-            text.append("Size: ")
-                    .append(readableBytes(
-                            video.optLong("sizeBytes", 0L)))
+            text.append(tr("incident_report_size", "Size: {0}",
+                            readableBytes(video.optLong("sizeBytes", 0L))))
                     .append("\nSHA-256: ")
                     .append(clean(video.optString("sha256", ""), 64))
                     .append('\n');
         }
-        text.append("Pack ID: ")
-                .append(clean(metadata.optString("packId", ""), 40))
-                .append("\nReport mode: ")
-                .append(generation == null
-                        ? "evidence only"
-                        : clean(generation.optString(
-                                "mode", "evidence_only"), 40)
-                                .replace('_', ' '));
+        String mode = generation == null
+                ? "evidence only"
+                : clean(generation.optString(
+                        "mode", "evidence_only"), 40)
+                        .replace('_', ' ');
         if (generation != null
                 && !generation.optString("reason", "").isEmpty()) {
-            text.append(" (")
-                    .append(clean(generation.optString(
-                            "reason", ""), 80).replace('_', ' '))
-                    .append(')');
+            mode += " (" + clean(generation.optString(
+                    "reason", ""), 80).replace('_', ' ') + ')';
         }
+        text.append(tr("incident_report_pack_id", "Pack ID: {0}",
+                        clean(metadata.optString("packId", ""), 40)))
+                .append('\n')
+                .append(tr("incident_report_mode", "Report mode: {0}", mode));
         if (stats != null) {
-            text.append("\n\nDETECTION SUMMARY\n-----------------\n")
-                    .append("Person intervals: ")
-                    .append(stats.optInt("person", 0))
-                    .append("\nVehicle intervals: ")
-                    .append(stats.optInt("car", 0))
-                    .append("\nBike intervals: ")
-                    .append(stats.optInt("bike", 0))
-                    .append("\nAnimal intervals: ")
-                    .append(stats.optInt("animal", 0));
+            text.append("\n\n")
+                    .append(heading("incident_report_heading_detections",
+                            "DETECTION SUMMARY", '-'))
+                    .append(tr("incident_report_person_intervals",
+                            "Person intervals: {0}", String.valueOf(stats.optInt("person", 0))))
+                    .append('\n')
+                    .append(tr("incident_report_vehicle_intervals",
+                            "Vehicle intervals: {0}", String.valueOf(stats.optInt("car", 0))))
+                    .append('\n')
+                    .append(tr("incident_report_bike_intervals",
+                            "Bike intervals: {0}", String.valueOf(stats.optInt("bike", 0))))
+                    .append('\n')
+                    .append(tr("incident_report_animal_intervals",
+                            "Animal intervals: {0}", String.valueOf(stats.optInt("animal", 0))));
             String severity = clean(
                     stats.optString("peakSeverity", ""), 24);
             String proximity = clean(
                     stats.optString("peakProximity", ""), 24);
             if (!severity.isEmpty()) {
-                text.append("\nPeak severity: ").append(severity);
+                text.append('\n').append(tr("incident_report_peak_severity",
+                        "Peak severity: {0}", severity));
             }
             if (!proximity.isEmpty()) {
-                text.append("\nPeak proximity band: ")
-                        .append(proximity);
+                text.append('\n').append(tr("incident_report_peak_proximity",
+                        "Peak proximity band: {0}", proximity));
             }
             if (stats.has("peakSeverityMs")) {
-                text.append("\nPeak time: ")
-                        .append(readableOffset(Math.max(
-                                0L, stats.optLong(
-                                        "peakSeverityMs", 0L))));
+                text.append('\n').append(tr("incident_report_peak_time",
+                        "Peak time: {0}", readableOffset(Math.max(
+                                0L, stats.optLong("peakSeverityMs", 0L)))));
             }
         }
-        text.append("\n\nTIMELINE\n--------\n");
+        text.append("\n\n")
+                .append(heading("incident_report_heading_timeline", "TIMELINE", '-'));
         appendTimeline(text, report.optJSONArray("timeline"));
-        text.append("\nOBSERVATIONS\n------------\n");
+        text.append('\n')
+                .append(heading("incident_report_heading_observations", "OBSERVATIONS", '-'));
         appendObservations(text, report.optJSONArray("observations"));
-        text.append("\nUNKNOWNS\n--------\n");
+        text.append('\n')
+                .append(heading("incident_report_heading_unknowns", "UNKNOWNS", '-'));
         appendStrings(text, report.optJSONArray("unknowns"));
-        text.append("\nLIMITATIONS\n-----------\n");
+        text.append('\n')
+                .append(heading("incident_report_heading_limitations", "LIMITATIONS", '-'));
         appendStrings(text, report.optJSONArray("limitations"));
-        text.append("\nINTEGRITY\n---------\n")
-                .append("See manifest.json for per-file SHA-256 hashes and ")
-                .append("manifest.sha256 for the manifest hash.\n");
+        text.append('\n')
+                .append(heading("incident_report_heading_integrity", "INTEGRITY", '-'))
+                .append(tr("incident_report_integrity",
+                        "See {0} for per-file SHA-256 hashes and {1} for the manifest hash.",
+                        ZIP_MANIFEST, ZIP_MANIFEST_HASH))
+                .append('\n');
         return text.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** A localized heading line followed by an underline of the same length. */
+    private static String heading(String key, String english, char underline) {
+        String title = tr(key, english);
+        StringBuilder out = new StringBuilder(title).append('\n');
+        for (int i = 0; i < title.length(); i++) out.append(underline);
+        return out.append('\n').toString();
+    }
+
+    /** Joins report values with the app language's list words. */
+    private static String listWords(List<String> values) {
+        int size = values.size();
+        if (size < 2) return size == 0 ? "" : values.get(0);
+        if (size == 2) {
+            return tr("incident_report_list_two", "{0} and {1}",
+                    values.get(0), values.get(1));
+        }
+        return tr("incident_report_list_many", "{0}, and {1}",
+                String.join(", ", values.subList(0, size - 1)),
+                values.get(size - 1));
     }
 
     private static void appendTimeline(
             StringBuilder text, JSONArray items) {
         if (items == null || items.length() == 0) {
-            text.append("- No structured timeline events were available. ")
-                    .append("Review media/recording.mp4.\n");
+            text.append("- ").append(tr("incident_report_no_timeline",
+                    "No structured timeline events were available. Review {0}.",
+                    ZIP_VIDEO)).append('\n');
             return;
         }
         for (int i = 0; i < items.length(); i++) {
@@ -1764,7 +1858,8 @@ public final class GenAiIncidentPacks {
     private static void appendObservations(
             StringBuilder text, JSONArray items) {
         if (items == null || items.length() == 0) {
-            text.append("- No validated observations were available.\n");
+            text.append("- ").append(tr("incident_report_no_observations",
+                    "No validated observations were available.")).append('\n');
             return;
         }
         for (int i = 0; i < items.length(); i++) {
@@ -1784,7 +1879,8 @@ public final class GenAiIncidentPacks {
     private static void appendStrings(
             StringBuilder text, JSONArray items) {
         if (items == null || items.length() == 0) {
-            text.append("- None recorded.\n");
+            text.append("- ").append(tr("incident_report_none_recorded",
+                    "None recorded.")).append('\n');
             return;
         }
         for (int i = 0; i < items.length(); i++) {
@@ -1830,7 +1926,7 @@ public final class GenAiIncidentPacks {
     }
 
     private static String recordingTime(
-            String filename, long fallbackTimestampMs) {
+            String filename, long fallbackTimestampMs, Locale dateLocale) {
         java.util.regex.Matcher matcher = Pattern
                 .compile("(\\d{8}_\\d{6})")
                 .matcher(filename == null ? "" : filename);
@@ -1843,13 +1939,13 @@ public final class GenAiIncidentPacks {
                 java.util.Date parsed = parser.parse(
                         matcher.group(1));
                 if (parsed != null) {
-                    return readableTime(parsed.getTime());
+                    return readableTime(parsed.getTime(), dateLocale);
                 }
             } catch (Exception ignored) {
                 // Fall through to the stable file timestamp.
             }
         }
-        return readableTime(fallbackTimestampMs);
+        return readableTime(fallbackTimestampMs, dateLocale);
     }
 
     private static String readableBytes(long bytes) {
@@ -1872,11 +1968,11 @@ public final class GenAiIncidentPacks {
         return safe + " bytes";
     }
 
-    private static String readableTime(long timestampMs) {
-        if (timestampMs <= 0L) return "Unknown";
+    private static String readableTime(long timestampMs, Locale locale) {
+        if (timestampMs <= 0L) return tr("incident_report_unknown_time", "Unknown");
         return java.text.DateFormat.getDateTimeInstance(
                         java.text.DateFormat.MEDIUM,
-                        java.text.DateFormat.MEDIUM)
+                        java.text.DateFormat.MEDIUM, locale)
                 .format(new java.util.Date(timestampMs));
     }
 
@@ -1909,8 +2005,9 @@ public final class GenAiIncidentPacks {
         objects[2] = ascii("<< /Type /Pages /Kids "
                 + kids.append(']').toString()
                 + " /Count " + pageCount + " >>");
-        objects[3] = ascii(
-                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        // WinAnsi matches Latin-1 for 0xA1-0xFF, so localized accents render.
+        objects[3] = ascii("<< /Type /Font /Subtype /Type1 "
+                + "/BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
 
         for (int page = 0; page < pageCount; page++) {
             int pageObject = 4 + page * 2;
@@ -1990,11 +2087,21 @@ public final class GenAiIncidentPacks {
                 .replace("°", " deg")
                 .replace('“', '"')
                 .replace('”', '"')
-                .replace('’', '\'');
+                .replace('’', '\'')
+                .replace('\u00a0', ' ')
+                .replace('\u202f', ' ')
+                .replace("…", "...")
+                .replace('‘', '\'')
+                .replace('\u2013', '-')
+                .replace('\u2014', '-')
+                .replace("€", "EUR")
+                .replace("œ", "oe")
+                .replace("Œ", "OE");
         StringBuilder safe = new StringBuilder(normalized.length());
         for (int i = 0; i < normalized.length(); i++) {
             char valueChar = normalized.charAt(i);
-            safe.append(valueChar >= 32 && valueChar <= 126
+            safe.append((valueChar >= 32 && valueChar <= 126)
+                    || (valueChar >= 0xa1 && valueChar <= 0xff)
                     ? valueChar : '?');
         }
         return safe.toString();
@@ -2060,6 +2167,7 @@ public final class GenAiIncidentPacks {
                 || RemovableStorageFs.lastModified(video) != source.getLong("mtimeMs")
                 || !actualHash.equals(source.getString("sha256"))) {
             throw new PackException(409, "recording_changed",
+                    "incident_error_source_changed_download",
                     "Source recording changed during download.");
         }
     }
@@ -2086,6 +2194,7 @@ public final class GenAiIncidentPacks {
                 || RemovableStorageFs.length(file) != expectedSize
                 || RemovableStorageFs.lastModified(file) != expectedMtime) {
             throw new PackException(409, errorCode,
+                    "incident_error_file_changed",
                     "Source file changed while it was being read.");
         }
         String hash;
@@ -2093,11 +2202,13 @@ public final class GenAiIncidentPacks {
             hash = hashFile(file);
         } catch (IOException e) {
             throw new PackException(410, "recording_unavailable",
+                    "incident_error_file_unavailable",
                     "Source file became unavailable.", e);
         }
         if (RemovableStorageFs.length(file) != expectedSize
                 || RemovableStorageFs.lastModified(file) != expectedMtime) {
             throw new PackException(409, errorCode,
+                    "incident_error_file_changed",
                     "Source file changed while it was being read.");
         }
         return hash;
@@ -2456,19 +2567,39 @@ public final class GenAiIncidentPacks {
     public static final class PackException extends Exception {
         public final int status;
         public final String code;
+        private final String messageKey;
 
-        PackException(int status, String code, String message) {
+        PackException(int status, String code, String messageKey, String message) {
             super(message);
             this.status = status;
             this.code = code;
+            this.messageKey = messageKey;
         }
 
         PackException(
-                int status, String code,
+                int status, String code, String messageKey,
                 String message, Throwable cause) {
             super(message, cause);
             this.status = status;
             this.code = code;
+            this.messageKey = messageKey;
         }
+
+        /** The message in the app language; getMessage() stays English for logs. */
+        public String userMessage() {
+            return tr(messageKey, getMessage());
+        }
+    }
+
+    /** Catalog text in the app language, or the English text when no catalog is loaded. */
+    private static String tr(String key, String english, Object... args) {
+        String full = "genai." + key;
+        try {
+            String value = Messages.get(full, args);
+            if (value != null && !value.isEmpty() && !value.equals(full)) return value;
+        } catch (Throwable ignored) {
+            // No catalog (JVM tests, early boot): fall through to English.
+        }
+        return com.overdrive.app.util.MessageFormatSafe.format(english, Locale.US, args);
     }
 }
