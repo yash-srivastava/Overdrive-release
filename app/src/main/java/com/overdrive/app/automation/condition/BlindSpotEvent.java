@@ -93,7 +93,9 @@ public final class BlindSpotEvent {
     // More than two polls from one successful read's end to the next one's start, with a poll's slack:
     // nothing shows the state kept warning in between.
     private static final long KEEP_GAP_MS = 3 * POLL_MS;
-    // When the last successful read returned (wall clock); a failed read shows nothing. Guarded by the class lock.
+    // When the last successful read started and returned (wall clock); a failed read shows nothing. Guarded by
+    // the class lock.
+    private static long lastReadStartMs;
     private static long lastReadEndMs;
     // Whether a readable value has ever been seen. Until then nothing is
     // published: an unreadable sensor must not assert "clear", and the automation
@@ -529,12 +531,15 @@ public final class BlindSpotEvent {
     }
 
     /**
-     * Ends the keeps when this read started more than two polls after the last successful read returned, or when
-     * the clock stepped back by more than a poll; either way nothing shows the state kept warning.
+     * Ends the keeps when this read started more than two polls after the last successful read returned, or more
+     * than a poll before that read started, which means the clock stepped back; either way nothing shows the state
+     * kept warning. The editor's read can overlap a poll's, so the step compares starts, never a start with an end.
      */
     private static synchronized void readStarted(long startMs, long endMs) {
-        long last = lastReadEndMs;
-        if (last != 0 && (startMs - last > KEEP_GAP_MS || last - startMs > POLL_MS)) endKeeps();
+        if (lastReadEndMs != 0 && (startMs - lastReadEndMs > KEEP_GAP_MS || lastReadStartMs - startMs > POLL_MS)) {
+            endKeeps();
+        }
+        lastReadStartMs = startMs;
         lastReadEndMs = endMs;
     }
 
