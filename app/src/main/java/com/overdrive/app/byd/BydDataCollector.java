@@ -5,6 +5,8 @@ import android.content.Intent;
 import android.os.SystemClock;
 
 import com.overdrive.app.byd.bodywork.BodyworkConstants;
+import com.overdrive.app.byd.can.AdasCanMonitor;
+import com.overdrive.app.byd.can.AdasCanSnapshot;
 import com.overdrive.app.byd.routing.DrivingSafetyGuard;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.server.Messages;
@@ -2923,7 +2925,10 @@ public class BydDataCollector {
             sealion7PowerPoller.start();
         }
         closeDriveModeMonitor();
-        if (!isDiLink5Vehicle()) driveModeReportMonitor = new DriveModeReportMonitor(context);
+        if (!isDiLink5Vehicle()) {
+            driveModeReportMonitor = new DriveModeReportMonitor(context);
+            openAdasCanMonitor(context);
+        }
         if (bridgeConsumer) startDiLink5CarSvcChargingPoll();
         if (isDiLink5Vehicle()) {
             resetDiLink5TyreFreshness();
@@ -5872,6 +5877,7 @@ public class BydDataCollector {
             if (poller != null) poller.resetNeighbours();
             clearDriveModeReadings();
             updateDriveModeMonitorPower();
+            if (!isOn) endAdasCanIgnitionCycle();
             clusterWarnings.reset();
             clearClusterCrossTraffic();
             if (isDiLink5ProducerActive()) {
@@ -25316,6 +25322,7 @@ public class BydDataCollector {
     private volatile int lastCommandedDriveMode = -1;
     private volatile long lastCommandedDriveModeAtMs = 0L;
     private volatile DriveModeReportMonitor driveModeReportMonitor;
+    private volatile AdasCanMonitor adasCanMonitor;
     private volatile int driveModePowerLevel = BydVehicleData.UNAVAILABLE;
     private volatile int lastSdkDriveMode = -1;
     private volatile int lastInstrumentDriveMode = -1;
@@ -25348,7 +25355,36 @@ public class BydDataCollector {
         driveModeReportMonitor = null;
         driveModePowerLevel = BydVehicleData.UNAVAILABLE;
         if (monitor != null) monitor.close();
+        AdasCanMonitor adas = adasCanMonitor;
+        if (adas != null) adas.close();
         clearDriveModeReadings();
+    }
+
+    // One instance per daemon, so readers' demands survive a re-init. Never on DiLink 5.
+    private void openAdasCanMonitor(Context context) {
+        if (isMainAppProcess()) return;
+        AdasCanMonitor monitor = adasCanMonitor;
+        if (monitor == null) {
+            monitor = AdasCanMonitor.create(this::readAccLampNow);
+            adasCanMonitor = monitor;
+        }
+        monitor.open(context);
+    }
+
+    private void endAdasCanIgnitionCycle() {
+        AdasCanMonitor monitor = adasCanMonitor;
+        if (monitor != null) monitor.endIgnitionCycle();
+    }
+
+    /** The ADAS CAN report monitor on legacy units, or null on DiLink 5 and before init. */
+    public AdasCanMonitor adasCan() {
+        return adasCanMonitor;
+    }
+
+    /** The fresh ADAS CAN fields; {@link AdasCanSnapshot#EMPTY} while the reports are off or unavailable. */
+    public AdasCanSnapshot adasCanSnapshot() {
+        AdasCanMonitor monitor = adasCanMonitor;
+        return monitor == null ? AdasCanSnapshot.EMPTY : monitor.snapshot();
     }
 
     private void clearDriveModeReadings() {
@@ -25372,6 +25408,8 @@ public class BydDataCollector {
         int previous = driveModePowerLevel;
         driveModePowerLevel = level;
         monitor.setAccOn(level > 0);
+        AdasCanMonitor adas = adasCanMonitor;
+        if (adas != null) adas.setAccOn(level > 0);
         if (level == 0 && previous != 0) clearDriveModeReadings();
     }
 

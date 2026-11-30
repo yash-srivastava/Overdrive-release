@@ -10,6 +10,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 import java.util.function.BooleanSupplier
+import java.util.function.IntSupplier
 import java.util.function.LongSupplier
 
 class AdasCanMonitorTest {
@@ -28,6 +29,9 @@ class AdasCanMonitorTest {
     private var duringAttach: (() -> Unit)? = null
     private val queue = ArrayDeque<Runnable>()
     private var draining = false
+    private var ticks: Runnable? = null
+    private var lamp = 1
+    private var lampReads = 0
 
     private val monitor = AdasCanMonitor(
         reports = { _, keys, attached ->
@@ -45,6 +49,11 @@ class AdasCanMonitorTest {
         },
         tableFor = { _ -> CanReceiveTable(::write, Markers(), logs::add) },
         enabled = BooleanSupplier { switchOn },
+        accLamp = IntSupplier {
+            lampReads++
+            if (lamp == Int.MAX_VALUE) throw IllegalStateException("instrument device gone")
+            lamp
+        },
         clock = LongSupplier { now },
         worker = object : AdasCanMonitor.Worker {
             // One thread: a task posted while another runs waits for it.
@@ -59,9 +68,119 @@ class AdasCanMonitorTest {
                     draining = false
                 }
             }
+
+            override fun startTicks(periodMs: Long, task: Runnable) {
+                assertEquals(1_000L, periodMs)
+                assertNull(ticks)
+                ticks = task
+            }
+
+            override fun stopTicks() {
+                ticks = null
+            }
         },
         log = logs::add,
     )
+
+    @Test
+    fun ticksRunOnlyWhileTheReportsAreOn() {
+        monitor.open(null)
+        assertNull(ticks)
+        monitor.setAccOn(true)
+        assertNotNull(ticks)
+        monitor.setAccOn(true)
+        monitor.setAccOn(false)
+        assertNull(ticks)
+        monitor.tick()
+        assertEquals(listOf("attach 21", "+418/0", "-418/0", "detach"), events)
+    }
+
+    @Test
+    fun theTickReAddsAStalledEntryButNotWhileTheListenerIsDown() {
+        monitor.open(null)
+        monitor.setAccOn(true)
+        for (t in 0L..1_000L step 100) {
+            now = t
+            deliver(frame(0x418, 0, 1, 0))
+        }
+        tickAt(3_000)
+        assertEquals(2, events.size)
+        tickAt(3_001)
+        assertEquals("+418/0", events.last())
+        assertEquals(1, logs.count { it.startsWith("No frames for") })
+
+        attachFails = true
+        client!!.onError()
+        assertEquals("detach", events.last())
+        for (t in 3_100L..12_999L step 500) tickAt(t)
+        assertEquals("detach", events.last())
+        attachFails = false
+        tickAt(13_101)
+        assertEquals("attach 21", events.last())
+        tickAt(15_101)
+        assertEquals("attach 21", events.last())
+        tickAt(15_102)
+        assertEquals("+418/0", events.last())
+        assertEquals(2, logs.count { it.startsWith("No frames for") })
+        assertTrue(logs.none { it.startsWith("Frames resumed") })
+    }
+
+    @Test
+    fun cruiseActiveAgainstAnUnlitLampIsDistrustedAndTheLampIsReadOnlyWhileCruising() {
+        monitor.open(null)
+        monitor.setAccOn(true)
+        lamp = 0
+        for (t in 1_000L..10_000L step 1_000) {
+            now = t
+            deliver(frame(0x32d, 0, 200, 0, 0, 0, 0, 0x40))
+            tickAt(t)
+        }
+        assertEquals(0, lampReads)
+        assertTrue(monitor.snapshot().demoted.isEmpty())
+        monitor.demand("cluster", setOf(AdasCanGroup.ACC))
+
+        lamp = Int.MAX_VALUE
+        for (t in 11_000L..16_000L step 1_000) {
+            now = t
+            deliver(frame(0x32d, 0, 200, 0, 0, 0, 0, 0x40))
+            tickAt(t)
+        }
+        assertTrue(monitor.snapshot().demoted.isEmpty())
+        assertEquals(6, lampReads)
+
+        lamp = 0
+        for (t in 17_000L..21_000L step 1_000) {
+            now = t
+            deliver(frame(0x32d, 0, 200, 0, 0, 0, 0, 0x40))
+            tickAt(t)
+        }
+        assertNull(monitor.snapshot().acc)
+        assertEquals(setOf(AdasCanGroup.ACC), monitor.snapshot().demoted)
+        assertEquals(1, logs.count { it.startsWith("Distrusting CAN ACC") })
+    }
+
+    @Test
+    fun diagnosticsLogEveryMinuteWithRatesAndDemotions() {
+        monitor.open(null)
+        monitor.setAccOn(true)
+        for (i in 0 until 1_200) {
+            now = i * 50L
+            deliver(frame(0x418, 0, 1, 0b0100))
+        }
+        deliver(frame(0x297, 1, 1, 0x01, 0x40, 0x0a))
+        tickAt(59_999)
+        assertTrue(logs.none { it.startsWith("Diagnostics:") })
+        tickAt(60_000)
+        val line = logs.single { it.startsWith("Diagnostics:") }
+        assertEquals("Diagnostics: Hz [297/1=0.0 418/0=20.0]; groups BSD; owned 1; fresh bsd; stalls 0; re-adds 0; demoted none", line)
+        tickAt(61_000)
+        assertEquals(1, logs.count { it.startsWith("Diagnostics:") })
+        monitor.state.demote(AdasCanGroup.SIGN, "test")
+        monitor.demand("scene", setOf(AdasCanGroup.TARGETS))
+        deliver(frame(0x291, 1, 1, 0, 0, 0, 0, 0, 0x09))
+        tickAt(120_000)
+        assertTrue(logs.last(), logs.last().endsWith("demoted SIGN; unknown classes 0x200"))
+    }
 
     @Test
     fun withoutTheIgnitionNothingTouchesTheSdk() {
@@ -70,6 +189,7 @@ class AdasCanMonitorTest {
         assertEquals(0, posts)
         monitor.demand("cluster", setOf(AdasCanGroup.SIGN))
         assertTrue(events.isEmpty())
+        assertNull(ticks)
         assertSame(AdasCanSnapshot.EMPTY, monitor.snapshot())
         assertNull(monitor.blindSpotLevels())
     }
@@ -170,6 +290,116 @@ class AdasCanMonitorTest {
     }
 
     @Test
+    fun anOnChangeBlindSpotIsHeldAndReAddedWhenAnOccupiedStateBringsNoFrame() {
+        monitor.open(null)
+        monitor.setAccOn(true)
+        deliver(frame(0x418, 0, 1, 0b0001))
+        tickAt(3_000)
+        assertTrue(logs.contains("418/0 arrives only on change"))
+        now = 5_000
+        assertEquals(BlindSpotReading(BlindSpotLevels(1, 0), held = true), monitor.blindSpotReading())
+        assertNull(monitor.blindSpotLevels())
+
+        monitor.observeBlindSpotState(1)
+        monitor.observeBlindSpotState(2)
+        tickAt(6_500)
+        assertEquals(1, events.count { it == "+418/0" })
+        monitor.observeBlindSpotState(2)
+        tickAt(6_501)
+        assertEquals(2, events.count { it == "+418/0" })
+        assertEquals(1, logs.count { it == "Blind-spot state occupied with no 418/0 frame for 1.5 s; re-added" })
+
+        now = 7_000
+        monitor.observeBlindSpotState(1)
+        monitor.observeBlindSpotState(2)
+        tickAt(9_000)
+        assertEquals(2, events.count { it == "+418/0" })
+
+        now = 70_000
+        monitor.observeBlindSpotState(1)
+        monitor.observeBlindSpotState(2)
+        now = 70_500
+        deliver(frame(0x418, 0, 1, 0b0100))
+        tickAt(72_000)
+        assertEquals(2, events.count { it == "+418/0" })
+        now = 72_001
+        monitor.observeBlindSpotState(1)
+        monitor.observeBlindSpotState(2)
+        tickAt(73_502)
+        assertEquals(3, events.count { it == "+418/0" })
+
+        now = 80_501
+        assertNull(monitor.blindSpotReading())
+        monitor.setAccOn(false)
+        assertNull(monitor.blindSpotReading())
+    }
+
+    @Test
+    fun aChangeFrameThatPrecedesTheOccupiedStateAnswersIt() {
+        monitor.open(null)
+        monitor.setAccOn(true)
+        deliver(frame(0x418, 0, 1, 0))
+        tickAt(3_000)
+        assertTrue(logs.contains("418/0 arrives only on change"))
+        now = 10_000
+        monitor.observeBlindSpotState(1)
+        now = 10_100
+        deliver(frame(0x418, 0, 1, 0b0001))
+        now = 10_300
+        monitor.observeBlindSpotState(2)
+        tickAt(11_900)
+        tickAt(12_000)
+        assertEquals(1, events.count { it == "+418/0" })
+        assertTrue(logs.none { it.startsWith("Blind-spot state occupied") })
+
+        now = 20_000
+        monitor.observeBlindSpotState(1)
+        now = 20_300
+        monitor.observeBlindSpotState(2)
+        tickAt(21_801)
+        assertEquals(2, events.count { it == "+418/0" })
+    }
+
+    @Test
+    fun readsAreStampedWhenTheyStartAndUnknownReadsAreIgnored() {
+        monitor.open(null)
+        monitor.setAccOn(true)
+        deliver(frame(0x418, 0, 1, 0))
+        tickAt(3_000)
+        // An idle read starts at 10 000, the change frame lands at 10 100 and the read returns at 10 250.
+        now = 10_100
+        deliver(frame(0x418, 0, 1, 0b0001))
+        now = 10_250
+        monitor.observeBlindSpotState(1, 10_000)
+        now = 10_300
+        monitor.observeBlindSpotState(2, 10_300)
+        monitor.observeBlindSpotState(Int.MIN_VALUE, 10_500)
+        monitor.observeBlindSpotState(2, 10_700)
+        tickAt(12_000)
+        tickAt(13_000)
+        assertEquals(1, events.count { it == "+418/0" })
+        assertEquals(BlindSpotLevels(1, 0), monitor.blindSpotReading()!!.levels)
+    }
+
+    @Test
+    fun aPeriodicBlindSpotIsNeverHeldOrEventChecked() {
+        monitor.open(null)
+        monitor.setAccOn(true)
+        for (t in 0L..3_000L step 50) {
+            now = t
+            deliver(frame(0x418, 0, 1, 0b0001))
+        }
+        assertTrue(logs.contains("418/0 arrives every 50 ms"))
+        now = 4_001
+        assertNull(monitor.blindSpotReading())
+        monitor.observeBlindSpotState(1)
+        monitor.observeBlindSpotState(2)
+        tickAt(4_100)
+        tickAt(6_000)
+        assertTrue(logs.none { it.startsWith("Blind-spot state occupied") })
+    }
+
+    @Test
     fun framesOfEntriesItDoesNotOwnAreNeverDecoded() {
         monitor.open(null)
         monitor.setAccOn(true)
@@ -222,6 +452,7 @@ class AdasCanMonitorTest {
         }
         monitor.setAccOn(true)
         assertSame(AdasCanSnapshot.EMPTY, monitor.snapshot())
+        assertNull(ticks)
         assertTrue(markers.isEmpty())
         assertTrue(attachments.isEmpty())
         assertEquals(listOf("attach 21", "+418/0", "-418/0", "detach"), events)
@@ -333,6 +564,11 @@ class AdasCanMonitorTest {
 
     private fun deliver(frame: ByteArray) {
         for (attached in attachments.values.distinct()) attached.onFrame(frame)
+    }
+
+    private fun tickAt(t: Long) {
+        now = t
+        ticks?.run()
     }
 
     private fun write(record: ByteArray): Boolean {
