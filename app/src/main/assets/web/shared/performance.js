@@ -1436,6 +1436,52 @@ BYD.performance = {
         }
     },
     
+    _drawVerticalCrosshair(ctx, x, top, height) {
+        ctx.beginPath();
+        ctx.strokeStyle = this.colors.crosshair;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 4]);
+        ctx.moveTo(x, top);
+        ctx.lineTo(x, top + height);
+        ctx.stroke();
+        ctx.setLineDash([]);
+    },
+
+    _drawHoverPoint(ctx, x, y, color, radius) {
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(x, y, radius + 2, 0, Math.PI * 2);
+        ctx.strokeStyle = this.colors.textStrong;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+    },
+
+    _drawTooltipBackground(ctx, x, y, width, height) {
+        ctx.fillStyle = this.colors.tooltipBg;
+        ctx.strokeStyle = this.colors.tooltipBorder;
+        ctx.lineWidth = 1;
+        this._drawRoundRect(ctx, x, y, width, height, 6);
+        ctx.fill();
+        ctx.stroke();
+    },
+
+    _drawTooltipHeading(ctx, label, x, y) {
+        ctx.fillStyle = this.colors.text;
+        ctx.font = '10px Inter, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(label, x, y);
+    },
+
+    _historyTimeLabel(timestamp) {
+        const date = new Date(timestamp);
+        const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const day = date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+        return day + ' ' + time;
+    },
+
     /**
      * SOTA: Draw crosshair line and tooltip with values at hover position
      */
@@ -1448,14 +1494,7 @@ BYD.performance = {
         const x = padding.left + dataIndex * stepX;
         
         // Draw vertical crosshair line
-        ctx.beginPath();
-        ctx.strokeStyle = this.colors.crosshair;
-        ctx.lineWidth = 1;
-        ctx.setLineDash([4, 4]);
-        ctx.moveTo(x, padding.top);
-        ctx.lineTo(x, padding.top + chartHeight);
-        ctx.stroke();
-        ctx.setLineDash([]);
+        this._drawVerticalCrosshair(ctx, x, padding.top, chartHeight);
         
         // Draw data points on the crosshair
         const tooltipData = [];
@@ -1464,18 +1503,7 @@ BYD.performance = {
                 const value = s.data[dataIndex];
                 const y = padding.top + chartHeight - (value / 100 * chartHeight);
 
-                // Draw highlighted point
-                ctx.beginPath();
-                ctx.arc(x, y, 6, 0, Math.PI * 2);
-                ctx.fillStyle = s.color;
-                ctx.fill();
-
-                // White ring
-                ctx.beginPath();
-                ctx.arc(x, y, 8, 0, Math.PI * 2);
-                ctx.strokeStyle = this.colors.textStrong;
-                ctx.lineWidth = 2;
-                ctx.stroke();
+                this._drawHoverPoint(ctx, x, y, s.color, 6);
 
                 tooltipData.push({ label: s.label, value: value.toFixed(1), color: s.color });
             }
@@ -1504,32 +1532,10 @@ BYD.performance = {
             tooltipX = x - boxWidth - 15;
         }
         
-        // Draw tooltip background
-        ctx.fillStyle = this.colors.tooltipBg;
-        ctx.strokeStyle = this.colors.tooltipBorder;
-        ctx.lineWidth = 1;
-        
-        // Rounded rectangle
-        const radius = 6;
-        ctx.beginPath();
-        ctx.moveTo(tooltipX + radius, y);
-        ctx.lineTo(tooltipX + boxWidth - radius, y);
-        ctx.quadraticCurveTo(tooltipX + boxWidth, y, tooltipX + boxWidth, y + radius);
-        ctx.lineTo(tooltipX + boxWidth, y + boxHeight - radius);
-        ctx.quadraticCurveTo(tooltipX + boxWidth, y + boxHeight, tooltipX + boxWidth - radius, y + boxHeight);
-        ctx.lineTo(tooltipX + radius, y + boxHeight);
-        ctx.quadraticCurveTo(tooltipX, y + boxHeight, tooltipX, y + boxHeight - radius);
-        ctx.lineTo(tooltipX, y + radius);
-        ctx.quadraticCurveTo(tooltipX, y, tooltipX + radius, y);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
+        this._drawTooltipBackground(ctx, tooltipX, y, boxWidth, boxHeight);
         
         // Draw time label
-        ctx.fillStyle = this.colors.text;
-        ctx.font = '10px Inter, sans-serif';
-        ctx.textAlign = 'left';
-        ctx.fillText(timeLabel, tooltipX + boxPadding, y + boxPadding + 10);
+        this._drawTooltipHeading(ctx, timeLabel, tooltipX + boxPadding, y + boxPadding + 10);
 
         // Draw data values
         data.forEach((item, i) => {
@@ -1553,68 +1559,54 @@ BYD.performance = {
         });
     },
     
-    drawLine(ctx, data, color, padding, chartWidth, chartHeight) {
-        if (!data || data.length === 0) return;
-
-        const points = data.length;
-        const stepX = chartWidth / (points - 1);
-
-        // Draw filled area
-        ctx.beginPath();
-        ctx.moveTo(padding.left, padding.top + chartHeight);
-
-        for (let i = 0; i < points; i++) {
-            const x = padding.left + i * stepX;
-            const y = padding.top + chartHeight - (data[i] / 100 * chartHeight);
-
+    // The fill starts at the baseline; the stroke starts at the first sample.
+    _traceSmoothCurve(ctx, count, xAt, yAt, fill) {
+        for (let i = 0; i < count; i++) {
+            const x = xAt(i);
+            const y = yAt(i);
             if (i === 0) {
-                ctx.lineTo(x, y);
+                if (fill) ctx.lineTo(x, y);
+                else ctx.moveTo(x, y);
             } else {
-                // Smooth curve using quadratic bezier
-                const prevX = padding.left + (i - 1) * stepX;
-                const prevY = padding.top + chartHeight - (data[i - 1] / 100 * chartHeight);
-                const cpX = (prevX + x) / 2;
-                ctx.quadraticCurveTo(prevX, prevY, cpX, (prevY + y) / 2);
-                if (i === points - 1) {
-                    ctx.lineTo(x, y);
-                }
+                const prevX = xAt(i - 1);
+                const prevY = yAt(i - 1);
+                ctx.quadraticCurveTo(prevX, prevY, (prevX + x) / 2, (prevY + y) / 2);
+                if (i === count - 1) ctx.lineTo(x, y);
             }
         }
+    },
 
-        ctx.lineTo(padding.left + chartWidth, padding.top + chartHeight);
+    _drawSmoothArea(ctx, count, xAt, yAt, color, padding, chartHeight, endX) {
+        ctx.beginPath();
+        ctx.moveTo(padding.left, padding.top + chartHeight);
+        this._traceSmoothCurve(ctx, count, xAt, yAt, true);
+        ctx.lineTo(endX, padding.top + chartHeight);
         ctx.closePath();
 
-        // Gradient fill
         const gradient = ctx.createLinearGradient(0, padding.top, 0, padding.top + chartHeight);
         gradient.addColorStop(0, color + '40');
         gradient.addColorStop(1, color + '05');
         ctx.fillStyle = gradient;
         ctx.fill();
 
-        // Draw line
         ctx.beginPath();
-        for (let i = 0; i < points; i++) {
-            const x = padding.left + i * stepX;
-            const y = padding.top + chartHeight - (data[i] / 100 * chartHeight);
-
-            if (i === 0) {
-                ctx.moveTo(x, y);
-            } else {
-                const prevX = padding.left + (i - 1) * stepX;
-                const prevY = padding.top + chartHeight - (data[i - 1] / 100 * chartHeight);
-                const cpX = (prevX + x) / 2;
-                ctx.quadraticCurveTo(prevX, prevY, cpX, (prevY + y) / 2);
-                if (i === points - 1) {
-                    ctx.lineTo(x, y);
-                }
-            }
-        }
-
+        this._traceSmoothCurve(ctx, count, xAt, yAt, false);
         ctx.strokeStyle = color;
         ctx.lineWidth = 2;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
         ctx.stroke();
+    },
+
+    drawLine(ctx, data, color, padding, chartWidth, chartHeight) {
+        if (!data || data.length === 0) return;
+
+        const points = data.length;
+        const stepX = chartWidth / (points - 1);
+
+        const xAt = i => padding.left + i * stepX;
+        const yAt = i => padding.top + chartHeight - (data[i] / 100 * chartHeight);
+        this._drawSmoothArea(ctx, points, xAt, yAt, color, padding, chartHeight, padding.left + chartWidth);
 
         // Draw current value dot
         const lastX = padding.left + chartWidth;
@@ -2114,36 +2106,6 @@ BYD.performance = {
     },
     
     /**
-     * Draw charging regions as highlighted background areas
-     */
-    drawChargingRegions(ctx, history, padding, chartWidth, chartHeight, timeStart, timeRange) {
-        let inCharging = false;
-        let chargingStartX = 0;
-        
-        history.forEach((point, i) => {
-            const x = padding.left + ((point.t - timeStart) / timeRange) * chartWidth;
-            
-            if (point.charging && !inCharging) {
-                // Charging started
-                inCharging = true;
-                chargingStartX = x;
-            } else if (!point.charging && inCharging) {
-                // Charging ended - draw region
-                inCharging = false;
-                ctx.fillStyle = 'rgba(14, 165, 233, 0.1)';
-                ctx.fillRect(chargingStartX, padding.top, x - chargingStartX, chartHeight);
-            }
-        });
-        
-        // Handle case where still charging at end
-        if (inCharging) {
-            const endX = padding.left + chartWidth;
-            ctx.fillStyle = 'rgba(14, 165, 233, 0.1)';
-            ctx.fillRect(chargingStartX, padding.top, endX - chargingStartX, chartHeight);
-        }
-    },
-    
-    /**
      * Draw SOC line with gradient fill
      */
     drawSocLine(ctx, history, padding, chartWidth, chartHeight, timeStart, timeRange, minSoc, maxSoc, width) {
@@ -2151,70 +2113,12 @@ BYD.performance = {
         
         const socRange = maxSoc - minSoc;
         
-        // Build path
-        ctx.beginPath();
-        ctx.moveTo(padding.left, padding.top + chartHeight);
-        
-        history.forEach((point, i) => {
-            const x = padding.left + ((point.t - timeStart) / timeRange) * chartWidth;
-            const y = padding.top + chartHeight - ((point.soc - minSoc) / socRange * chartHeight);
-            
-            if (i === 0) {
-                ctx.lineTo(x, y);
-            } else {
-                // Smooth curve
-                const prevPoint = history[i - 1];
-                const prevX = padding.left + ((prevPoint.t - timeStart) / timeRange) * chartWidth;
-                const prevY = padding.top + chartHeight - ((prevPoint.soc - minSoc) / socRange * chartHeight);
-                const cpX = (prevX + x) / 2;
-                ctx.quadraticCurveTo(prevX, prevY, cpX, (prevY + y) / 2);
-                
-                if (i === history.length - 1) {
-                    ctx.lineTo(x, y);
-                }
-            }
-        });
-        
-        // Close path for fill
+        const xAt = i => padding.left + ((history[i].t - timeStart) / timeRange) * chartWidth;
+        const yAt = i => padding.top + chartHeight - ((history[i].soc - minSoc) / socRange * chartHeight);
         const lastPoint = history[history.length - 1];
-        const lastX = padding.left + ((lastPoint.t - timeStart) / timeRange) * chartWidth;
-        ctx.lineTo(lastX, padding.top + chartHeight);
-        ctx.closePath();
-        
-        // Gradient fill
-        const gradient = ctx.createLinearGradient(0, padding.top, 0, padding.top + chartHeight);
-        gradient.addColorStop(0, this.colors.soc + '40');
-        gradient.addColorStop(1, this.colors.soc + '05');
-        ctx.fillStyle = gradient;
-        ctx.fill();
-        
-        // Draw line
-        ctx.beginPath();
-        history.forEach((point, i) => {
-            const x = padding.left + ((point.t - timeStart) / timeRange) * chartWidth;
-            const y = padding.top + chartHeight - ((point.soc - minSoc) / socRange * chartHeight);
-            
-            if (i === 0) {
-                ctx.moveTo(x, y);
-            } else {
-                const prevPoint = history[i - 1];
-                const prevX = padding.left + ((prevPoint.t - timeStart) / timeRange) * chartWidth;
-                const prevY = padding.top + chartHeight - ((prevPoint.soc - minSoc) / socRange * chartHeight);
-                const cpX = (prevX + x) / 2;
-                ctx.quadraticCurveTo(prevX, prevY, cpX, (prevY + y) / 2);
-                
-                if (i === history.length - 1) {
-                    ctx.lineTo(x, y);
-                }
-            }
-        });
-        
-        ctx.strokeStyle = this.colors.soc;
-        ctx.lineWidth = 2;
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.stroke();
-        
+        const lastX = xAt(history.length - 1);
+        this._drawSmoothArea(ctx, history.length, xAt, yAt, this.colors.soc, padding, chartHeight, lastX);
+
         // Draw current value dot
         const lastY = padding.top + chartHeight - ((lastPoint.soc - minSoc) / socRange * chartHeight);
         
@@ -2280,41 +2184,21 @@ BYD.performance = {
         const y = padding.top + chartHeight - ((point.soc - minSoc) / socRange * chartHeight);
         
         // Draw vertical crosshair line
-        ctx.beginPath();
-        ctx.strokeStyle = this.colors.crosshair;
-        ctx.lineWidth = 1;
-        ctx.setLineDash([4, 4]);
-        ctx.moveTo(x, padding.top);
-        ctx.lineTo(x, padding.top + chartHeight);
-        ctx.stroke();
-        ctx.setLineDash([]);
+        this._drawVerticalCrosshair(ctx, x, padding.top, chartHeight);
         
-        // Draw highlighted point
-        ctx.beginPath();
-        ctx.arc(x, y, 7, 0, Math.PI * 2);
-        ctx.fillStyle = this.colors.soc;
-        ctx.fill();
-        
-        // White ring
-        ctx.beginPath();
-        ctx.arc(x, y, 9, 0, Math.PI * 2);
-        ctx.strokeStyle = this.colors.textStrong;
-        ctx.lineWidth = 2;
-        ctx.stroke();
+        this._drawHoverPoint(ctx, x, y, this.colors.soc, 7);
 
         // Format time
-        const date = new Date(point.t);
-        const timeStr = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        const dateStr = date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+        const timeLabel = this._historyTimeLabel(point.t);
         
         // Draw tooltip
-        this.drawSocTooltipBox(ctx, x, y, point, timeStr, dateStr, width, padding, chartWidth);
+        this.drawSocTooltipBox(ctx, x, y, point, timeLabel, width, padding);
     },
     
     /**
      * Draw SOC tooltip box with detailed info
      */
-    drawSocTooltipBox(ctx, x, y, point, timeStr, dateStr, canvasWidth, padding, chartWidth) {
+    drawSocTooltipBox(ctx, x, y, point, timeLabel, canvasWidth, padding) {
         const boxPadding = 10;
         const lineHeight = 16;
         const boxWidth = 130;
@@ -2336,32 +2220,10 @@ BYD.performance = {
             tooltipY = padding.top + 10;
         }
         
-        // Draw tooltip background
-        ctx.fillStyle = this.colors.tooltipBg;
-        ctx.strokeStyle = this.colors.tooltipBorder;
-        ctx.lineWidth = 1;
-        
-        // Rounded rectangle
-        const radius = 6;
-        ctx.beginPath();
-        ctx.moveTo(tooltipX + radius, tooltipY);
-        ctx.lineTo(tooltipX + boxWidth - radius, tooltipY);
-        ctx.quadraticCurveTo(tooltipX + boxWidth, tooltipY, tooltipX + boxWidth, tooltipY + radius);
-        ctx.lineTo(tooltipX + boxWidth, tooltipY + boxHeight - radius);
-        ctx.quadraticCurveTo(tooltipX + boxWidth, tooltipY + boxHeight, tooltipX + boxWidth - radius, tooltipY + boxHeight);
-        ctx.lineTo(tooltipX + radius, tooltipY + boxHeight);
-        ctx.quadraticCurveTo(tooltipX, tooltipY + boxHeight, tooltipX, tooltipY + boxHeight - radius);
-        ctx.lineTo(tooltipX, tooltipY + radius);
-        ctx.quadraticCurveTo(tooltipX, tooltipY, tooltipX + radius, tooltipY);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
+        this._drawTooltipBackground(ctx, tooltipX, tooltipY, boxWidth, boxHeight);
         
         // Draw date/time
-        ctx.fillStyle = this.colors.text;
-        ctx.font = '10px Inter, sans-serif';
-        ctx.textAlign = 'left';
-        ctx.fillText(dateStr + ' ' + timeStr, tooltipX + boxPadding, tooltipY + boxPadding + 10);
+        this._drawTooltipHeading(ctx, timeLabel, tooltipX + boxPadding, tooltipY + boxPadding + 10);
         
         // SOC value
         ctx.fillStyle = this.colors.soc;
@@ -2556,32 +2418,60 @@ BYD.performance = {
         }
     },
 
+    _prepareBatteryChart(type) {
+        const id = type + 'Chart';
+        const canvas = document.getElementById(id);
+        if (!canvas) return null;
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) {
+            this._scheduleVisibilityRender(id, type);
+            return null;
+        }
+        const chart = this.charts[type] = this.createChart(id, type);
+        if (!chart) return null;
+        chart.ctx.clearRect(0, 0, chart.width, chart.height);
+        return chart;
+    },
+
+    _drawBatteryGrid(ctx, padding, width, height, min, range, first, max, step, format) {
+        ctx.strokeStyle = this.colors.grid;
+        ctx.lineWidth = 1;
+        for (let value = first; value <= max; value += step) {
+            const y = padding.top + height - ((value - min) / range) * height;
+            ctx.beginPath(); ctx.moveTo(padding.left, y); ctx.lineTo(width - padding.right, y); ctx.stroke();
+            ctx.fillStyle = this.colors.text;
+            ctx.font = '11px Inter';
+            ctx.textAlign = 'right';
+            ctx.fillText(format(value), padding.left - 6, y + 4);
+        }
+    },
+
+    _drawBatteryTimeLabels(ctx, padding, chartWidth, height, timeStart, timeEnd, timeRange, hours) {
+        const labels = this.getTimeLabels(timeStart, timeEnd, hours);
+        ctx.fillStyle = this.colors.text;
+        ctx.font = '11px Inter';
+        ctx.textAlign = 'center';
+        labels.forEach(label => {
+            const x = padding.left + ((label.time - timeStart) / timeRange) * chartWidth;
+            ctx.fillText(label.text, x, height - 6);
+        });
+    },
+
+    _thermalSeries() {
+        return [
+            { key: 'high', color: '#ef4444' },
+            { key: 'low', color: '#22c55e' },
+            { key: 'avg', color: '#3b82f6' }
+        ];
+    },
+
     renderVoltageChart() {
         const d = this.batteryHealthData;
         if (!d || !d.voltageHistory || d.voltageHistory.length < 2) return;
+        const chart = this._prepareBatteryChart('voltage');
+        if (!chart) return;
+        const { ctx, width: W, height: H } = chart;
 
-        const canvas = document.getElementById('voltageChart');
-        if (!canvas) return;
-
-        // Skip rendering if canvas is not visible (mobile: below fold)
-        const rect = canvas.getBoundingClientRect();
-        if (rect.width === 0 || rect.height === 0) {
-            // Schedule re-render when visible
-            this._scheduleVisibilityRender('voltageChart', 'voltage');
-            return;
-        }
-
-        // Re-create chart to get correct dimensions
-        this.charts.voltage = this.createChart('voltageChart', 'voltage');
-        if (!this.charts.voltage) return;
-
-        const ctx = this.charts.voltage.ctx;
-        const W = this.charts.voltage.width;
-        const H = this.charts.voltage.height;
-
-        ctx.clearRect(0, 0, W, H);
-
-        // Filter data to this chart's own time range
         const cutoff = Date.now() - this.batteryTimeRange * 3600 * 1000;
         const history = d.voltageHistory.filter(p => p.t >= cutoff);
         if (history.length < 2) return;
@@ -2603,17 +2493,7 @@ BYD.performance = {
         if (minV > 10.5) minV = 10.5;
         const vRange = maxV - minV || 1;
 
-        // Grid
-        ctx.strokeStyle = this.colors.grid;
-        ctx.lineWidth = 1;
-        for (let v = Math.ceil(minV); v <= maxV; v += 0.5) {
-            const y = padding.top + cH - ((v - minV) / vRange) * cH;
-            ctx.beginPath(); ctx.moveTo(padding.left, y); ctx.lineTo(W - padding.right, y); ctx.stroke();
-            ctx.fillStyle = this.colors.text;
-            ctx.font = '11px Inter';
-            ctx.textAlign = 'right';
-            ctx.fillText(v.toFixed(1) + 'V', padding.left - 6, y + 4);
-        }
+        this._drawBatteryGrid(ctx, padding, W, cH, minV, vRange, Math.ceil(minV), maxV, 0.5, v => v.toFixed(1) + 'V');
 
         // Warning threshold
         const warnY = padding.top + cH - ((11.5 - minV) / vRange) * cH;
@@ -2623,7 +2503,7 @@ BYD.performance = {
         ctx.setLineDash([]);
 
         // Charging regions
-        this.drawChargingHighlight(ctx, history, padding, cW, cH, timeStart, timeRange);
+        this.drawChargingRegions(ctx, history, padding, cW, cH, timeStart, timeRange);
 
         // Voltage line
         ctx.strokeStyle = '#fbbf24';
@@ -2636,15 +2516,7 @@ BYD.performance = {
         });
         ctx.stroke();
 
-        // Time labels
-        const labels = this.getTimeLabels(timeStart, timeEnd, this.batteryTimeRange);
-        ctx.fillStyle = this.colors.text;
-        ctx.font = '11px Inter';
-        ctx.textAlign = 'center';
-        labels.forEach(l => {
-            const x = padding.left + ((l.time - timeStart) / timeRange) * cW;
-            ctx.fillText(l.text, x, H - 6);
-        });
+        this._drawBatteryTimeLabels(ctx, padding, cW, H, timeStart, timeEnd, timeRange, this.batteryTimeRange);
 
         // Crosshair tooltip (same pattern as SOC chart)
         if (this.tooltip.visible && this.tooltip.chartId === 'voltage') {
@@ -2655,28 +2527,10 @@ BYD.performance = {
     renderThermalChart() {
         const d = this.batteryHealthData;
         if (!d || !d.thermalHistory || d.thermalHistory.length < 2) return;
+        const chart = this._prepareBatteryChart('thermal');
+        if (!chart) return;
+        const { ctx, width: W, height: H } = chart;
 
-        const canvas = document.getElementById('thermalChart');
-        if (!canvas) return;
-
-        // Skip rendering if canvas is not visible (mobile: below fold)
-        const rect = canvas.getBoundingClientRect();
-        if (rect.width === 0 || rect.height === 0) {
-            this._scheduleVisibilityRender('thermalChart', 'thermal');
-            return;
-        }
-
-        // Re-create chart to get correct dimensions
-        this.charts.thermal = this.createChart('thermalChart', 'thermal');
-        if (!this.charts.thermal) return;
-
-        const ctx = this.charts.thermal.ctx;
-        const W = this.charts.thermal.width;
-        const H = this.charts.thermal.height;
-
-        ctx.clearRect(0, 0, W, H);
-
-        // Filter data to this chart's own time range
         const cutoff = Date.now() - this.healthTimeRange * 3600 * 1000;
         const history = d.thermalHistory.filter(p => p.t >= cutoff);
         if (history.length < 2) return;
@@ -2702,27 +2556,13 @@ BYD.performance = {
         maxT = Math.ceil(maxT / 5) * 5 + 5;
         const tRange = maxT - minT || 1;
 
-        // Grid
-        ctx.strokeStyle = this.colors.grid;
-        ctx.lineWidth = 1;
-        for (let t = Math.ceil(minT / 5) * 5; t <= maxT; t += 5) {
-            const y = padding.top + cH - ((t - minT) / tRange) * cH;
-            ctx.beginPath(); ctx.moveTo(padding.left, y); ctx.lineTo(W - padding.right, y); ctx.stroke();
-            ctx.fillStyle = this.colors.text;
-            ctx.font = '11px Inter';
-            ctx.textAlign = 'right';
-            ctx.fillText(t + '°C', padding.left - 6, y + 4);
-        }
+        this._drawBatteryGrid(ctx, padding, W, cH, minT, tRange, Math.ceil(minT / 5) * 5, maxT, 5, t => t + '°C');
 
         // Charging regions (background highlight)
-        this.drawChargingHighlight(ctx, history, padding, cW, cH, timeStart, timeRange);
+        this.drawChargingRegions(ctx, history, padding, cW, cH, timeStart, timeRange);
 
         // Draw lines: high (red), low (green), avg (blue)
-        const series = [
-            { key: 'high', color: '#ef4444' },
-            { key: 'low', color: '#22c55e' },
-            { key: 'avg', color: '#3b82f6' }
-        ];
+        const series = this._thermalSeries();
 
         series.forEach(s => {
             ctx.strokeStyle = s.color;
@@ -2738,15 +2578,7 @@ BYD.performance = {
             ctx.stroke();
         });
 
-        // Time labels
-        const labels = this.getTimeLabels(timeStart, timeEnd, this.healthTimeRange);
-        ctx.fillStyle = this.colors.text;
-        ctx.font = '11px Inter';
-        ctx.textAlign = 'center';
-        labels.forEach(l => {
-            const x = padding.left + ((l.time - timeStart) / timeRange) * cW;
-            ctx.fillText(l.text, x, H - 6);
-        });
+        this._drawBatteryTimeLabels(ctx, padding, cW, H, timeStart, timeEnd, timeRange, this.healthTimeRange);
 
         // Crosshair tooltip (same pattern as SOC chart)
         if (this.tooltip.visible && this.tooltip.chartId === 'thermal') {
@@ -2765,30 +2597,12 @@ BYD.performance = {
         const y = padding.top + cH - ((point.voltage - minV) / vRange) * cH;
 
         // Vertical crosshair
-        ctx.beginPath();
-        ctx.strokeStyle = this.colors.crosshair;
-        ctx.lineWidth = 1;
-        ctx.setLineDash([4, 4]);
-        ctx.moveTo(x, padding.top);
-        ctx.lineTo(x, padding.top + cH);
-        ctx.stroke();
-        ctx.setLineDash([]);
+        this._drawVerticalCrosshair(ctx, x, padding.top, cH);
 
-        // Highlighted dot
-        ctx.beginPath();
-        ctx.arc(x, y, 7, 0, Math.PI * 2);
-        ctx.fillStyle = '#fbbf24';
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(x, y, 9, 0, Math.PI * 2);
-        ctx.strokeStyle = this.colors.textStrong;
-        ctx.lineWidth = 2;
-        ctx.stroke();
+        this._drawHoverPoint(ctx, x, y, '#fbbf24', 7);
 
         // Tooltip box
-        const date = new Date(point.t);
-        const timeStr = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        const dateStr = date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+        const timeLabel = this._historyTimeLabel(point.t);
         const boxPadding = 10;
         const lineHeight = 16;
         const boxWidth = 130;
@@ -2799,17 +2613,9 @@ BYD.performance = {
         if (tooltipX + boxWidth > width - padding.right) tooltipX = x - boxWidth - 15;
         let tooltipY = Math.max(padding.top + 10, y - boxHeight / 2);
 
-        ctx.fillStyle = this.colors.tooltipBg;
-        ctx.strokeStyle = this.colors.tooltipBorder;
-        ctx.lineWidth = 1;
-        this._drawRoundRect(ctx, tooltipX, tooltipY, boxWidth, boxHeight, 6);
-        ctx.fill();
-        ctx.stroke();
+        this._drawTooltipBackground(ctx, tooltipX, tooltipY, boxWidth, boxHeight);
 
-        ctx.fillStyle = this.colors.text;
-        ctx.font = '10px Inter, sans-serif';
-        ctx.textAlign = 'left';
-        ctx.fillText(dateStr + ' ' + timeStr, tooltipX + boxPadding, tooltipY + boxPadding + 10);
+        this._drawTooltipHeading(ctx, timeLabel, tooltipX + boxPadding, tooltipY + boxPadding + 10);
 
         ctx.fillStyle = '#fbbf24';
         ctx.font = 'bold 16px JetBrains Mono, monospace';
@@ -2837,39 +2643,18 @@ BYD.performance = {
         const x = padding.left + ((point.t - timeStart) / timeRange) * cW;
 
         // Vertical crosshair
-        ctx.beginPath();
-        ctx.strokeStyle = this.colors.crosshair;
-        ctx.lineWidth = 1;
-        ctx.setLineDash([4, 4]);
-        ctx.moveTo(x, padding.top);
-        ctx.lineTo(x, padding.top + cH);
-        ctx.stroke();
-        ctx.setLineDash([]);
+        this._drawVerticalCrosshair(ctx, x, padding.top, cH);
 
         // Dots on each line
-        const series = [
-            { key: 'high', color: '#ef4444' },
-            { key: 'low', color: '#22c55e' },
-            { key: 'avg', color: '#3b82f6' }
-        ];
+        const series = this._thermalSeries();
         series.forEach(s => {
             if (point[s.key] == null) return;
             const y = padding.top + cH - ((point[s.key] - minT) / tRange) * cH;
-            ctx.beginPath();
-            ctx.arc(x, y, 5, 0, Math.PI * 2);
-            ctx.fillStyle = s.color;
-            ctx.fill();
-            ctx.beginPath();
-            ctx.arc(x, y, 7, 0, Math.PI * 2);
-            ctx.strokeStyle = this.colors.textStrong;
-            ctx.lineWidth = 2;
-            ctx.stroke();
+            this._drawHoverPoint(ctx, x, y, s.color, 5);
         });
 
         // Tooltip box
-        const date = new Date(point.t);
-        const timeStr = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        const dateStr = date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+        const timeLabel = this._historyTimeLabel(point.t);
         const boxPadding = 10;
         const lineHeight = 16;
         const boxWidth = 140;
@@ -2884,17 +2669,9 @@ BYD.performance = {
         if (tooltipX + boxWidth > width - padding.right) tooltipX = x - boxWidth - 15;
         let tooltipY = padding.top + 10;
 
-        ctx.fillStyle = this.colors.tooltipBg;
-        ctx.strokeStyle = this.colors.tooltipBorder;
-        ctx.lineWidth = 1;
-        this._drawRoundRect(ctx, tooltipX, tooltipY, boxWidth, boxHeight, 6);
-        ctx.fill();
-        ctx.stroke();
+        this._drawTooltipBackground(ctx, tooltipX, tooltipY, boxWidth, boxHeight);
 
-        ctx.fillStyle = this.colors.text;
-        ctx.font = '10px Inter, sans-serif';
-        ctx.textAlign = 'left';
-        ctx.fillText(dateStr + ' ' + timeStr, tooltipX + boxPadding, tooltipY + boxPadding + 10);
+        this._drawTooltipHeading(ctx, timeLabel, tooltipX + boxPadding, tooltipY + boxPadding + 10);
 
         let yOff = 28;
         if (point.high != null) {
@@ -2943,7 +2720,7 @@ BYD.performance = {
      * Draw charging regions as highlighted background areas on any chart.
      * Expects history points to have a `charging` boolean field.
      */
-    drawChargingHighlight(ctx, history, padding, chartWidth, chartHeight, timeStart, timeRange) {
+    drawChargingRegions(ctx, history, padding, chartWidth, chartHeight, timeStart, timeRange) {
         let inCharging = false;
         let startX = 0;
 
