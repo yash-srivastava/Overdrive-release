@@ -61,7 +61,7 @@ public final class CabinAudioWebSocket {
             session.handshake(websocketKey, upgradedInput);
             if (!ACTIVE.compareAndSet(null, session)) {
                 session.failAndClose(
-                        "Another cabin listener is already active", 1013);
+                        Messages.get("communicate.availability.listener_busy_reason"), 1013);
                 return;
             }
             session.run();
@@ -130,7 +130,8 @@ public final class CabinAudioWebSocket {
                             settings,
                             false);
             if (!availability.ready) {
-                failAndClose(availability.reason, 1008);
+                failAndClose(
+                        RemoteCommunicationApiHandler.availabilityReason(availability), 1008);
                 return;
             }
 
@@ -146,27 +147,27 @@ public final class CabinAudioWebSocket {
             while (!stopRequested && !socket.isClosed()) {
                 long now = System.currentTimeMillis();
                 if (VehicleCommunicationSafety.isCarKnownOff()) {
-                    stopReason = "The car is off, so cabin listening is unavailable";
+                    stopReason = Messages.get("communicate.listener_car_off");
                     break;
                 }
                 if (!talkPaused
                         && !readySent
                         && now - awaitingPcmSince >= FIRST_PCM_TIMEOUT_MS) {
-                    failAndClose("The cabin microphone did not start", 1011);
+                    failAndClose(Messages.get("communicate.listener_mic_not_started"), 1011);
                     break;
                 }
                 if (!talkPaused
                         && readySent
                         && now - lastPcmAt >= PCM_INACTIVITY_MS) {
                     failAndClose(
-                            "The cabin microphone stream became inactive", 1011);
+                            Messages.get("communicate.listener_mic_inactive"), 1011);
                     break;
                 }
                 if (!talkPaused
                         && readySent
                         && now - lastSendProgressAt >= CLIENT_STALL_TIMEOUT_MS) {
-                    stopReason = "The cabin audio client stopped receiving data";
-                    logger.warn(stopReason);
+                    stopReason = Messages.get("communicate.listener_client_stalled");
+                    logger.warn("The cabin audio client stopped receiving data");
                     requestStop(stopReason);
                     try { socket.close(); } catch (Throwable ignored) {}
                     break;
@@ -285,7 +286,7 @@ public final class CabinAudioWebSocket {
                         sendJson(new JSONObject()
                                 .put("type", paused ? "paused" : "resumed")
                                 .put("reason",
-                                        paused ? "Push-to-talk active" : ""));
+                                        paused ? Messages.get("communicate.listener_ptt_active") : ""));
                         lastSendProgressAt = System.currentTimeMillis();
                         continue;
                     }
@@ -310,7 +311,7 @@ public final class CabinAudioWebSocket {
                         break;
                     }
                 } catch (Throwable error) {
-                    requestStop("Cabin audio connection was lost");
+                    requestStop(Messages.get("communicate.listener_connection_lost"));
                     break;
                 } finally {
                     if (frame != null) pool.offer(frame);

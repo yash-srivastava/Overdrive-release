@@ -14,6 +14,7 @@ import com.overdrive.app.monitor.ChargingStateData;
 import com.overdrive.app.monitor.DrivingRangeData;
 import com.overdrive.app.monitor.SocHistoryDatabase;
 import com.overdrive.app.monitor.VehicleDataMonitor;
+import com.overdrive.app.server.Messages;
 import com.overdrive.app.trips.TripAnalyticsManager;
 import com.overdrive.app.trips.TripConfig;
 import com.overdrive.app.util.AnalyticsResponses;
@@ -1254,7 +1255,7 @@ public class ChargingApiHandler {
                 TariffManager.RepriceIntent intent;
                 synchronized (mgr) {
                     if (!mgr.update(id, b)) {
-                        return errorResponse("Could not save tariff", 500);
+                        return errorResponse(Messages.get("errors.charging_tariff_save_failed"), 500);
                     }
                     intent = mgr.pendingRepriceIntent(id);
                 }
@@ -1277,7 +1278,7 @@ public class ChargingApiHandler {
             if (lat == 0 && lng == 0) {
                 // Without a position the profile could never match a charge, so
                 // refuse rather than silently creating a dead entry at (0,0).
-                return errorResponse("No location available — wait for a GPS fix or pass lat/lng", 400);
+                return errorResponse(Messages.get("errors.charging_tariff_no_location"), 400);
             }
 
             ChargingConfig cfg = manager.getConfig();
@@ -1294,7 +1295,7 @@ public class ChargingApiHandler {
                         b.optDouble("dcRate", 0),
                         b.optString("currency", fallbackCurrency));
                 if (p == null) {
-                    return errorResponse("Could not save tariff", 500);
+                    return errorResponse(Messages.get("errors.charging_tariff_save_failed"), 500);
                 }
                 intent = mgr.pendingRepriceIntent(p.getId());
             }
@@ -1309,7 +1310,8 @@ public class ChargingApiHandler {
             return response;
         } catch (Exception e) {
             logger.error("Error saving tariff", e);
-            return errorResponse("Failed to save tariff: " + e.getMessage(), 400);
+            return errorResponse(
+                    Messages.get("errors.charging_tariff_save_failed_with_detail", e.getMessage()), 400);
         }
     }
 
@@ -1322,7 +1324,7 @@ public class ChargingApiHandler {
             TariffManager.RepriceIntent intent;
             synchronized (mgr) {
                 if (!mgr.remove(id)) {
-                    return errorResponse("Could not save tariff", 500);
+                    return errorResponse(Messages.get("errors.charging_tariff_save_failed"), 500);
                 }
                 intent = mgr.pendingRepriceIntent("");
             }
@@ -1352,7 +1354,7 @@ public class ChargingApiHandler {
             TariffManager.RepriceIntent intent;
             synchronized (mgr) {
                 if (!mgr.setDefault(id)) {
-                    return errorResponse("Could not save tariff", 500);
+                    return errorResponse(Messages.get("errors.charging_tariff_save_failed"), 500);
                 }
                 intent = mgr.pendingRepriceIntent("");
             }
@@ -1389,27 +1391,28 @@ public class ChargingApiHandler {
         double dc = b.has("dcRate") ? b.optDouble("dcRate", -1) : -1;
 
         if (b.has("acRate") && (Double.isNaN(ac) || ac < 0 || ac >= 100000)) {
-            return "AC rate must be between 0 and 100000";
+            return Messages.get("errors.charging_tariff_ac_rate_range");
         }
         if (b.has("dcRate") && (Double.isNaN(dc) || dc < 0 || dc >= 100000)) {
-            return "DC rate must be between 0 and 100000";
+            return Messages.get("errors.charging_tariff_dc_rate_range");
         }
         if (isCreate && !(ac > 0) && !(dc > 0)) {
-            return "Enter an AC or DC rate";
+            return Messages.get("errors.charging_tariff_rate_required");
         }
         // A complete zero-rate update can be rejected without reading state.
         // Partial updates are validated against the fresh durable profile by
         // TariffManager.update() under the config lock.
         if (!isCreate && b.has("acRate") && b.has("dcRate")
                 && !(ac > 0) && !(dc > 0)) {
-            return "Enter an AC or DC rate";
+            return Messages.get("errors.charging_tariff_rate_required");
         }
 
         if (b.has("radiusM")) {
             int r = b.optInt("radiusM", -1);
             if (r < TariffProfile.MIN_RADIUS_M || r > TariffProfile.MAX_RADIUS_M) {
-                return "Radius must be between " + TariffProfile.MIN_RADIUS_M
-                        + " and " + TariffProfile.MAX_RADIUS_M + " m";
+                return Messages.get("errors.charging_tariff_radius_range",
+                        String.valueOf(TariffProfile.MIN_RADIUS_M),
+                        String.valueOf(TariffProfile.MAX_RADIUS_M));
             }
         }
         // Validate each coordinate that was SUPPLIED. optDouble yields NaN for a
@@ -1418,14 +1421,14 @@ public class ChargingApiHandler {
         // would be accepted and produce a tariff that can never match.
         if (b.has("lat")) {
             double lat = b.optDouble("lat", Double.NaN);
-            if (Double.isNaN(lat) || lat < -90 || lat > 90) return "Latitude out of range";
+            if (Double.isNaN(lat) || lat < -90 || lat > 90) return Messages.get("errors.charging_tariff_latitude_range");
         }
         if (b.has("lng")) {
             double lng = b.optDouble("lng", Double.NaN);
-            if (Double.isNaN(lng) || lng < -180 || lng > 180) return "Longitude out of range";
+            if (Double.isNaN(lng) || lng < -180 || lng > 180) return Messages.get("errors.charging_tariff_longitude_range");
         }
         if (b.has("label") && b.optString("label", "").length() > 48) {
-            return "Label is too long";
+            return Messages.get("errors.charging_tariff_label_too_long");
         }
         return null;
     }
@@ -1482,7 +1485,7 @@ public class ChargingApiHandler {
         }
         return new RepriceOutcome(
                 0, "failed", false, false,
-                "Tariff was saved, but history repricing could not be queued");
+                Messages.get("errors.charging_tariff_reprice_queue_failed"));
     }
 
     static void appendRepricing(

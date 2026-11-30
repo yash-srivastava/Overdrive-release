@@ -68,9 +68,9 @@ public final class RemoteCommunicationApiHandler {
             boolean saved = RemoteCommunicationSettings.update(
                     null, null, null, true);
             RemoteCommunicationWebSocket.stopActive(
-                    "Remote communication was emergency-disabled in the car");
+                    Messages.get("communicate.stopped_emergency_disabled"));
             CabinAudioWebSocket.stopActive(
-                    "Remote communication was emergency-disabled in the car");
+                    Messages.get("communicate.stopped_emergency_disabled"));
             RemoteVoiceController.stop();
             CabinAudioController.stop();
             MessageOverlayController.dismiss();
@@ -172,20 +172,20 @@ public final class RemoteCommunicationApiHandler {
                 voice, level, levelOverride, messages, emergency, listener);
         if (Boolean.TRUE.equals(emergency)) {
             RemoteCommunicationWebSocket.stopActive(
-                    "Remote communication was emergency-disabled in the car");
+                    Messages.get("communicate.stopped_emergency_disabled"));
             CabinAudioWebSocket.stopActive(
-                    "Remote communication was emergency-disabled in the car");
+                    Messages.get("communicate.stopped_emergency_disabled"));
             RemoteVoiceController.stop();
             CabinAudioController.stop();
             MessageOverlayController.dismiss();
         }
         if (!saved) {
-            sendFailure(out, 500, "Could not save remote communication settings");
+            sendFailure(out, 500, Messages.get("communicate.settings_save_failed"));
             return;
         }
         if (Boolean.FALSE.equals(voice)) {
             RemoteCommunicationWebSocket.stopActive(
-                    "Remote voice was disabled in the car settings");
+                    Messages.get("communicate.stopped_voice_disabled"));
             RemoteVoiceController.stop();
         }
         if (Boolean.FALSE.equals(messages)) {
@@ -193,7 +193,7 @@ public final class RemoteCommunicationApiHandler {
         }
         if (Boolean.FALSE.equals(listener)) {
             CabinAudioWebSocket.stopActive(
-                    "Cabin listening was disabled in the car settings");
+                    Messages.get("communicate.stopped_listener_disabled"));
             CabinAudioController.stop();
         }
         sendSettings(out);
@@ -291,10 +291,10 @@ public final class RemoteCommunicationApiHandler {
         response.put(readyKey, availability.ready);
         response.put(prefix + "State", availability.code);
         response.put(prefix + "Reason",
-                availability.ready ? JSONObject.NULL : availability.reason);
+                availability.ready ? JSONObject.NULL : availabilityReason(availability));
         response.put(prefix + "Guidance",
                 availability.guidance.isEmpty()
-                        ? JSONObject.NULL : availability.guidance);
+                        ? JSONObject.NULL : availabilityGuidance(availability));
     }
 
     private static void sendAvailabilityFailure(
@@ -306,8 +306,24 @@ public final class RemoteCommunicationApiHandler {
                 .put("success", false)
                 .put("status", "failed")
                 .put("code", availability.code)
-                .put("reason", availability.reason)
-                .put("guidance", availability.guidance)
+                .put("reason", availabilityReason(availability))
+                .put("guidance", availabilityGuidance(availability))
                 .toString());
+    }
+
+    /** Display text for an availability result, keyed by its stable code. The policy keeps
+     *  English so it stays Android-free; an unknown code falls back to that English. */
+    static String availabilityReason(RemoteCommunicationAvailability.Result availability) {
+        if (availability.reason.isEmpty()) return availability.reason;
+        String key = "communicate.availability." + availability.code + "_reason";
+        String text = Messages.get(key);
+        return key.equals(text) ? availability.reason : text;
+    }
+
+    static String availabilityGuidance(RemoteCommunicationAvailability.Result availability) {
+        if (availability.guidance.isEmpty()) return availability.guidance;
+        String key = "communicate.availability." + availability.code + "_guidance";
+        String text = Messages.get(key, Messages.get("communicate.settings_path"));
+        return key.equals(text) ? availability.guidance : text;
     }
 }

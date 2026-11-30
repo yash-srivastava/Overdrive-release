@@ -48,7 +48,8 @@ public final class RemoteCommunicationWebSocket {
         try {
             session.handshake(websocketKey, upgradedInput);
             if (!ACTIVE.compareAndSet(null, session)) {
-                session.failAndClose("Another talk session is already active", 1013);
+                session.failAndClose(
+                        Messages.get("communicate.availability.busy_reason"), 1013);
                 return;
             }
             session.run();
@@ -106,7 +107,8 @@ public final class RemoteCommunicationWebSocket {
                             false,
                             overlay);
             if (!availability.ready) {
-                failAndClose(availability.reason, 1008);
+                failAndClose(
+                        RemoteCommunicationApiHandler.availabilityReason(availability), 1008);
                 return;
             }
 
@@ -142,8 +144,8 @@ public final class RemoteCommunicationWebSocket {
             while (!stopRequested && !socket.isClosed()) {
                 long now = System.currentTimeMillis();
                 if (VehicleCommunicationSafety.isCarKnownOff()) {
-                    stopReason = RemoteCommunicationAvailability.voice(
-                            true, settings, false, null).reason;
+                    stopReason = RemoteCommunicationApiHandler.availabilityReason(
+                            RemoteCommunicationAvailability.voice(true, settings, false, null));
                     break;
                 }
                 if (RemoteCommunicationPolicy.shouldStopForLimit(now - startedAt)) {
@@ -152,7 +154,7 @@ public final class RemoteCommunicationWebSocket {
                     break;
                 }
                 if (RemoteCommunicationPolicy.shouldStopForInactivity(now - lastAudioAt)) {
-                    stopReason = "Audio stream became inactive";
+                    stopReason = Messages.get("communicate.talk_audio_inactive");
                     break;
                 }
 
@@ -250,12 +252,12 @@ public final class RemoteCommunicationWebSocket {
                 String format = command.optString("format", "");
                 if (sampleRate != RemoteCommunicationPolicy.PCM_SAMPLE_RATE_HZ
                         || !"pcm_s16le".equals(format)) {
-                    failAndClose("Unsupported browser audio format", 1003);
+                    failAndClose(Messages.get("communicate.talk_unsupported_format"), 1003);
                     return false;
                 }
                 return true;
             }
-            failAndClose("Talk session did not start in time", 1008);
+            failAndClose(Messages.get("communicate.talk_start_timeout"), 1008);
             return false;
         }
 
@@ -269,7 +271,7 @@ public final class RemoteCommunicationWebSocket {
                 } else if (control.startsWith("DIAG:")) {
                     logger.info("Receiver " + control.substring(5));
                 } else if ("STOP".equals(control)) {
-                    requestStop("Stopped in the car");
+                    requestStop(Messages.get("communicate.talk_stopped_in_car"));
                 }
             } catch (Throwable ignored) {}
         }

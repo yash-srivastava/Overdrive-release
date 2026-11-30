@@ -91,7 +91,8 @@ public final class QuickControlsApiHandler {
         JSONArray in = req.optJSONArray("buttons");
         if (in == null) in = new JSONArray();
         if (in.length() > MAX_BUTTONS) {
-            HttpResponse.sendJsonError(out, "Too many buttons (max " + MAX_BUTTONS + ")");
+            HttpResponse.sendJsonError(out,
+                    Messages.get("errors.quick_controls_too_many_with_max", String.valueOf(MAX_BUTTONS)));
             return true;
         }
 
@@ -110,7 +111,7 @@ public final class QuickControlsApiHandler {
             // means a disabled gate can't leave a live-looking button that always fails.
             if (containsShell(action, MAX_ACTION_DEPTH) && !UnifiedConfigManager.isKeymapAdvancedAllowed()) {
                 HttpResponse.sendJsonError(out,
-                        "Shell actions require the advanced key-mapping option to be enabled");
+                        Messages.get("errors.quick_controls_shell_needs_advanced"));
                 return true;
             }
             JSONObject o = new JSONObject();
@@ -141,7 +142,7 @@ public final class QuickControlsApiHandler {
         if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_quick_controls"), out)) return true;
         boolean ok = UnifiedConfigManager.setQuickControls(section);
         if (!ok) {
-            HttpResponse.sendJsonError(out, "Failed to persist quick controls");
+            HttpResponse.sendJsonError(out, Messages.get("errors.quick_controls_persist_failed"));
             return true;
         }
         logger.info("quick-controls saved: " + clean.length() + " button(s)");
@@ -203,7 +204,7 @@ public final class QuickControlsApiHandler {
         JSONObject result;
         try {
             if (!KeymapApiHandler.stepUpForAction(action,
-                    label.isEmpty() ? "a quick control" : label, out)) return true;
+                    label.isEmpty() ? Messages.get("stepup.a_quick_control") : label, out)) return true;
             result = KeymapApiHandler.runBoundAction(action);
         } catch (Exception e) {
             logger.warn("quick-control " + id + " failed: " + e.getMessage());
