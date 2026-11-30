@@ -59,19 +59,23 @@ public class GpuPipelineConfig {
     // perceived quality, so H.264 columns are ~1.5× the H.265 column.
     public enum RecordingQuality {
         // ~7.5 MB/min @ H.265, archival multi-day SD lifespan
-        ECONOMY (1_000_000,  1_500_000),
+        ECONOMY (1_000_000,  1_500_000, "Economy"),
         // ~15 MB/min @ H.265, daily driver default
-        STANDARD(2_000_000,  3_000_000),
+        STANDARD(2_000_000,  3_000_000, "Standard"),
         // ~30 MB/min @ H.265, fine textures readable
-        HIGH    (4_000_000,  6_000_000),
+        HIGH    (4_000_000,  6_000_000, "High"),
         // ~45 MB/min @ H.265, evidence-grade
-        PREMIUM (6_000_000,  9_000_000),
+        PREMIUM (6_000_000,  9_000_000, "Premium"),
         // ~75 MB/min @ H.265, hardware ceiling
-        MAX     (10_000_000, 15_000_000);
+        MAX     (10_000_000, 15_000_000, "Max");
 
         public final int bitrateH265;
         public final int bitrateH264;
-        RecordingQuality(int bitrateH265, int bitrateH264) {
+        /** Shown in the web quality picker (qualityOptionsByFps). */
+        public final String displayName;
+
+        RecordingQuality(int bitrateH265, int bitrateH264, String displayName) {
+            this.displayName = displayName;
             this.bitrateH265 = bitrateH265;
             this.bitrateH264 = bitrateH264;
         }
