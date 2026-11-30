@@ -8472,12 +8472,22 @@ public class StorageManager {
      *                   categories.
      */
     private long getDirectoriesTotalSize(String category, List<File> dirs, String namePrefix) {
+        return scanCategoryStats(category, dirs, namePrefix).sizeBytes;
+    }
+
+    /**
+     * Count bytes with the auxiliary-inclusive prefix gate, but count clips only
+     * under the strict primary prefix (e.g. dvr_ clips contribute bytes, not count).
+     * Both results deduplicate regular files by name, in directory order.
+     */
+    private CategoryStats scanCategoryStats(String category, List<File> dirs, String namePrefix) {
         String primaryExt = primaryExtensionForCategory(category);
         String[] sidecarExts = sidecarExtensionsForCategory(category);
         String[] partialExts = partialExtensionsForCategory(category);
         String[] auxPrefixes = auxiliaryPrefixesForCategory(category);
 
         long size = 0;
+        int count = 0;
         Set<String> seen = new HashSet<>();
         for (File dir : dirs) {
             if (dir == null || !RemovableStorageFs.exists(dir) || !RemovableStorageFs.isDirectory(dir)) continue;
@@ -8509,9 +8519,12 @@ public class StorageManager {
                 if (length < 0) continue;
                 if (!seen.add(name)) continue;
                 size += length;
+                if (isPrimary && (namePrefix == null || name.startsWith(namePrefix))) {
+                    count++;
+                }
             }
         }
-        return size;
+        return new CategoryStats(size, count);
     }
 
     /**
@@ -9102,15 +9115,10 @@ public class StorageManager {
             return getDirectoriesTotalSize(category,
                 internalScopedDirs(getReapableDirs(category)), namePrefixForCategory(category));
         }
-        // trips keeps getTripsSize(): DB-backed, exact, and maintained by the reaper.
-        switch (category) {
-            case "recordings":   return getRecordingsSizeUncached();
-            case "surveillance": return getSurveillanceSizeUncached();
-            case "proximity":    return getProximitySizeUncached();
-            case "trips":        return getTripsSize();   // DB-cached — avoids the FUSE walk
-            default:             return getDirectoriesTotalSize(category,
-                getReapableDirs(category), namePrefixForCategory(category));
-        }
+        // Trips keeps its DB-backed aggregate outside internal fallback.
+        if ("trips".equals(category)) return getTripsSize();
+        return getDirectoriesTotalSize(category, getReapableDirs(category),
+                namePrefixForCategory(category));
     }
 
     /** The byte limit to enforce for a category right now — the effective (configured
@@ -9580,13 +9588,12 @@ public class StorageManager {
      *
      * <p>Stale entries are returned as-is: the regular getters elsewhere on this
      * response already kick the stale-while-revalidate refresh for the categories they
-     * read. Note {@link #markStale} backdates the timestamp (index 1) and never writes
-     * a negative size, so a present entry always has a usable figure.
+     * read. Invalidation backdates the timestamp without discarding the size.
      */
     private long peekCachedCategorySize(String category) {
         synchronized (categoryStatCacheLock) {
-            long[] e = cachedCategorySize.get(category);
-            return (e != null && e[0] >= 0) ? e[0] : -1L;
+            CategoryStats stats = cachedCategoryStats.get(category);
+            return (stats != null && stats.sizeBytes >= 0) ? stats.sizeBytes : -1L;
         }
     }
 
@@ -9650,85 +9657,33 @@ public class StorageManager {
     
     // ==================== Storage Stats ====================
     
-    // ==================== CATEGORY SIZE/COUNT TTL CACHE ====================
-    //
-    // WHY (perf): getDirectoriesTotalSize is an UNCACHED
-    // full directory walk — listFiles() plus a per-entry isFile() and
-    // length() for every file in every reapable dir of the category. Every
-    // recording carries sidecars (.mp4 + .json + .srt), so a 500-clip library
-    // is ~1500 stat()s per walk. On the emulated/FUSE volumes these paths live
-    // on (INTERNAL_BASE_DIR is /storage/emulated/0/Overdrive, and the daemon
-    // runs as UID 2000), every one of those stats is an IPC round-trip through
-    // the FUSE bridge.
-    //
-    // Two callers hit these on a timer:
-    //   1. QualitySettingsApiHandler's storage card — the web UI polls it on a
-    //      10s interval (recording.js + surveillance.js reloadConfig).
-    //   2. The 30s periodic cleanup tick's over-limit snapshot.
-    // That is a sustained metadata load on the same dentry/inode cache the
-    // package manager uses to read APK/dex/oat pages during app launch, which
-    // is why it degrades WHOLE-SYSTEM responsiveness rather than just the app.
-    //
-    // The cache is deliberately conservative, in three ways:
-    //
-    //   a) READ-ONLY CALLERS ONLY. The reaper must never act on a stale size —
-    //      it would under- or over-delete. scopedSizeForCategory() therefore
-    //      calls the *Uncached() variants below, preserving byte-exact reap
-    //      behaviour. Only the reporting getters are cached.
-    //   b) TTL ABOVE THE POLL CADENCE. This was 5s, chosen to sit BELOW the 10s
-    //      UI poll so "each tick still gets a fresh walk" — which meant the
-    //      steady-state poll missed 100% of the time and the cache only ever
-    //      absorbed bursts. On a large library that is a full re-walk of every
-    //      reapable dir 6×/min for as long as a settings page is open, which is
-    //      the "settings page is slow with lots of recordings" report. It is now
-    //      15s, so the poll hits; freshness comes from (c), not from the TTL.
-    //   c) EXPLICIT INVALIDATION — this is what actually guarantees correctness.
-    //      invalidateCategorySizeCache() is called on clip finalize (onFileSaved)
-    //      and on reap, so a just-written or just-deleted clip is reflected on
-    //      the very next poll regardless of TTL.
-    //   d) ONE WALK PER REFRESH. A miss on either the size or the count fills
-    //      BOTH caches from a single traversal (refreshCategoryStats), so the
-    //      4-value storage response costs 2 walks instead of 4.
-    //
-    // LOCKING: a dedicated monitor, and it is NEVER held across the directory
-    // walk. Deliberately NOT `synchronized(this)`:
-    //
-    //   - The StorageManager monitor is also taken by saveConfig() and by the
-    //     trips size/count caches, and those DO hold it across a full FUSE walk
-    //     (pre-existing). Joining that domain would mean invalidation from the
-    //     clip-finalize path could block behind an unrelated multi-hundred-ms
-    //     walk. That path is GpuSegmentFinalizer, which runs at
-    //     THREAD_PRIORITY_BACKGROUND (nice +10), while the walk holder can be a
-    //     request thread — i.e. a priority inversion stalling clip finalize.
-    //   - Holding any lock across the walk also serialises concurrent readers of
-    //     DIFFERENT categories behind each other for no benefit.
-    //
-    // So: take the lock only to read the cache, release it, walk unlocked, then
-    // take it again to publish. Two threads racing the same cold category may
-    // both walk once — harmless (idempotent, read-only) and strictly better than
-    // holding a lock across FUSE I/O. Last writer wins; both values are equally
-    // fresh.
-    // TTL sits ABOVE the 10s UI poll cadence deliberately. It used to be 5s,
-    // which guaranteed a MISS on every steady-state poll (10s > 5s) — the
-    // cache only ever absorbed bursts, so a large library re-walked the whole
-    // dir set 6×/min for as long as a settings page stayed open. That is the
-    // reported "settings page is slow when there are lots of recordings".
-    // 15s means the poll normally hits; correctness is preserved by the
-    // explicit invalidation below (clip finalize + reap), which is what
-    // actually guarantees freshness — not the TTL.
+    // Reporting only: enforcement uses measureScopedSize, not this cache.
+    // TTL exceeds the 10s UI poll; invalidation marks entries stale on save/reap.
+    // One scan publishes both figures. Never hold the cache lock across FUSE I/O
+    // or use the StorageManager monitor (also held during config/trip operations).
     private static final long CATEGORY_STAT_CACHE_MS = 15_000;
     private final Object categoryStatCacheLock = new Object();
-    private final java.util.Map<String, long[]> cachedCategorySize =
-            new java.util.HashMap<>();   // category -> {sizeBytes, atMs}
-    private final java.util.Map<String, long[]> cachedCategoryCount =
-            new java.util.HashMap<>();   // category -> {count, atMs}
+
+    private static final class CategoryStats {
+        final long sizeBytes;
+        final int count;
+        // Read/written only under categoryStatCacheLock after publication.
+        long atMs;
+
+        CategoryStats(long sizeBytes, int count) {
+            this.sizeBytes = sizeBytes;
+            this.count = count;
+        }
+    }
+
+    private final java.util.Map<String, CategoryStats> cachedCategoryStats = new java.util.HashMap<>();
 
     private long categorySizeCached(String category) {
-        return categoryStatCached(category, cachedCategorySize, 0);
+        return categoryStatCached(category).sizeBytes;
     }
 
     private int categoryCountCached(String category) {
-        return (int) categoryStatCached(category, cachedCategoryCount, 1);
+        return categoryStatCached(category).count;
     }
 
     // ---------------- STALE-WHILE-REVALIDATE ----------------
@@ -9739,48 +9694,18 @@ public class StorageManager {
     private final java.util.Set<String> refreshInFlight = new java.util.HashSet<>();
 
     /**
-     * Read a category stat, NEVER blocking on a directory walk once we have any
-     * previous value for it.
-     *
-     * <p>WHY: this feeds the /api/settings/storage reporting path only, which
-     * both settings pages fetch on load and re-poll every 10s. A fresh walk is
-     * O(files) FUSE stats — on a large library that is what made the settings
-     * page take seconds to become usable, because the HTTP response (and with it
-     * the storage slider, the SD/USB buttons and everything the page awaited
-     * behind it) sat on the walk.
-     *
-     * <p>Semantics:
-     * <ul>
-     *   <li>Fresh value (within TTL) → return it.
-     *   <li>Stale value → return the stale number IMMEDIATELY and kick a
-     *       background refresh. The next poll (10s later, or the client's
-     *       post-save refresh) shows the updated figure. The number is a usage
-     *       readout that is already only as fresh as the last walk, so showing it
-     *       one poll late is a far better trade than blocking the page.
-     *   <li>NO value at all (first call after boot) → walk synchronously, since
-     *       returning a fabricated 0 would render "0 B used" as if authoritative.
-     * </ul>
-     *
-     * <p>Enforcement is unaffected: the reaper reads the *Uncached() variants
-     * (see scopedSizeForCategory), so it never acts on a stale or absent figure.
-     *
-     * @param idx 0 for the size cache, 1 for the count cache — the index into
-     *            refreshCategoryStats()'s {size, count} result.
+     * Fresh entries return immediately; stale entries return their previous value
+     * and schedule one background refresh per category. Cold reads walk inline
+     * under a per-category gate rather than invent a zero usage figure.
      */
-    private long categoryStatCached(String category,
-                                    java.util.Map<String, long[]> cache, int idx) {
-        // MONOTONIC clock for TTL age. These head units correct the RTC from
-        // NTP/GPS after boot; with wall-clock timestamps a BACKWARD jump makes
-        // (now - stamp) negative, which reads as "fresh" and can latch a stale
-        // figure until wall-clock catches back up. elapsedRealtime never goes
-        // backwards. markStale()'s 0 sentinel still works: elapsedRealtime is
-        // always > 0 after boot, so 0 always reads as older than the TTL.
+    private CategoryStats categoryStatCached(String category) {
+        // Monotonic age: RTC corrections must not extend the TTL.
         long now = statClockMs();
         synchronized (categoryStatCacheLock) {
-            long[] e = cache.get(category);
-            if (e != null && e[0] >= 0) {
-                if ((now - e[1]) < CATEGORY_STAT_CACHE_MS) {
-                    return e[0];                    // fresh
+            CategoryStats e = cachedCategoryStats.get(category);
+            if (e != null) {
+                if ((now - e.atMs) < CATEGORY_STAT_CACHE_MS) {
+                    return e;
                 }
                 // Stale: serve it now, refresh behind the response. add() returns
                 // false when a refresh for this category is already running, which
@@ -9805,7 +9730,7 @@ public class StorageManager {
                         if (!started) refreshInFlight.remove(category);
                     }
                 }
-                return e[0];
+                return e;
             }
         }
         // Cold: no prior value for this category — must walk inline rather than
@@ -9822,10 +9747,10 @@ public class StorageManager {
             // Re-check: a walk that completed while we waited on the gate has
             // already published, so use it instead of walking again.
             synchronized (categoryStatCacheLock) {
-                long[] e = cache.get(category);
-                if (e != null && e[0] >= 0) return e[0];
+                CategoryStats e = cachedCategoryStats.get(category);
+                if (e != null) return e;
             }
-            return refreshCategoryStats(category)[idx];
+            return refreshCategoryStats(category);
         }
     }
 
@@ -9843,21 +9768,7 @@ public class StorageManager {
         }
     }
 
-    /**
-     * Walk {@code category} on a background thread and publish both caches.
-     * Caller must hold {@link #categoryStatCacheLock} and have just inserted
-     * {@code category} into {@link #refreshInFlight}.
-     *
-     * <p>Detached thread rather than a pooled executor to match the idiom used
-     * by the storage POST path's cleanup kick; these are short-lived and bounded
-     * to ONE per category at a time by {@link #refreshInFlight}.
-     *
-     * <p>Rate: a refresh is only ever started by a READ, and the only periodic
-     * reader is the 10s UI poll, so the ceiling is one walk per category per
-     * poll — the same cadence as before this change, except now it happens
-     * BEHIND the response instead of inside it. There is no self-sustaining loop:
-     * nothing here schedules the next refresh.
-     */
+    /** Caller holds the cache lock and has added category to refreshInFlight. */
     private void kickCategoryStatRefresh(String category) {
         Thread t = new Thread(() -> {
             try {
@@ -9878,149 +9789,40 @@ public class StorageManager {
         t.start();
     }
 
-    /**
-     * ONE directory walk that produces both the byte total and the file count
-     * for {@code category}, publishing both caches.
-     *
-     * <p>WHY: /api/settings/storage reads size AND count for two categories
-     * (QualitySettingsApiHandler.sendStorageSettings), and the two accessors
-     * used to walk independently — 4 full traversals of the same dirs per
-     * request, each re-listing every directory and re-stat'ing every file.
-     * Sharing one traversal halves the syscall load for free. Same collapse
-     * ExternalStorageCleaner.refreshWalkIfStale already does for its four CDR
-     * accessors.
-     *
-     * <p>The two figures use DIFFERENT prefix gates, exactly as the two
-     * original methods did — do not "unify" them:
-     * <ul>
-     *   <li>size sums primary + sidecar + partial files under the
-     *       aux-inclusive gate ({@code cam*} plus {@code dvr_}/{@code replay_}
-     *       /{@code thumb_}), matching {@link #getDirectoriesTotalSize} and,
-     *       critically, what the reaper actually frees.
-     *   <li>count counts only primary-extension files under the STRICT
-     *       {@code startsWith(namePrefix)} gate. So OEM {@code dvr_} and
-     *       {@code replay_} clips contribute bytes but not to
-     *       {@code recordingsCount} — preserving the number the UI has always
-     *       shown.
-     * </ul>
-     * Dedupe is by filename across dirs so a clip mirrored on internal + SD
-     * isn't double-counted; a shared {@code seen} set is safe because a
-     * sidecar's name never collides with its {@code .mp4}.
-     *
-     * @return {sizeBytes, count}
-     */
-    private long[] refreshCategoryStats(String category) {
-        // Sampled BEFORE the walk so a clip-finalize/reap landing mid-walk is
-        // detected at publish time — see the publish block at the end.
+    /** Scan outside the cache lock; publish both values with one freshness stamp. */
+    private CategoryStats refreshCategoryStats(String category) {
         final long seqAtStart;
         synchronized (categoryStatCacheLock) {
             seqAtStart = statInvalidationSeq;
         }
-        String primaryExt = primaryExtensionForCategory(category);
-        String[] sidecarExts = sidecarExtensionsForCategory(category);
-        String[] partialExts = partialExtensionsForCategory(category);
-        String[] auxPrefixes = auxiliaryPrefixesForCategory(category);
-        String namePrefix = namePrefixForCategory(category);
-
-        long size = 0;
-        int count = 0;
-        Set<String> seen = new HashSet<>();
-        for (File dir : getReapableDirs(category)) {
-            if (dir == null || !RemovableStorageFs.exists(dir) || !RemovableStorageFs.isDirectory(dir)) continue;
-            File[] files = RemovableStorageFs.listFiles(dir);
-            if (files == null) {
-                files = listFilesViaShell(dir);
-            }
-            if (files == null) continue;
-            for (File f : files) {
-                String name = f.getName();
-                if (namePrefix != null
-                        && !nameMatchesCategoryPrefix(name, namePrefix, auxPrefixes)) continue;
-
-                boolean isPrimary = name.endsWith(primaryExt);
-                boolean isSidecar = false;
-                boolean isPartial = false;
-                if (!isPrimary) {
-                    for (String ext : sidecarExts) {
-                        if (name.endsWith(ext)) { isSidecar = true; break; }
-                    }
-                }
-                if (!isPrimary && !isSidecar) {
-                    for (String ext : partialExts) {
-                        if (name.endsWith(ext)) { isPartial = true; break; }
-                    }
-                }
-                if (!isPrimary && !isSidecar && !isPartial) continue;
-                long length = regularFileLength(f);
-                if (length < 0) continue;
-                if (!seen.add(name)) continue;
-                size += length;
-                // STRICT prefix gate for the count — see the javadoc. The gate
-                // above is aux-inclusive (needed for byte parity with the
-                // reaper); the count uses a bare startsWith, so
-                // re-test here rather than reusing that result.
-                if (isPrimary
-                        && (namePrefix == null || name.startsWith(namePrefix))) {
-                    count++;
-                }
-            }
-        }
-
-        long at = statClockMs();   // monotonic — see categoryStatCached
+        CategoryStats stats = scanCategoryStats(category, getReapableDirs(category),
+                namePrefixForCategory(category));
+        long at = statClockMs();
         synchronized (categoryStatCacheLock) {
-            // Publish only if no invalidation landed while we were walking.
-            // invalidateCategorySizeCache() bumps this counter; if it changed,
-            // our figures already predate a clip-finalize or a reap, so we
-            // publish the VALUE but leave the timestamp stale (0) so the next
-            // read serves this best-effort number immediately AND schedules a
-            // fresh walk. Previously the in-flight walk clobbered the
-            // invalidation outright, latching a pre-mutation figure for a full
-            // TTL — tolerable when the TTL was the freshness mechanism, but not
-            // now that invalidation is.
-            boolean superseded = (statInvalidationSeq != seqAtStart);
-            long stamp = superseded ? 0L : at;
-            cachedCategorySize.put(category, new long[]{size, stamp});
-            cachedCategoryCount.put(category, new long[]{count, stamp});
+            // Invalidation during the scan must not make the old result look fresh.
+            stats.atMs = statInvalidationSeq != seqAtStart ? 0L : at;
+            cachedCategoryStats.put(category, stats);
         }
-        return new long[]{size, count};
+        return stats;
     }
 
     /**
-     * Drop the cached size/count for a category (or all categories when
-     * {@code category} is null) so the next reporting read re-walks. Called
-     * whenever this process adds or removes a file in a reapable dir, so the
-     * storage card never shows a figure that predates a just-finished clip or
-     * a just-completed reap.
-     *
-     * <p>Cheap and safe to call redundantly — it only rewrites entry timestamps,
-     * and it never blocks on I/O (the walk is done outside this lock), so it is
-     * safe to call from the encoder's finalize path.
-     *
-     * <p>Marks entries STALE (backdates their timestamp) rather than REMOVING
-     * them. That distinction matters now that the reporting getters are
-     * stale-while-revalidate: a removed entry is the "cold" case, which is the
-     * one path that still walks INLINE on the HTTP request thread. Since this is
-     * called on every finalized clip (~2 min) and every reap, deleting entries
-     * would drop the settings page back onto a blocking walk over and over. A
-     * backdated entry instead serves the last known figure immediately and
-     * triggers the background refresh — the user sees the updated number on the
-     * next 10s poll (or the client's post-save refresh ~1s after Apply).
-     *
-     * <p>Note this cannot fully prevent a stale publish: a walk already in flight
-     * when the invalidation lands will still publish its (now slightly stale)
-     * result afterwards. Bounded by CATEGORY_STAT_CACHE_MS and only ever affects
-     * the reported figure — never reap enforcement, which reads uncached.
+     * Mark a category (or all categories) stale after a save/reap. Keep the last
+     * values so the next reporting read refreshes asynchronously, not on the HTTP
+     * thread. The generation also marks an in-flight scan stale on publication.
+     * No filesystem I/O is done while holding this lock.
      */
     public void invalidateCategorySizeCache(String category) {
         bumpPool(category);
         synchronized (categoryStatCacheLock) {
             statInvalidationSeq++;   // makes any in-flight walk publish as stale
             if (category == null) {
-                markAllStale(cachedCategorySize);
-                markAllStale(cachedCategoryCount);
+                for (CategoryStats stats : cachedCategoryStats.values()) {
+                    stats.atMs = 0L;
+                }
             } else {
-                markStale(cachedCategorySize.get(category));
-                markStale(cachedCategoryCount.get(category));
+                CategoryStats stats = cachedCategoryStats.get(category);
+                if (stats != null) stats.atMs = 0L;
             }
         }
     }
@@ -10048,17 +9850,6 @@ public class StorageManager {
      *  walk's own publish. Guarded by {@link #categoryStatCacheLock}. */
     private long statInvalidationSeq = 0L;
 
-    /** Backdate one cache entry past the TTL so the next read revalidates.
-     *  Caller holds {@link #categoryStatCacheLock}. Null-safe (nothing cached
-     *  yet → the next read takes the cold path and walks, as it should). */
-    private static void markStale(long[] entry) {
-        if (entry != null) entry[1] = 0L;
-    }
-
-    private static void markAllStale(java.util.Map<String, long[]> cache) {
-        for (long[] e : cache.values()) markStale(e);
-    }
-
     /**
      * Get current size of recordings across all locations (active dir, the
      * inactive internal/SD-card mirror, and legacy app-files paths).
@@ -10067,7 +9858,7 @@ public class StorageManager {
      * report 800 MB used while the limit is 500 MB and cleanup never fires.
      *
      * <p>Reporting path: {@value #CATEGORY_STAT_CACHE_MS}ms TTL-cached. The
-     * reaper uses {@link #getRecordingsSizeUncached()}.
+     * reaper uses {@link #measureScopedSize(String)}.
      */
     public long getRecordingsSize() {
         return categorySizeCached("recordings");
@@ -10079,21 +9870,6 @@ public class StorageManager {
      */
     public long getSurveillanceSize() {
         return categorySizeCached("surveillance");
-    }
-
-    // Uncached variants — for the reap/enforcement path, which must measure the
-    // filesystem as it is RIGHT NOW. Never route the periodic cleanup or
-    // ensureSpace through the cached getters above.
-    private long getRecordingsSizeUncached() {
-        return getDirectoriesTotalSize("recordings", getReapableDirs("recordings"), namePrefixForCategory("recordings"));
-    }
-
-    private long getSurveillanceSizeUncached() {
-        return getDirectoriesTotalSize("surveillance", getReapableDirs("surveillance"), namePrefixForCategory("surveillance"));
-    }
-
-    private long getProximitySizeUncached() {
-        return getDirectoriesTotalSize("proximity", getReapableDirs("proximity"), namePrefixForCategory("proximity"));
     }
 
     /**
@@ -11556,10 +11332,8 @@ public class StorageManager {
         }
 
         if (deletedCount > 0) {
-            // Files were removed: drop the reporting size/count TTL cache so the
-            // storage card shows the freed space immediately. The reaper itself
-            // reads the uncached variants (see scopedSizeForCategory), so this
-            // only affects what the UI reports — never enforcement.
+            // Mark reporting stats stale after deletion; enforcement still reads
+            // through scopedSizeForCategory, independently of this cache.
             invalidateCategorySizeCache(null);
             logInfo("Cleanup complete: deleted " + deletedCount + " files (" + formatSize(deletedSize) + ")"
                 + (reapedFromInactive ? " — including orphan/legacy locations" : "")

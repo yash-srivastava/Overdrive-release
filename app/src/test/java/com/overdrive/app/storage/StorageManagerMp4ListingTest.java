@@ -9,9 +9,12 @@ import org.junit.Test;
 
 import java.io.File;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 
 public class StorageManagerMp4ListingTest {
@@ -84,6 +87,38 @@ public class StorageManagerMp4ListingTest {
         assertFalse(result.complete);
         assertEquals(0, result.files.length);
         assertTrue("bounded listing took " + elapsedMs + "ms", elapsedMs < 1_000L);
+    }
+
+    @Test
+    public void categoryStatsKeepByteAndCountGatesSeparate() throws Exception {
+        Path first = Files.createTempDirectory("stats-first");
+        Path mirror = Files.createTempDirectory("stats-mirror");
+        Files.write(first.resolve("cam_a.mp4"), new byte[10]);
+        Files.write(first.resolve("cam_a.json"), new byte[2]);
+        Files.write(first.resolve("dvr_b.mp4"), new byte[3]);
+        Files.write(first.resolve("proximity_c.mp4.tmp"), new byte[4]);
+        Files.write(first.resolve("event_other.mp4"), new byte[100]);
+        Files.createDirectory(first.resolve("cam_dir.mp4"));
+        Files.write(mirror.resolve("cam_a.mp4"), new byte[50]);
+        Files.write(mirror.resolve("cam_d.mp4"), new byte[5]);
+
+        StorageManager manager = allocateWithoutConstructor();
+        List<File> roots = Arrays.asList(first.toFile(), mirror.toFile());
+        Method scan = StorageManager.class.getDeclaredMethod("scanCategoryStats",
+                String.class, List.class, String.class);
+        scan.setAccessible(true);
+        Object stats = scan.invoke(manager, "recordings", roots, "cam");
+        Field size = stats.getClass().getDeclaredField("sizeBytes");
+        Field count = stats.getClass().getDeclaredField("count");
+        size.setAccessible(true);
+        count.setAccessible(true);
+        assertEquals(24L, size.getLong(stats));
+        assertEquals(2, count.getInt(stats));
+
+        Method uncached = StorageManager.class.getDeclaredMethod("getDirectoriesTotalSize",
+                String.class, List.class, String.class);
+        uncached.setAccessible(true);
+        assertEquals(24L, ((Long) uncached.invoke(manager, "recordings", roots, "cam")).longValue());
     }
 
     private static StorageManager allocateWithoutConstructor() throws Exception {
