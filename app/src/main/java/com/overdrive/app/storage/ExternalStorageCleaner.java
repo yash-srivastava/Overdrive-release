@@ -1,5 +1,6 @@
 package com.overdrive.app.storage;
 
+import com.overdrive.app.server.Messages;
 import com.overdrive.app.storage.removable.RemovableStorageFs;
 import com.overdrive.app.util.RecordingSizeFormatter;
 
@@ -969,18 +970,20 @@ public class ExternalStorageCleaner {
      */
     public CleanupResult ensureReservedSpace() {
         synchronized (cleanupLock) {
-            if (sdFormatPaused.get()) return new CleanupResult("Cleanup paused for SD format");
+            if (sdFormatPaused.get()) {
+                return new CleanupResult(Messages.get("errors.external_storage_cleanup_paused_sd_format"));
+            }
             if (!enabled) {
-                return new CleanupResult("Cleanup not enabled");
+                return new CleanupResult(Messages.get("errors.external_storage_cleanup_not_enabled"));
             }
             
             if (sdCardPath == null || cdrPath == null) {
                 discoverPaths();
                 if (sdCardPath == null) {
-                    return new CleanupResult("No SD card found");
+                    return new CleanupResult(Messages.get("errors.external_storage_no_sd_card"));
                 }
                 if (cdrPath == null) {
-                    return new CleanupResult("No CDR directory found");
+                    return new CleanupResult(Messages.get("errors.external_storage_no_cdr_directory"));
                 }
             }
             
@@ -1015,15 +1018,17 @@ public class ExternalStorageCleaner {
      */
     public CleanupResult forceCleanup(long bytesToFree) {
         synchronized (cleanupLock) {
-            if (sdFormatPaused.get()) return new CleanupResult("Cleanup paused for SD format");
+            if (sdFormatPaused.get()) {
+                return new CleanupResult(Messages.get("errors.external_storage_cleanup_paused_sd_format"));
+            }
             if (!enabled) {
-                return new CleanupResult("External storage cleanup is disabled");
+                return new CleanupResult(Messages.get("errors.external_storage_force_cleanup_disabled"));
             }
 
             if (sdCardPath == null || cdrPath == null) {
                 discoverPaths();
                 if (cdrPath == null) {
-                    return new CleanupResult("No CDR directory found");
+                    return new CleanupResult(Messages.get("errors.external_storage_no_cdr_directory"));
                 }
             }
 
@@ -1046,7 +1051,7 @@ public class ExternalStorageCleaner {
         List<File> files = getCdrVideoFiles();
         
         if (files.isEmpty()) {
-            return new CleanupResult("No CDR files found");
+            return new CleanupResult(Messages.get("errors.external_storage_no_cdr_files"));
         }
         
         // Sort oldest first
