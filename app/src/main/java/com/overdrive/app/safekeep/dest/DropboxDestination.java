@@ -2,6 +2,7 @@ package com.overdrive.app.safekeep.dest;
 
 import com.overdrive.app.safekeep.SafeKeepSecrets;
 import com.overdrive.app.safekeep.auth.OAuthTokens;
+import com.overdrive.app.server.Messages;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -194,9 +195,9 @@ final class DropboxDestination implements Destination {
 
     private static DestError mapError(String ctx, Response r, String body) {
         if (r.code() == 409 && (body.contains("not_found") || body.contains("closed"))) {
-            return new DestError(DestError.Kind.SESSION_GONE, ctx + ": session expired", 409, 0);
+            return new DestError(DestError.Kind.SESSION_GONE, Messages.get("errors.safekeep_session_expired", ctx), 409, 0);
         }
-        if (body.contains("insufficient_space")) return new DestError(DestError.Kind.QUOTA_FULL, ctx + ": Dropbox is full", r.code(), 0);
+        if (body.contains("insufficient_space")) return new DestError(DestError.Kind.QUOTA_FULL, Messages.get("errors.safekeep_dropbox_full", ctx), r.code(), 0);
         return Http.error(ctx, r, body);
     }
 

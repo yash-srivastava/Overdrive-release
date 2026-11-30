@@ -201,8 +201,8 @@ public class UpdateApiHandler {
             CameraDaemon.log("update/check failed: " + t.getClass().getSimpleName()
                     + ": " + t.getMessage());
             try {
-                HttpResponse.sendJsonError(out,
-                        "Update check failed: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+                HttpResponse.sendJsonError(out, Messages.get("errors.update_check_failed_with_detail",
+                        t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
             } catch (Exception ignored) { /* socket already gone */ }
         }
     }
@@ -218,8 +218,8 @@ public class UpdateApiHandler {
             r.put("channel", channel);
             HttpResponse.sendJson(out, r.toString());
         } catch (Throwable t) {
-            HttpResponse.sendJsonError(out, "Channel read failed: "
-                    + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+            HttpResponse.sendJsonError(out, Messages.get("errors.update_channel_read_failed_with_detail",
+                    t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
         }
     }
 
@@ -272,12 +272,12 @@ public class UpdateApiHandler {
         }
         String value = queryParam(path, "enabled");
         if (!"true".equals(value) && !"false".equals(value)) {
-            HttpResponse.sendJsonError(out, "Expected enabled=true or enabled=false");
+            HttpResponse.sendJsonError(out, Messages.get("errors.update_auto_invalid_value"));
             return;
         }
         boolean enabled = "true".equals(value);
         if (!com.overdrive.app.config.UnifiedConfigManager.setAutoUpdateEnabled(enabled)) {
-            HttpResponse.sendJsonError(out, "Could not save automatic update preference");
+            HttpResponse.sendJsonError(out, Messages.get("errors.update_auto_save_failed"));
             return;
         }
         JSONObject response = new JSONObject();
@@ -375,8 +375,8 @@ public class UpdateApiHandler {
             CameraDaemon.log("update/versions failed: " + t.getClass().getSimpleName()
                     + ": " + t.getMessage());
             try {
-                HttpResponse.sendJsonError(out, "Version list failed: "
-                        + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+                HttpResponse.sendJsonError(out, Messages.get("errors.update_version_list_failed_with_detail",
+                        t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
             } catch (Exception ignored) {}
         }
     }
@@ -495,9 +495,7 @@ public class UpdateApiHandler {
                 !com.overdrive.app.camera.DiLink100Platform.isByd100f();
         r.put("recommendInApp", autoStartRestricted);
         if (autoStartRestricted) {
-            r.put("recommendInAppReason",
-                    "BYD wipes the auto-start whitelist on every install. " +
-                    "Verify that Disable Auto-Start is OFF in the in-car app; the webapp cannot change it.");
+            r.put("recommendInAppReason", Messages.get("messages.update_recommend_in_app_reason"));
         }
 
         HttpResponse.sendJson(out, r.toString());
@@ -816,7 +814,18 @@ public class UpdateApiHandler {
             HttpResponse.sendJson(out, idle.toString());
             return;
         }
-        HttpResponse.sendJson(out, json);
+        HttpResponse.sendJson(out, localizeStorageError(json));
+    }
+
+    private static String localizeStorageError(String json) {
+        try {
+            JSONObject parsed = new JSONObject(json);
+            if (!AppUpdater.isStorageError(parsed.optString("error", null))) return json;
+            parsed.put("error", Messages.get("errors.update_storage_low"));
+            return parsed.toString();
+        } catch (Exception e) {
+            return json;
+        }
     }
 
     // ================== Helpers ==================

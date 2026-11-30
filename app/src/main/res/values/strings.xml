@@ -722,6 +722,7 @@
     <!-- MainActivity -->
     <string name="toast_updated_to">Updated to %1$s</string>
     <string name="toast_update_install_failed">Update install failed: %1$s</string>
+    <string name="update_storage_low">Not enough storage to update Overdrive. Free space on the head unit and try again.</string>
     <string name="toast_checking_for_updates">Checking for updates…</string>
     <string name="toast_app_up_to_date">App is up to date (%1$s)</string>
     <string name="toast_update_check_failed">Update check failed: %1$s</string>
