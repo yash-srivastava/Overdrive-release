@@ -125,45 +125,95 @@ static void check(int w, int h, int sw, int sh, int ww, int wh,
         assert(actual.y == expected.y && actual.u == expected.u && actual.v == expected.v);
     }
 }
-// A horizontally exact grid with vertical scaling uses the new path even
-// though it does not qualify for the separate 1:1 composeGrid fast path.
+// Independent row-by-row geometry, including the original general sampler.
+static void referenceGrid(const RemapSpec& p, const RemapSource& sr, const Planes& dst) {
+    for (int div : {1, 2}) {
+        const int tw = p.outW / (2 * div), th = p.outH / (2 * div);
+        for (int y = 0; y < th; y++) {
+            int32_t u[kMaxRow], v[kMaxRow];
+            const float ty = div == 1 ? ((float) y + 0.5f) / (float) th
+                                      : (float) (2 * y + 1) / (float) (2 * th);
+            rectifyRow(p, tw, (0.5f * div) / (float) (p.outW / 2),
+                       (float) div / (float) (p.outW / 2), ty,
+                       0.25f * (float) (sr.w / div), (float) (sr.h / div), u, v);
+            for (int q = 0; q < 4; q++) {
+                const int row = y + (q >> 1) * th, col = (q & 1) * tw;
+                const int off = offsetFx(p.off[q], sr.w / div);
+                if (div == 1) {
+                    gatherY(sr, tw, u, v, off, dst.y + (size_t) row * dst.rowY + col);
+                } else {
+                    const size_t pos = (size_t) row * dst.rowUV + (size_t) col * dst.pixUV;
+                    gatherUV(sr, tw, u, v, off, dst.u + pos, dst.v + pos, dst.pixUV);
+                }
+            }
+        }
+    }
+}
+
+// Exact, scaled and dewarped grids; cold/warm frames, routing and geometry
+// changes, both interleaved orders, planar output, padding and SIMD tails.
 static void checkGrid(std::mt19937& rng, int w = 128) {
     const int h = 80, sw = 256, sh = 56;
     for (int sm = 0; sm < 3; sm++) {
         for (int dm = 0; dm < 3; dm++) {
             Frame strip(sw, sh, sm, 7, &rng);
+            auto extraRng = rng;  // Keep the existing dashcam random sequence.
+            Frame larger(sw + 32, sh + 4, sm, 11, &extraRng);
             Frame expected(w, h, dm, 9, nullptr), actual(w, h, dm, 9, nullptr);
             RemapSource sr = {strip.planes, sw, sh};
             RemapSpec p = {w, h, 0, {0.f, 0.25f, 0.5f, 0.75f}, 0.f, 0.f,
                            0.75f, 0, 0.f, 0.7f};
-            for (int div : {1, 2}) {
-                const int tw = w / (2 * div), th = h / (2 * div);
-                for (int y = 0; y < th; y++) {
-                    int32_t u[kMaxRow], v[kMaxRow];
-                    const float ty = div == 1 ? ((float) y + 0.5f) / (float) th
-                                              : (float) (2 * y + 1) / (float) (2 * th);
-                    rectifyRow(p, tw, (0.5f * div) / (float) (w / 2),
-                               (float) div / (float) (w / 2), ty,
-                               0.25f * (float) (sw / div), (float) (sh / div), u, v);
-                    for (int q = 0; q < 4; q++) {
-                        const int row = y + (q >> 1) * th, col = (q & 1) * tw;
-                        const int off = offsetFx(p.off[q], sw / div);
-                        if (div == 1) {
-                            gatherY(sr, tw, u, v, off, expected.planes.y +
-                                    (size_t) row * expected.planes.rowY + col);
-                        } else {
-                            const size_t pos = (size_t) row * expected.planes.rowUV +
-                                               (size_t) col * expected.planes.pixUV;
-                            gatherUV(sr, tw, u, v, off, expected.planes.u + pos,
-                                     expected.planes.v + pos, expected.planes.pixUV);
-                        }
-                    }
+            for (int step = 0; step < 10; ++step) {
+                if (step == 1 || step == 4) p.off[0] += 0.013f, p.off[3] = 0.91f;
+                if (step == 2) p.k1 = 0.3f, p.k2 = 0.07f;
+                if (step == 5) p.aspect = 0.5625f;
+                if (step == 6) sr = {larger.planes, sw + 32, sh + 4};
+                if (step == 7) {
+                    // Switch away and back: the two coordinate maps must not coexist.
+                    p.layout = 1;
+                    assert(remapGrid(p, sr, nullptr, actual.planes, 3) == 0);
+                    p.layout = 0;
                 }
+                if (step == 9) p.k1 = p.k2 = 0.f;
+                for (auto* pixels : {&strip.y, &strip.u, &strip.v, &larger.y, &larger.u, &larger.v}) {
+                    for (uint8_t& pixel : *pixels) pixel ^= (uint8_t) (step + 1);
+                }
+                referenceGrid(p, sr, expected.planes);
+                assert(remapGrid(p, sr, nullptr, actual.planes, 1 + step * 3) == 0);
+                assert(actual.y == expected.y && actual.u == expected.u && actual.v == expected.v);
             }
-            assert(remapGrid(p, sr, nullptr, actual.planes, 32) == 0);
+            // Simulate the allocation-failure fallback without a huge frame.
+            p.k1 = 0.3f;
+            GridRemapPlan plan;
+            plan.prepare(p, sr);
+            assert(plan.map && plan.needsFill);
+            plan.map.reset();
+            referenceGrid(p, sr, expected.planes);
+            gridRows(p, sr, actual.planes, plan, 0, h / 2);
             assert(actual.y == expected.y && actual.u == expected.u && actual.v == expected.v);
         }
     }
+}
+
+static void checkGridBudget() {
+    GridRemapPlan plan;
+    RemapSpec p = {2560, 1920, 0, {0.f, .25f, .5f, .75f}, .12f, .04f, .75f, 0, 0.f, .7f};
+    RemapSource sr = {};
+    sr.w = 5120; sr.h = 960;
+    plan.prepare(p, sr);
+    assert(plan.map && plan.needsFill);
+    assert(plan.row(2, 0) - plan.row(1, 0) == 2 * 1280 * 960);
+    plan.needsFill = false;
+    plan.prepare(p, sr);
+    assert(plan.map && !plan.needsFill);
+    p.outW = 4096; p.outH = 4096;
+    plan.prepare(p, sr);
+    assert(!plan.map && !plan.needsFill);
+    p.k1 = p.k2 = 0.f;
+    plan.prepare(p, sr);
+    assert(plan.identity && !plan.map);
+    plan.clear();
+    assert(!plan.map && plan.outW == 0);
 }
 
 // Compare the new packed and strided vertical paths directly with the original
@@ -256,6 +306,7 @@ int main() {
     std::mt19937 rng(715);
     odcpu::checkVerticalRows(rng);
     odcpu::checkGrid(rng);
+    odcpu::checkGridBudget();
     int cases = 0;
     for (int i = 0; i < 240; ++i) {
         // Widths not divisible by three, extreme splits (including empty bands),
