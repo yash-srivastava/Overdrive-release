@@ -113,8 +113,10 @@ BYD.surveillance = {
         // every ignition. assistOffAvailable comes from the server and is true only
         // in DiLink 5 mode with the model EXPLICITLY confirmed as the Sealion 7; the
         // rows stay disabled otherwise. Immediate-save, never part of the Apply diff.
-        assistOff: { cpd: false, lda: false, elka: false, dms: false },
+        assistOff: { cpd: false, lda: false, elka: false, dms: false, slw: false },
         assistOffAvailable: false,
+        // D50F head units: only the DMS row applies (server flag).
+        assistOffDmsAvailable: false,
         // Low-power-while-parked master toggle (mirrors camera.surveillanceIdleThrottle
         // + oemDashcam.idleThrottleWhenParked, which are driven together). Default
         // false = today's behaviour (full idle frame rate). Hydrated from
@@ -2859,7 +2861,8 @@ BYD.surveillance = {
      * POST /api/surveillance/config {assistOff: {<control>: on}}; the app
      * process applies it on the next ACC-ON transition.
      */
-    _assistOffControls: ['cpd', 'lda', 'elka', 'dms'],
+    // 'slw' is D50F-only (shown only with assistOffDmsAvailable).
+    _assistOffControls: ['cpd', 'lda', 'elka', 'dms', 'slw'],
 
     _assistOffInputId(control) {
         return 'survAssistOff' + control.charAt(0).toUpperCase() + control.slice(1);
@@ -2871,7 +2874,7 @@ BYD.surveillance = {
 
     _setAssistOffLocal(control, on) {
         if (!this.config.assistOff || typeof this.config.assistOff !== 'object') {
-            this.config.assistOff = { cpd: false, lda: false, elka: false, dms: false };
+            this.config.assistOff = { cpd: false, lda: false, elka: false, dms: false, slw: false };
         }
         this.config.assistOff[control] = (on === true);
     },
@@ -2998,17 +3001,40 @@ BYD.surveillance = {
      */
     applyAssistOffUI() {
         const available = this.config.assistOffAvailable === true;
+        // D50F: only the DMS and SLW rows are offered; the other rows are hidden.
+        const dmsOnly = !available && this.config.assistOffDmsAvailable === true;
+        const d50fRow = function (control) { return control === 'dms' || control === 'slw'; };
         const self = this;
         this._assistOffControls.forEach(function (control) {
             const toggle = document.getElementById(self._assistOffInputId(control));
             if (!toggle) return;
+            const on = (available && control !== 'slw') || (dmsOnly && d50fRow(control));
             toggle.checked = self._assistOffEnabled(control);
-            toggle.disabled = !available;
+            toggle.disabled = !on;
             const row = toggle.closest ? toggle.closest('.setting-row') : null;
-            if (row) row.style.opacity = available ? '' : '0.6';
+            if (row) {
+                row.style.opacity = on ? '' : '0.6';
+                row.style.display = (dmsOnly ? !d50fRow(control) : control === 'slw') ? 'none' : '';
+            }
         });
+        this._setAssistOffText('survAssistOffSection', dmsOnly
+            ? 'surveillance.assist_off_section_d50f' : 'surveillance.assist_off_section');
+        const dmsRow = document.getElementById('survAssistOffDmsRow');
+        const dmsDesc = dmsRow ? dmsRow.querySelector('.setting-desc') : null;
+        if (dmsDesc) {
+            this._setAssistOffText(dmsDesc, dmsOnly
+                ? 'surveillance.assist_off_dms_desc_d50f' : 'surveillance.assist_off_dms_desc');
+        }
         const hint = document.getElementById('survAssistOffUnavailableHint');
-        if (hint) hint.style.display = available ? 'none' : 'block';
+        if (hint) hint.style.display = available || dmsOnly ? 'none' : 'block';
+    },
+
+    _setAssistOffText(target, key) {
+        const el = typeof target === 'string' ? document.getElementById(target) : target;
+        if (!el || el.getAttribute('data-i18n') === key) return;
+        el.setAttribute('data-i18n', key);
+        const text = BYD.i18n && BYD.i18n.t ? BYD.i18n.t(key) : '';
+        if (text && text !== key) el.textContent = text;
     },
 
     /**
