@@ -772,7 +772,7 @@ dependencies {
     implementation(libs.bouncycastle.bcpkix)
     
     // WebSocket server for zero-latency H.264 streaming
-    implementation("org.java-websocket:Java-WebSocket:1.5.4")
+    implementation("org.java-websocket:Java-WebSocket:1.5.7")
     
 
     
