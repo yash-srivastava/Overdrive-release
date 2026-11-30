@@ -47,19 +47,7 @@ class SentryDaemonController(
     override fun start(callback: DaemonCallback) {
         callback.onStatusChanged(DaemonStatus.STARTING, "Starting sentry daemon...")
         
-        adbLauncher.launchSentryDaemon(object : AdbDaemonLauncher.LaunchCallback {
-            override fun onLog(message: String) {
-                callback.onStatusChanged(DaemonStatus.STARTING, message)
-            }
-            
-            override fun onLaunched() {
-                callback.onStatusChanged(DaemonStatus.RUNNING, "Sentry daemon running")
-            }
-            
-            override fun onError(error: String) {
-                callback.onError(error)
-            }
-        })
+        adbLauncher.launchSentryDaemon(callback.startCallback(message = { "Sentry daemon running" }))
     }
     
     override fun stop(callback: DaemonCallback) {
@@ -67,15 +55,7 @@ class SentryDaemonController(
         
         adbLauncher.executeShellCommand(
             getKillCommand(),
-            object : AdbDaemonLauncher.LaunchCallback {
-                override fun onLog(message: String) {}
-                override fun onLaunched() {
-                    callback.onStatusChanged(DaemonStatus.STOPPED, "Sentry daemon stopped")
-                }
-                override fun onError(error: String) {
-                    callback.onStatusChanged(DaemonStatus.STOPPED, "Sentry daemon stopped")
-                }
-            }
+            callback.stopCallback("Sentry daemon stopped", reportFailureAsStopped = true)
         )
     }
     
@@ -87,11 +67,7 @@ class SentryDaemonController(
     override fun cleanup() {
         adbLauncher.executeShellCommand(
             getKillCommand(),
-            object : AdbDaemonLauncher.LaunchCallback {
-                override fun onLog(message: String) {}
-                override fun onLaunched() {}
-                override fun onError(error: String) {}
-            }
+            CleanupLaunchCallback
         )
     }
 }

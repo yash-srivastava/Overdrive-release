@@ -34,29 +34,18 @@ class WireGuardController(
         callback.onStatusChanged(DaemonStatus.STARTING, "Starting WireGuard tunnel...")
         ProxyHelper.invalidateCache()
 
-        wireGuardLauncher.launch(object : WireGuardLauncher.WireGuardCallback {
-            override fun onLog(message: String) =
-                callback.onStatusChanged(DaemonStatus.STARTING, message)
-
-            override fun onStarted(summary: String?) {
-                ProxyHelper.invalidateCache()
-                callback.onStatusChanged(DaemonStatus.RUNNING, summary ?: "")
-            }
-
-            override fun onStopped() {}
-
-            override fun onError(error: String) {
-                ProxyHelper.invalidateCache()
-                callback.onError(error)
-            }
-        })
+        wireGuardLauncher.launch(startResultCallback(callback))
     }
 
     /** Restart wgproxy so the dashboard opt-in is applied. */
     fun restart(callback: DaemonCallback) {
         callback.onStatusChanged(DaemonStatus.STARTING, "Restarting WireGuard tunnel...")
         ProxyHelper.invalidateCache()
-        wireGuardLauncher.restart(object : WireGuardLauncher.WireGuardCallback {
+        wireGuardLauncher.restart(startResultCallback(callback))
+    }
+
+    private fun startResultCallback(callback: DaemonCallback): WireGuardLauncher.WireGuardCallback =
+        object : WireGuardLauncher.WireGuardCallback {
             override fun onLog(message: String) =
                 callback.onStatusChanged(DaemonStatus.STARTING, message)
 
@@ -71,8 +60,7 @@ class WireGuardController(
                 ProxyHelper.invalidateCache()
                 callback.onError(error)
             }
-        })
-    }
+        }
 
     override fun stop(callback: DaemonCallback) {
         callback.onStatusChanged(DaemonStatus.STOPPING, "Stopping WireGuard tunnel...")
@@ -118,11 +106,7 @@ class WireGuardController(
                 "| awk '{print \$1}' | while read pid; do " +
                 "if [ \"\$pid\" != \"\$MY_PID\" ]; then kill -9 \$pid 2>/dev/null; fi; done; " +
                 "echo done",
-            object : AdbDaemonLauncher.LaunchCallback {
-                override fun onLog(message: String) {}
-                override fun onLaunched() {}
-                override fun onError(error: String) {}
-            }
+            CleanupLaunchCallback
         )
         ProxyHelper.invalidateCache()
     }

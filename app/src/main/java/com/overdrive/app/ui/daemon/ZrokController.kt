@@ -192,11 +192,7 @@ class ZrokController(
                     com.overdrive.app.launcher.DaemonLauncher.psAwkKillLine("zrok") +
                     "killall -9 zrok 2>/dev/null\n" +
                     "echo done\n",
-            object : AdbDaemonLauncher.LaunchCallback {
-                override fun onLog(message: String) {}
-                override fun onLaunched() {}
-                override fun onError(error: String) {}
-            }
+            CleanupLaunchCallback
         )
         _tunnelUrl.postValue(null)
         // Resource shutdown moved to releaseResources() — see override below.
