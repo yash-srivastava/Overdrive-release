@@ -566,7 +566,7 @@ public class SentryDaemon {
                         // true only when ACC is confirmed OFF → on ON/unknown we restart
                         // as usual (fail-open, current behaviour preserved).
                         boolean suppressWhileParked =
-                            com.overdrive.app.config.UnifiedConfigManager.isVehicleOnOnlyMode()
+                            com.overdrive.app.config.UnifiedConfigManager.isParkedSentryHoldSuppressed()
                             && com.overdrive.app.monitor.AccMonitor.probeAccState(appContext);
                         if (suppressWhileParked) {
                             log("Location Monitor: onOnly + ACC OFF — skipping restart so system can sleep");

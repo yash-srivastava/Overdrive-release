@@ -2776,7 +2776,7 @@ public class CameraDaemon {
             abortUncommittedAutomationDrain("ACC changed during shutdown drain");
             return false;
         }
-        if (!com.overdrive.app.config.UnifiedConfigManager.isVehicleOnOnlyMode()) {
+        if (!com.overdrive.app.config.UnifiedConfigManager.isParkedSentryHoldSuppressed()) {
             log("parkTerminate canceled — operating mode changed to onAndOff during shutdown drain");
             abortUncommittedAutomationDrain("operating mode changed during shutdown drain");
             forceLatestAccStateReconciliation("operating mode changed during shutdown drain");
@@ -8852,8 +8852,9 @@ public class CameraDaemon {
                     markCurrentAccApplyRetry();
                 }
 
+                // Includes DiLink 5 without parked keep-alive (#1588): sleep while parked.
                 boolean onOnly = com.overdrive.app.config.UnifiedConfigManager
-                        .isVehicleOnOnlyMode();
+                        .isParkedSentryHoldSuppressed();
                 // The trip was already finalized synchronously above, so the
                 // pollers it needed can be released immediately.
                 stopTripRequiredPollersForAccOff(transitionGeneration);

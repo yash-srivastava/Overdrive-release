@@ -1487,9 +1487,10 @@ public class AccSentryDaemon {
                 // or any reflection/HAL failure it returns false → we still acquire
                 // (fail-open, current behaviour preserved). The wakelock is re-acquired
                 // on the ACC-ON edge in exitSentryMode() (G4b).
-                if (com.overdrive.app.config.UnifiedConfigManager.isVehicleOnOnlyMode()
+                if (com.overdrive.app.config.UnifiedConfigManager.isParkedSentryHoldSuppressed()
                         && com.overdrive.app.monitor.AccMonitor.probeAccState(appContext)) {
-                    log("onOnly + ACC currently OFF: skipping core wakelock so AP can sleep");
+                    log("Parked holds off (" + parkedHoldReason()
+                            + ") + ACC currently OFF: skipping core wakelock so AP can sleep");
                 } else {
                     acquireWakeLock();
                 }
@@ -4172,7 +4173,7 @@ public class AccSentryDaemon {
      */
     private static void enterSentryMode() {
         final boolean vehicleOnOnly =
-                com.overdrive.app.config.UnifiedConfigManager.isVehicleOnOnlyMode();
+                com.overdrive.app.config.UnifiedConfigManager.isParkedSentryHoldSuppressed();
         final long transitionGeneration =
                 beginSentryTransition(true, vehicleOnOnly);
         if (transitionGeneration < 0L) {
@@ -4185,6 +4186,12 @@ public class AccSentryDaemon {
         if (vehicleOnOnly
                 && com.overdrive.app.ui.model.ParkedShutdown.isSocCutoffLatched()) {
             log("Low-battery cutoff latched — this park runs as Vehicle ON only until ACC ON");
+        }
+        if (vehicleOnOnly && !com.overdrive.app.config.UnifiedConfigManager.isVehicleOnOnlyMode()
+                && com.overdrive.app.config.UnifiedConfigManager.isDi5SentryWithoutKeepAlive()) {
+            log("DiLink 5 without parked keep-alive — sentry does not hold the head unit this park"
+                    + " (the car would power-cut it out of STR); turn on DiLink 5 parked keep-alive"
+                    + " for parked sentry");
         }
         SentryTransitionState transition = latestSentryTransition;
         requestTransitionReconciliation(transition);
@@ -4201,7 +4208,8 @@ public class AccSentryDaemon {
         // for symmetry with the onAndOff path. onAndOff never enters this branch.
         if (vehicleOnOnly) {
             releaseWakeLock();
-            log("onOnly mode: released core wakelock on ACC-OFF (inline) — letting head unit sleep");
+            log("Parked holds off (" + parkedHoldReason()
+                    + "): released core wakelock on ACC-OFF (inline) — letting head unit sleep");
             return;
         }
 
@@ -4218,6 +4226,13 @@ public class AccSentryDaemon {
      * (inSentryMode/surveillanceEnabled) and the dispatch decision happen
      * inline; everything heavy runs on SentryTeardown.
      */
+    /** Why sentry's parked holds are off, for the log. */
+    private static String parkedHoldReason() {
+        if (com.overdrive.app.ui.model.ParkedShutdown.isSocCutoffLatched()) return "low-battery cutoff";
+        if (com.overdrive.app.config.UnifiedConfigManager.isVehicleOnOnlyMode()) return "Vehicle ON only";
+        return "DiLink 5 without parked keep-alive";
+    }
+
     private static void exitSentryMode() {
         final long transitionGeneration = beginSentryTransition(false, false);
 
@@ -5057,6 +5072,13 @@ public class AccSentryDaemon {
                 if (isVerifiedDilink5RailCapability()) {
                     log("DI5 vehicle-rail keep-alive enabled "
                             + "(verified rail capability: " + railSignature + ")");
+                } else if (com.overdrive.app.config.UnifiedConfigManager
+                        .isDi5ParkedKeepAliveEnabled()) {
+                    // #1588: the parked keep-alive levers (parked link, QNX network, MCU
+                    // hold) are what keep the car up here; only the vehicle-rail write is off.
+                    log("DI5 parked keep-alive holds the car (see Di5 keep-alive lines); "
+                            + "no vehicle-rail write on this firmware (observed "
+                            + railSignature + ")");
                 } else {
                     log("DI5 keep-alive is limited to Android CPU/network holds "
                             + "and periodic AP wake; rail control fails closed "

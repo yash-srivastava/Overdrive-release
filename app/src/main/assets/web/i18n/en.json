@@ -2953,7 +2953,7 @@
     "di5_cloud_keepalive_saved_off": "DI5 cloud keep-alive disabled",
     "di5_cloud_keepalive_save_failed": "Could not save DI5 cloud keep-alive",
     "di5_parked_keepalive": "DiLink 5 parked keep-alive",
-    "di5_sentry_keepalive_note": "On DiLink 5, surveillance while parked needs DiLink 5 parked keep-alive. Without it the car cuts power to the head unit shortly after you park, so recording stops and the next start is a cold boot.",
+    "di5_sentry_keepalive_note": "On DiLink 5, surveillance while parked needs DiLink 5 parked keep-alive. Without it the car cuts power to the head unit shortly after you park, so OverDrive now lets the head unit sleep instead, as in Vehicle ON only: nothing is recorded while parked, and the next start is quick. Turn on parked keep-alive to record while parked.",
     "di5_sentry_keepalive_enable": "Enable parked keep-alive",
     "di5_parked_keepalive_desc": "For DiLink 5 head units, with any camera mode. Helps keep the head unit and vehicle systems awake while parked, without BYD Cloud or internet access. Uses more 12V battery and depends on the vehicle firmware; verify parked ADB and camera availability on your vehicle. Stops below the voltage cutoff and stays off until the car is switched on or charging is detected.",
     "di5_parked_keepalive_confirm_title": "Enable DiLink 5 parked keep-alive?",

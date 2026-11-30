@@ -30,19 +30,19 @@ public class DaemonKeepaliveServiceSecurityContractTest {
 
         String onCreate = service.substring(onCreateStart, onStartStart);
         String onStart = service.substring(onStartStart, onDestroyStart);
-        assertTrue(onCreate.contains(".isVehicleOnOnlyModeSnapshot()"));
+        assertTrue(onCreate.contains(".isParkedSentryHoldSuppressedSnapshot()"));
         assertTrue(onCreate.contains(
                 "ProcessRevivalReceiver.schedule(applicationContext, onOnlySnapshot)"));
         assertFalse(onCreate.contains(".isVehicleOnOnlyMode()"));
         assertFalse(onCreate.contains(".refreshActiveMode()"));
         assertTrue(onCreate.indexOf("startForegroundWithNotification()")
-                < onCreate.indexOf(".isVehicleOnOnlyModeSnapshot()"));
+                < onCreate.indexOf(".isParkedSentryHoldSuppressedSnapshot()"));
         assertTrue(onCreate.contains(
                 "startupOnOnlySnapshot = onOnlySnapshot"));
 
         assertTrue(onStart.contains(
                 ".refreshActiveModeFromCommittedMarker()"));
-        assertTrue(onStart.contains(".isVehicleOnOnlyModeSnapshot()"));
+        assertTrue(onStart.contains(".isParkedSentryHoldSuppressedSnapshot()"));
         assertTrue(onStart.contains(
                 "val startupSnapshot = startupOnOnlySnapshot"));
         assertFalse(onStart.contains(".isVehicleOnOnlyMode()"));
@@ -55,7 +55,7 @@ public class DaemonKeepaliveServiceSecurityContractTest {
         assertTrue(receiverStart >= 0);
         assertTrue(receiverEnd > receiverStart);
         String receiver = service.substring(receiverStart, receiverEnd);
-        assertTrue(receiver.contains(".isVehicleOnOnlyModeSnapshot()"));
+        assertTrue(receiver.contains(".isParkedSentryHoldSuppressedSnapshot()"));
         assertFalse(receiver.contains(".isVehicleOnOnlyMode()"));
 
         int telemetryStart = service.indexOf(
