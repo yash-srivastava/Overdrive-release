@@ -3,12 +3,15 @@ package com.overdrive.app.byd;
 import android.content.Context;
 import android.os.SystemClock;
 
+import com.overdrive.app.byd.can.CanKey;
+import com.overdrive.app.byd.can.OtaFrameBus;
 import com.overdrive.app.util.ScratchRoot;
 
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
+import java.util.Collections;
+import java.util.List;
 import java.util.function.LongSupplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -98,15 +101,14 @@ final class DriveModeReportMonitor {
     }
 
     private static final class SdkConnection implements Connection {
+        private static final List<CanKey> REPORT = Collections.singletonList(new CanKey(0x342, 0));
         private final Context context;
         // The table may survive its shell-owned collector process. Reconcile only the
         // entry we added, including after losing a table acknowledgement or restarting.
         private final File tableMarker = ScratchRoot.file("overdrive_drive_mode_table.pending");
         private Object tableDevice;
         private Method sendTable;
-        private Object otaDevice;
-        private Class<?> listenerType;
-        private Object listener;
+        private OtaFrameBus.Attachment reports;
         private boolean tablePending;
 
         SdkConnection(Context context) {
@@ -114,7 +116,7 @@ final class DriveModeReportMonitor {
             tablePending = tableMarker.exists();
         }
 
-        @Override public boolean needsCleanup() { return tablePending || listener != null; }
+        @Override public boolean needsCleanup() { return tablePending || reports != null; }
 
         private void openTable() throws Exception {
             if (tableDevice != null && sendTable != null) return;
@@ -135,34 +137,11 @@ final class DriveModeReportMonitor {
 
         @Override public void subscribe(Observation sample) throws Exception {
             openTable();
-            otaDevice = BydDeviceHelper.getDevice(
-                    "android.hardware.bydauto.ota.BYDAutoOtaDevice", context);
-            if (otaDevice == null) throw new IOException("OTA device unavailable");
-            listenerType = Class.forName("android.hardware.IBYDAutoListener", false,
-                    otaDevice.getClass().getClassLoader());
-            Object proxy = Proxy.newProxyInstance(listenerType.getClassLoader(),
-                    new Class<?>[]{listenerType}, (self, method, args) -> {
-                        String name = method.getName();
-                        if ("equals".equals(name)) return self == args[0];
-                        if ("hashCode".equals(name)) return System.identityHashCode(self);
-                        if ("toString".equals(name)) return "DriveModeReportListener";
-                        if ("onError".equals(name)) sample.fail();
-                        if ("onDataEventChanged".equals(name) && args != null && args.length == 2
-                                && Integer.valueOf(OtaReportListeners.DYNAMIC_REPORT).equals(args[0])
-                                && args[1] != null) {
-                            try {
-                                Object frame = args[1].getClass().getField("bufferDataValue").get(args[1]);
-                                if (frame instanceof byte[]) sample.report((byte[]) frame);
-                            } catch (ReflectiveOperationException | RuntimeException invalid) {
-                                sample.fail();
-                            }
-                        }
-                        return null;
-                    });
-            listener = proxy;
-            if (!OtaReportListeners.register(otaDevice, listenerType, proxy)) {
-                throw new IOException("dynamic report listener unavailable");
-            }
+            // The process shares one report listener; it hands this monitor only its own ID.
+            reports = OtaFrameBus.shared.attach(context, REPORT, new OtaFrameBus.Client() {
+                @Override public void onFrame(byte[] frame) { sample.report(frame); }
+                @Override public void onError() { sample.fail(); }
+            });
             // A previous collector in this process may have finished cleanup since
             // construction, or left its owned record after a failed shutdown.
             if (!tableMarker.createNewFile()) {
@@ -185,16 +164,9 @@ final class DriveModeReportMonitor {
             } finally {
                 tableDevice = null;
                 sendTable = null;
-                if (listener != null) {
-                    if (OtaReportListeners.contains(otaDevice, listener)) {
-                        otaDevice.getClass().getMethod("unregisterListener", listenerType)
-                                .invoke(otaDevice, listener);
-                        if (OtaReportListeners.contains(otaDevice, listener)) {
-                            throw new IOException("report listener retained");
-                        }
-                    }
-                    listener = null;
-                    otaDevice = null;
+                if (reports != null) {
+                    reports.close();
+                    reports = null;
                 }
             }
         }
