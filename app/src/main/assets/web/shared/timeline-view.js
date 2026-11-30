@@ -2114,15 +2114,57 @@
         st.innerHTML = on ? ICON.eq + esc(tr('playing'))
             : (m.level ? '<i aria-hidden="true"></i>' + esc(tr(m.level === 'critical' ? 'critical' : 'alert')) : '');
     }
-    function activeMomentId() {
-        var t = V.playhead, best = null;
-        for (var i = 0; i < V.moments.length; i++) {
-            var m = V.moments[i], end = m.end != null ? m.end : m.start + SEC;
-            if (t < m.start - 250 || t >= end + 250) continue;
-            if (m.id === V.itemId) return m.id;
-            if (!best || m.start > best.start) best = m;
+    // Playback updates run four times a second, but moment bounds only change
+    // when the store replaces the array. Index by start, not the display time t.
+    function ActiveMomentIndex() {
+        this.source = null;
+    }
+    ActiveMomentIndex.prototype.rebuild = function (moments) {
+        // Reverse original order for equal starts: the rightmost hit wins,
+        // preserving the first moment in display order on a tie.
+        var order = moments.map(function (m, i) { return i; });
+        order.sort(function (a, b) { return moments[a].start - moments[b].start || b - a; });
+        var size = 1;
+        while (size < order.length) size *= 2;
+        var ends = new Float64Array(size * 2);
+        ends.fill(-Infinity);
+        for (var i = 0; i < order.length; i++) {
+            var m = moments[order[i]];
+            ends[size + i] = (m.end != null ? m.end : m.start + SEC) + 250;
         }
-        return best ? best.id : null;
+        // Each subtree stores its maximum exclusive end, so expired intervals
+        // can be skipped even when an earlier long clip overlaps newer clips.
+        for (var j = size - 1; j > 0; j--) ends[j] = Math.max(ends[j * 2], ends[j * 2 + 1]);
+        this.source = moments;
+        this.order = order;
+        this.size = size;
+        this.ends = ends;
+    };
+    ActiveMomentIndex.prototype.rightmost = function (node, lo, hi, limit, t) {
+        if (lo >= limit || this.ends[node] <= t) return -1;
+        if (hi - lo === 1) return lo;
+        var mid = lo + (hi - lo) / 2;
+        var hit = this.rightmost(node * 2 + 1, mid, hi, limit, t);
+        return hit >= 0 ? hit : this.rightmost(node * 2, lo, mid, limit, t);
+    };
+    ActiveMomentIndex.prototype.find = function (moments, t, preferred) {
+        if (this.source !== moments) this.rebuild(moments);
+        // The merged store has unique IDs; the current player item takes
+        // priority over the latest start, but only within its padded bounds.
+        if (preferred && t >= preferred.start - 250 &&
+            t < (preferred.end != null ? preferred.end : preferred.start + SEC) + 250) return preferred.id;
+        var lo = 0, hi = this.order.length;
+        while (lo < hi) {
+            var mid = lo + Math.floor((hi - lo) / 2);
+            if (t < moments[this.order[mid]].start - 250) hi = mid;
+            else lo = mid + 1;
+        }
+        var hit = this.rightmost(1, 0, this.size, lo, t);
+        return hit < 0 ? null : moments[this.order[hit]].id;
+    };
+    var activeMomentIndex = new ActiveMomentIndex();
+    function activeMomentId() {
+        return activeMomentIndex.find(V.moments, V.playhead, V.itemId != null ? V.momentsById[V.itemId] : null);
     }
     function markActive(force) {
         var id = activeMomentId();
@@ -2837,7 +2879,7 @@
             buildMoments: buildMoments, momentKind: momentKind, momentPasses: momentPasses, momentMeta: momentMeta,
             segClasses: segClasses, pushRows: pushRows, fmtSpan: fmtSpan, fmtClipDur: fmtClipDur, FILTERS: FILTERS,
             Store: Store, normalizeWindow: normalizeWindow, MomentNavigation: MomentNavigation,
-            PortraitMomentRows: PortraitMomentRows
+            PortraitMomentRows: PortraitMomentRows, ActiveMomentIndex: ActiveMomentIndex
         }
     };
 
