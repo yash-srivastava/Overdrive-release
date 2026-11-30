@@ -866,6 +866,7 @@
     "climate_preset_partial": "Climate started, but these preset settings could not be applied: {0}.",
     "climate_preset_auto_off_timer": "automatic shutoff timer",
     "climate_preset_airflow": "airflow direction",
+    "climate_preset_fan_speed": "AC fan speed",
     "climate_preset_driver_seat_heat": "driver seat heating",
     "climate_preset_passenger_seat_heat": "passenger seat heating",
     "airflow_mode_unsupported": "Airflow mode is not supported by this vehicle"

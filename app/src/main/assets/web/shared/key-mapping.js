@@ -2041,6 +2041,7 @@ window.KM = (function () {
             return;
         }
         var airflow = $('kmClimatePresetAirflow').value;
+        var fanSpeed = $('kmClimatePresetFanSpeed').value;
         var driverHeat = $('kmClimatePresetDriverHeat').value;
         var passengerHeat = $('kmClimatePresetPassengerHeat').value;
         var presetBody = {
@@ -2056,6 +2057,14 @@ window.KM = (function () {
                 return;
             }
             presetBody.airflowMode = mode;
+        }
+        if (fanSpeed !== 'keep') {
+            var fanLevel = parseInt(fanSpeed, 10);
+            if (fanLevel < 1 || fanLevel > 7 || isNaN(fanLevel)) {
+                toast(tr('keymap.climate_preset_invalid_fan_speed'), 'error');
+                return;
+            }
+            presetBody.fanLevel = fanLevel;
         }
         var action = {
             kind: 'api',

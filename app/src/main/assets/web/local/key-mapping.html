@@ -718,6 +718,24 @@
                             </div>
                         </div>
                         <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="keymap.climate_preset_fan_speed">AC fan speed</div>
+                                <div class="setting-desc" data-i18n="keymap.climate_preset_fan_speed_hint">Fan speed uses local vehicle control and may not apply when only remote cloud preconditioning is available.</div>
+                            </div>
+                            <div class="setting-control">
+                                <select class="select-control" id="kmClimatePresetFanSpeed">
+                                    <option value="keep" selected data-i18n="keymap.climate_preset_keep">Keep current</option>
+                                    <option value="1" data-i18n="keymap.climate_preset_fan_level_1">Level 1</option>
+                                    <option value="2" data-i18n="keymap.climate_preset_fan_level_2">Level 2</option>
+                                    <option value="3" data-i18n="keymap.climate_preset_fan_level_3">Level 3</option>
+                                    <option value="4" data-i18n="keymap.climate_preset_fan_level_4">Level 4</option>
+                                    <option value="5" data-i18n="keymap.climate_preset_fan_level_5">Level 5</option>
+                                    <option value="6" data-i18n="keymap.climate_preset_fan_level_6">Level 6</option>
+                                    <option value="7" data-i18n="keymap.climate_preset_fan_level_7">Level 7</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="setting-row">
                             <div class="setting-info"><div class="setting-name" data-i18n="keymap.climate_preset_driver_heat">Driver seat heating</div></div>
                             <div class="setting-control">
                                 <select class="select-control" id="kmClimatePresetDriverHeat">
@@ -758,7 +776,7 @@
     <script src="../shared/pwa-init.js?v=index1"></script>
     <script src="../shared/core.js?v=31"></script>
     <script src="../shared/update-flow.js?v=7"></script>
-    <script src="../shared/key-mapping.js?v=45"></script>
+    <script src="../shared/key-mapping.js?v=46"></script>
     <script src="../shared/cluster-projection.js?v=3"></script>
     <script>
         function toggleSidebar() {
