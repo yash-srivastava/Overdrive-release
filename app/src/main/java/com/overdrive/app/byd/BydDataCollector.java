@@ -4097,7 +4097,8 @@ public class BydDataCollector {
 
     /**
      * Live ADAS warning state. Returns -1 when the ADAS device is unavailable so
-     * callers can distinguish "no data" from "no alert".
+     * callers can distinguish "no data" from "no alert". {@link #BS_AGGREGATE_KNOWN_BIT} marks a
+     * read where the BSD state answered, so a read with it and without {@link #BS_ANY_BIT} is quiet.
      *
      * <p>Always reads the two dedicated FL/FR level alarms. The six LCA/RCTA/DOW
      * counters are read ONLY while the ADAS event callback has not been seen
@@ -4168,10 +4169,8 @@ public class BydDataCollector {
             if (accOn && !isDiLink5Vehicle() && !levelOk) {
                 bsd = readObservedBlindSpotState(device);
                 aggregateRead = true;
-                if (bsd != BydVehicleData.UNAVAILABLE) {
-                    readOk[0] = true;
-                    if (bsd == 2) packed |= BS_ANY_BIT;
-                }
+                if (bsd != BydVehicleData.UNAVAILABLE) readOk[0] = true;
+                packed |= blindSpotStateBits(bsd);
             }
             // Exception: when every polled id is event-proven the poll deliberately reads nothing,
             // and that is a healthy state, not a dead device — the callback carries the alerts.
@@ -4185,6 +4184,15 @@ public class BydDataCollector {
             logger.debug("readAdasWarningsNow error: " + t.getMessage());
             return -1;
         }
+    }
+
+    /**
+     * The warnings read's bits for one BSD state reading: {@link #BS_AGGREGATE_KNOWN_BIT} when the state answered
+     * (0 off, 1 idle, 2 occupied), with {@link #BS_ANY_BIT} at 2. Anything else is no reading.
+     */
+    static int blindSpotStateBits(int state) {
+        if (state < 0 || state > 2) return 0;
+        return state == 2 ? BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT : BS_AGGREGATE_KNOWN_BIT;
     }
 
     /** Compatibility view for callers interested only in the blind-spot/lane-change family. */
