@@ -65,8 +65,8 @@ class TripStops(private val guidance: NavGuidanceEngine) {
         val before = routed.indices.associate { routed[it] to Pair(vias[it], nearestM[it]) }
         routed.clear(); vias.clear(); nearestM.clear()
         // (from where the car is on it: a route computed a while ago may start behind it)
-        var from = if (carLat.isNaN()) 0.0
-        else ((guidance.approachAfter(carLat, carLng, 0.0)?.alongM ?: 0.0) - START_BACK_M).coerceAtLeast(0.0)
+        val carAlongM = if (carLat.isNaN()) 0.0 else guidance.approachAfter(carLat, carLng, 0.0)?.alongM ?: 0.0
+        var from = (carAlongM - START_BACK_M).coerceAtLeast(0.0)
         for (s in stops) {
             val a = guidance.approachAfter(s.lat, s.lng, from)
             val via = a?.takeIf { guidance.haversineMeters(it.lat, it.lng, s.lat, s.lng) <= VIA_MAX_M }
@@ -80,7 +80,6 @@ class TripStops(private val guidance: NavGuidanceEngine) {
             if (a != null) from = a.alongM
         }
         // (a watched stand is judged against the new route from where the car is on it)
-        val carAlongM = if (carLat.isNaN()) 0.0 else guidance.approachAfter(carLat, carLng, 0.0)?.alongM ?: 0.0
         if (!watchLat.isNaN()) watchProgressM = carAlongM
         if (!destWatchLat.isNaN()) destWatchProgressM = carAlongM
         lastProgressM = -1.0

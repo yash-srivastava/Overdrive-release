@@ -23,7 +23,8 @@ import kotlin.math.sqrt
  * thread-safe — call [start]/[update]/[stop] from a single thread (the
  * location-callback thread).
  */
-class NavGuidanceEngine {
+class NavGuidanceEngine internal constructor(private val log: (String) -> Unit) {
+    constructor() : this({ Log.i(TAG, it) })
 
     companion object {
         private const val TAG = "NavGuidanceEngine"
@@ -174,7 +175,7 @@ class NavGuidanceEngine {
         cumArcM = cum
         matchBounds = RouteMatchBounds(pts)
         routeArcLenM = if (cum.isNotEmpty()) cum[cum.size - 1] else 0.0
-        Log.i(TAG, "guidance started: ${route.points.size} pts, ${route.maneuvers.size} maneuvers")
+        log("guidance started: ${route.points.size} pts, ${route.maneuvers.size} maneuvers")
     }
 
     /** Stop guidance and clear all state. Subsequent [update] calls no-op. */
@@ -197,7 +198,7 @@ class NavGuidanceEngine {
         lastLng = Double.NaN
         destLat = Double.NaN
         destLng = Double.NaN
-        Log.i(TAG, "guidance stopped")
+        log("guidance stopped")
     }
 
     /** Total polyline arc length (m) of the active route, or 0.0 when none. The
@@ -231,20 +232,72 @@ class NavGuidanceEngine {
      */
     fun approachAfter(lat: Double, lng: Double, fromAlongM: Double): RoutePoint? {
         val pts = route?.points ?: return null
-        var best = Double.MAX_VALUE
-        for (i in 0 until pts.size - 1) {
+        val first = firstApproachSegment(pts.size - 1, fromAlongM)
+        if (first >= pts.size - 1) return null
+        val bounds = matchBounds
+        var best = seedDistance(pts, lat, lng, first, fromAlongM)
+        var next = first
+        while (next < pts.size - 1) {
+            val skip = bounds?.skipBlock(next, lat, lng, best) ?: next
+            if (skip > next) { next = skip; continue }
+            val i = next++
             if (cumArcM[i + 1] < fromAlongM) continue
             val s = pointToSegment(lat, lng, pts[i].lat, pts[i].lng, pts[i + 1].lat, pts[i + 1].lng)
             if (alongOf(i, s.t) >= fromAlongM && s.distMeters < best) best = s.distMeters
         }
         if (best == Double.MAX_VALUE) return null
-        for (i in 0 until pts.size - 1) {
+        val cutoff = best + APPROACH_SLACK_M
+        next = first
+        while (next < pts.size - 1) {
+            // The second pass must preserve the earliest eligible approach,
+            // not just the segment giving the minimum distance.
+            val skip = bounds?.skipBlock(next, lat, lng, cutoff) ?: next
+            if (skip > next) { next = skip; continue }
+            val i = next++
             if (cumArcM[i + 1] < fromAlongM) continue
             val s = pointToSegment(lat, lng, pts[i].lat, pts[i].lng, pts[i + 1].lat, pts[i + 1].lng)
             val a = alongOf(i, s.t)
-            if (a >= fromAlongM && s.distMeters <= best + APPROACH_SLACK_M) return RoutePoint(a, s.lat, s.lng)
+            if (a >= fromAlongM && s.distMeters <= cutoff) return RoutePoint(a, s.lat, s.lng)
         }
         return null
+    }
+
+    // Lower bound on segment END arc, including equality and duplicate vertices.
+    // A malformed cumulative table is not ordered; retain the original scan.
+    private fun firstApproachSegment(count: Int, fromAlongM: Double): Int {
+        if (!routeArcLenM.isFinite() || !fromAlongM.isFinite() || count <= 0) return 0
+        var lo = 0
+        var hi = count
+        while (lo < hi) {
+            val mid = lo + (hi - lo) / 2
+            if (cumArcM[mid + 1] < fromAlongM) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
+
+    // A cheap upper bound from real, eligible segments. Without a seed, a
+    // query near the far end of a long route can keep improving the best
+    // distance on every block and defeat spatial pruning. The ordered scan
+    // still decides the answer (including ties); the seed only sets a cutoff.
+    private fun seedDistance(pts: List<GeoPoint>, lat: Double, lng: Double,
+                             first: Int, fromAlongM: Double? = null): Double {
+        val stride = RouteMatchBounds.BLOCK_SEGMENTS
+        val count = pts.size - 1
+        if (count - first <= stride * 2 || lat !in -90.0..90.0 || lng !in -180.0..180.0) {
+            return Double.MAX_VALUE
+        }
+        var best = Double.MAX_VALUE
+        var i = first
+        while (i < count) {
+            val s = pointToSegment(lat, lng, pts[i].lat, pts[i].lng, pts[i + 1].lat, pts[i + 1].lng)
+            if ((fromAlongM == null || (cumArcM[i + 1] >= fromAlongM
+                        && alongOf(i, s.t) >= fromAlongM)) && s.distMeters < best) {
+                best = s.distMeters
+            }
+            if (count - 1 - i < stride) break
+            i += stride
+        }
+        return best
     }
 
     /**
@@ -315,6 +368,11 @@ class NavGuidanceEngine {
             lo = (matchedSegIndex - MATCH_BACK_WINDOW).coerceAtLeast(0)
             hi = (matchedSegIndex + MATCH_FWD_WINDOW).coerceAtMost(pts.size - 2)
         } else { lo = 0; hi = pts.size - 2 }
+        // On a new, valid route there is no along-route reach gate. Seed the
+        // global scan without changing the winner or its earliest-match rule.
+        val seed = if (matchedSegIndex < 0 && lastAlongM < 0.0 && routeArcLenM.isFinite()) {
+            seedDistance(pts, lat, lng, lo)
+        } else Double.MAX_VALUE
         for (pass in 0..1) {
             // the second pass only if nothing in reach was found (a long gap between fixes, a teleport)
             if (pass == 1 && bestDist < Double.MAX_VALUE) break
@@ -322,7 +380,7 @@ class NavGuidanceEngine {
             while (next <= hi) {
                 // The ordinary 20-segment tracking window is already cheap.
                 if (matchedSegIndex < 0) {
-                    val skip = matchBounds?.skipBlock(next, lat, lng, bestDist) ?: next
+                    val skip = matchBounds?.skipBlock(next, lat, lng, minOf(seed, bestDist)) ?: next
                     if (skip > next) { next = skip; continue }
                 }
                 val i = next++
@@ -528,7 +586,15 @@ class NavGuidanceEngine {
         var bestSeg = lo
         var bestLat = pts[lo].lat
         var bestLng = pts[lo].lng
-        for (i in lo..hi) {
+        // Before the first GPS match the render snap can cover the whole
+        // route. After that, leave the ordinary 20-segment window unchanged.
+        val bounds = if (matchedSegIndex < 0) matchBounds else null
+        val seed = if (bounds != null) seedDistance(pts, lat, lng, lo) else Double.MAX_VALUE
+        var next = lo
+        while (next <= hi) {
+            val skip = bounds?.skipBlock(next, lat, lng, minOf(seed, bestDist)) ?: next
+            if (skip > next) { next = skip; continue }
+            val i = next++
             val a = pts[i]; val b = pts[i + 1]
             val snap = pointToSegment(lat, lng, a.lat, a.lng, b.lat, b.lng)
             if (snap.distMeters < bestDist) {
