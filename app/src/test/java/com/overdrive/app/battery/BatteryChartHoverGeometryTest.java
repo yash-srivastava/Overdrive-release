@@ -15,13 +15,9 @@ import org.junit.Test;
 
 /**
  * Pins the render/hover geometry contract for the canvas charts on the
- * performance page. The hover handler maps touch/mouse x-positions to data
- * indices with hard-coded padding and its own choice of data array; the render
- * functions draw with theirs. Whenever the two disagree the crosshair lands on
- * the wrong point — the 12V voltage chart bug was hover indexing the full
- * unfiltered history with 40/10 padding while render drew a
- * batteryTimeRange-filtered array with 50/20 padding, so the tooltip tracked a
- * point up to hours away from the finger.
+ * performance page. Voltage and thermal rendering and hover selection must
+ * use the same history windows and plot padding, or the crosshair can land
+ * on a sample hours away from the cursor.
  */
 public class BatteryChartHoverGeometryTest {
 
@@ -49,18 +45,20 @@ public class BatteryChartHoverGeometryTest {
     public void voltageAndThermalHoverShareTheRenderFilterAndPadding() throws Exception {
         String js = readRepositoryFile("app/src/main/assets/web/shared/performance.js");
 
-        // Hover filters the same time window the render draws...
-        assertTrue(js.contains("p.t >= Date.now() - this.batteryTimeRange * 3600 * 1000"));
-        assertTrue(js.contains("p.t >= Date.now() - this.healthTimeRange * 3600 * 1000"));
-        // ...and maps x with the render padding (left:50/right:20).
-        assertTrue(js.contains("vPadLeft = 50, vPadRight = 20"));
-        assertTrue(js.contains("tPadLeft = 50, tPadRight = 20"));
-        // The renders still use that padding; if these are ever retuned the
-        // hover constants above must follow.
-        assertTrue(js.contains("padding = { top: 20, right: 20, bottom: 30, left: 50 }"));
-        // The old bug: hover indexing the raw unfiltered arrays.
-        assertFalse(js.contains("history = d.voltageHistory;"));
-        assertFalse(js.contains("history = d.thermalHistory;"));
+        String hover = js.substring(js.indexOf("handleChartHover(chartType, mouseX"),
+                js.indexOf("findClosestTimeIndex(history, targetTime) {"));
+        String render = js.substring(js.indexOf("_renderBatteryChart(type) {"),
+                js.indexOf("_drawBatteryCrosshair(ctx, point"));
+        for (String section : new String[] {hover, render}) {
+            assertTrue(section.contains("this._batteryChartData("));
+            assertTrue(section.contains("this._filterBatteryHistory(rawHistory, hours)"));
+            assertTrue(section.contains("this._batteryChartPadding()"));
+        }
+        assertTrue(js.contains("history: (d && d.voltageHistory) || [], hours: this.batteryTimeRange"));
+        assertTrue(js.contains("history: (d && d.thermalHistory) || [], hours: this.healthTimeRange"));
+        assertTrue(js.contains("const cutoff = Date.now() - hours * 3600 * 1000"));
+        assertTrue(js.contains("return history.filter(p => p.t >= cutoff)"));
+        assertTrue(js.contains("return { top: 20, right: 20, bottom: 30, left: 50 }"));
     }
 
     @Test
