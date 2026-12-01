@@ -422,15 +422,17 @@ public class PerformanceMonitor {
                 }
             }
             
-            // CPU frequency (current + static hardware max, for throttle detection)
-            snapshot.cpuFreqMhz = readCpuFrequency();
-            snapshot.cpuMaxFreqMhz = readCpuMaxFrequency();
-
-            // CPU temperature
-            snapshot.cpuTempCelsius = readCpuTemperature();
-            
         } catch (Exception e) {
             logger.debug("CPU metrics error: " + e.getMessage());
+        }
+
+        // Sysfs telemetry remains useful if either procfs CPU-stat read failed.
+        try {
+            snapshot.cpuFreqMhz = readCpuFrequency();
+            snapshot.cpuMaxFreqMhz = readCpuMaxFrequency();
+            snapshot.cpuTempCelsius = readCpuTemperature();
+        } catch (Exception e) {
+            logger.debug("CPU sysfs metrics error: " + e.getMessage());
         }
     }
 
