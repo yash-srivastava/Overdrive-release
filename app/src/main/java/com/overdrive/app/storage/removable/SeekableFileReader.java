@@ -21,6 +21,7 @@ public final class SeekableFileReader implements Closeable {
     }
 
     public void seek(long position) {
+        if (position < 0) throw new IllegalArgumentException("negative seek position");
         pos = position;
     }
 
