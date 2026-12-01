@@ -15,12 +15,16 @@ async function main() {
     const badge = { textContent: '' };
     const toggle = { checked: false };
     const warning = { style: { display: 'none' } };
-    const elements = { hsStateDesc: desc, hsStateBadge: badge, hsEnabled: toggle, hsWarn: warning };
+    const cap = { value: '', addEventListener: (name, handler) => { cap.edit = handler; } };
+    const elements = { hsStateDesc: desc, hsStateBadge: badge, hsEnabled: toggle, hsWarn: warning, hsCap: cap };
     const context = vm.createContext({
         BYD: { i18n: { t: key => key === 'network.enable_desc' && translated ? translated : key } },
         performance: { now: () => 1000 },
+        setInterval: () => 1,
         document: {
             hidden: false,
+            activeElement: cap,
+            addEventListener: () => {},
             getElementById: id => elements[id] || null
         },
         fetch: async url => {
@@ -39,6 +43,17 @@ async function main() {
     }
 
     await check({ enabled: false }, 'Off', translated, 'initial normal state');
+    assert.strictEqual(page._seeded, false, 'focused untouched input must not be marked hydrated');
+    context.document.activeElement = null;
+    await check({ enabled: false, dataCapMb: 256 }, 'Off', translated, 'hydrate after blur');
+    assert.strictEqual(cap.value, '256');
+    page._seeded = false;
+    page.init();
+    cap.value = '512';
+    cap.edit();
+    await new Promise(resolve => setImmediate(resolve));
+    await check({ enabled: false, dataCapMb: 256 }, 'Off', translated, 'preserve edit before hydration');
+    assert.strictEqual(cap.value, '512');
     await check({ enabled: false, lastError: 'start failed' }, 'Off', 'start failed', 'current error');
     await check({ enabled: false, lastError: 'data limit reached' }, 'Off', 'data limit reached', 'updated error');
     await check({ enabled: false, transitioning: true, lastError: '' }, 'Starting…', translated, 'retry clears error');

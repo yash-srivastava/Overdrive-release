@@ -42,6 +42,11 @@ const NetworkPage = {
                 if (!document.hidden) this.renderUptime();
             }, this.UI_TICK_MS);
         }
+        const cap = document.getElementById('hsCap');
+        if (cap && !this._capListenerInstalled) {
+            this._capListenerInstalled = true;
+            cap.addEventListener('input', () => { this._seeded = true; });
+        }
         if (!this._visibilityListenerInstalled) {
             this._visibilityListenerInstalled = true;
             document.addEventListener('visibilitychange', () => {
@@ -107,8 +112,9 @@ const NetworkPage = {
 
             // Seed the cap input ONCE: an "is it focused" check is not enough, the
             // poll would wipe typed-but-unsaved text as soon as focus left.
-            if (!this._seeded) {
-                this.val('hsCap', s.dataCapMb > 0 ? String(s.dataCapMb) : '');
+            const cap = document.getElementById('hsCap');
+            if (!this._seeded && cap && document.activeElement !== cap) {
+                cap.value = s.dataCapMb > 0 ? String(s.dataCapMb) : '';
                 this._seeded = true;
             }
 
