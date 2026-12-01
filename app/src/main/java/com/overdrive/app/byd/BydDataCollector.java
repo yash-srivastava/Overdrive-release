@@ -5163,12 +5163,36 @@ public class BydDataCollector {
         "get2in1AccWorkInterface",
     };
 
-    /** The driver-selected EV/HEV preference as an ENERGY_MODE value (EV or HEV), or UNAVAILABLE; legacy cars only. */
-    public int readSelectedEnergyModeNow() {
-        if (energyDevice == null || isDiLink5Vehicle() || isDiLink5BridgeConsumer()) return BydVehicleData.UNAVAILABLE;
-        int mode = VehicleActuatorBridge.energyModeForMandatoryElectricState(
-                VehicleActuatorBridge.readMandatoryElectricState(energyDevice));
-        return mode > 0 ? mode : BydVehicleData.UNAVAILABLE;
+    /**
+     * The driver's EV/HEV choice on a plug-in hybrid as the cluster shows it ({@link SelectedEnergyMode}):
+     * legacy cars read the cluster's EV/HEV lamps and energy-mode register now; DiLink 5 has only the
+     * register, which its producer publishes every second. {@code hybrid} false returns NONE.
+     */
+    public SelectedEnergyMode readSelectedEnergyNow(boolean hybrid) {
+        final int none = BydVehicleData.UNAVAILABLE;
+        if (!hybrid) return SelectedEnergyMode.NONE;
+        if (isDiLink5Vehicle() || isDiLink5BridgeConsumer()) {
+            BydVehicleData current = snapshot.get();
+            return SelectedEnergyMode.resolve(true, none, none, none, none,
+                    current != null ? current.energyMode : none, none);
+        }
+        int evLamp = readLegacyRawInt(instrumentDevice, "getEVIndicatorState");
+        int hevLamp = readLegacyRawInt(instrumentDevice, "getHEVIndicatorState");
+        int evTable = none;
+        int hevTable = none;
+        if (SelectedEnergyMode.fromLamps(evLamp, hevLamp) == none) {
+            java.util.Map<String, Integer> table = readMalfunctionLamps("MALFUNCTION_EV", "MALFUNCTION_HEV");
+            evTable = table.getOrDefault("MALFUNCTION_EV", none);
+            hevTable = table.getOrDefault("MALFUNCTION_HEV", none);
+        }
+        return SelectedEnergyMode.resolve(true, evLamp, hevLamp, evTable, hevTable,
+                readLegacyRawInt(energyDevice, "getEnergyMode"),
+                readLegacyRawInt(energyDevice, "getEnergyState"));
+    }
+
+    /** A legacy getter's raw int (error codes included, for logs), or UNAVAILABLE when it doesn't answer. */
+    private int readLegacyRawInt(Object device, String getter) {
+        return readLegacyInt(device, getter, Integer.MIN_VALUE + 1, Integer.MAX_VALUE);
     }
 
     /** ACC following-distance register, or UNAVAILABLE. Answers on DiLink 3; its live meaning is unverified. */
@@ -15231,21 +15255,19 @@ public class BydDataCollector {
                                 BydDeviceHelper.getIntValue(value))
                         + " double=" + (Double.isNaN(dVal) ? "n/a" : dVal)
                         + (sVal == null ? "" : " string=" + sVal));
+                // The typed listener never links on BYD firmware (its onDataChanged is final there),
+                // so onEnergyModeChanged never arrives: the register's change comes through here.
+                if (eventId == BydFeatureIds.ENERGY_MODE_INSTRUMENT) {
+                    noteEnergyModeEvent(BydDeviceHelper.getIntValue(value));
+                }
             }
             return;
         }
         if (args == null || args.length == 0 || !(args[0] instanceof Number)) return;
 
         int mode = ((Number) args[0]).intValue();
-        if ("onEnergyModeChanged".equals(method) && mode >= 0 && mode <= ENERGY_MODE_KEEP) {
-            lastEnergyModeEvent = mode;
-            if (mode > 0) {
-                BydVehicleData current = snapshot.get();
-                if (current != null) {
-                    publishNonChargingSnapshot(
-                            current.toBuilder().energyMode(mode).build());
-                }
-            }
+        if ("onEnergyModeChanged".equals(method)) {
+            noteEnergyModeEvent(mode);
         } else if ("onOperationModeChanged".equals(method) || "onRoadSurfaceChanged".equals(method)) {
             synchronized (driveModeEventLock) {
                 if (driveSession != driveModeSession || !accIsOn || driveModePowerLevel == 0
@@ -15267,6 +15289,17 @@ public class BydDataCollector {
                                     .build());
                 }
             }
+        }
+    }
+
+    /** A change of the cluster's energy-mode register (raw, as getEnergyMode reads it) refreshes the snapshot. */
+    private void noteEnergyModeEvent(int mode) {
+        if (mode < 0 || mode > ENERGY_MODE_KEEP) return;
+        lastEnergyModeEvent = mode;
+        if (mode == 0) return;
+        BydVehicleData current = snapshot.get();
+        if (current != null) {
+            publishNonChargingSnapshot(current.toBuilder().energyMode(mode).build());
         }
     }
 
