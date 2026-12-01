@@ -14,7 +14,7 @@ class FileReader {
 const page = vm.runInNewContext(source + '\nWG;', {
     FileReader, window: {}, setInterval: () => 1,
     document: { getElementById: id => ({ wgConfig: config, wgError: error })[id] },
-    fetch: (url, options) => { requests.push({ url, options }); return new Promise(() => {}); }
+    fetch: (url, options) => new Promise(resolve => requests.push({ url, options, resolve }))
 });
 page.init();
 function pick(size = 20) {
@@ -46,7 +46,28 @@ page.save();
 assert.strictEqual(requests.length, 1); // only initial status request
 assert.match(error.textContent, /Loading/);
 finalRead.complete('latest file');
-page.save();
-assert.strictEqual(requests.length, 2);
-assert.strictEqual(JSON.parse(requests[1].options.body).config, 'latest file');
-console.log('WireGuard file ordering: all scenarios passed');
+
+async function main() {
+    const firstSave = page.save();
+    assert.strictEqual(requests.length, 2);
+    assert.strictEqual(JSON.parse(requests[1].options.body).config, 'latest file');
+    config.value = 'new manual edit';
+    config.edit();
+    requests[1].resolve({ json: async () => ({ success: true }) });
+    await firstSave;
+    assert.strictEqual(config.value, 'new manual edit');
+
+    const secondSave = page.save();
+    const nextFile = pick();
+    nextFile.complete('new file');
+    requests[2].resolve({ json: async () => ({ success: true }) });
+    await secondSave;
+    assert.strictEqual(config.value, 'new file');
+
+    const unchangedSave = page.save();
+    requests[3].resolve({ json: async () => ({ success: true }) });
+    await unchangedSave;
+    assert.strictEqual(config.value, '');
+    console.log('WireGuard file ordering and save edits: all scenarios passed');
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

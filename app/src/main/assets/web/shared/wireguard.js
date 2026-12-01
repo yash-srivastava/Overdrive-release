@@ -248,8 +248,9 @@ var WG = {
             return;
         }
         this.saving = true;
+        var generation = this.fileGeneration;
         this.showError('');
-        fetch('/api/wireguard/config', {
+        return fetch('/api/wireguard/config', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ config: text })
@@ -258,7 +259,10 @@ var WG = {
             .then(function (result) {
                 self.saving = false;
                 if (result && result.success) {
-                    document.getElementById('wgConfig').value = '';
+                    // A save must not erase an edit or file selected while it was in flight.
+                    if (generation === self.fileGeneration) {
+                        document.getElementById('wgConfig').value = '';
+                    }
                     self.toast(self.T('wireguard.toast_saved', 'WireGuard config saved'), 'success');
                     self.refresh();
                 } else {
