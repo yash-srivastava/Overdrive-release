@@ -5579,9 +5579,7 @@ public class SurveillanceEngineGpu {
                 // Slot empty or stale — fall back to mosaic for this tick.
                 qW = THUMBNAIL_WIDTH / 2;
                 qH = THUMBNAIL_HEIGHT / 2;
-                byte[] mosaicShared = cropFromMosaic(mosaicRgb, quadrant, qW, qH);
-                cropData = new byte[mosaicShared.length];
-                System.arraycopy(mosaicShared, 0, cropData, 0, mosaicShared.length);
+                cropData = MosaicRgbCrop.snapshot(mosaicRgb, quadrant, qW, qH);
                 // Mosaic crop: identity mapping, handled by the scaleX=1.0
                 // branch downstream. No foveated affine.
                 fovMapAx = 0f; fovMapBx = 0f; fovMapAy = 0f; fovMapBy = 0f;
@@ -5593,13 +5591,10 @@ public class SurveillanceEngineGpu {
             // a heartbeat run (stationary subject — mosaic detail suffices),
             // preferWideForClose (a NEAR subject whose full body must stay in
             // frame — see the wide-crop gate above), OR a light-change check
-            // (no motion centroid to aim at). Must copy: cropFromMosaic
-            // returns a thread-local shared buffer.
+            // (no motion centroid to aim at). Own the crop across dispatch.
             qW = THUMBNAIL_WIDTH / 2;
             qH = THUMBNAIL_HEIGHT / 2;
-            byte[] mosaicShared = cropFromMosaic(mosaicRgb, quadrant, qW, qH);
-            cropData = new byte[mosaicShared.length];
-            System.arraycopy(mosaicShared, 0, cropData, 0, mosaicShared.length);
+            cropData = MosaicRgbCrop.snapshot(mosaicRgb, quadrant, qW, qH);
             // Mosaic crop: identity mapping downstream. No foveated affine.
             fovMapAx = 0f; fovMapBx = 0f; fovMapAy = 0f; fovMapBy = 0f;
             fovMapValid = false;
@@ -5686,21 +5681,12 @@ public class SurveillanceEngineGpu {
         // generation has advanced (i.e. stopRecording fired in the meantime).
         final long generationAtSchedule = recordingGeneration.get();
         
-        // Capture mosaic quadrant crop for the texture tracker (always 320×240).
-        // The tracker needs the mosaic-scale image regardless of whether YOLO used foveated.
-        final byte[] mosaicQuadCrop;
-        {
-            int mqW = THUMBNAIL_WIDTH / 2;
-            int mqH = THUMBNAIL_HEIGHT / 2;
-            byte[] tmp = cropFromMosaic(mosaicRgb, quadrant, mqW, mqH);
-            if (tmp != null) {
-                mosaicQuadCrop = new byte[tmp.length];
-                System.arraycopy(tmp, 0, mosaicQuadCrop, 0, tmp.length);
-            } else {
-                mosaicQuadCrop = null;
-            }
-        }
-        
+        // Both consumers read the same owned mosaic pixels. Only a foveated
+        // inference needs a separate mosaic-scale snapshot for the tracker.
+        final byte[] mosaicQuadCrop = MosaicRgbCrop.trackerSnapshot(
+                mosaicRgb, quadrant, THUMBNAIL_WIDTH / 2, THUMBNAIL_HEIGHT / 2,
+                cropData, usedFoveated);
+
         // Stamp identifying THIS occupancy of the AI lane. If the watchdog ever
         // force-releases the lane while this task is still running (a genuinely
         // stuck/overlong inference), a NEW task can legitimately claim the lane
@@ -7046,14 +7032,8 @@ public class SurveillanceEngineGpu {
         NativeMotion.trackerUpdate(crop, qW, qH, quadrant, now);
     }
 
-    /**
-     * Crop a quadrant from the 640×480 mosaic into the reusable aiBuffer.
-     * Legacy path used when foveated cropper is not available.
-     */
+    /** Crop into thread-local scratch for synchronous consumers only. */
     private byte[] cropFromMosaic(byte[] mosaicRgb, int quadrant, int qW, int qH) {
-        int startX = (quadrant % 2) * qW;
-        int startY = (quadrant / 2) * qH;
-
         int cropSize = qW * qH * BYTES_PER_PIXEL;
         byte[] aiBuffer = aiBufferTL.get();
         if (aiBuffer == null || aiBuffer.length != cropSize) {
@@ -7061,14 +7041,10 @@ public class SurveillanceEngineGpu {
             aiBufferTL.set(aiBuffer);
         }
 
-        for (int y = 0; y < qH; y++) {
-            int srcOffset = ((startY + y) * THUMBNAIL_WIDTH + startX) * BYTES_PER_PIXEL;
-            int dstOffset = y * qW * BYTES_PER_PIXEL;
-            System.arraycopy(mosaicRgb, srcOffset, aiBuffer, dstOffset, qW * BYTES_PER_PIXEL);
-        }
+        MosaicRgbCrop.copyInto(mosaicRgb, quadrant, qW, qH, aiBuffer);
         return aiBuffer;
     }
-    
+
     /**
      * Sets the Region of Interest (ROI) mask for motion detection.
      * 
