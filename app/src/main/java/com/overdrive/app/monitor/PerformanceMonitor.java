@@ -604,37 +604,7 @@ public class PerformanceMonitor {
                 if (discovered != null) gpuDevfreqDevices = discovered;
                 devices = discovered != null ? discovered : new java.io.File[0];
             }
-            if (devices.length > 0) {
-                    for (java.io.File device : devices) {
-                        String name = device.getName().toLowerCase();
-                        if (name.contains("kgsl") ||   // Adreno (Qualcomm)
-                            name.contains("mali") ||   // Mali (ARM)
-                            name.contains("gpu")  ||   // Generic
-                            name.contains("g3d")) {    // PowerVR/Other
-
-                            long freq = readLongFromFile(new java.io.File(device, "cur_freq"));
-                            if (freq > 0) {
-                                snapshot.gpuFreqMhz = normalizeFrequency(freq);
-                            }
-
-                            long load = readLongFromFile(new java.io.File(device, "load"));
-                            if (load >= 0 && load <= 100) {
-                                snapshot.gpuUsagePercent = load;
-                                snapshot.gpuUsageSource = "devfreq_load";
-                                break;
-                            }
-
-                            long busyPercent = readLongFromFile(new java.io.File(device, "gpu_busy_percentage"));
-                            if (busyPercent >= 0 && busyPercent <= 100) {
-                                snapshot.gpuUsagePercent = busyPercent;
-                                snapshot.gpuUsageSource = "devfreq_load";
-                                break;
-                            }
-
-                            if (snapshot.gpuFreqMhz > 0) break;
-                        }
-                    }
-            }
+            collectDevfreqMetrics(devices, snapshot);
 
             // Legacy kgsl freq path if devfreq didn't yield one.
             if (snapshot.gpuFreqMhz == 0) {
@@ -725,6 +695,30 @@ public class PerformanceMonitor {
         }
     }
     
+    /** Prefer a measured load over a frequency-only devfreq candidate. */
+    static void collectDevfreqMetrics(java.io.File[] devices, PerformanceSnapshot snapshot) {
+        for (java.io.File device : devices) {
+            String name = device.getName().toLowerCase(java.util.Locale.ROOT);
+            if (!name.contains("kgsl") && !name.contains("mali")
+                    && !name.contains("gpu") && !name.contains("g3d")) continue;
+            long freq = readLongFromFile(new java.io.File(device, "cur_freq"));
+            long load = readLongFromFile(new java.io.File(device, "load"));
+            if (load < 0 || load > 100) {
+                load = readLongFromFile(new java.io.File(device, "gpu_busy_percentage"));
+            }
+            if (load >= 0 && load <= 100) {
+                // A measured load wins. Keep its frequency when available.
+                if (freq > 0) snapshot.gpuFreqMhz = normalizeFrequency(freq);
+                snapshot.gpuUsagePercent = load;
+                snapshot.gpuUsageSource = "devfreq_load";
+                return;
+            }
+            if (freq > 0 && snapshot.gpuFreqMhz == 0) {
+                snapshot.gpuFreqMhz = normalizeFrequency(freq);
+            }
+        }
+    }
+
     /**
      * Read GPU max frequency for load estimation. Returns 650 MHz as a
      * conservative Adreno default if no sysfs path resolves.
@@ -824,7 +818,7 @@ public class PerformanceMonitor {
     /**
      * Normalize frequency to MHz - handles Hz, KHz, MHz inputs
      */
-    private double normalizeFrequency(long val) {
+    private static double normalizeFrequency(long val) {
         if (val > 1_000_000) return val / 1_000_000.0;  // Hz -> MHz
         if (val > 1_000) return val / 1_000.0;          // KHz -> MHz
         return val;                                      // Already MHz
@@ -834,7 +828,7 @@ public class PerformanceMonitor {
      * Read the leading non-negative integer from a sysfs value, ignoring
      * optional suffixes such as "%" or "@frequency".
      */
-    private long readLongFromFile(java.io.File file) {
+    private static long readLongFromFile(java.io.File file) {
         if (!file.exists() || !file.canRead()) return -1;
         try (BufferedReader br = new BufferedReader(new FileReader(file))) {
             String line = br.readLine();
