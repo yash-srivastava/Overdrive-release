@@ -92,8 +92,10 @@ public final class ClusterAdasController {
     }
 
     /**
-     * True while BYD's ADAS overlay is hidden or being hidden. That layer also draws BYD's cruise icon and set speed,
-     * so a layout shows its own cruise chip meanwhile.
+     * True while BYD's ADAS overlay is hidden or being hidden. The hide frames set the ACC work interface
+     * (0x23500008), the instrument view (0x26F00028) and two ADAS configuration signals; the Seal renderer
+     * reads them for its ADAS window and navigation type only, not for its cruise icon, set speed or
+     * speed-limit sign. A layout still shows its own cruise chip meanwhile.
      */
     public static boolean oemOverlayHidden() {
         return overlayHidden;
