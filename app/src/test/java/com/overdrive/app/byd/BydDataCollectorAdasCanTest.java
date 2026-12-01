@@ -81,10 +81,11 @@ public class BydDataCollectorAdasCanTest {
         BydDataCollector.CanBlindSpotCheck check = (warns, aggregate) -> notes.add(warns + ":" + aggregate);
         assertEquals(BOTH_CLEAR | BS_LEFT_BIT | BS_AGGREGATE_KNOWN_BIT,
                 packClusterBlindSpotLevels(UNAVAILABLE, UNAVAILABLE, () -> 1, 1, 0, check));
-        // While the state reads occupied, the clear side stays unknown and the unsided warning stays.
-        assertEquals(BS_LEFT_KNOWN_BIT | BS_LEFT_BIT | BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT,
+        // While the state reads occupied, the located side explains it: the fresh clear side is known, and nothing
+        // is left unsided (the user saw "Other side unknown" beside the side CAN had located).
+        assertEquals(BOTH_CLEAR | BS_LEFT_BIT | BS_AGGREGATE_KNOWN_BIT,
                 packClusterBlindSpotLevels(UNAVAILABLE, UNAVAILABLE, () -> 2, 1, 0, check));
-        assertEquals(BS_RIGHT_KNOWN_BIT | BS_RIGHT_BIT | BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT,
+        assertEquals(BOTH_CLEAR | BS_RIGHT_BIT | BS_AGGREGATE_KNOWN_BIT,
                 packClusterBlindSpotLevels(UNAVAILABLE, UNAVAILABLE, () -> 2, 0, 2, check));
         assertEquals(BS_AGGREGATE_KNOWN_BIT, packClusterBlindSpotLevels(UNAVAILABLE, UNAVAILABLE, () -> 0, 0, 0, check));
         assertEquals(BS_LEFT_KNOWN_BIT | BS_LEFT_BIT,
@@ -94,12 +95,16 @@ public class BydDataCollectorAdasCanTest {
         assertEquals(List.of("true:1", "true:2", "true:2", "false:0", "true:" + UNAVAILABLE, "false:1"), notes);
     }
 
-    @Test public void aCanClearSideIsKnownOnlyWhileTheStateReadsIdle() {
+    @Test public void aCanClearSideIsKnownWhileTheStateReadsIdleOrALocatedSideExplainsIt() {
         for (int state : new int[]{0, 2, 3, 255, UNAVAILABLE}) {
             int today = packClusterBlindSpotLevels(UNAVAILABLE, UNAVAILABLE, () -> state);
             assertEquals(today, packClusterBlindSpotLevels(UNAVAILABLE, UNAVAILABLE, () -> state, 0, 0, null));
+            // A clear SDK side explains nothing.
             assertEquals(0, packClusterBlindSpotLevels(UNAVAILABLE, 0, () -> state, 0, -1, null) & BS_LEFT_KNOWN_BIT);
-            assertEquals(0, packClusterBlindSpotLevels(2, UNAVAILABLE, () -> state, -1, 0, null) & BS_RIGHT_KNOWN_BIT);
+            // A located SDK side explains an occupied state, so the CAN clear beside it holds; in a held frame it doesn't.
+            assertEquals(state == 2 ? BS_RIGHT_KNOWN_BIT : 0,
+                    packClusterBlindSpotLevels(2, UNAVAILABLE, () -> state, -1, 0, null) & BS_RIGHT_KNOWN_BIT);
+            assertEquals(0, packClusterBlindSpotLevels(2, UNAVAILABLE, () -> state, -1, 0, true, null) & BS_RIGHT_KNOWN_BIT);
         }
         assertEquals(BOTH_CLEAR | BS_AGGREGATE_KNOWN_BIT, packClusterBlindSpotLevels(UNAVAILABLE, UNAVAILABLE, () -> 1, 0, 0, null));
         assertEquals(BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT, packClusterBlindSpotLevels(UNAVAILABLE, UNAVAILABLE, () -> 2, 0, 0, null));
@@ -107,10 +112,10 @@ public class BydDataCollectorAdasCanTest {
     }
 
     @Test public void answeringSideAlarmsStayPrimary() {
-        assertEquals(BOTH_CLEAR | BS_RIGHT_BIT | BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT,
+        assertEquals(BOTH_CLEAR | BS_RIGHT_BIT | BS_AGGREGATE_KNOWN_BIT,
                 packClusterBlindSpotLevels(0, UNAVAILABLE, () -> 2, 2, 1, null));
         assertEquals(BOTH_CLEAR | BS_LEFT_BIT | BS_AGGREGATE_KNOWN_BIT, packClusterBlindSpotLevels(2, UNAVAILABLE, () -> 1, -1, 0, null));
-        assertEquals(BS_LEFT_KNOWN_BIT | BS_LEFT_BIT | BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT,
+        assertEquals(BOTH_CLEAR | BS_LEFT_BIT | BS_AGGREGATE_KNOWN_BIT,
                 packClusterBlindSpotLevels(2, UNAVAILABLE, () -> 2, -1, 0, null));
         IntSupplier unread = () -> { throw new AssertionError("no CAN side was used"); };
         assertEquals(BOTH_CLEAR | BS_LEFT_BIT | BS_RIGHT_BIT, packClusterBlindSpotLevels(1, 1, unread, 0, 0, null));
@@ -136,11 +141,14 @@ public class BydDataCollectorAdasCanTest {
                 boolean warns = (fillLeft && canLeft > 0) || (fillRight && canRight > 0);
                 assertEquals(where, held ? List.of() : List.of(warns + ":" + state), notes);
                 int bits = Math.max(packed, 0);
-                checkSide(where + " left", bits, left, fillLeft, canLeft, held, state, BS_LEFT_BIT, BS_LEFT_KNOWN_BIT);
-                checkSide(where + " right", bits, right, fillRight, canRight, held, state, BS_RIGHT_BIT, BS_RIGHT_KNOWN_BIT);
-                assertEquals(where, state == 2, (bits & BS_ANY_BIT) != 0);
-                assertEquals(where, state == 0 || state == 1 || state == 2, (bits & BS_AGGREGATE_KNOWN_BIT) != 0);
+                boolean leftLit = (bits & BS_LEFT_BIT) != 0;
+                boolean rightLit = (bits & BS_RIGHT_BIT) != 0;
+                checkSide(where + " left", bits, left, fillLeft, canLeft, held, state, rightLit, BS_LEFT_BIT, BS_LEFT_KNOWN_BIT);
+                checkSide(where + " right", bits, right, fillRight, canRight, held, state, leftLit, BS_RIGHT_BIT, BS_RIGHT_KNOWN_BIT);
                 boolean bothKnown = (bits & BS_LEFT_KNOWN_BIT) != 0 && (bits & BS_RIGHT_KNOWN_BIT) != 0;
+                // The unsided warning only while a side is unknown: never beside two known sides.
+                assertEquals(where, state == 2 && !bothKnown, (bits & BS_ANY_BIT) != 0);
+                assertEquals(where, state == 0 || state == 1 || state == 2, (bits & BS_AGGREGATE_KNOWN_BIT) != 0);
                 assertEquals(where, bothKnown, (bits & BS_SIDES_KNOWN_BIT) != 0);
                 assertEquals(where, bits == 0, packed == -1);
             }
@@ -148,7 +156,7 @@ public class BydDataCollectorAdasCanTest {
     }
 
     private static void checkSide(String where, int bits, int sdk, boolean fill, int can, boolean held, int state,
-                                  int bit, int known) {
+                                  boolean otherLocated, int bit, int known) {
         boolean isKnown = (bits & known) != 0;
         boolean lit = (bits & bit) != 0;
         if (sdk != UNAVAILABLE) {
@@ -162,7 +170,8 @@ public class BydDataCollectorAdasCanTest {
             assertEquals(where, located, isKnown);
             assertEquals(where, located, lit);
         } else {
-            assertEquals(where, state == 1, isKnown);
+            // Clear on idle, or in a fresh frame beside the located side that explains an occupied state.
+            assertEquals(where, state == 1 || (state == 2 && !held && otherLocated), isKnown);
             assertTrue(where, !lit);
         }
     }
@@ -174,9 +183,15 @@ public class BydDataCollectorAdasCanTest {
             assertEquals(packed, fillCanBlindSpotWarnings(packed, false, false, 0, 0));
             assertEquals(packed, fillCanBlindSpotWarnings(packed, true, true, 2, 2));
         }
-        assertEquals(existing | BS_LEFT_BIT, fillCanBlindSpotWarnings(existing, false, true, 1, 2));
-        assertEquals(existing | BS_RIGHT_BIT, fillCanBlindSpotWarnings(existing, true, false, 2, 2));
-        assertEquals(existing | BS_LEFT_BIT | BS_RIGHT_BIT, fillCanBlindSpotWarnings(existing, false, false, 2, 1));
+        // A located side beside a known-clear or located other side explains the unsided warning, which goes.
+        int explained = existing & ~BS_ANY_BIT;
+        assertEquals(explained | BS_LEFT_BIT, fillCanBlindSpotWarnings(existing, false, true, 1, 2));
+        assertEquals(explained | BS_RIGHT_BIT, fillCanBlindSpotWarnings(existing, true, false, 2, 2));
+        assertEquals(explained | BS_LEFT_BIT | BS_RIGHT_BIT, fillCanBlindSpotWarnings(existing, false, false, 2, 1));
+        assertEquals(explained | BS_LEFT_BIT, fillCanBlindSpotWarnings(existing, false, false, 1, 0));
+        // An unknown other side (no alarm, no CAN level) keeps it; so does a held frame.
+        assertEquals(existing | BS_LEFT_BIT, fillCanBlindSpotWarnings(existing, false, false, 1, -1));
+        assertEquals(existing | BS_LEFT_BIT, fillCanBlindSpotWarnings(existing, false, false, false, () -> 2, 1, 0, true, null));
     }
 
     @Test public void theWarningsPathReadsTheStateOnlyToCheckAWarning() {

@@ -4276,9 +4276,10 @@ public class BydDataCollector {
     }
 
     /**
-     * Adds the side bit of a CAN-occupied side whose alarm did not answer, and never removes a bit. A fresh CAN
-     * warning is checked against the BSD state, read here only if the poll did not read it. A held warning, from an
-     * on-change report older than 1 s, counts only while the state reads 2.
+     * Adds the side bit of a CAN-occupied side whose alarm did not answer. A fresh CAN warning is checked against
+     * the BSD state, read here only if the poll did not read it. A held warning, from an on-change report older than
+     * 1 s, counts only while the state reads 2. The only bit it removes is {@link #BS_ANY_BIT}, once a located side
+     * beside a known-clear (or located) other side explains it ({@link #explainedAggregate}).
      */
     static int fillCanBlindSpotWarnings(int packed, boolean leftAnswered, boolean rightAnswered,
                                         boolean aggregateRead, IntSupplier aggregate,
@@ -4293,7 +4294,22 @@ public class BydDataCollector {
         if (held && state != 2) return packed;
         if (left) packed |= BS_LEFT_BIT;
         if (right) packed |= BS_RIGHT_BIT;
-        return packed;
+        // A held frame may predate a new vehicle on its clear side: it explains nothing.
+        return held ? packed : explainedAggregate(packed, leftAnswered, rightAnswered, canLeft, canRight);
+    }
+
+    /**
+     * The BSD state's unsided warning ({@link #BS_ANY_BIT}) once a located side explains it: the other side is
+     * located too, or known clear (its alarm answered without a warning, or a fresh CAN frame reads it clear). Without this the
+     * widgets, automations and proximity recording showed "side unknown" beside the side CAN had located.
+     */
+    static int explainedAggregate(int packed, boolean leftAnswered, boolean rightAnswered, int canLeft, int canRight) {
+        if ((packed & BS_ANY_BIT) == 0) return packed;
+        boolean leftOn = (packed & BS_LEFT_BIT) != 0;
+        boolean rightOn = (packed & BS_RIGHT_BIT) != 0;
+        boolean leftClear = !leftOn && (leftAnswered || canLeft == 0);
+        boolean rightClear = !rightOn && (rightAnswered || canRight == 0);
+        return (leftOn && (rightOn || rightClear)) || (rightOn && leftClear) ? packed & ~BS_ANY_BIT : packed;
     }
 
     /** The subscribable subset of {@code ids} — an id this SDK does not publish must not be sent in
@@ -5367,9 +5383,10 @@ public class BydDataCollector {
     /**
      * {@link #packClusterBlindSpotLevels(int, int, IntSupplier)} with CAN levels (-1 unknown) for sides whose
      * alarm did not answer. A CAN-occupied side is added as located; a held one, from an on-change report older
-     * than 1 s, only while the BSD state reads 2. A CAN-clear side is known only while the state reads 1 (on,
-     * idle); while it reads 2 (occupied), 0 (off) or nothing valid, that side stays unknown, and state 2 keeps
-     * {@link #BS_ANY_BIT}.
+     * than 1 s, only while the BSD state reads 2. A CAN-clear side is known while the state reads 1 (on, idle),
+     * and, in a fresh frame, while it reads 2 (occupied) beside a located side, which explains the occupied state;
+     * otherwise (0 off, nothing valid, a held frame, or 2 with no side located) it stays unknown. State 2 keeps {@link #BS_ANY_BIT} only while a
+     * side is unknown, so a located side never also shows as "side unknown" (as the SDK-only path).
      */
     static int packClusterBlindSpotLevels(int left, int right, IntSupplier aggregate,
                                           int canLeft, int canRight, boolean held, CanBlindSpotCheck check) {
@@ -5379,11 +5396,19 @@ public class BydDataCollector {
         // Every CAN-filled side needs the state: it checks a fresh warning and gates the rest.
         int state = aggregate.getAsInt();
         if (check != null && !held) check.note((fillLeft && canLeft > 0) || (fillRight && canRight > 0), state);
-        int packed = clusterSide(left, fillLeft, canLeft, held, state, BS_LEFT_BIT, BS_LEFT_KNOWN_BIT)
-                | clusterSide(right, fillRight, canRight, held, state, BS_RIGHT_BIT, BS_RIGHT_KNOWN_BIT);
-        if (state == 0 || state == 1) packed |= BS_AGGREGATE_KNOWN_BIT;
-        if (state == 2) packed |= BS_AGGREGATE_KNOWN_BIT | BS_ANY_BIT;
-        if ((packed & BS_LEFT_KNOWN_BIT) != 0 && (packed & BS_RIGHT_KNOWN_BIT) != 0) packed |= BS_SIDES_KNOWN_BIT;
+        int l = clusterSide(left, fillLeft, canLeft, held, state, BS_LEFT_BIT, BS_LEFT_KNOWN_BIT);
+        int r = clusterSide(right, fillRight, canRight, held, state, BS_RIGHT_BIT, BS_RIGHT_KNOWN_BIT);
+        if (state == 2 && !held) {
+            // A fresh frame: the occupied state is the located side's, so the other side's CAN "clear" holds as
+            // well. A held frame may predate a new vehicle on its clear side, so it explains nothing.
+            if ((l & BS_LEFT_BIT) != 0 && fillRight && canRight == 0) r |= BS_RIGHT_KNOWN_BIT;
+            if ((r & BS_RIGHT_BIT) != 0 && fillLeft && canLeft == 0) l |= BS_LEFT_KNOWN_BIT;
+        }
+        int packed = l | r;
+        boolean sidesKnown = (packed & BS_LEFT_KNOWN_BIT) != 0 && (packed & BS_RIGHT_KNOWN_BIT) != 0;
+        if (sidesKnown) packed |= BS_SIDES_KNOWN_BIT;
+        if (state == 0 || state == 1 || state == 2) packed |= BS_AGGREGATE_KNOWN_BIT;
+        if (state == 2 && !sidesKnown) packed |= BS_ANY_BIT;
         return packed == 0 ? -1 : packed;
     }
 
