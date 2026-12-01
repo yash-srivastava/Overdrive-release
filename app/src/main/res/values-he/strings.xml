@@ -51,11 +51,6 @@
     <string name="overlay_rec_inactive_label">REC</string>
     <string name="overlay_trip_inactive_label">נסיעה</string>
     <string name="overlay_mic_inactive_label">MIC</string>
-    <string name="overlay_mode_proximity_label">PROX</string>
-    <string name="overlay_mode_drive_label">DRIVE</string>
-    <string name="overlay_mode_continuous_label">CONT</string>
-    <string name="overlay_mode_off_label">OFF</string>
-    <string name="overlay_replay_label">CLIP</string>
     <string name="overlay_mode_off_cd">עצור הקלטה</string>
     <string name="overlay_mode_continuous_cd">הקלטה רציפה</string>
     <string name="overlay_mode_drive_cd">הקלטה במצב נסיעה</string>
