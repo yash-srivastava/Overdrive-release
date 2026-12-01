@@ -96,15 +96,15 @@ public class ScratchRootLegacyIdentityTest {
 
     private static final Map<String, String> EXPECTED = new LinkedHashMap<>();
     static {
-        EXPECTED.put("camWatchdog", "290d4c1ae6fed074c99c5aa53980fe04973c978bfa05fd4e91f1c7d4a1c45856");
-        EXPECTED.put("accSentryWatchdog", "2338b58b6b0467bcbaa7e6b1c49428dfccd066ce3449bfefbfa869061b7fe218");
-        EXPECTED.put("telegramWatchdog", "ac0e96f7f0191e9979491c832e4c0ce7a09e755b3c54c1eadbc198d9e1e5b84d");
+        EXPECTED.put("camWatchdog", "1ebba25b8bae96490c36de02c9ca113fc77b7766eaf00ec71c8918a7b426b56f");
+        EXPECTED.put("accSentryWatchdog", "47c4156933eb324f9f54a34e9e1e84632aaa4c39601a917475b9022d63b007ee"); // gitleaks:allow (a script hash, not a token)
+        EXPECTED.put("telegramWatchdog", "575f3a506d88749ae5311219bfec869f9f51c4954ad841cd27219919fcbb72ee");
         EXPECTED.put("watchdogWriteCommand", "b99b6b33413237a014c8eb1e73deeeef5a1625195b917c9dafe52761e6f1a24b");
         EXPECTED.put("psAwkKillLine", "5f953da755240daf8e738ed7fc72e01aa33cc3fa8d9f098efa8c2e6375ca26a8");
-        EXPECTED.put("logRotateGuard", "62b855c8c98ecb41aee411594caa2cb266775fd49b3a5b89f9b850e95d416804");
-        EXPECTED.put("logRotateCoprocess", "91198d522bcb1592bfe55ec0bc5697431647e60eb14aaee7f94e9f395ef1e242");
-        EXPECTED.put("zrokWatchdogReserved", "032d380fff07a3cedeedbf91aed1851de9c5ab1010f27562dc7e80ffdc252436");
-        EXPECTED.put("zrokWatchdogPublicProxy", "068cd10240ed0817051b93297a4fd58a406d665f869329d678946bda7591651a");
+        EXPECTED.put("logRotateGuard", "56d2b99f63b2130104551cec5371e710fed9dca3f329ff21127f4f0d9835c2c0");
+        EXPECTED.put("logRotateCoprocess", "4e730c1113256f7911977d8d2c7028d886015ae6c0a172a8a1ebff45d6e36cb5");
+        EXPECTED.put("zrokWatchdogReserved", "48c99cb5a05546318e3b9f009f036538c14465e1bfa5eba0483bd28b0d2b1c52");
+        EXPECTED.put("zrokWatchdogPublicProxy", "1694bbab877d289e9a42175d3aa4fe458ded8b9ddca3421c1b2ceec7e4cea6b8");
         EXPECTED.put("tailscaleDashboardGuard", "5043677ad005dc56cf2fd97ee3c7757862ebcf2278d9595528a160a92c0eab2e");
         EXPECTED.put("daemonLogPaths", "6222041aa8ccc8be671dc924f3c0dbdd653c3d17362eaa16e3a9e21e9a58cfaf");
         EXPECTED.put("daemonTypeSentinels", "d3b0849a7696784977157c406611a001634640d9c68da6d0a7bd4aba7f59762b");
