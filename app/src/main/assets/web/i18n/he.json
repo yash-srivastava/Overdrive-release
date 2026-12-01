@@ -129,7 +129,23 @@
       "fuel_pct": "מפלס הדלק",
       "speed": "מהירות",
       "power": "הספק",
-      "cruise_set_kmh": "מהירות שיוט שנקבעה",
+      
+      "trip_avg_kwh100": "צריכה ממוצעת",
+
+      "recovered_kwh": "אנרגיה משוחזרת",
+
+      "trip_a_km": "נסיעה A",
+
+      "trip_b_km": "נסיעה B",
+
+      "odo_km": "מד מרחק",
+
+      "heading_deg": "מצפן",
+
+      "outside_c": "טמפרטורה בחוץ",
+
+      "cabin_c": "טמפרטורה בתא הנוסעים",
+"cruise_set_kmh": "מהירות שיוט שנקבעה",
       "trip_km": "מרחק הנסיעה",
       "trip_minutes": "משך הנסיעה",
       "trip_kwh": "אנרגיה לנסיעה",
@@ -144,9 +160,33 @@
       "energy": "אנרגיה וטווח",
       "driving": "נהיגה",
       "trip": "נסיעה",
-      "tyres": "צמיגים"
+      
+      "meters": "מדי הרכב",
+
+      "climate": "בקרת אקלים",
+"tyres": "צמיגים"
     },
-    "regen": "בלימה רגנרטיבית",
+    
+    "cardinals": {
+
+        "n": "צ׳",
+
+        "ne": "צ״מ",
+
+        "e": "מז׳",
+
+        "se": "ד״מ",
+
+        "s": "ד׳",
+
+        "sw": "ד״מע",
+
+        "w": "מע׳",
+
+        "nw": "צ״מע"
+
+      },
+"regen": "בלימה רגנרטיבית",
     "battery": "סוללה",
     "carEstimateValue": "הערכת הרכב: {value}",
     "lastTrip": "הנסיעה האחרונה",
@@ -326,7 +366,15 @@
     "continueNextDesc": "מדלג על הזמן הריק בין הסרטונים",
     "sourceMosaic": "360°",
     "sourceOem": "מצלמת דרך קדמית",
-    "sourceSwitch": "החלפת מקור המצלמה",
+    
+    "sourceDash": "תצוגת מצלמת דרך",
+
+    "dashView": "תצוגת מצלמת דרך",
+
+    "dashViewDesc": "מציג את מצלמת השמשה הקדמית למעלה ואת המצלמות הצדדיות והאחוריות למטה, ונבנה מההקלטות שלך תוך כדי השמעה, כך שהרכב לא מבצע עבודה נוספת בזמן נסיעה. כבה כדי לצפות במצלמה אחת בכל פעם.",
+
+    "volumeTitle": "עוצמת שמע",
+"sourceSwitch": "החלפת מקור המצלמה",
     "nextEventIn": "האירוע הבא בעוד {duration}",
     "emptyDay": "אין הקלטות ל{day}",
     "offline": "אין חיבור למקליט",
@@ -439,7 +487,17 @@
     "tunnel_wg_connected": "מחובר",
     "tunnel_wg_connecting": "מתחבר…",
     "tunnel_wg_error": "שגיאת חיבור",
-    "readonly_note": "דף זה מציג סטטוס בלבד. כדי להפעיל, לעצור או להגדיר שירות, השתמש בהגדרות ← שירותי רקע באפליקציית OverDrive ברכב.",
+    
+    "wifi_auto_enable_title": "Wi-Fi",
+
+    "wifi_auto_enable_desc": "מפעיל או מכבה את ה-Wi-Fi עכשיו. כשהוא כבוי, שירותי האבטחה של OverDrive לא יפעילו אותו מחדש.",
+
+    "wifi_auto_enable_off_confirm": "לכבות את ה-Wi-Fi? אם אתה מתחבר לרכב דרך Wi-Fi, הדף הזה יתנתק.",
+
+    "wifi_auto_enable_failed": "לא ניתן לשנות את מצב ה-Wi-Fi.",
+
+    "service_setup_note": "הפעלה, עצירה והגדרה של השירותים נשארות בהגדרות ← שירותי רקע באפליקציית OverDrive ברכב.",
+"readonly_note": "דף זה מציג סטטוס בלבד. כדי להפעיל, לעצור או להגדיר שירות, השתמש בהגדרות ← שירותי רקע באפליקציית OverDrive ברכב.",
     "load_failed": "לא ניתן לטעון את סטטוס השירותים.",
     "refresh": "רענן",
     "name_CAMERA_DAEMON": "שירות המצלמה",
@@ -518,7 +576,10 @@
     "safekeep": "SafeKeep",
     "remote_access": "קרבה",
     "remote_dev_view": "תצוגת מפתח מרחוק",
-    "module_faults": "תקלות מערכות"
+    "module_faults": "תקלות מערכות",
+
+    "close_menu": "סגור תפריט"
+
   },
   "parking": {
     "live_tag": "פעיל",
@@ -664,7 +725,27 @@
     "listening_paused": "ההאזנה הושהתה",
     "listener_starting": "מפעיל האזנה",
     "listener_unavailable": "האזנה לתא הנוסעים אינה זמינה",
-    "message": "הודעה",
+    
+    "listener_start_failed": "לא ניתן להפעיל את שמע התא",
+
+    "listener_browser_unsupported": "הדפדפן הזה לא יכול להשמיע שמע חי",
+
+    "listener_waiting_car_on": "ההאזנה תתחיל כשהרכב יופעל",
+
+    "listener_car_not_on": "הרכב לא הופעל, ולכן ההאזנה בוטלה",
+
+    "listener_connection_failed": "החיבור לשמע התא נכשל",
+
+    "listener_connection_lost": "החיבור לשמע התא אבד",
+
+    "listener_ptt_active": "לחץ לדיבור פעיל",
+
+    "listener_audio_unavailable": "שמע התא אינו זמין",
+
+    "listener_stopped": "שמע התא נעצר",
+
+    "listener_playback_failed": "השמעת שמע התא נכשלה",
+"message": "הודעה",
     "presentation": "אופן תצוגה",
     "toast": "הודעה קופצת (Toast)",
     "dialog": "תיבת דו-שיח",
@@ -855,7 +936,12 @@
     "blind_spot_desc": "וידג'ט ההספק מאיר את הצד שבו המכ\"ם של הרכב מזהה רכב. דורש רכב שמדווח על התראות שטח מת.",
     "enabled_toast": "הווידג'טים פועלים",
     "disabled_toast": "הווידג'טים כבויים",
-    "save_failed": "השמירה נכשלה"
+    "save_failed": "השמירה נכשלה",
+
+    "move_up": "הזז למעלה",
+
+    "move_down": "הזז למטה"
+
   },
   "road_sense": {
     "cluster_size_not_loaded": "לא ניתן לקרוא את גודל לוח המחוונים השמור — רענן את הדף לפני שינויו.",
@@ -1103,7 +1189,21 @@
     "map_cluster_speed_desc": "הצג את המהירות הנוכחית מעל כל תוכן שמוקרן ללוח המחוונים: אפליקציות, מפה או מצלמת שטח מת. זו אותה הגדרה כמו במסך ההקרנה.",
     "map_cluster_adas_hide": "הסתר תיבת מערכות סיוע בזמן הקרנה",
     "map_cluster_adas_hide_desc": "הסתר את תיבת מערכות הסיוע לנהג בלוח המחוונים בזמן הקרנה, ברכבים תומכים. זו אותה הגדרה כמו במסך ההקרנה. אם מכבים אותה בזמן הקרנה, התיבה חוזרת כשההקרנה מסתיימת.",
-    "map_cluster_projecting": "מקרין כעת",
+        "map_cluster_bars": "לוח מחוונים מלא (הסר את פסי BYD)",
+    "map_cluster_bars_checking": "בודק את לוח המחוונים של הרכב הזה…",
+    "map_cluster_bars_restart": "נדרשת הפעלה מחדש · הפעל מחדש את לוח המחוונים בזמן חניה כדי להחיל",
+    "map_cluster_bars_active": "פעיל · OverDrive משתמש בכל לוח המחוונים",
+    "map_cluster_bars_error": "שגיאה · לא ניתן להגדיר את לוח המחוונים המלא. נסה שוב.",
+    "map_cluster_bars_not_installed": "עדיין לא הוגדר",
+    "map_cluster_bars_working": "מגדיר את לוח המחוונים…",
+    "map_cluster_bars_off": "כבוי · הפסים העליון והתחתון של BYD נשארים",
+    "map_cluster_bars_restored": "לוח המחוונים של BYD שוחזר · הפעל מחדש את לוח המחוונים כדי לסיים",
+    "map_cluster_icons": "הסר סמלי רכב ו-ADAS",
+    "map_cluster_icons_desc": "מסתיר את סמלי הנורות, הסיוע והמצבים של BYD בזמן שלוח המחוונים המלא פעיל. אזהרות תקלה ובטיחות של BYD תמיד נשארות גלויות.",
+    "map_cluster_bars_restart_hint": "כדי להפעיל מחדש את לוח המחוונים, השתמש בפריסות מותאמות או בהקרנה באפליקציית הרכב בזמן חניה.",
+    "map_cluster_bars_restore": "שחזר את לוח המחוונים של BYD",
+    "map_cluster_bars_restore_confirm": "לשחזר את לוח המחוונים של BYD? הפעולה מסירה את קובץ הלוח המלא. הפעל מחדש את לוח המחוונים אחר כך כדי לסיים.",
+"map_cluster_projecting": "מקרין כעת",
     "map_cluster_off": "כבוי",
     "calibration_title": "מצב כיול",
     "calibration_enable": "אימות זיהויים בשכבת התצוגה",
@@ -2596,7 +2696,8 @@
     "layout_title": "פריסת הקלטה",
     "layout_label": "פריסת מצלמות",
     "layout_desc": "מצב רגיל מקליט את 4 מצלמות ה-360 ברשת של 2×2. מצב מצלמת דרך מציג את תצוגת הכביש הקדמית לרוחב החלק העליון, ואת מצלמות ה-360 של צד שמאל, אחור וצד ימין לאורך החלק התחתון. שכבת הטלמטריה נשמרת בשני המצבים.",
-    "layout_standard": "רגיל (רשת 360)",
+        "layout_dashcam_hint": "לאפשרות קלה יותר, הקלט את רשת 2x2 כשמצלמת הדרך של OverDrive פעילה. ההשמעה מציגה את אותה תצוגת מצלמת דרך, והרכב משתמש בהרבה פחות מעבד ולא מפספס פריימים.",
+"layout_standard": "רגיל (רשת 360)",
     "layout_dashcam": "מצלמת דרך (חזית + צדדים)",
     "layout_use_windshield_label": "שימוש במצלמת השמשה בפריסת מצלמת דרך",
     "layout_use_windshield_desc": "במידה וזמינה, משתמש במצלמת השמשה הייעודית עבור תצוגת מצלמת הדרך העליונה. חוזר למצלמת ה-360 הקדמית אם לא ניתן לפתוח את שידור הווידאו.",
@@ -2767,7 +2868,73 @@
     "pack_confirm_body": "OverDrive שולח לספק ה-AI שהגדרת רק מטא-נתונים מסוננים של האירוע. הווידאו נשאר מקומי ומתווסף רק לחבילת הראיות שמורדת.",
     "pack_confirm_fallback": "ליצור חבילת ראיות לאירוע? {body}",
     "pack_create": "צור חבילה",
-    "pack_failed": "לא ניתן ליצור את חבילת הראיות",
+    
+    "pack_create_title": "צור חבילת ראיות AI",
+
+    "dv_export": "שמור כסרטון אחד",
+
+    "dv_export_hint": "משלב את מצלמת השמשה הקדמית ותצוגת 360° בקובץ אחד שאפשר לשתף. רץ ברכב בזמן חניה ועשוי לקחת כמה דקות.",
+
+    "dv_export_capped": "הקליפ הזה ארוך מ-5 דקות: נשמרות רק 5 הדקות הראשונות.",
+
+    "dv_export_confirm": "שמור סרטון",
+
+    "dv_export_started": "שומר את תצוגת מצלמת הדרך. זה עשוי לקחת כמה דקות.",
+
+    "dv_export_running": "שומר את תצוגת מצלמת הדרך… הקש לביטול",
+
+    "dv_export_ready": "תצוגת מצלמת הדרך נשמרה בהילוכים חוזרים. הקש שוב על הכפתור כדי להוריד.",
+
+    "dv_export_ready_full": "נשמר. שים לב: האחסון כמעט מלא וייתכן שקליפים ישנים יותר יימחקו. הקש שוב על הכפתור כדי להוריד.",
+
+    "dv_export_download": "הורד את סרטון תצוגת מצלמת הדרך",
+
+    "dv_export_cancelled": "הייצוא בוטל.",
+
+    "dv_failed": "לא ניתן לשמור את סרטון תצוגת מצלמת הדרך",
+
+    "dv_err_busy": "ייצוא כבר מתבצע.",
+
+    "dv_err_acc_on": "השמירה פועלת רק כשהרכב חונה. כבה את הרכב ונסה שוב.",
+
+    "dv_err_unavailable": "תצוגת מצלמת הדרך אינה זמינה להקלטה הזו.",
+
+    "dv_err_no_dashcam": "אין הקלטה ממצלמת השמשה הקדמית שמכסה את הקליפ הזה.",
+
+    "dv_err_storage_full": "אין מספיק מקום פנוי לשמירת הסרטון. מחק כמה הקלטות ונסה שוב.",
+
+    "dv_err_storage": "לא ניתן לכתוב כרגע לאחסון ההקלטות.",
+
+    "dv_err_index": "ההקלטות עדיין נטענות. נסה שוב בעוד רגע.",
+
+    "dv_err_recording": "הרכב מקליט כרגע. נסה שוב כשההקלטה תסתיים.",
+
+    "dv_err_live_view": "סגור את תצוגת המצלמה החיה ונסה שוב.",
+
+    "dv_err_codecs_busy": "חומרת הווידאו של הרכב עמוסה. נסה שוב מאוחר יותר.",
+
+    "dv_export_paused": "מושהה בזמן שהמצלמות עמוסות",
+
+    "dv_stopped_recording": "נעצר כי הרכב התחיל להקליט.",
+
+    "dv_stopped_acc_on": "נעצר כי הרכב הופעל.",
+
+    "dv_stopped_live_view": "נעצר כי נפתחה תצוגת המצלמה החיה.",
+
+    "dv_stopped_cameras_busy": "נעצר כי המצלמות נשארו עמוסות זמן רב מדי.",
+
+    "dv_stopped_storage_full": "נעצר כי האחסון כמעט מלא.",
+
+    "dv_err_storage_limit": "הקליפ גדול מדי עבור מגבלת אחסון ההקלטות. בחר קליפ קצר יותר או הגדל את המגבלה.",
+
+    "dv_err_storage_not_ready": "כרטיס ה-SD לא מוכן. נסה שוב בעוד רגע.",
+
+    "dv_stopped_storage_not_ready": "כרטיס ה-SD לא מוכן. נסה שוב בעוד רגע.",
+
+    "dv_err_range": "אפשר לשמור עד 5 דקות בכל פעם.",
+
+    "playlist_skip_dvr_on": "דלג על dvr_* (הרכב מונע)",
+"pack_failed": "לא ניתן ליצור את חבילת הראיות",
     "pack_invalid_id": "השירות החזיר מזהה חבילה לא תקין",
     "pack_ready": "חבילת הראיות מוכנה",
     "watched_clip": "נצפה",
@@ -2793,7 +2960,79 @@
     "deterrent_schedule": "רק בשעות מוגדרות",
     "deterrent_schedule_desc": "מחוץ לשעות אלה האורות והצופר לא יופעלו. ההקלטה וההתראות ממשיכות. השעות יכולות לעבור את חצות.",
     "deterrent_schedule_hours": "שעות פעילות",
-    "tab_general": "כללי",
+    
+    "deterrent_schedule_start_aria": "התחלה",
+
+    "deterrent_schedule_end_aria": "סיום",
+
+    "status_overlay_title": "חיווי מצב צף",
+
+    "status_overlay_camera": "חיווי מצלמה",
+
+    "status_overlay_camera_desc": "הצג את התג REC / PROX בזמן שהקלטה פעילה.",
+
+    "status_overlay_replay": "חיווי הילוך חוזר מיידי",
+
+    "status_overlay_replay_desc": "הצג את התג CLIP לסטטוס הילוך חוזר כשחיווי המצלמה מופעל.",
+
+    "status_overlay_trip": "חיווי נסיעה",
+
+    "status_overlay_trip_desc": "הצג את התג TRIP בזמן שזיהוי הנסיעה פועל.",
+
+    "status_overlay_chip_opacity": "שקיפות החיווי",
+
+    "status_overlay_chip_opacity_desc": "ערכים גבוהים יותר הופכים את רקע החיווי לשקוף יותר.",
+
+    "status_overlay_icon_opacity": "שקיפות הסמלים",
+
+    "status_overlay_icon_opacity_desc": "ערכים גבוהים יותר הופכים את הסמלים לשקופים יותר.",
+
+    "status_overlay_icon_size": "גודל הסמל",
+
+    "status_overlay_saved": "הגדרות חיווי המצב נשמרו",
+
+    "status_overlay_save_failed": "לא ניתן לשמור את הגדרות חיווי המצב",
+
+    "di5_sentry_keepalive_note": "ב-DiLink 5, מעקב בזמן חניה דורש שמירת פעילות בחניה של DiLink 5. בלעדיה הרכב מנתק את החשמל ליחידה הראשית זמן קצר אחרי החניה, ולכן OverDrive מאפשר כעת ליחידה הראשית לישון, כמו במצב רכב מונע בלבד: שום דבר לא מוקלט בחניה, וההתנעה הבאה מהירה. הפעל שמירת פעילות בחניה כדי להקליט בזמן חניה.",
+
+    "di5_sentry_keepalive_enable": "הפעל שמירת פעילות בחניה",
+
+    "assist_off_section_d50f": "ניטור נהג ואזהרת מהירות מותרת: כבה אותם בכל התנעה",
+
+    "assist_off_slw": "כיבוי אזהרת מהירות מותרת בכל התנעה",
+
+    "assist_off_slw_desc": "מכבה את אזהרת המהירות המותרת (SLW) אחרי כל הפעלה, ואז קורא אותה חזרה לאישור. מוחל רק כשהרכב עומד.",
+
+    "assist_off_dms_desc_d50f": "מכבה את מערכת ניטור הנהג, אזהרת נהיגה בעייפות ואזהרת נהיגה במצב הסחה אחרי כל הפעלה, ואז קורא אותן חזרה לאישור. מוחל רק כשהרכב עומד.",
+
+    "impact_delivery_desc": "כל זיהוי מתחיל או מאריך קליפ אירוע אבטחה, לפי הקלטת הטרום והקלטת ההמשך שהוגדרו. במצב רציף, הפגיעה נקלטת בהקלטה הרצה.",
+
+    "impact_deterrent": "הרתעה בפגיעה",
+
+    "impact_deterrent_desc": "בחר מה ענן BYD יעשה כשמזוהה פגיעה. הפעולה הזו נפרדת מהרתעת הענן המבוססת על תנועה.",
+
+    "impact_deterrent_off": "כבוי",
+
+    "impact_deterrent_flash": "הבהוב אורות",
+
+    "impact_deterrent_horn": "צופר והבהוב אורות",
+
+    "impact_deterrent_warning": "נדרשת הגדרת חשבון ענן BYD.",
+
+    "impact_deterrent_warning_link": "פתח את ענן BYD ←",
+
+    "impact_recordings_link": "פתח את הקלטות האירועים ←",
+
+    "impact_history_link": "פתח את יומן ההתראות ←",
+
+    "screen_deterrent_message_placeholder": "אתה מצולם",
+
+    "screen_deterrent_remove_failed": "לא ניתן להסיר את הקובץ",
+
+    "deterrent_zone_save_failed": "לא ניתן לשמור את אזור ההרתעה",
+
+    "deterrent_hours_save_failed": "לא ניתן לשמור את שעות ההרתעה",
+"tab_general": "כללי",
     "tab_detection": "זיהוי",
     "tab_capture": "לכידה",
     "tab_integrations": "אינטגרציות",
@@ -3441,7 +3680,12 @@
     "app_mode_running": "ABRP פועלת (כולל ברקע)",
     "app_grace": "תקופת חסד",
     "app_status": "אפליקציית ABRP",
-    "card_token": "טוקן ABRP"
+    "card_token": "טוקן ABRP",
+
+    "temp_ext": "חיצונית",
+
+    "temp_battery": "סוללה"
+
   },
   "soh": {
     "fallback_caption": "מהטעינה האחרונה · {pct}% · {date}",
@@ -3471,7 +3715,9 @@
     "cloud_offline_used_local": "הענן לא מקוון — בוצע שימוש בחיבור ישיר",
     "local_unavailable_used_cloud": "חיבור ישיר אינו זמין — נשלח דרך הענן",
     "cloud_failed": "לא ניתן לתקשר עם הרכב — נסה שוב כאשר הרכב פעיל",
-    "rate_limited": "פקודה קודמת עדיין מתבצעת — המתן מספר שניות",
+    
+    "cloud_signed_out_elsewhere": "התנתקת מענן BYD: אפליקציית BYD התחברה עם החשבון הזה. התחבר שוב בדף ענן BYD (פעולה זו תנתק את אפליקציית BYD).",
+"rate_limited": "פקודה קודמת עדיין מתבצעת, המתן מספר שניות",
     "not_supported": "פקד זה אינו זמין כרגע",
     "path_cloud": "דרך הענן",
     "path_local": "דרך חיבור ישיר",
@@ -3566,7 +3812,21 @@
     "data_usage_mobile": "סלולרי",
     "data_usage_app": "אפליקציה",
     "data_usage_background": "רקע",
-    "data_usage_no_data": "עדיין לא תועדו נתונים",
+    
+    "data_usage_other": "אחר",
+
+    "unit_threads": "תהליכונים",
+
+    "cpu_scope_device": "מכשיר",
+
+    "cpu_per_core_app": "אפליקציה",
+
+    "cpu_per_core_system": "מערכת",
+
+    "cpu_cores": "ליבות",
+
+    "cpu_max": "מקסימום",
+"data_usage_no_data": "עדיין לא תועדו נתונים",
     "no_process_rows": "לא התקבלו שורות תהליכים",
     "live_processes": "תהליכים פעילים",
     "live": "שידור חי",
@@ -3979,7 +4239,11 @@
     "unlocked": "לא נעול",
     "model_load_failed": "המודל לא נמצא. הקש 'נסה שוב' כדי לנסות שנית.",
     "model_load_failed_short": "טעינת המודל נכשלה.",
-    "downloading_model": "מוריד את {name}... {pct}%",
+    
+    "model_load_timeout": "טעינת הדגם חרגה מהזמן המותר. הקש על נסה שוב.",
+
+    "engine_load_failed_retry": "טעינת מנוע התלת-ממד נכשלה. הקש על נסה שוב כדי לטעון מחדש.",
+"downloading_model": "מוריד את {name}... {pct}%",
     "download_failed": "ההורדה נכשלה",
     "download_request_failed": "בקשת ההורדה נכשלה ({status})",
     "download_timed_out": "פג הזמן המוקצב להורדה",
@@ -4183,7 +4447,15 @@
     "trunk_close_confirm_body": "ודאו שאזור תא המטען פנוי לפני הסגירה."
   },
   "map": {
-    "follow_vehicle": "מעקב אחר הרכב",
+    
+    "tiles_unavailable": "המפה אינה זמינה: בדוק את חיבור האינטרנט",
+
+    "gps_cached": "{ago} (שמור)",
+
+    "gps_stale": "{ago} (לא עדכני)",
+
+    "no_gps": "אין GPS",
+"follow_vehicle": "מעקב אחר הרכב",
     "your_vehicle": "הרכב שלך",
     "your_vehicle_sub": "אבטחת OverDrive",
     "you_are_here": "אתה כאן",
@@ -4273,7 +4545,10 @@
   "theme": {
     "dark": "כהה",
     "light": "בהיר",
-    "auto": "אוטומטי"
+    "auto": "אוטומטי",
+
+    "picker_aria": "ערכת נושא"
+
   },
   "backup": {
     "section_title": "גיבוי ושחזור",
@@ -4348,7 +4623,15 @@
     "tiers_explainer": "יהלום, פלטינה, זהב, כסף וארד מציינים את סך התרומה המצטברת; ×N מציין כמה פעמים נפרדות נתרמה תמיכה."
   },
   "byd_cloud": {
-    "page_title": "BYD Cloud",
+    
+    "signed_out_elsewhere": "התנתקת: אפליקציית BYD התחברה עם החשבון הזה. BYD מאפשרת התחברות אחת בכל פעם, ולכן OverDrive הפסיק להשתמש בענן. התחברות מחדש כאן תנתק את אפליקציית BYD בטלפון שלך.",
+
+    "sign_in_again": "התחבר שוב",
+
+    "sign_in_again_confirm": "BYD מאפשרת התחברות אחת לכל חשבון. התחברות של OverDrive תנתק את אפליקציית BYD בטלפון שלך. להמשיך?",
+
+    "badge_signed_out": "מנותק",
+"page_title": "BYD Cloud",
     "tab_account": "חשבון",
     "tab_status": "סטטוס",
     "tab_advanced": "מתקדם",
@@ -4752,7 +5035,24 @@
     "native_dvr_status_disabled": "סטטוס: מושבת על ידי OverDrive",
     "native_dvr_disable_toast": "ה-DVR המקורי הושבת. OverDrive שולט כעת במצלמה.",
     "native_dvr_enable_toast": "ה-DVR המקורי הופעל מחדש.",
-    "start_timeout": "פסק זמן בהפעלת צינור העיבוד — בדוק את יומני השירות (Daemon Logs)"
+    "start_timeout": "פסק זמן בהפעלת צינור העיבוד, בדוק את יומני השירות (Daemon Logs)",
+
+    "fps_title": "קצב פריימים של DVR",
+
+    "fps_tradeoff": "15 פריימים לשנייה: חצי מעומס המעבד והמקודד, תמונה חדה יותר באותו קצב סיביות. 30 פריימים לשנייה: תנועה חלקה יותר",
+
+    "fps_follow": "עקוב",
+
+    "fps_follow_note": "עקוב אחר קצב הפריימים של ההקלטה (כרגע {n} פריימים לשנייה)",
+
+    "fps_follow_note_split": "עקוב אחר קצב הפריימים של ההקלטה (כרגע {n} פריימים לשנייה בנסיעה, {p} בחניה)",
+
+    "fps_next_session": "יוחל מהפעלת ה-DVR הבאה. קליפ בהקלטה ימשיך בקצב הנוכחי שלו.",
+
+    "proximity_idle_title": "DVR בקצב נמוך בזמן שהשומר קרבה ממתין",
+
+    "proximity_idle_desc": "מצב חכם. כשהשומר קרבה ממתין בקצב הניטור הנמוך שלו, ה-DVR מקליט את ההקלטה שלפני האירוע באותו קצב וחוזר לקצב מלא ברגע האירוע. חוסך חשמל, אבל ההקלטה שלפני האירוע פחות חלקה."
+
   },
   "notiflog": {
     "load_failed": "לא ניתן לטעון התראות",
@@ -4899,7 +5199,12 @@
     "unconfirmed_title": "לא אומת עבור רכב זה",
     "unconfirmed_body": "תנוחות המושב והמראות נקראות מכתובות שאומתו ב-BYD Seal, וייתכן שברכבך נעשה שימוש בכתובות שונות. כל ערך שנשלח נקרא מאותו הרכב בעת שמירת התנוחה, והרכב חייב להיות בחניה, כך שבמקרה הגרוע ביותר רכיב שאינו המושב יזוז מעט. כדאי לבדוק את הערכים תחילה: שמור תנוחה, הזז את המושב, שמור תנוחה נוספת ובדוק אם הערכים משתנים בהתאם למושב.",
     "unconfirmed_confirm": "החל בכל זאת",
-    "gate_state_unavailable": "לא ניתן לאשר את ההילוך או המהירות הנוכחיים, ולכן הזזת המושב חסומה מטעמי בטיחות. שמירה ושינוי שם עדיין פועלים."
+    "gate_state_unavailable": "לא ניתן לאשר את ההילוך או המהירות הנוכחיים, ולכן הזזת המושב חסומה מטעמי בטיחות. שמירה ושינוי שם עדיין פועלים.",
+
+    "batch_mirrors": "אצווה 1 · מראות",
+
+    "batch_seat": "אצווה 2 · מושב"
+
   },
   "keymap": {
     "qc_not_loaded": "לא ניתן לקרוא את הפקדים המהירים השמורים — רענן את הדף לפני שינויים.",
@@ -5235,7 +5540,46 @@
     "display_cluster": "לוח מחוונים",
     "qc_desc": "שומר את הפעולה למעלה ככפתור תחת פקדים מהירים בלוח הבקרה, ללא צורך במקש פיזי.",
     "qc_empty": "אין עדיין כפתורים בלוח הבקרה.",
-    "qc_label": "תווית כפתור",
+        "climate_preset_title": "הגדרה מוכנה למיזוג מוקדם",
+    "climate_preset_action": "מיזוג מוקדם",
+    "climate_preset_desc": "צור כפתור בלחיצה אחת בלוח הבקרה שמפעיל את המיזוג, בוחר את כיוון זרימת האוויר ומהירות המאוורר, ואפשר גם לחמם אחד המושבים הקדמיים. המיזוג יכבה אחרי משך הזמן שנבחר.",
+    "climate_preset_name": "שם ההגדרה המוכנה",
+    "climate_preset_temp": "טמפרטורת יעד (°C)",
+    "climate_preset_temp_hint": "טווח של 17 עד 31 °C נתמך גם במיזוג מוקדם מקומי וגם במיזוג מוקדם מרחוק.",
+    "climate_preset_duration": "זמן פעולה",
+    "climate_preset_minutes_10": "10 דקות",
+    "climate_preset_minutes_15": "15 דקות",
+    "climate_preset_minutes_20": "20 דקות",
+    "climate_preset_minutes_25": "25 דקות",
+    "climate_preset_minutes_30": "30 דקות",
+    "climate_preset_airflow": "כיוון זרימת האוויר",
+    "climate_preset_airflow_hint": "מצבים 6 ו-7 דורשים תמיכה בשבעה מצבים. זרימת האוויר משתמשת בקישור הבקרה המקומי, ולכן ייתכן שלא תוחל כשזמין רק מיזוג מוקדם מרחוק דרך הענן.",
+    "climate_preset_fan_speed": "מהירות מאוורר המזגן",
+    "climate_preset_fan_speed_hint": "מהירות המאוורר משתמשת בבקרת הרכב המקומית, ולכן ייתכן שלא תוחל כשזמין רק מיזוג מוקדם מרחוק דרך הענן.",
+    "climate_preset_fan_level_1": "רמה 1",
+    "climate_preset_fan_level_2": "רמה 2",
+    "climate_preset_fan_level_3": "רמה 3",
+    "climate_preset_fan_level_4": "רמה 4",
+    "climate_preset_fan_level_5": "רמה 5",
+    "climate_preset_fan_level_6": "רמה 6",
+    "climate_preset_fan_level_7": "רמה 7",
+    "climate_preset_invalid_fan_speed": "בחר מהירות מאוורר למזגן מרמה 1 עד 7.",
+    "climate_preset_keep": "השאר ללא שינוי",
+    "climate_preset_driver_heat": "חימום מושב הנהג",
+    "climate_preset_passenger_heat": "חימום מושב הנוסע",
+    "climate_preset_level_1": "רמה 1",
+    "climate_preset_level_2": "רמה 2",
+    "climate_preset_save": "הוסף הגדרת מיזוג מוכנה ללוח הבקרה",
+    "climate_preset_edit": "ערוך הגדרת מיזוג מוכנה",
+    "climate_preset_edit_invalid": "לא ניתן לקרוא את ההגדרה המוכנה הזו.",
+    "climate_preset_edit_missing": "ההגדרה המוכנה הזו כבר לא קיימת. בטל את העריכה כדי להוסיף הגדרה חדשה.",
+    "climate_preset_need_name": "הזן שם להגדרה המוכנה הזו.",
+    "climate_preset_invalid_temp": "בחר טמפרטורה במספר שלם בין 17 ל-31 °C, הנתמכת גם במיזוג מוקדם מקומי וגם במיזוג מוקדם מרחוק.",
+    "climate_preset_invalid_duration": "בחר זמן פעולה נתמך.",
+    "climate_preset_invalid_airflow": "בחר כיוון זרימת אוויר נתמך.",
+    "climate_preset_invalid_seat_heat": "בחר רמת חימום מושב נתמכת.",
+    "qc_saving": "המתן לסיום שמירת כפתור לוח הבקרה הנוכחי.",
+"qc_label": "תווית כפתור",
     "qc_save": "הוסף כפתור ללוח הבקרה",
     "qc_title": "או הוסף ככפתור בלוח הבקרה",
     "act_ac_temp_step_driver": "טמפרטורת מיזוג — נהג",
@@ -5318,7 +5662,9 @@
     "state_on": "פעיל",
     "state_off": "כבוי",
     "proxy_clients_desc_fmt": "התחברות לנקודה החמה אינה מספיקה — רכב זה אינו יכול לנתב מכשירים לאינטרנט בעצמו, לכן יש להפנות כל מכשיר לפרוקסי של הרכב. במכשיר, לאחר ההתחברות לנקודה חמה זו: 1) פתח את הגדרות ה-Wi-Fi וערוך רשת זו, 2) הגדר פרוקסי ל-ידני, 3) כתובת שרת {gw}, פורט {port}, 4) שמור והתחל לגלוש. המכשיר ימשיך להציג \"אין אינטרנט\" ואת אייקון הנתונים הסלולריים שלו גם כאשר זה עובד — בדיקה זו מתעלמת מפרוקסי.",
-    "no_limit": "ללא הגבלה",
+    
+    "proxy_clients_desc_static": "החיבור לנקודה החמה אינו מספיק. הרכב הזה לא יכול לנתב מכשירים לאינטרנט בעצמו, ולכן יש להפנות כל מכשיר לפרוקסי של הרכב. במכשיר, אחרי ההצטרפות לנקודה החמה: 1) פתח את הגדרות ה-Wi-Fi וערוך את הרשת הזו, 2) הגדר פרוקסי למצב ידני, 3) הזן את שם המארח והפורט המוצגים כאן, 4) שמור, ואז גלוש. המכשיר ימשיך להציג \"אין אינטרנט\" ואת סמל הנתונים הסלולריים שלו גם כשהכול עובד, כי הבדיקה הזו מתעלמת מפרוקסי.",
+"no_limit": "ללא הגבלה",
     "clients_count": "{n} מכשיר(ים) מחובר(ים)",
     "clients_empty": "אין מכשירים מחוברים.",
     "password_invalid": "הסיסמה חייבת להכיל בין 8 ל-63 תווים.",
@@ -5653,7 +5999,9 @@
     "sd_format_reason_changed": "כרטיס ה-SD הוחלף. בדקו את זהותו ואשרו מחדש.",
     "sd_format_reason_cleaner": "לא ניתן להשהות בבטחה את ניקוי כרטיס ה-SD. הפרמוט נחסם.",
     "sd_format_reason_dilink100_unsupported": "פרמוט אינו נתמך ב-DiLink 100 ‏(BYD100F): כרטיס ה-SD ותהליך ההקלטה שייכים למשתמש Android אחר, ולכן אין אפשרות לוודא מחיקה בטוחה.",
-    "sd_format_reason_dvr_disable": "לא ניתן לאמת השבתה זמנית של מצלמת הדרך המקורית. הפרמוט נחסם.",
+    
+    "sd_format_reason_dvr_restart": "כרטיס ה-SD עבר פירמוט, אבל ה-DVR של היצרן עדיין לא הופעל מחדש. הפעל מחדש את הרכב כדי לחדש את הקלטת ה-DVR.",
+"sd_format_reason_dvr_disable": "לא ניתן לאמת השבתה זמנית של מצלמת הדרך המקורית. הפרמוט נחסם.",
     "sd_format_reason_generic": "הפרמוט סורב או נכשל. בדקו את יומני התהליך לפני ניסיון נוסף.",
     "sd_format_reason_media_identity": "נתמך רק חריץ SD מובנה מסוג MMC עם מזהה CID מאומת. זהות הקורא אינה מאומתת, ולכן חריצי USB מגושרים, התקני USB וקוראים חיצוניים נחסמים.",
     "sd_format_reason_no_card": "לא נמצא כרטיס SD מעוגן בעל זיהוי חד-משמעי.",
@@ -5699,7 +6047,15 @@
     "handshake_hours": "לחיצת יד אחרונה לפני {n} שע׳",
     "detail_address": "כתובת המנהרה: {value}",
     "detail_routes": "נתיבים: {value}",
-    "card_title": "תצורת המנהרה",
+    
+    "expose_label": "לוח הבקרה נגיש דרך WireGuard",
+
+    "expose_warning": "כל עמית שיכול להגיע לכתובת המנהרה של הרכב יכול לפתוח את דף ההתחברות. הגבל את הגישה בשרת WireGuard.",
+
+    "expose_restart": "זו ההעדפה השמורה ולא נגישות בפועל. הפעל מחדש את WireGuard ברכב כדי להחיל שינויים.",
+
+    "expose_saved": "ההעדפה נשמרה. הפעל מחדש את WireGuard ברכב כדי להחיל אותה.",
+"card_title": "תצורת המנהרה",
     "intro": "מחבר את הרכב לרשת הביתית שלך דרך WireGuard. כתובות ב-AllowedIPs (למשל ה-broker של Home Assistant) מושגות דרך המנהרה; כל השאר ממשיך בנתיב הרגיל. העלה או הדבק את תצורת ה-peer (הלקוח) שהנתב שלך ייצא, למשל מ-OPNsense, Fritz!Box או wg-easy.",
     "choose_file": "בחר קובץ .conf",
     "field_config": "תצורת WireGuard",
@@ -6405,7 +6761,41 @@
     "save_failed": "השמירה נכשלה. כדאי לנסות שוב."
   },
   "remote_access": {
-    "page_title": "קרבה",
+    
+    "ble_probe_title": "אות BLE ללא חיבור (ניסיוני)",
+
+    "ble_probe_hint": "כבה ושמור קודם את ניטור הקרבה. בטלפון, פרסם UUID שירות BLE מותאם אישית בלי להתחבר. הזן את אותו UUID למטה. האבחון הזה לא נועל ולא פותח את הרכב.",
+
+    "ble_probe_uuid": "UUID שירות מפורסם (128 סיביות)",
+
+    "ble_probe_start": "סרוק ל-5 שניות",
+
+    "ble_probe_idle": "לא התבקשה סריקה.",
+
+    "ble_probe_invalid_uuid": "הזן UUID שירות מלא בן 128 סיביות.",
+
+    "ble_probe_running": "סורק מודעות…",
+
+    "ble_probe_monitoring_on": "כבה את ניטור הקרבה השמור והמתן עד שאיסוף הנתונים ייעצר. מצב שירות חייב גם לאפשר קרבה.",
+
+    "ble_probe_busy": "סריקה פעילה או בקירור. נסה שוב בעוד 10 שניות.",
+
+    "ble_probe_unavailable": "סורק BLE לא זמין. בדוק את ה-Bluetooth וההרשאות.",
+
+    "ble_probe_no_signal": "לא התקבלו מודעות תואמות. נוכחות הטלפון לא ידועה.",
+
+    "ble_probe_local_only": "הסריקה רצה רק מהדפדפן על מסך הרכב.",
+
+    "ble_probe_failed": "הסריקה לא זמינה או נכשלה. אין מסקנה לגבי נוכחות הטלפון.",
+
+    "ble_probe_observed": "סריקה אחרונה: {rssi} dBm, {count} קריאות תואמות (זהות לא אומתה).",
+
+    "reason_permission_denied": "הרכב הזה סירב לחיבור מחדש אוטומטי · ממתין לחיבור משלו",
+
+    "reason_recovery_context_changed": "שירות ה-Bluetooth השתנה · בודק תמיכה בחיבור מחדש",
+
+    "safe_zones_bluetooth_disabled_walk_away_detail": "ההתרחקות אושרה ורדיו שמירת החיבור של OverDrive ב-Bluetooth בזמן חניה כבוי. הרדיו יופעל מחדש אם דלת תיפתח, הרכב יופעל, או המיקום הזה לא יאושר עוד.",
+"page_title": "קרבה",
     "select_phone": "בחר טלפון מצומד",
     "no_devices": "אין טלפונים מצומדים זמינים",
     "unsaved": "שינויים שלא נשמרו · שמור את הכללים כדי להחיל",
