@@ -1012,6 +1012,16 @@ public class HttpServer {
                 client.close();
                 return;
             }
+            // The raw ADAS CAN capture writes up to its size cap to the scratch root and, in debug builds, adds
+            // receive-table entries: a session, loopback callers included, and changes only from this site's own pages.
+            boolean adasCaptureWrite = pathOnly.equals(AdasDebugApiHandler.CAN_CAPTURE_PATH)
+                    && !method.equals("GET") && !method.equals("OPTIONS");
+            if (adasCaptureWrite
+                    && !GenAiRequestSecurity.isAllowedOrigin(originHeader, hostHeader, forwardedHostHeader)) {
+                HttpResponse.sendError(out, 403, "Forbidden origin");
+                client.close();
+                return;
+            }
             // Service Mode disables apps: changes only from this site's own pages.
             if (pathOnly.startsWith("/api/service-mode/")
                     && !method.equals("GET") && !method.equals("OPTIONS")
@@ -1060,6 +1070,7 @@ public class HttpServer {
             boolean authenticated = remoteDevRequest || genAiRequest || wireGuardRequest || remoteAccessRequest
                     || widgetWriteRequest || dashboardBuilderRequest || briefingRequest || secretRequest || sessionsRequest
                     || factoryDvrRequest || rangeCalibrationWrite || serviceModeRequest || storageFormatApi
+                    || adasCaptureWrite
                 ? AuthMiddleware.checkJwtOnly(path, cookieHeader, authHeader, out)
                 : AuthMiddleware.checkAuth(path, cookieHeader, authHeader, out,
                     client.getRemoteSocketAddress(), hasTunnelHeaders,
