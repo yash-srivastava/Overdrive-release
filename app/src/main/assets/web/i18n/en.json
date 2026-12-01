@@ -6735,6 +6735,8 @@
     "audio_channel_hint": "The car volume used for spoken replies and sounds.",
     "direct_fallback_title": "Allow a direct connection when the proxy is unreachable",
     "direct_fallback_desc": "Hands-free assistant only. If the car's privacy proxy accepts the connection but relays nothing for 5 seconds, the voice session is retried once over the car's own internet connection. The AI provider then sees the car's IP address. Off by default.",
+    "wake_word_title": "Listen for the wake word",
+    "wake_word_desc": "Wakes the assistant when you say “OverDrive”. Turn off to start it only with a mapped button, such as the voice button on the steering wheel; the cabin microphones then run only while you are talking.",
     "pause_media_title": "Pause media while listening",
     "pause_media_desc": "When music or a podcast is playing, saying “OverDrive” pauses it for the command and resumes it afterwards. Turn off to only lower its volume instead.",
     "mic_source": "Microphone input (experimental)",
