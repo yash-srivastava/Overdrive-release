@@ -261,24 +261,27 @@ const NetworkPage = {
         this.renderCreds();
     },
 
-    copyCred(which) {
+    async copyCred(which) {
         const value = which === 'password' ? this._password : this._ssid;
         if (!value) return;
         try {
             if (navigator.clipboard && navigator.clipboard.writeText) {
-                navigator.clipboard.writeText(value);
+                await navigator.clipboard.writeText(value);
             } else {
-                // Fallback for the car's older WebView, which lacks the async API.
+                // Fallback for older or insecure-context browsers.
                 const ta = document.createElement('textarea');
                 ta.value = value;
                 document.body.appendChild(ta);
-                ta.select();
-                document.execCommand('copy');
-                document.body.removeChild(ta);
+                try {
+                    ta.select();
+                    if (!document.execCommand('copy')) throw new Error('Copy failed');
+                } finally {
+                    document.body.removeChild(ta);
+                }
             }
             BYD.core.toast(this.t('network.copied', 'Copied'), 'success');
         } catch (e) {
-            /* clipboard unavailable — the value is on screen to read anyway */
+            BYD.core.toast(this.t('network.copy_failed', 'Could not copy'), 'error');
         }
     },
 
