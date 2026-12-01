@@ -387,7 +387,7 @@ public class PerformanceMonitor {
                     long idleDelta = totalIdle - lastIdleTime;
                     
                     if (cpuDelta > 0) {
-                        snapshot.cpuUsagePercent = 100.0 * (cpuDelta - idleDelta) / cpuDelta;
+                        snapshot.cpuUsagePercent = cpuUsageForDelta(cpuDelta, idleDelta);
                     }
                 }
                 
@@ -462,6 +462,13 @@ public class PerformanceMonitor {
     }
 
     
+    /** Keep the reported load in range even when kernel idle/iowait counters regress. */
+    static double cpuUsageForDelta(long totalDelta, long idleDelta) {
+        if (totalDelta <= 0) return 0.0;
+        return Math.max(0.0, Math.min(100.0,
+                100.0 * (totalDelta - (double) idleDelta) / totalDelta));
+    }
+
     /**
      * Aggregate "cpu " line of /proc/stat: out = {user+nice+system+idle+iowait+irq+softirq, idle+iowait}
      * (steal and later columns excluded). Returns false, out untouched, for any other or malformed line.
