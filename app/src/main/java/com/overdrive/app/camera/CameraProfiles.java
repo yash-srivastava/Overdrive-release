@@ -1,5 +1,7 @@
 package com.overdrive.app.camera;
 
+import com.overdrive.app.setup.VehicleSetupPlan;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -25,6 +27,7 @@ public final class CameraProfiles {
     public static final String PROFILE_DILINK5_SEALION7 = "dilink5_sealion7";
     public static final String PROFILE_CAMERA2_AVM = "camera2_avm";
     public static final String PROFILE_DILINK100_AVM = "dilink100_avm";
+    static final String PROFILE_SEAL_U_DMI_DILINK3 = "seal_u_dmi_dilink3";
 
     /** Role shown in each super-frame slice (slice1..slice4) when the HAL names no order. */
     public static final CameraRole[] CAMERA2_DEFAULT_SLICE_ROLES = {
@@ -32,6 +35,7 @@ public final class CameraProfiles {
     };
 
     private static final LinkedHashMap<String, CameraProfile> PROFILES = new LinkedHashMap<>();
+    private static final CameraProfile SEAL_U_DMI_DILINK3;
 
     // Per-quadrant vertical FOV in degrees AFTER HAL dewarp.
     // Quadrant order: 0=front, 1=right, 2=rear, 3=left.
@@ -55,6 +59,20 @@ public final class CameraProfiles {
         legacyMappings.put(CameraRole.PANO_RIGHT, CameraSourceRef.panoramicSlice(PanoramicSlice.SLICE_3));
         legacyMappings.put(CameraRole.PANO_REAR, CameraSourceRef.panoramicSlice(PanoramicSlice.SLICE_1));
         legacyMappings.put(CameraRole.PANO_LEFT, CameraSourceRef.panoramicSlice(PanoramicSlice.SLICE_2));
+
+        // On the tested DiLink 3.0 unit, slot 1 opens without delivering frames;
+        // slot 0 supplies the legacy strip in the same rear/left/right/front order.
+        SEAL_U_DMI_DILINK3 = new CameraProfile(
+                PROFILE_SEAL_U_DMI_DILINK3,
+                "BYD Seal U DM-i (DiLink 3.0)",
+                0,
+                5120,
+                960,
+                0,
+                1280,
+                960,
+                legacyMappings,
+                FOV_DEG_DEFAULT);
 
         register(new CameraProfile(
                 PROFILE_LEGACY_SEAL_ATTO,
@@ -206,6 +224,10 @@ public final class CameraProfiles {
     }
 
     public static CameraProfile infer(String vehicleModel) {
+        return infer(vehicleModel, null, null);
+    }
+
+    static CameraProfile infer(String vehicleModel, String cameraMode, String buildDevice) {
         if (vehicleModel != null) {
             String normalized = vehicleModel.toLowerCase(Locale.US)
                     .replace("-", "")
@@ -213,6 +235,11 @@ public final class CameraProfiles {
                     .replace(" ", "");
             if (normalized.contains("atto3") || normalized.contains("yuanplus")) {
                 return get(PROFILE_ATTO_3);
+            }
+            if (("sealudmi".equals(normalized) || "bydsealudmi".equals(normalized))
+                    && VehicleSetupPlan.MODE_DEFAULT.equals(cameraMode)
+                    && "DiLink3.0".equalsIgnoreCase(buildDevice)) {
+                return SEAL_U_DMI_DILINK3;
             }
         }
 

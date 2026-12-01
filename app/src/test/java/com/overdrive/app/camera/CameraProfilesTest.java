@@ -38,6 +38,37 @@ public class CameraProfilesTest {
     }
 
     @Test
+    public void sealUDmiDiLink3DefaultsToCameraZeroAndTheLegacyStripOrder() {
+        CameraProfile profile = CameraProfiles.infer("seal-u-dmi", "default", "DiLink3.0");
+
+        assertEquals(CameraProfiles.PROFILE_SEAL_U_DMI_DILINK3, profile.getId());
+        assertEquals(0, profile.getPanoCameraId());
+        assertEquals(5120, profile.getPanoWidth());
+        assertEquals(960, profile.getPanoHeight());
+        assertEquals(0, profile.getPanoSurfaceMode());
+        assertEquals(PanoramicSlice.SLICE_1,
+                profile.getDefaultRoleMappings().get(CameraRole.PANO_REAR).getPanoramicSlice());
+        assertEquals(PanoramicSlice.SLICE_2,
+                profile.getDefaultRoleMappings().get(CameraRole.PANO_LEFT).getPanoramicSlice());
+        assertEquals(PanoramicSlice.SLICE_3,
+                profile.getDefaultRoleMappings().get(CameraRole.PANO_RIGHT).getPanoramicSlice());
+        assertEquals(PanoramicSlice.SLICE_4,
+                profile.getDefaultRoleMappings().get(CameraRole.PANO_FRONT).getPanoramicSlice());
+        assertEquals(profile, CameraProfiles.infer("BYD Seal U DM-i", "default", "DiLink3.0"));
+    }
+
+    @Test
+    public void sealUDmiProfileRequiresTheMatchingModelDeviceAndMode() {
+        CameraProfile legacy = CameraProfiles.getLegacyDefault();
+
+        assertEquals(legacy, CameraProfiles.infer("seal-u", "default", "DiLink3.0"));
+        assertEquals(legacy, CameraProfiles.infer("BYD AUTO", "default", "DiLink3.0"));
+        assertEquals(legacy, CameraProfiles.infer("seal-u-dmi", "default", "DiLink4.0"));
+        assertEquals(legacy, CameraProfiles.infer("seal-u-dmi", "dilink4", "DiLink3.0"));
+        assertEquals(legacy, CameraProfiles.infer("seal-u-dmi", "surfacetexture", "DiLink3.0"));
+    }
+
+    @Test
     public void dilink5RequiresExplicitProfileAndUsesNativeMosaicGeometry() {
         assertEquals(CameraProfiles.PROFILE_LEGACY_SEAL_ATTO,
                 CameraProfiles.infer("BYD Sealion 7").getId());
