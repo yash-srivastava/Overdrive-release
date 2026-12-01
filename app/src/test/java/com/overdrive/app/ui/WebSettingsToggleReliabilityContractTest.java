@@ -16,7 +16,7 @@ public class WebSettingsToggleReliabilityContractTest {
 
     @Test
     public void immediateSavePagesLockUntilHydratedAndSerializeWrites() throws IOException {
-        assertPageLock("recording.html", "recording.js?v=codecavailability5-cdrstorage1");
+        assertPageLock("recording.html", "recording.js?v=codecavailability5-cdrstorage2");
         assertPageLock("road-sense.html", "road-sense.js?v=bsux3");
         assertPageLock("trips.html", "trips.js?v=routebatch1-calendar1-ratesave2-metrics1");
         assertPageLock("abrp.html", "abrp.js?v=toggle3");
@@ -110,6 +110,15 @@ public class WebSettingsToggleReliabilityContractTest {
         assertTrue(!recording.contains("/api/storage/external"));
         assertTrue(!recording.contains("_cdrReady"));
         assertTrue(!recording.contains("loadCdrConfig"));
+        assertTrue(!recordingHtml.contains("storage-budget.js"));
+        assertTrue(!recordingHtml.contains("id=\"recStorageTypeBtns\""));
+        assertTrue(!recording.contains("/api/settings/storage"));
+        assertTrue(!recording.contains("recordingsLimitMb"));
+        assertTrue(!recording.contains("activeTab === 'storage'"));
+        assertTrue(recordingHtml.contains("id=\"recToday\""));
+        assertTrue(recording.contains("fetch('/api/recordings/stats')"));
+        assertTrue(recording.contains("['normal', 'proximity', 'replay']"));
+        assertTrue(recording.contains("if (data.indexUnavailable)"));
 
         String storageHtml = read("app/src/main/assets/web/local/storage.html");
         String storage = read("app/src/main/assets/web/shared/storage.js");
