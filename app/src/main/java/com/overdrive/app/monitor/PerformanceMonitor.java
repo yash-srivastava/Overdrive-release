@@ -68,8 +68,9 @@ public class PerformanceMonitor {
     
     // CPU tracking
     private long lastCpuTime = 0;
-    private long lastAppCpuTime = 0;
-    private long lastCpuTimeForApp = 0;  // Tracks CPU time baseline for app CPU calculation
+    private long lastAppCpuTime = -1;
+    private long lastCpuTimeForApp = 0;
+    private long lastIdleTimeForApp = 0;
     private long lastIdleTime = 0;
     private final CpuFrequencySampler cpuFrequencySampler = new CpuFrequencySampler();
     // Reused output of parseAggregateCpuTimes(): {total jiffies, idle jiffies}.
@@ -324,8 +325,9 @@ public class PerformanceMonitor {
                 // session. Reconnects must not average across parked idle time.
                 lastCpuTime = 0;
                 lastIdleTime = 0;
-                lastAppCpuTime = 0;
+                lastAppCpuTime = -1;
                 lastCpuTimeForApp = 0;
+                lastIdleTimeForApp = 0;
                 lastGpuBusy = -1;
                 lastGpuTotal = -1;
                 sampledEpoch = epoch;
@@ -412,40 +414,18 @@ public class PerformanceMonitor {
                 if (utime >= 0 && stime >= 0) {
                     long appCpuTime = utime + stime;
                     
-                    if (lastAppCpuTime > 0 && lastCpuTime > 0) {
-                        long appDelta = appCpuTime - lastAppCpuTime;
-                        long cpuDelta = lastCpuTime - lastCpuTimeForApp;
-
-                        if (cpuDelta > 0) {
-                            // TOP-STYLE app CPU %: 100% = one fully-busy core,
-                            // ceiling = numCores × 100 (e.g. 800% on 8 cores).
-                            // This matches what `top`/Android profilers report
-                            // in their per-process %CPU column, so the dashboard
-                            // and a live `top` agree.
-                            //
-                            // cpuDelta is the AGGREGATE /proc/stat jiffy delta
-                            // (summed across all cores), so appDelta/cpuDelta is
-                            // the WHOLE-DEVICE fraction (0..1). Multiplying by
-                            // numCores rescales it to per-core units.
-                            //
-                            // THE ORIGINAL BUG was NOT this multiply — it was the
-                            // clamp below comparing this per-core number against
-                            // cpuUsagePercent (a whole-device 0..100 value).
-                            // 37%-per-core clamped against an 80%-whole-device
-                            // system reading collapsed to ≈system%. The fix is to
-                            // clamp in MATCHING units: app-per-core must be ≤
-                            // system-per-core (= cpuUsagePercent × numCores), the
-                            // honest sanity bound. It only corrects sampling skew
-                            // between the two separate /proc reads.
-                            int numCores = Runtime.getRuntime().availableProcessors();
-                            snapshot.appCpuUsagePercent = 100.0 * appDelta / cpuDelta * numCores;
-                            double systemPerCore = snapshot.cpuUsagePercent * numCores;
-                            snapshot.appCpuUsagePercent = Math.min(systemPerCore,
-                                Math.max(0.0, snapshot.appCpuUsagePercent));
-                        }
+                    if (lastAppCpuTime >= 0 && lastCpuTimeForApp > 0) {
+                        // All three deltas must cover the same interval, even if a
+                        // previous process-stat read failed while system CPU succeeded.
+                        snapshot.appCpuUsagePercent = appCpuUsageForDeltas(
+                                appCpuTime - lastAppCpuTime,
+                                lastCpuTime - lastCpuTimeForApp,
+                                lastIdleTime - lastIdleTimeForApp,
+                                Runtime.getRuntime().availableProcessors());
                     }
                     lastAppCpuTime = appCpuTime;
                     lastCpuTimeForApp = lastCpuTime;
+                    lastIdleTimeForApp = lastIdleTime;
                 }
             }
             
@@ -462,6 +442,13 @@ public class PerformanceMonitor {
     }
 
     
+    /** TOP-style process CPU percentage, bounded by system busy time over the same interval. */
+    static double appCpuUsageForDeltas(long appDelta, long totalDelta, long idleDelta, int cores) {
+        if (totalDelta <= 0 || appDelta <= 0) return 0.0;
+        double processPercent = 100.0 * appDelta / totalDelta * cores;
+        return Math.min(processPercent, cpuUsageForDelta(totalDelta, idleDelta) * cores);
+    }
+
     /** Keep the reported load in range even when kernel idle/iowait counters regress. */
     static double cpuUsageForDelta(long totalDelta, long idleDelta) {
         if (totalDelta <= 0) return 0.0;
