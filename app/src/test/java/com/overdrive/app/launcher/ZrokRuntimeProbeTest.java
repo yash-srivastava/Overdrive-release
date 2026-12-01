@@ -18,13 +18,20 @@ public class ZrokRuntimeProbeTest {
 
     @Test
     public void edgeFailuresRequireLocalOriginAndTwoRealGatewayErrors() {
-        assertEquals(1, ZrokRuntimeProbe.nextEdgeFailureCount(true, 502, 0));
-        assertEquals(2, ZrokRuntimeProbe.nextEdgeFailureCount(true, 503, 1));
-        assertEquals(2, ZrokRuntimeProbe.nextEdgeFailureCount(true, null, 2));
-        assertEquals(0, ZrokRuntimeProbe.nextEdgeFailureCount(false, 504, 2));
-        assertEquals(0, ZrokRuntimeProbe.nextEdgeFailureCount(true, 200, 2));
+        assertEquals(1, ZrokRuntimeProbe.nextEdgeFailureCount(true, 502, 0, "share", "share"));
+        assertEquals(2, ZrokRuntimeProbe.nextEdgeFailureCount(true, 503, 1, "share", "share"));
+        assertEquals(2, ZrokRuntimeProbe.nextEdgeFailureCount(true, null, 2, "share", "share"));
+        assertEquals(0, ZrokRuntimeProbe.nextEdgeFailureCount(false, 504, 2, "share", "share"));
+        assertEquals(0, ZrokRuntimeProbe.nextEdgeFailureCount(true, 200, 2, "share", "share"));
         assertTrue(ZrokRuntimeProbe.isStaleStatus(504));
         assertFalse(ZrokRuntimeProbe.isStaleStatus(500));
+    }
+
+    @Test
+    public void edgeStrikesBelongToTheSameShareName() {
+        assertEquals(1, ZrokRuntimeProbe.nextEdgeFailureCount(true, 502, 1, "old", "new"));
+        assertEquals(2, ZrokRuntimeProbe.nextEdgeFailureCount(true, 503, 1, "new", "NEW"));
+        assertEquals(0, ZrokRuntimeProbe.nextEdgeFailureCount(true, null, 1, "old", "new"));
     }
 
     @Test

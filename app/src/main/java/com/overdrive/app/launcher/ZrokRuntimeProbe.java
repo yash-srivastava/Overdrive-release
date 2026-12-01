@@ -97,8 +97,11 @@ public final class ZrokRuntimeProbe {
         return status != null && status > 0 && !isStaleStatus(status);
     }
 
-    static int nextEdgeFailureCount(boolean localAvailable, Integer status, int current) {
+    static int nextEdgeFailureCount(boolean localAvailable, Integer status, int current,
+                                    String previousName, String name) {
         if (!localAvailable) return 0;
+        // Strikes from a fallback name must not carry over to a newly reported share.
+        if (!name.equalsIgnoreCase(previousName)) current = 0;
         if (status == null || status <= 0) return current;
         return isStaleStatus(status) ? current + 1 : 0;
     }
@@ -243,6 +246,7 @@ public final class ZrokRuntimeProbe {
         int failures = 0;
         boolean localWasDown = false;
         String lastName = "";
+        String previousProbeName = "";
 
         while (isZrokProcess(zrokPid)) {
             if (sentinel.exists() || parked.exists()) return;
@@ -257,7 +261,7 @@ public final class ZrokRuntimeProbe {
 
             boolean localAvailable = portOpen(BACKEND_PORT, PORT_TIMEOUT_MS);
             if (!localAvailable) {
-                failures = nextEdgeFailureCount(false, null, failures);
+                failures = nextEdgeFailureCount(false, null, failures, previousProbeName, name);
                 if (!localWasDown) {
                     appendLog(logFile, "Local origin 127.0.0.1:8080 is unavailable; preserving zrok session");
                 }
@@ -272,7 +276,8 @@ public final class ZrokRuntimeProbe {
 
             String url = "https://" + name + ".share.zrok.io";
             Integer status = probeStatus(url);
-            int nextFailures = nextEdgeFailureCount(true, status, failures);
+            int nextFailures = nextEdgeFailureCount(true, status, failures, previousProbeName, name);
+            previousProbeName = name;
 
             if (isStaleStatus(status)) {
                 failures = nextFailures;
