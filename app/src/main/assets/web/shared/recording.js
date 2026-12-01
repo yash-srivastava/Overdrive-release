@@ -212,267 +212,159 @@ BYD.recording = {
         if (BYD.utils && BYD.utils.toast) BYD.utils.toast(text, 'error');
     },
     
-    async reloadConfig() {
-        if (this.hasUnsavedChanges) return;
-
+    async _loadQualityConfig(reload) {
         try {
             const resp = await fetch('/api/settings/quality');
             const data = await resp.json();
-            if (data.success) {
-                this.renderCodecAvailability(data.codecAvailability, data.recordingCodecRuntime);
-                // Check if config actually changed (via timestamp)
-                const newTimestamp = data.lastModified || 0;
-                // Mid-flight guard: this block writes config + re-baselines
-                // savedConfig + updateUI() after the await above. A quality/
-                // fps/clip edit started during that await would otherwise be
-                // clobbered by the server value and its dirty diff erased
-                // (graying out Apply). Bail without advancing lastConfigTimestamp
-                // so the next reload re-attempts once the edit is saved. Mirrors
-                // the guards in the other re-sync blocks and surveillance.js.
-                if ((newTimestamp > this.lastConfigTimestamp || !this._qualityLoaded) && !this.hasUnsavedChanges) {
-                    this.config.recordingQuality = data.recordingQuality || 'STANDARD';
-                    this.config.recordingCodec = data.recordingCodec || 'H264';
-                    this.config.cameraFps = data.cameraFps || 15;
-                    this.config.cameraFpsActual = data.cameraFpsActual || null;
-                    this.config.cameraFpsClampNote = data.cameraFpsClampNote || null;
-                    this.config.recordingQualityOptions = data.recordingQualityOptions || {};
-                    this.config.qualityOptionsByFps = data.qualityOptionsByFps || null;
-                    this.config.activeRecordingEstimate = data.activeRecordingEstimate || null;
-                    this.config.nativeResolution = data.nativeResolution || null;
-                    if (typeof data.segmentDurationMinutes === 'number') {
-                        this.config.segmentDurationMinutes = data.segmentDurationMinutes;
-                    }
-                    this.savedConfig = JSON.parse(JSON.stringify(this.config));
-                    this.lastConfigTimestamp = newTimestamp;
-                    this._qualityLoaded = true;
-                    this.updateUI();
-                    console.log('Recording config reloaded (timestamp:', newTimestamp, ')');
-                }
+            if (!data.success) return;
+            this.renderCodecAvailability(data.codecAvailability, data.recordingCodecRuntime);
+            const timestamp = data.lastModified || 0;
+            // A refresh must not overwrite an edit made while the request was in flight.
+            if (reload && (this.hasUnsavedChanges ||
+                    (!(timestamp > this.lastConfigTimestamp) && this._qualityLoaded))) return;
+
+            Object.assign(this.config, {
+                recordingQuality: data.recordingQuality || 'STANDARD',
+                recordingCodec: data.recordingCodec || 'H264',
+                cameraFps: data.cameraFps || 15,
+                cameraFpsActual: data.cameraFpsActual || null,
+                cameraFpsClampNote: data.cameraFpsClampNote || null,
+                recordingQualityOptions: data.recordingQualityOptions || {},
+                qualityOptionsByFps: data.qualityOptionsByFps || null,
+                activeRecordingEstimate: data.activeRecordingEstimate || null,
+                nativeResolution: data.nativeResolution || null
+            });
+            if (typeof data.segmentDurationMinutes === 'number') {
+                this.config.segmentDurationMinutes = data.segmentDurationMinutes;
+            }
+            this.lastConfigTimestamp = reload ? timestamp : (data.lastModified || Date.now());
+            this._qualityLoaded = true;
+            if (reload) {
+                this.savedConfig = JSON.parse(JSON.stringify(this.config));
+                this.updateUI();
+                console.log('Recording config reloaded (timestamp:', timestamp, ')');
             }
         } catch (e) {
-            console.warn('Failed to reload config:', e);
+            if (reload) console.warn('Failed to reload config:', e);
         }
-        
-        // Reload recording mode. Collected first and applied once below (unified wins), so the
-        // live value never sits in config on its own while the unified read is awaited.
-        let reloadedMode = null;
-        try {
-            const modeResp = await fetch('/api/recording/mode');
-            const modeData = await modeResp.json();
-            if (modeData.status === 'ok') {
-                reloadedMode = modeData.mode || 'NONE';
-            }
-        } catch (e) {}
-        
-        // Reload proximity guard config and recording mode from unified config
-        try {
-            const proxResp = await fetch('/api/settings/unified');
-            const proxData = await proxResp.json();
-            if (proxData.success && proxData.config) {
-                // Load recording mode from unified config if available (overrides /api/recording/mode)
-                if (proxData.config.recording && proxData.config.recording.mode) {
-                    reloadedMode = proxData.config.recording.mode;
-                }
-                // Lens-dewarp slider (shared with surveillance page).
-                // The initial loadConfig() reads this; the periodic reload
-                // MUST re-read it too — otherwise a change made on the
-                // surveillance page won't reflect here until a full
-                // navigation / reload of the recording page.
-                //
-                // Guard on !hasUnsavedChanges (same as the clip-duration block
-                // below and surveillance.js's rectify re-sync): this runs after
-                // the /api/settings/unified await, so a mid-flight drag of the
-                // rectify slider would otherwise be clobbered by the stale server
-                // value — leaving config out of sync with the DOM and the dirty
-                // diff, silently discarding the pending edit.
-                if (!this.hasUnsavedChanges &&
-                    proxData.config.recording &&
-                    typeof proxData.config.recording.rectifyStrength === 'number') {
-                    var rsRefresh = proxData.config.recording.rectifyStrength;
-                    if (rsRefresh < 0) rsRefresh = 0;
-                    if (rsRefresh > 100) rsRefresh = 100;
-                    this.config.rectifyStrength = rsRefresh;
-                    if (this.savedConfig) this.savedConfig.rectifyStrength = rsRefresh;
-                }
-                // Shared clip duration (same key feeds both axes). The quality
-                // endpoint above is timestamp-gated and may miss a same-second
-                // change made on the surveillance page, so re-sync by value
-                // here — mirrors surveillance.js's reloadConfig.
-                //
-                // Guard on !hasUnsavedChanges: reloadConfig() may have been
-                // entered while clean (passing the line-134 guard) and then
-                // suspended at an await while the user clicked a Clip Duration
-                // button. Without this re-check, the in-flight resume would
-                // revert the user's pending pick to the stale server value and
-                // gray out Apply. The entry guard only covers entry; this
-                // covers the mid-flight race.
-                if (!this.hasUnsavedChanges &&
-                    proxData.config.recording &&
-                    typeof proxData.config.recording.segmentDurationMinutes === 'number') {
-                    var sdRefresh = proxData.config.recording.segmentDurationMinutes;
-                    if (sdRefresh !== 2 && sdRefresh !== 5 && sdRefresh !== 10) sdRefresh = 2;
-                    if (sdRefresh !== this.config.segmentDurationMinutes) {
-                        this.config.segmentDurationMinutes = sdRefresh;
-                        if (this.savedConfig) this.savedConfig.segmentDurationMinutes = sdRefresh;
-                        document.querySelectorAll('#clipDurationBtns .btn-toggle').forEach(function (btn) {
-                            btn.classList.toggle('active', btn.dataset.value === String(sdRefresh));
-                        });
-                    }
-                }
-                // Hide rectify card on dilink4 — same gate as initial load.
-                try {
-                    var modeRefresh = proxData.config.camera && proxData.config.camera.cameraMode;
-                    var cardRefresh = document.getElementById('rectifyCard');
-                    if (cardRefresh) cardRefresh.style.display = (modeRefresh === 'dilink4' || modeRefresh === 'dilink5') ? 'none' : '';
-                    var vehRefresh = proxData.config.vehicle || {};
-                    var tangRefresh = String(vehRefresh.modelId || '').trim().toLowerCase() === 'tang'
-                        && vehRefresh.modelSource !== 'unset';
-                    var dl5CardRefresh = document.getElementById('dl5FisheyeCard');
-                    if (dl5CardRefresh) dl5CardRefresh.style.display = (modeRefresh === 'dilink5' && tangRefresh) ? '' : 'none';
-                } catch (_) {}
+    },
 
-                // Merge proximity guard with defaults. Skipped while dirty, like the blocks
-                // above, so an edit made during the awaits is not reverted to the server value.
-                if (!this.hasUnsavedChanges && proxData.config.proximityGuard) {
-                    const serverConfig = proxData.config.proximityGuard;
-                    this.config.proximityGuard = {
-                        triggerLevel: serverConfig.triggerLevel || this.config.proximityGuard.triggerLevel || 'RED',
-                        preRecordSeconds: serverConfig.preRecordSeconds || this.config.proximityGuard.preRecordSeconds || 5,
-                        postRecordSeconds: serverConfig.postRecordSeconds || this.config.proximityGuard.postRecordSeconds || 10,
-                        blindSpotTrigger: serverConfig.blindSpotTrigger === true
-                    };
-                    if (this.savedConfig) {
-                        this.savedConfig.proximityGuard = JSON.parse(JSON.stringify(this.config.proximityGuard));
-                    }
+    _applyCameraCards(config, reload) {
+        try {
+            const mode = config.camera && config.camera.cameraMode;
+            const card = document.getElementById('rectifyCard');
+            if (card) card.style.display = (mode === 'dilink4' || mode === 'dilink5') ? 'none' : '';
+            const vehicle = config.vehicle || {};
+            const isTang = String(vehicle.modelId || '').trim().toLowerCase() === 'tang'
+                && vehicle.modelSource !== 'unset';
+            const dl5Card = document.getElementById('dl5FisheyeCard');
+            if (dl5Card) dl5Card.style.display = (mode === 'dilink5' && isTang) ? '' : 'none';
+            if (!reload) {
+                const strength = config.recording && config.recording.dilink5FisheyeStrength;
+                this.showDl5FisheyeStrength(typeof strength === 'number' ? strength : 0);
+            }
+        } catch (_) {}
+    },
+
+    _applyUnifiedRecording(config, reload) {
+        const recording = config.recording;
+        // Unified values are shared with surveillance and may change without a new quality timestamp.
+        if (!reload || !this.hasUnsavedChanges) {
+            if (recording && typeof recording.rectifyStrength === 'number') {
+                const strength = recording.rectifyStrength < 0 ? 0 : Math.min(100, recording.rectifyStrength);
+                this.config.rectifyStrength = strength;
+                if (reload && this.savedConfig) this.savedConfig.rectifyStrength = strength;
+            } else if (!reload) {
+                this.config.rectifyStrength = 0;
+            }
+            if (reload && recording && typeof recording.segmentDurationMinutes === 'number') {
+                let duration = recording.segmentDurationMinutes;
+                if (duration !== 2 && duration !== 5 && duration !== 10) duration = 2;
+                if (duration !== this.config.segmentDurationMinutes) {
+                    this.config.segmentDurationMinutes = duration;
+                    if (this.savedConfig) this.savedConfig.segmentDurationMinutes = duration;
+                    document.querySelectorAll('#clipDurationBtns .btn-toggle').forEach(btn => {
+                        btn.classList.toggle('active', btn.dataset.value === String(duration));
+                    });
                 }
-                if (!this.hasUnsavedChanges) this._unifiedLoaded = true;
+            }
+        }
+        this._applyCameraCards(config, reload);
+        if ((!reload || !this.hasUnsavedChanges) && config.proximityGuard) {
+            const server = config.proximityGuard;
+            const current = this.config.proximityGuard;
+            this.config.proximityGuard = {
+                triggerLevel: server.triggerLevel || current.triggerLevel || 'RED',
+                preRecordSeconds: server.preRecordSeconds || current.preRecordSeconds || 5,
+                postRecordSeconds: server.postRecordSeconds || current.postRecordSeconds || 10,
+                blindSpotTrigger: server.blindSpotTrigger === true
+            };
+            if (reload && this.savedConfig) {
+                this.savedConfig.proximityGuard = JSON.parse(JSON.stringify(this.config.proximityGuard));
+            }
+        }
+    },
+
+    async _loadRecordingConfig(reload) {
+        await this._loadQualityConfig(reload);
+
+        // Keep the reads serial: unified mode wins. During a refresh defer publication
+        // until both reads finish so an in-flight edit cannot be overwritten.
+        let mode = null;
+        try {
+            const response = await fetch('/api/recording/mode');
+            const data = await response.json();
+            if (data.status === 'ok') {
+                mode = data.mode || 'NONE';
+                if (!reload) {
+                    this.config.recordingMode = mode;
+                    this._modeLoaded = true;
+                }
             }
         } catch (e) {}
-        if (reloadedMode && !this.hasUnsavedChanges) {
-            this.config.recordingMode = reloadedMode;
-            if (this.savedConfig) this.savedConfig.recordingMode = reloadedMode;
+
+        try {
+            const response = await fetch('/api/settings/unified');
+            const data = await response.json();
+            if (data.success && data.config) {
+                if (!reload) this._unifiedLoaded = true;
+                const recording = data.config.recording;
+                if (recording && recording.mode) {
+                    mode = recording.mode;
+                    if (!reload) {
+                        this.config.recordingMode = mode;
+                        this._modeLoaded = true;
+                    }
+                }
+                this._applyUnifiedRecording(data.config, reload);
+                if (reload && !this.hasUnsavedChanges) this._unifiedLoaded = true;
+            }
+        } catch (e) {
+            if (!reload) console.warn('Failed to load unified config:', e);
+        }
+        if (reload && mode && !this.hasUnsavedChanges) {
+            this.config.recordingMode = mode;
+            if (this.savedConfig) this.savedConfig.recordingMode = mode;
             this._modeLoaded = true;
         }
-        
-        // Reload telemetry overlay state
+    },
+
+    async reloadConfig() {
+        if (this.hasUnsavedChanges) return;
+        await this._loadRecordingConfig(true);
         await this.loadTelemetryOverlay();
         await this.loadAudioRecording();
-        // Re-hydrate the OEM Dashcam card on every reload so:
-        // (a) a camera-mapping dialog change visible on next visibilitychange,
-        // (b) the pipeline status row updates as applyLifecycle settles,
-        // (c) toggling between tabs picks up daemon-side state drift.
-        // Surveillance.js's reloadConfig already does this for its OEM row;
-        // recording.js was missing the symmetric call.
         await this.loadOemDashcam();
         await this.loadRecordingLayout();
 
-        // Update UI with all reloaded settings.
-        //
-        // Re-check hasUnsavedChanges: reloadConfig() is async with several
-        // awaited fetches after the line-134 entry guard. If the user edited
-        // any field (e.g. clicked a Clip Duration button) while this call was
-        // suspended at an await, re-baselining savedConfig here and calling
-        // updateUI() (which hard-disables Apply) would silently discard that
-        // pending edit. Skip the re-baseline when there are unsaved changes so
-        // the user's in-flight edit and the enabled Apply button survive.
+        // Recheck after the awaited reads before resetting the dirty baseline.
         if (this.hasUnsavedChanges) return;
         this.savedConfig = JSON.parse(JSON.stringify(this.config));
         this.updateUI();
     },
 
     async loadConfig() {
-        try {
-            const resp = await fetch('/api/settings/quality');
-            const data = await resp.json();
-            if (data.success) {
-                this.renderCodecAvailability(data.codecAvailability, data.recordingCodecRuntime);
-                // New unified tier (ECONOMY/STANDARD/HIGH/PREMIUM/MAX).
-                // STANDARD is the post-migration default; legacy
-                // LOW/REDUCED/NORMAL silently map upstream.
-                this.config.recordingQuality = data.recordingQuality || 'STANDARD';
-                this.config.recordingCodec = data.recordingCodec || 'H264';
-                this.config.cameraFps = data.cameraFps || 15;
-                this.config.cameraFpsActual = data.cameraFpsActual || null;
-                this.config.cameraFpsClampNote = data.cameraFpsClampNote || null;
-                this.config.recordingQualityOptions = data.recordingQualityOptions || {};
-                this.config.qualityOptionsByFps = data.qualityOptionsByFps || null;
-                this.config.activeRecordingEstimate = data.activeRecordingEstimate || null;
-                this.config.nativeResolution = data.nativeResolution || null;
-                if (typeof data.segmentDurationMinutes === 'number') {
-                    this.config.segmentDurationMinutes = data.segmentDurationMinutes;
-                }
-                this.lastConfigTimestamp = data.lastModified || Date.now();
-                this._qualityLoaded = true;
-            }
-        } catch (e) {}
-
-        // Keep the mode and unified reads serial: unified takes precedence.
-        // Load recording mode
-        try {
-            const modeResp = await fetch('/api/recording/mode');
-            const modeData = await modeResp.json();
-            if (modeData.status === 'ok') {
-                this.config.recordingMode = modeData.mode || 'NONE';
-                this._modeLoaded = true;
-            }
-        } catch (e) {}
-        
-        // Load proximity guard config and recording mode from unified config
-        try {
-            const proxResp = await fetch('/api/settings/unified');
-            const proxData = await proxResp.json();
-            console.log('Unified config response:', proxData);
-            if (proxData.success && proxData.config) {
-                this._unifiedLoaded = true;
-                // Load recording mode from unified config if available
-                if (proxData.config.recording && proxData.config.recording.mode) {
-                    this._modeLoaded = true;
-                    this.config.recordingMode = proxData.config.recording.mode;
-                    console.log('Loaded recording mode from unified:', this.config.recordingMode);
-                }
-                // Lens-dewarp strength (shared by recording + surveillance).
-                // 0 default keeps the prior behaviour (raw HAL output).
-                if (proxData.config.recording &&
-                    typeof proxData.config.recording.rectifyStrength === 'number') {
-                    var rs = proxData.config.recording.rectifyStrength;
-                    if (rs < 0) rs = 0; if (rs > 100) rs = 100;
-                    this.config.rectifyStrength = rs;
-                } else {
-                    this.config.rectifyStrength = 0;
-                }
-                // Hide the slider entirely on dilink4 cars: the legacy-mode
-                // shader branch isn't on their hot path, so the slider would
-                // be a no-op control. Mode is mirrored from `camera.cameraMode`.
-                try {
-                    var mode = proxData.config.camera && proxData.config.camera.cameraMode;
-                    var card = document.getElementById('rectifyCard');
-                    // DiLink 5 never runs the legacy-mode branch either; it gets
-                    // its own Tang-only card below instead.
-                    if (card) card.style.display = (mode === 'dilink4' || mode === 'dilink5') ? 'none' : '';
-                    var veh = proxData.config.vehicle || {};
-                    var modelId = String(veh.modelId || '').trim().toLowerCase();
-                    var isTang = modelId === 'tang' && veh.modelSource !== 'unset';
-                    var dl5Card = document.getElementById('dl5FisheyeCard');
-                    if (dl5Card) dl5Card.style.display = (mode === 'dilink5' && isTang) ? '' : 'none';
-                    var d5 = proxData.config.recording && proxData.config.recording.dilink5FisheyeStrength;
-                    this.showDl5FisheyeStrength(typeof d5 === 'number' ? d5 : 0);
-                } catch (_) {}
-
-                // Merge proximity guard with defaults to handle missing fields
-                if (proxData.config.proximityGuard) {
-                    const serverConfig = proxData.config.proximityGuard;
-                    this.config.proximityGuard = {
-                        triggerLevel: serverConfig.triggerLevel || this.config.proximityGuard.triggerLevel || 'RED',
-                        preRecordSeconds: serverConfig.preRecordSeconds || this.config.proximityGuard.preRecordSeconds || 5,
-                        postRecordSeconds: serverConfig.postRecordSeconds || this.config.proximityGuard.postRecordSeconds || 10,
-                        blindSpotTrigger: serverConfig.blindSpotTrigger === true
-                    };
-                    console.log('Loaded proximity guard config:', this.config.proximityGuard);
-                }
-            }
-        } catch (e) {
-            console.warn('Failed to load unified config:', e);
-        }
+        await this._loadRecordingConfig(false);
     },
 
     // Only the Today counter remains on this page. Storage owns usage and quota UI.
