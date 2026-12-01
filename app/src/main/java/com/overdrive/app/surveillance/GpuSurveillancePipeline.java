@@ -848,6 +848,64 @@ public class GpuSurveillancePipeline {
         }
     }
 
+    private void stopRecordingForEncoderReinit(boolean wasRecording, String message)
+            throws InterruptedException {
+        if (wasRecording && recorder != null && recorder.isRecording()) {
+            if (message != null) logger.info(message);
+            recorder.stopRecording();
+            Thread.sleep(500); // Wait for the encoder to finish writing.
+        }
+    }
+
+    // A failed reinit may leave the recorder bound to a released encoder.
+    // Stop the pipeline so RMM can rebuild it on the next activation.
+    private void stopAfterEncoderReinitFailure(String operation, String stopFailureMessage) {
+        logger.warn("Forcing pipeline stop after " + operation + " failure — "
+                + "RMM will rebuild on next activation");
+        try {
+            stop();
+        } catch (Throwable t) {
+            logger.warn(stopFailureMessage + t.getMessage());
+        }
+    }
+
+    /**
+     * Resume only a previously active or deferred recording after encoder reinit.
+     * Keep session identity: pending prefix/dir, then active prefix/dir, then the default.
+     * Read the live fields after reinit, as a deferred start may have arrived meanwhile.
+     */
+    private void resumeAfterEncoderReinit(boolean wasRecording, boolean wasSurveillance,
+            boolean wasNormalRecording, String normalLog, String deferredLog, String surveillanceLog) {
+        if (!wasRecording) return;
+        if (wasSurveillance) {
+            if (surveillanceLog != null) logger.info(surveillanceLog);
+            enableSurveillance();
+            return;
+        }
+        if (!wasNormalRecording && !recordingMode && pendingRecordingPrefix == null) return;
+
+        String message = wasNormalRecording ? normalLog : deferredLog;
+        java.io.File restartDir;
+        String restartPrefix;
+        if (pendingRecordingPrefix != null) {
+            restartDir = pendingRecordingDir;
+            restartPrefix = pendingRecordingPrefix;
+        } else if (activeRecordingPrefix != null) {
+            restartDir = activeRecordingDir;
+            restartPrefix = activeRecordingPrefix;
+        } else {
+            restartDir = null;
+            restartPrefix = null;
+        }
+        if (restartPrefix != null) {
+            if (message != null) logger.info(message + " (prefix=" + restartPrefix + ")");
+            startRecording(restartDir, restartPrefix);
+        } else {
+            if (message != null) logger.info(message + " (no captured prefix — default 'cam')");
+            startRecording();
+        }
+    }
+
     private void applyBitrateChangeLocked(int bitrate) {
         // Update config first
         config.setCustomBitrate(bitrate);
@@ -917,11 +975,7 @@ public class GpuSurveillancePipeline {
         boolean wasRecording = isRecording() || pendingRecordingPrefix != null || recordingMode;
 
         try {
-            if (wasRecording && recorder != null && recorder.isRecording()) {
-                logger.info("Stopping recording for bitrate change (fallback)");
-                recorder.stopRecording();
-                Thread.sleep(500);
-            }
+            stopRecordingForEncoderReinit(wasRecording, "Stopping recording for bitrate change (fallback)");
 
             reinitializeEncoder();
 
@@ -929,58 +983,10 @@ public class GpuSurveillancePipeline {
                 bitrateController.setImmediateBitrate(applied);
             }
 
-            if (wasRecording) {
-                if (wasSurveillance) {
-                    logger.info("Restarting surveillance mode with new bitrate");
-                    enableSurveillance();
-                } else if (wasNormalRecording) {
-                    // FIX (audit R6): preserve session prefix/dir across the
-                    // bitrate-fallback reinit. Mirror onPostReacquire's pendingPrefix
-                    // -> activePrefix -> "cam" preference so session-identity is
-                    // not silently regressed to default ("cam_*.mp4") on reinit.
-                    java.io.File restartDir;
-                    String restartPrefix;
-                    if (pendingRecordingPrefix != null) {
-                        restartDir = pendingRecordingDir;
-                        restartPrefix = pendingRecordingPrefix;
-                    } else if (activeRecordingPrefix != null) {
-                        restartDir = activeRecordingDir;
-                        restartPrefix = activeRecordingPrefix;
-                    } else {
-                        restartDir = null;
-                        restartPrefix = null;
-                    }
-                    if (restartPrefix != null) {
-                        logger.info("Restarting normal recording with new bitrate (prefix="
-                            + restartPrefix + ")");
-                        startRecording(restartDir, restartPrefix);
-                    } else {
-                        logger.info("Restarting normal recording with new bitrate (no captured prefix — default 'cam')");
-                        startRecording();
-                    }
-                } else if (recordingMode || pendingRecordingPrefix != null) {
-                    java.io.File restartDir;
-                    String restartPrefix;
-                    if (pendingRecordingPrefix != null) {
-                        restartDir = pendingRecordingDir;
-                        restartPrefix = pendingRecordingPrefix;
-                    } else if (activeRecordingPrefix != null) {
-                        restartDir = activeRecordingDir;
-                        restartPrefix = activeRecordingPrefix;
-                    } else {
-                        restartDir = null;
-                        restartPrefix = null;
-                    }
-                    if (restartPrefix != null) {
-                        logger.info("Restarting deferred recording with new bitrate (prefix="
-                            + restartPrefix + ")");
-                        startRecording(restartDir, restartPrefix);
-                    } else {
-                        logger.info("Restarting deferred recording with new bitrate (no captured prefix — default 'cam')");
-                        startRecording();
-                    }
-                }
-            }
+            resumeAfterEncoderReinit(wasRecording, wasSurveillance, wasNormalRecording,
+                    "Restarting normal recording with new bitrate",
+                    "Restarting deferred recording with new bitrate",
+                    "Restarting surveillance mode with new bitrate");
 
             logger.info("Bitrate change applied via fallback reinit: " + (applied / 1_000_000) + " Mbps");
 
@@ -993,14 +999,8 @@ public class GpuSurveillancePipeline {
             // available listener on a released encoder that never fires —
             // wedging recording for the rest of the ACC=ON window. Force a
             // full pipeline.stop() so RMM's next tick rebuilds from scratch.
-            logger.warn("Forcing pipeline stop after bitrate-reinit failure — "
-                + "RMM will rebuild on next activation");
-            try {
-                stop();
-            } catch (Throwable t) {
-                logger.warn("Failed to stop pipeline after bitrate change error: "
-                    + t.getMessage());
-            }
+            stopAfterEncoderReinitFailure("bitrate-reinit",
+                    "Failed to stop pipeline after bitrate change error: ");
         }
     }
 
@@ -1071,79 +1071,22 @@ public class GpuSurveillancePipeline {
         boolean wasRecording = isRecording() || pendingRecordingPrefix != null || recordingMode;
 
         try {
-            if (wasRecording && recorder != null && recorder.isRecording()) {
-                logger.info("Stopping recording for FPS change");
-                recorder.stopRecording();
-                Thread.sleep(500);
-            }
+            stopRecordingForEncoderReinit(wasRecording, "Stopping recording for FPS change");
 
             // reinitializeEncoder reads loadTargetFps() internally — picks up our persist.
             reinitializeEncoder();
 
-            if (wasRecording) {
-                if (wasSurveillance) {
-                    enableSurveillance();
-                } else if (wasNormalRecording) {
-                    // FIX (audit R6): preserve session prefix/dir across reinit.
-                    java.io.File restartDir;
-                    String restartPrefix;
-                    if (pendingRecordingPrefix != null) {
-                        restartDir = pendingRecordingDir;
-                        restartPrefix = pendingRecordingPrefix;
-                    } else if (activeRecordingPrefix != null) {
-                        restartDir = activeRecordingDir;
-                        restartPrefix = activeRecordingPrefix;
-                    } else {
-                        restartDir = null;
-                        restartPrefix = null;
-                    }
-                    if (restartPrefix != null) {
-                        logger.info("FPS reinit: resuming normal recording (prefix="
-                            + restartPrefix + ")");
-                        startRecording(restartDir, restartPrefix);
-                    } else {
-                        logger.info("FPS reinit: resuming normal recording (no captured prefix — default 'cam')");
-                        startRecording();
-                    }
-                } else if (recordingMode || pendingRecordingPrefix != null) {
-                    // Deferred-recording window — see applyBitrateChangeLocked
-                    // for the full reasoning.
-                    java.io.File restartDir;
-                    String restartPrefix;
-                    if (pendingRecordingPrefix != null) {
-                        restartDir = pendingRecordingDir;
-                        restartPrefix = pendingRecordingPrefix;
-                    } else if (activeRecordingPrefix != null) {
-                        restartDir = activeRecordingDir;
-                        restartPrefix = activeRecordingPrefix;
-                    } else {
-                        restartDir = null;
-                        restartPrefix = null;
-                    }
-                    if (restartPrefix != null) {
-                        logger.info("FPS reinit: resuming deferred recording (prefix="
-                            + restartPrefix + ")");
-                        startRecording(restartDir, restartPrefix);
-                    } else {
-                        logger.info("FPS reinit: resuming deferred recording (no captured prefix — default 'cam')");
-                        startRecording();
-                    }
-                }
-            }
+            resumeAfterEncoderReinit(wasRecording, wasSurveillance, wasNormalRecording,
+                    "FPS reinit: resuming normal recording",
+                    "FPS reinit: resuming deferred recording", null);
             logger.info("FPS change applied successfully: " + clamped + " fps");
         } catch (Exception e) {
             logger.error("Failed to apply FPS change: " + e.getMessage(), e);
             // FIX (audit R4, Findings 1+2): see applyBitrateChangeLocked catch
             // for full reasoning. Force pipeline.stop() instead of calling
             // startRecording() against a stale-encoder recorder.
-            logger.warn("Forcing pipeline stop after FPS-reinit failure — "
-                + "RMM will rebuild on next activation");
-            try {
-                stop();
-            } catch (Throwable t) {
-                logger.warn("Failed to stop pipeline after FPS change error: "
-                    + t.getMessage());
-            }
+            stopAfterEncoderReinitFailure("FPS-reinit",
+                    "Failed to stop pipeline after FPS change error: ");
         }
     }
 
@@ -1192,68 +1135,15 @@ public class GpuSurveillancePipeline {
         boolean wasRecording = isRecording() || pendingRecordingPrefix != null || recordingMode;
         
         try {
-            // Stop current recording first if active
-            if (wasRecording && recorder != null && recorder.isRecording()) {
-                logger.info("Stopping recording for codec change");
-                recorder.stopRecording();
-                // Wait for encoder to finish writing
-                Thread.sleep(500);
-            }
+            stopRecordingForEncoderReinit(wasRecording, "Stopping recording for codec change");
             
             // Reinitialize encoder with new codec
             reinitializeEncoder();
             
-            // Restart recording if it was active
-            if (wasRecording) {
-                if (wasSurveillance) {
-                    logger.info("Restarting surveillance mode with new codec");
-                    enableSurveillance();
-                } else if (wasNormalRecording) {
-                    // FIX (audit R6): preserve session prefix/dir across reinit.
-                    java.io.File restartDir;
-                    String restartPrefix;
-                    if (pendingRecordingPrefix != null) {
-                        restartDir = pendingRecordingDir;
-                        restartPrefix = pendingRecordingPrefix;
-                    } else if (activeRecordingPrefix != null) {
-                        restartDir = activeRecordingDir;
-                        restartPrefix = activeRecordingPrefix;
-                    } else {
-                        restartDir = null;
-                        restartPrefix = null;
-                    }
-                    if (restartPrefix != null) {
-                        logger.info("Codec reinit: resuming normal recording (prefix="
-                            + restartPrefix + ")");
-                        startRecording(restartDir, restartPrefix);
-                    } else {
-                        logger.info("Codec reinit: resuming normal recording (no captured prefix — default 'cam')");
-                        startRecording();
-                    }
-                } else if (recordingMode || pendingRecordingPrefix != null) {
-                    // Deferred-recording window — see applyBitrateChangeLocked.
-                    java.io.File restartDir;
-                    String restartPrefix;
-                    if (pendingRecordingPrefix != null) {
-                        restartDir = pendingRecordingDir;
-                        restartPrefix = pendingRecordingPrefix;
-                    } else if (activeRecordingPrefix != null) {
-                        restartDir = activeRecordingDir;
-                        restartPrefix = activeRecordingPrefix;
-                    } else {
-                        restartDir = null;
-                        restartPrefix = null;
-                    }
-                    if (restartPrefix != null) {
-                        logger.info("Codec reinit: resuming deferred recording (prefix="
-                            + restartPrefix + ")");
-                        startRecording(restartDir, restartPrefix);
-                    } else {
-                        logger.info("Codec reinit: resuming deferred recording (no captured prefix — default 'cam')");
-                        startRecording();
-                    }
-                }
-            }
+            resumeAfterEncoderReinit(wasRecording, wasSurveillance, wasNormalRecording,
+                    "Codec reinit: resuming normal recording",
+                    "Codec reinit: resuming deferred recording",
+                    "Restarting surveillance mode with new codec");
 
             logger.info("Codec change applied successfully: " + codec.displayName);
 
@@ -1265,14 +1155,8 @@ public class GpuSurveillancePipeline {
             // recovery path registered a format-available listener on the
             // released encoder which never fires, wedging recording for the
             // rest of the ACC=ON window.
-            logger.warn("Forcing pipeline stop after codec-reinit failure — "
-                + "RMM will rebuild on next activation");
-            try {
-                stop();
-            } catch (Throwable t) {
-                logger.warn("Failed to stop pipeline after codec change error: "
-                    + t.getMessage());
-            }
+            stopAfterEncoderReinitFailure("codec-reinit",
+                    "Failed to stop pipeline after codec change error: ");
         }
     }
 
@@ -1418,10 +1302,7 @@ public class GpuSurveillancePipeline {
             boolean wasRecording = isRecording() || pendingRecordingPrefix != null || recordingMode;
 
             try {
-                if (wasRecording && recorder != null && recorder.isRecording()) {
-                    recorder.stopRecording();
-                    Thread.sleep(500);
-                }
+                stopRecordingForEncoderReinit(wasRecording, null);
 
                 reinitializeEncoder();
 
@@ -1429,55 +1310,9 @@ public class GpuSurveillancePipeline {
                     bitrateController.setImmediateBitrate(newBitrate);
                 }
 
-                if (wasRecording) {
-                    if (wasSurveillance) {
-                        enableSurveillance();
-                    } else if (wasNormalRecording) {
-                        // FIX (audit R6): preserve session prefix/dir across reinit.
-                        java.io.File restartDir;
-                        String restartPrefix;
-                        if (pendingRecordingPrefix != null) {
-                            restartDir = pendingRecordingDir;
-                            restartPrefix = pendingRecordingPrefix;
-                        } else if (activeRecordingPrefix != null) {
-                            restartDir = activeRecordingDir;
-                            restartPrefix = activeRecordingPrefix;
-                        } else {
-                            restartDir = null;
-                            restartPrefix = null;
-                        }
-                        if (restartPrefix != null) {
-                            logger.info("Batched apply: resuming normal recording (prefix="
-                                + restartPrefix + ")");
-                            startRecording(restartDir, restartPrefix);
-                        } else {
-                            logger.info("Batched apply: resuming normal recording (no captured prefix — default 'cam')");
-                            startRecording();
-                        }
-                    } else if (recordingMode || pendingRecordingPrefix != null) {
-                        // Deferred-recording window — see applyBitrateChangeLocked.
-                        java.io.File restartDir;
-                        String restartPrefix;
-                        if (pendingRecordingPrefix != null) {
-                            restartDir = pendingRecordingDir;
-                            restartPrefix = pendingRecordingPrefix;
-                        } else if (activeRecordingPrefix != null) {
-                            restartDir = activeRecordingDir;
-                            restartPrefix = activeRecordingPrefix;
-                        } else {
-                            restartDir = null;
-                            restartPrefix = null;
-                        }
-                        if (restartPrefix != null) {
-                            logger.info("Batched apply: resuming deferred recording (prefix="
-                                + restartPrefix + ")");
-                            startRecording(restartDir, restartPrefix);
-                        } else {
-                            logger.info("Batched apply: resuming deferred recording (no captured prefix — default 'cam')");
-                            startRecording();
-                        }
-                    }
-                }
+                resumeAfterEncoderReinit(wasRecording, wasSurveillance, wasNormalRecording,
+                        "Batched apply: resuming normal recording",
+                        "Batched apply: resuming deferred recording", null);
                 logger.info("Batched apply: codec reinit complete");
             } catch (Exception e) {
                 logger.error("Batched apply failed: " + e.getMessage(), e);
@@ -1485,13 +1320,8 @@ public class GpuSurveillancePipeline {
                 // catch for full reasoning. Force pipeline.stop() so the
                 // recorder isn't left bound to a released encoder with a
                 // dead format-available listener.
-                logger.warn("Forcing pipeline stop after batched-reinit failure — "
-                    + "RMM will rebuild on next activation");
-                try {
-                    stop();
-                } catch (Throwable t) {
-                    logger.warn("Batched apply: stop failed: " + t.getMessage());
-                }
+                stopAfterEncoderReinitFailure("batched-reinit",
+                        "Batched apply: stop failed: ");
             }
         }
     }
@@ -1829,46 +1659,16 @@ public class GpuSurveillancePipeline {
         boolean wasNormalRecording = currentMode == Mode.NORMAL_RECORDING;
         boolean wasRecording = isRecording() || pendingRecordingPrefix != null || recordingMode;
         try {
-            if (wasRecording && recorder != null && recorder.isRecording()) {
-                logger.info("Stopping recording for recording engine switch");
-                recorder.stopRecording();
-                Thread.sleep(500);
-            }
+            stopRecordingForEncoderReinit(wasRecording, "Stopping recording for recording engine switch");
             reinitializeEncoder();
-            if (wasRecording) {
-                if (wasSurveillance) {
-                    enableSurveillance();
-                } else if (wasNormalRecording || recordingMode || pendingRecordingPrefix != null) {
-                    java.io.File restartDir;
-                    String restartPrefix;
-                    if (pendingRecordingPrefix != null) {
-                        restartDir = pendingRecordingDir;
-                        restartPrefix = pendingRecordingPrefix;
-                    } else if (activeRecordingPrefix != null) {
-                        restartDir = activeRecordingDir;
-                        restartPrefix = activeRecordingPrefix;
-                    } else {
-                        restartDir = null;
-                        restartPrefix = null;
-                    }
-                    if (restartPrefix != null) {
-                        startRecording(restartDir, restartPrefix);
-                    } else {
-                        startRecording();
-                    }
-                }
-            }
+            resumeAfterEncoderReinit(wasRecording, wasSurveillance, wasNormalRecording,
+                    null, null, null);
             return true;
         } catch (Exception e) {
             logger.error("Recording engine switch failed: " + e.getMessage(), e);
             // Same recovery as a failed codec reinit: let RMM rebuild the pipeline.
-            logger.warn("Forcing pipeline stop after engine-switch failure — "
-                + "RMM will rebuild on next activation");
-            try {
-                stop();
-            } catch (Throwable t) {
-                logger.warn("Failed to stop pipeline after engine switch error: " + t.getMessage());
-            }
+            stopAfterEncoderReinitFailure("engine-switch",
+                    "Failed to stop pipeline after engine switch error: ");
             return false;
         }
     }
