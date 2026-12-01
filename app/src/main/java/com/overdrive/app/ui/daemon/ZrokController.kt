@@ -4,6 +4,7 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import com.overdrive.app.launcher.AdbDaemonLauncher
 import com.overdrive.app.launcher.ZrokLauncher
+import com.overdrive.app.launcher.ZrokRuntimeProbe
 import com.overdrive.app.ui.model.DaemonStatus
 import com.overdrive.app.ui.model.DaemonType
 import com.overdrive.app.ui.util.PreferencesManager
@@ -126,6 +127,7 @@ class ZrokController(
                 
                 override fun onTunnelUrl(url: String) {
                     _tunnelUrl.postValue(url)
+                    PreferencesManager.setLastZrokUrl(url)
                     callback.onStatusChanged(DaemonStatus.RUNNING, url)
                 }
                 
@@ -159,28 +161,19 @@ class ZrokController(
     }
     
     /**
-     * Refresh the tunnel URL from log file (useful when daemon is already running).
-     * Also tries to get the last saved URL from preferences if log doesn't have it.
+     * Refresh the URL, retaining the cache when log rotation hides the current share.
      */
     fun refreshTunnelUrl(callback: ((String?) -> Unit)? = null) {
-        zrokLauncher.getTunnelUrl { url ->
-            if (url != null) {
-                _tunnelUrl.postValue(url)
-                PreferencesManager.setLastZrokUrl(url)
-                callback?.invoke(url)
-            } else {
-                // Try to get last saved URL from preferences
-                val lastUrl = PreferencesManager.getLastZrokUrl()
-                if (!lastUrl.isNullOrEmpty()) {
-                    _tunnelUrl.postValue(lastUrl)
-                    callback?.invoke(lastUrl)
-                } else {
-                    callback?.invoke(null)
-                }
-            }
+        zrokLauncher.getTunnelShareState { name, reservedName ->
+            val cached = PreferencesManager.getLastZrokUrl()
+            val url = ZrokRuntimeProbe.resolveShareUrl(name, cached, reservedName)
+            // Clear the persisted stale URL too, so a later empty tail cannot restore it.
+            if (url != cached) PreferencesManager.setLastZrokUrl(url)
+            _tunnelUrl.postValue(url)
+            callback?.invoke(url)
         }
     }
-    
+
     override fun cleanup() {
         // Same single-syscall family kill as stop() above. cleanup() runs on
         // ViewModel teardown so we don't plant the disable sentinel here —

@@ -2,6 +2,7 @@ package com.overdrive.app.launcher;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -66,6 +67,40 @@ public class ZrokRuntimeProbeTest {
                 "https://old-name.share.zrok.io\nStarting zrok share...\n"
                         + "https://new-name.share.zrok.io"));
         assertEquals("", ZrokRuntimeProbe.extractLastShareName("no share url"));
+    }
+
+    @Test
+    public void currentShareNameDistinguishesMissingLogFromNewStart() {
+        assertNull(ZrokRuntimeProbe.extractCurrentShareName(null));
+        assertNull(ZrokRuntimeProbe.extractCurrentShareName(""));
+        assertNull(ZrokRuntimeProbe.extractCurrentShareName("ordinary log noise"));
+        assertEquals("", ZrokRuntimeProbe.extractCurrentShareName(
+                "Starting zrok share...\nordinary log noise"));
+        assertEquals("", ZrokRuntimeProbe.extractCurrentShareName("Starting zrok share..."));
+        assertEquals("", ZrokRuntimeProbe.extractCurrentShareName(
+                "https://old.share.zrok.io\nStarting zrok share..."));
+        assertEquals("new", ZrokRuntimeProbe.extractCurrentShareName(
+                "https://old.share.zrok.io\nStarting zrok share...\nhttps://new.share.zrok.io"));
+    }
+
+    @Test
+    public void publicCacheSurvivesMissingLogButNotNewStart() {
+        String cached = "https://old.share.zrok.io";
+        assertEquals(cached, ZrokRuntimeProbe.resolveShareUrl(null, cached, null));
+        assertNull(ZrokRuntimeProbe.resolveShareUrl("", cached, null));
+        assertNull(ZrokRuntimeProbe.resolveShareUrl(null, null, null));
+        assertEquals("https://new.share.zrok.io",
+                ZrokRuntimeProbe.resolveShareUrl("new", cached, null));
+    }
+
+    @Test
+    public void matchingReservedCacheSurvivesMissingLogAndRestart() {
+        String cached = "https://overdrive123.share.zrok.io";
+        assertEquals(cached, ZrokRuntimeProbe.resolveShareUrl(null, cached, "overdrive123"));
+        assertEquals(cached, ZrokRuntimeProbe.resolveShareUrl("", cached, "overdrive123"));
+        assertNull(ZrokRuntimeProbe.resolveShareUrl(null, cached, "overdrive456"));
+        assertNull(ZrokRuntimeProbe.resolveShareUrl("", cached, "overdrive456"));
+        assertNull(ZrokRuntimeProbe.resolveShareUrl("", null, "overdrive123"));
     }
 
     @Test

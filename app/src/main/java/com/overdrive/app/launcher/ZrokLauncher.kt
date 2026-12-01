@@ -1408,35 +1408,51 @@ class ZrokLauncher(
     }
 
     /**
-     * Get current tunnel URL from log file.
-     * Reads only the log tail and ignores URLs before the latest watchdog
-     * start marker, so public-mode respawns cannot reuse an old share URL.
+     * Get current tunnel URL from the latest watchdog session in the log tail.
      */
     fun getTunnelUrl(callback: (String?) -> Unit) {
-        // Bound the ADB response and parse the current watchdog session in Java.
+        getTunnelShareState { name, _ ->
+            callback(name?.takeIf { it.isNotEmpty() }?.let { "https://$it.share.zrok.io" })
+        }
+    }
+
+    /**
+     * A null logged name means no evidence in the tail; an empty name means a
+     * new share is awaiting its URL. Read the persisted reserved name alongside
+     * the tail, even before launcher state has been restored.
+     */
+    fun getTunnelShareState(callback: (String?, String?) -> Unit) {
+        val loadedName = uniqueName.takeIf {
+            !reservedShareToken.isNullOrEmpty() && it != UNIQUE_NAME_PREFIX
+        }
+        // Only check the token file's presence; never read its contents here.
         adbShellExecutor.execute(
-            command = "tail -n 200 $ZROK_LOG 2>/dev/null",
+            command = "printf 'reserved-name:%s\\n' \"\$(if test -s $ZROK_RESERVED_TOKEN_FILE; " +
+                    "then cat $ZROK_UNIQUE_NAME_FILE 2>/dev/null; fi)\"; " +
+                    "tail -n 200 $ZROK_LOG 2>/dev/null || true",
             callback = object : AdbShellExecutor.ShellCallback {
                 override fun onSuccess(output: String) {
-                    val name = ZrokRuntimeProbe.extractLastShareName(output)
-                    val url = if (name.isEmpty()) "" else "https://$name.share.zrok.io"
-                    if (url.isNotEmpty()) {
-                        logManager.info(TAG, "Found tunnel URL: $url")
-                        callback(url)
+                    val savedName = output.substringBefore('\n').removePrefix("reserved-name:").trim()
+                        .takeIf {
+                            it.startsWith(UNIQUE_NAME_PREFIX) && it.matches(Regex("^[a-z0-9]{4,32}$"))
+                        }
+                    val name = ZrokRuntimeProbe.extractCurrentShareName(output.substringAfter('\n', ""))
+                    if (!name.isNullOrEmpty()) {
+                        logManager.info(TAG, "Found tunnel URL: https://$name.share.zrok.io")
                     } else {
                         logManager.debug(TAG, "No tunnel URL found in log")
-                        callback(null)
                     }
+                    callback(name, savedName ?: loadedName)
                 }
-                
+
                 override fun onError(error: String) {
                     logManager.warn(TAG, "Zrok log not found - tunnel may need restart")
-                    callback(null)
+                    callback(null, loadedName)
                 }
             }
         )
     }
-    
+
     /**
      * Disable zrok environment (cleanup).
      * WARNING: This will require re-enabling which uses one of your 5 device slots!
