@@ -53,7 +53,7 @@ public final class CameraConfigResolver {
                 ? CameraProfiles.get(CameraProfiles.PROFILE_DILINK5_SEALION7)
                 : autoProfile
                 ? CameraProfiles.infer(vehicleModelHint, DiLink5Platform.currentActiveMode(),
-                        android.os.Build.DEVICE)
+                        android.os.Build.PRODUCT, android.os.Build.DEVICE)
                 : CameraProfiles.get(selectedProfileId);
         if (autoProfile && AvmSurfaceTexturePlatform.usesByd100fTileOrder()) {
             profile = AvmSurfaceTexturePlatform.byd100fProfile(profile);

@@ -1,6 +1,7 @@
 package com.overdrive.app.camera;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -39,9 +40,12 @@ public class CameraProfilesTest {
 
     @Test
     public void sealUDmiDiLink3DefaultsToCameraZeroAndTheLegacyStripOrder() {
-        CameraProfile profile = CameraProfiles.infer("seal-u-dmi", "default", "DiLink3.0");
+        CameraProfile profile = CameraProfiles.infer(
+                "seal-u-dmi", "default", "DiLink3.0", "DiLink3.0");
 
         assertEquals(CameraProfiles.PROFILE_SEAL_U_DMI_DILINK3, profile.getId());
+        assertTrue(CameraProfiles.isKnownProfile(profile.getId()));
+        assertEquals(profile, CameraProfiles.get(CameraProfiles.PROFILE_SEAL_U_DMI_DILINK3));
         assertEquals(0, profile.getPanoCameraId());
         assertEquals(5120, profile.getPanoWidth());
         assertEquals(960, profile.getPanoHeight());
@@ -54,18 +58,38 @@ public class CameraProfilesTest {
                 profile.getDefaultRoleMappings().get(CameraRole.PANO_RIGHT).getPanoramicSlice());
         assertEquals(PanoramicSlice.SLICE_4,
                 profile.getDefaultRoleMappings().get(CameraRole.PANO_FRONT).getPanoramicSlice());
-        assertEquals(profile, CameraProfiles.infer("BYD Seal U DM-i", "default", "DiLink3.0"));
+        assertEquals(profile, CameraProfiles.infer(
+                "BYD Seal U DM-i", "default", "DiLink3.0", "DiLink3.0"));
+        // Reuses RecordingEngine.isDiLink3HeadUnit(PRODUCT, DEVICE): product-only, device fallback,
+        // and DiLink 3 variant strings all match.
+        assertEquals(profile, CameraProfiles.infer(
+                "seal-u-dmi", "default", "DiLink3.0", "qssi"));
+        assertEquals(profile, CameraProfiles.infer(
+                "seal-u-dmi", "default", "byd_generic", "DiLink3.0"));
+        assertEquals(profile, CameraProfiles.infer(
+                "seal-u-dmi", "default", "DiLink3.0_eu", null));
+        assertEquals(profile, CameraProfiles.infer(
+                "seal-u-dmi", "default", null, "DiLink3"));
     }
 
     @Test
     public void sealUDmiProfileRequiresTheMatchingModelDeviceAndMode() {
         CameraProfile legacy = CameraProfiles.getLegacyDefault();
 
-        assertEquals(legacy, CameraProfiles.infer("seal-u", "default", "DiLink3.0"));
-        assertEquals(legacy, CameraProfiles.infer("BYD AUTO", "default", "DiLink3.0"));
-        assertEquals(legacy, CameraProfiles.infer("seal-u-dmi", "default", "DiLink4.0"));
-        assertEquals(legacy, CameraProfiles.infer("seal-u-dmi", "dilink4", "DiLink3.0"));
-        assertEquals(legacy, CameraProfiles.infer("seal-u-dmi", "surfacetexture", "DiLink3.0"));
+        assertEquals(legacy, CameraProfiles.infer(
+                "seal-u", "default", "DiLink3.0", "DiLink3.0"));
+        assertEquals(legacy, CameraProfiles.infer(
+                "BYD AUTO", "default", "DiLink3.0", "DiLink3.0"));
+        assertEquals(legacy, CameraProfiles.infer(
+                "seal-u-dmi", "default", "DiLink4.0", "DiLink4.0"));
+        assertEquals(legacy, CameraProfiles.infer(
+                "seal-u-dmi", "default", "DiLink4.0", "DiLink3.0"));
+        assertEquals(legacy, CameraProfiles.infer(
+                "seal-u-dmi", "default", "DiLink30", "DiLink30"));
+        assertEquals(legacy, CameraProfiles.infer(
+                "seal-u-dmi", "dilink4", "DiLink3.0", "DiLink3.0"));
+        assertEquals(legacy, CameraProfiles.infer(
+                "seal-u-dmi", "surfacetexture", "DiLink3.0", "DiLink3.0"));
     }
 
     @Test
