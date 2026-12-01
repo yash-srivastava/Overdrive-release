@@ -104,12 +104,8 @@ p.decode(<binary>);
     };
 
 
-    var lastWidth;
-    var lastHeight;
     var onPictureDecoded = function(buffer, width, height, infos) {
       self.onPictureDecoded(buffer, width, height, infos);
-
-      var startTime = nowValue();
 
       if (!buffer || !self.render) {
         return;
@@ -162,31 +158,20 @@ p.decode(<binary>);
         reuseMemory: this._config.reuseMemory ? true : false
       }});
 
-      if (this._config.transferMemory){
-        this.decode = function(parData, parInfo){
-          // no copy
-          // instead we are transfering the ownership of the buffer
-          // dangerous!!!
-
-          worker.postMessage({buf: parData.buffer, offset: parData.byteOffset, length: parData.length, info: parInfo}, [parData.buffer]); // Send data to our worker.
-        };
-
-      }else{
-        this.decode = function(parData, parInfo){
-          // Copy the sample so that we only do a structured clone of the
-          // region of interest
-          var copyU8 = new Uint8Array(parData.length);
-          copyU8.set( parData, 0, parData.length );
-          worker.postMessage({buf: copyU8.buffer, offset: 0, length: parData.length, info: parInfo}, [copyU8.buffer]); // Send data to our worker.
-        };
-
+      var transferMemory = this._config.transferMemory;
+      this.decode = function(parData, parInfo){
+        // Transfer ownership only when requested; otherwise copy just this view.
+        var input = parData;
+        if (!transferMemory) {
+          input = new Uint8Array(parData.length);
+          input.set(parData);
+        }
+        worker.postMessage({buf: input.buffer, offset: input.byteOffset, length: input.length, info: parInfo}, [input.buffer]);
       };
 
       if (this._config.reuseMemory){
         this.recycleMemory = function(parArray){
-          //this.beforeRecycle();
           worker.postMessage({reuse: parArray.buffer}, [parArray.buffer]); // Send data to our worker.
-          //this.afterRecycle();
         };
       }
 
@@ -214,9 +199,6 @@ p.decode(<binary>);
 
     this.domNode = this.canvas;
 
-    lastWidth = this._config.size.width;
-    lastHeight = this._config.size.height;
-
   };
 
   Player.prototype = {
@@ -226,8 +208,6 @@ p.decode(<binary>);
     // call when memory of decoded frames is not used anymore
     recycleMemory: function(buf){
     },
-    /*beforeRecycle: function(){},
-    afterRecycle: function(){},*/
 
     // for both functions options is:
     //
@@ -243,8 +223,7 @@ p.decode(<binary>);
     },
 
     createCanvasRGB: function(options){
-      var canvasObj = this._createBasicCanvasObj(options);
-      return canvasObj;
+      return this._createBasicCanvasObj(options);
     },
 
     // part that is the same for webGL and RGB
@@ -323,8 +302,7 @@ p.decode(<binary>);
         this.recordPlaneUploadMs(cpuMs, readbackMs, newCanvas);
       }
 
-      var self = this;
-      self.recycleMemory(options.data);
+      this.recycleMemory(options.data);
 
     },
     // 300 steady frames per window, bucketed against the 30-upload refresh
@@ -407,8 +385,7 @@ p.decode(<binary>);
 
       imgData.data.set(options.data);
       ctx.putImageData(imgData, 0, 0);
-      var self = this;
-      self.recycleMemory(options.data);
+      this.recycleMemory(options.data);
 
     }
 
