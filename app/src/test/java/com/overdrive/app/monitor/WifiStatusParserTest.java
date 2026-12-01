@@ -190,4 +190,17 @@ public class WifiStatusParserTest {
         assertEquals("Unknown-Guest", p.ssid);
         assertEquals(Boolean.TRUE, p.meteredHint);
     }
+    @Test
+    public void redactedSummaryDoesNotOverwriteKnownWifiInfoSsid() {
+        String info = INFO_PREFIX + "\"HomeNetwork\"" + INFO_MIDDLE + "true, score: 60";
+        for (String redacted : new String[]{"<unknown ssid>", "<none>", "\"\""}) {
+            String summary = "Wifi is connected to " + redacted;
+            for (String output : new String[]{summary + "\n" + info, info + "\n" + summary}) {
+                WifiStatusParser.Parsed parsed = WifiStatusParser.parse(output);
+                assertTrue(parsed.connected);
+                assertEquals("HomeNetwork", parsed.ssid);
+                assertEquals(Boolean.TRUE, parsed.meteredHint);
+            }
+        }
+    }
 }

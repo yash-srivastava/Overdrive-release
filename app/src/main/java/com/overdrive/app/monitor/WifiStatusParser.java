@@ -78,7 +78,8 @@ public final class WifiStatusParser {
                 String rawSsid = line.substring(CONNECTED_PREFIX.length());
                 // A timed-out shell may end in the middle of a quoted SSID.
                 if (!isIncompleteQuotedSsid(rawSsid)) {
-                    ssid = normalizeSsid(rawSsid);
+                    String summarySsid = normalizeSsid(rawSsid);
+                    if (summarySsid != null) ssid = summarySsid;
                 }
                 continue;
             }
