@@ -134,7 +134,6 @@ object AutoServiceBridge {
     fun lockCar(): Int = remoteControl(OP_LOCK)
     fun openTrunk(): Int = remoteControl(OP_TRUNK_OPEN)
     fun powerOff(): Int = remoteControl(OP_POWER_OFF)
-    fun closeWindows(): Int = remoteControl(OP_CLOSE_WINDOWS)
     fun flashLights(): Int = remoteControl(OP_FLASH_LIGHTS)
 
     fun remoteControl(opcode: Int): Int = remoteControl(currentSnapshot(), opcode)

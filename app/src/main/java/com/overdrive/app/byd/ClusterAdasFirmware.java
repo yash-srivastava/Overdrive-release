@@ -14,10 +14,6 @@ final class ClusterAdasFirmware {
     private static final String RENDERER_SHA256 = "1bda5155149d5131af36a8ee2c5e1b4f944738a10b5b7bbafcf4a3945d6ff91d";
     private static volatile Boolean rendererMatches;
 
-    static boolean isKnownNonmatch() {
-        return Boolean.FALSE.equals(rendererMatches);
-    }
-
     static boolean matchesInstalledRenderer() {
         Boolean cached = rendererMatches;
         if (cached != null) return cached;
@@ -73,19 +69,6 @@ final class ClusterAdasFirmware {
         }
     }
 
-    static int readGap(Object adas, Object bodywork, Object instrument, IntSupplier power) {
-        if (!matchesInstalledRenderer()) return 0;
-        if (adas != null && AdasFeatures.published.contains(ACC_ONLINE)
-                && AdasFeatures.published.contains(ACC_TIME_GAP)) {
-            int gap = readDrivingGap(id -> BydDeviceHelper.readPublicIntFeature(adas, id));
-            if (gap > 0) return gap;
-        }
-        if (bodywork == null || instrument == null) return 0;
-        return readInstrumentGap(id -> BydDeviceHelper.readPublicIntFeature(bodywork, id), power,
-                () -> typedInt(instrument, "get2in1AccWorkInterface"),
-                () -> typedInt(instrument, "get2in1AccTimeDistance"));
-    }
-
     static int readDrivingGap(IntUnaryOperator adas) {
         if (adas.applyAsInt(ACC_ONLINE) != 1 || adas.applyAsInt(ACC_EQUIPPED) != 1) return 0;
         int mode = adas.applyAsInt(ACC_MODE);
@@ -102,11 +85,6 @@ final class ClusterAdasFirmware {
 
     private static int gapLevel(int value) {
         return value >= 1 && value <= 4 ? value : 0;
-    }
-
-    private static int typedInt(Object device, String name) {
-        Object value = BydDeviceHelper.callGetter(device, name);
-        return value instanceof Number ? ((Number) value).intValue() : Integer.MIN_VALUE;
     }
 
     static int readSideWarnings(Object device, boolean reverse, boolean stopped, IntSupplier power,
