@@ -7,13 +7,14 @@ const source = fs.readFileSync(path.join(__dirname, '../../main/assets/web/share
 const readers = [], requests = [];
 const config = { value: '', addEventListener: (name, handler) => { config.edit = handler; } };
 const error = { textContent: '', style: {} };
+const saveButton = {}, deleteButton = {};
 class FileReader {
     readAsText(file) { readers.push(this); }
     complete(text) { this.result = text; this.onload(); }
 }
 const page = vm.runInNewContext(source + '\nWG;', {
-    FileReader, window: {}, setInterval: () => 1,
-    document: { getElementById: id => ({ wgConfig: config, wgError: error })[id] },
+    FileReader, window: { confirm: () => true }, setInterval: () => 1,
+    document: { getElementById: id => ({ wgConfig: config, wgError: error, wgSaveBtn: saveButton, wgDeleteBtn: deleteButton })[id] },
     fetch: (url, options) => new Promise(resolve => requests.push({ url, options, resolve }))
 });
 page.init();
@@ -51,6 +52,10 @@ async function main() {
     const firstSave = page.save();
     assert.strictEqual(requests.length, 2);
     assert.strictEqual(JSON.parse(requests[1].options.body).config, 'latest file');
+    assert.strictEqual(saveButton.disabled, true);
+    assert.strictEqual(deleteButton.disabled, true);
+    page.remove();
+    assert.strictEqual(requests.length, 2, 'delete must not race the save');
     config.value = 'new manual edit';
     config.edit();
     requests[1].resolve({ json: async () => ({ success: true }) });
@@ -68,6 +73,22 @@ async function main() {
     requests[3].resolve({ json: async () => ({ success: true }) });
     await unchangedSave;
     assert.strictEqual(config.value, '');
+    assert.strictEqual(saveButton.disabled, false);
+    const deletion = page.remove();
+    assert.strictEqual(requests[4].options.method, 'DELETE');
+    assert.strictEqual(saveButton.disabled, true);
+    config.value = 'replacement';
+    page.save();
+    page.remove();
+    assert.strictEqual(requests.length, 5, 'no overlapping config writes');
+    requests[4].resolve({ json: async () => ({ success: false }) });
+    await deletion;
+    assert.strictEqual(saveButton.disabled, false);
+    assert.strictEqual(deleteButton.disabled, false);
+    const retry = page.save();
+    assert.strictEqual(requests.length, 6);
+    requests[5].resolve({ json: async () => ({ success: true }) });
+    await retry;
     console.log('WireGuard file ordering and save edits: all scenarios passed');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
