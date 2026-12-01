@@ -24,6 +24,7 @@
     "invalid_request_with_detail": "Invalid request: {0}",
     "bydcloud_not_configured": "BYD Cloud not configured",
     "bydcloud_not_configured_setup_required": "BYD Cloud not configured. Set up credentials first.",
+    "cluster_reclaim_unavailable": "No Sealion 7 cluster cast is active to take back.",
     "cloudflared_invalid_request": "Invalid request.",
     "cloudflared_is_paid_required": "isPaid must be true or false.",
     "cloudflared_token_required": "Enter the tunnel token to use a named (paid) tunnel.",

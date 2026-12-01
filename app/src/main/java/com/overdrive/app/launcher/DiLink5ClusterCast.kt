@@ -2707,6 +2707,17 @@ object DiLink5ClusterCast {
                         "${live.targetDisplayId} via ${activeTarget.name}"
             )
             startTaskGuardian(live, target)
+            // #1687: yield to CarPlay's cluster map (focus_map=2) and reclaim when it leaves.
+            if (live.sealion7Hdmi) {
+                com.overdrive.app.launcher.dilink5.cluster.CarPlayClusterArbiter.start(
+                    context, expectedGeneration,
+                    isLive = { isCurrent(expectedGeneration, pkg) },
+                    reclaim = {
+                        com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession
+                            .reassert(context, expectedGeneration)
+                    },
+                )
+            }
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
             if (isCurrent(expectedGeneration, pkg)) {
@@ -5554,7 +5565,20 @@ object DiLink5ClusterCast {
     private fun isCurrent(expectedGeneration: Long, pkg: String): Boolean =
         !stopping && generation == expectedGeneration && activePackage == pkg
 
+    /**
+     * The user takes the Sealion 7 HDMI cluster back from CarPlay's map (#1687): re-sends the live
+     * session's open. False when no Sealion 7 hosted cast is active.
+     */
+    @JvmStatic
+    fun reclaimFromCarPlay(): Boolean {
+        val context = CameraDaemon.getAppContext() ?: return false
+        return com.overdrive.app.launcher.dilink5.cluster.CarPlayClusterArbiter.reclaimNow { generation ->
+            com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.reassert(context, generation)
+        }
+    }
+
     private fun releaseInstrumentMode(live: Session?): Boolean {
+        if (live != null) com.overdrive.app.launcher.dilink5.cluster.CarPlayClusterArbiter.stop(live.generation)
         if (live?.sealion7Hdmi != true) return true
         val context = CameraDaemon.getAppContext() ?: return false
         return DiLink5InstrumentFullSession.release(context, live.generation, readCurrentBootId())
