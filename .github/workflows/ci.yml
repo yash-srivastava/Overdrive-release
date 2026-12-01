@@ -74,6 +74,8 @@ jobs:
         run: node app/src/test/js/trips_metrics_harness.js
       - name: Performance chart rendering and hover geometry
         run: node app/src/test/js/performance_chart_render_harness.js
+      - name: WireGuard file import ordering
+        run: node app/src/test/js/wireguard_file_order_harness.js
 
   build:
     name: OSS build
