@@ -20,12 +20,12 @@ public class WebSettingsToggleReliabilityContractTest {
         assertPageLock("road-sense.html", "road-sense.js?v=bsux3");
         assertPageLock("trips.html", "trips.js?v=routebatch1-calendar1-ratesave2-metrics1");
         assertPageLock("abrp.html", "abrp.js?v=toggle3");
-        assertPageLock("surveillance.html", "surveillance.js?v=impactdeterrent1");
-        assertPageLock("byd-cloud.html", "surveillance.js?v=impactdeterrent1");
+        assertPageLock("surveillance.html", "surveillance.js?v=impactdeterrent1-cdrstorage1");
+        assertPageLock("byd-cloud.html", "surveillance.js?v=impactdeterrent1-cdrstorage1");
         assertTrue(read("app/src/main/assets/web/local/live-view.html").contains(
-                "surveillance.js?v=impactdeterrent1"));
+                "surveillance.js?v=impactdeterrent1-cdrstorage1"));
         assertTrue(read("app/src/main/assets/web/local/notifications.html").contains(
-                "surveillance.js?v=impactdeterrent1"));
+                "surveillance.js?v=impactdeterrent1-cdrstorage1"));
 
         String hydration = read("app/src/main/assets/web/shared/settings-hydration.js");
         assertTrue(hydration.contains("event.stopImmediatePropagation();"));
@@ -79,8 +79,6 @@ public class WebSettingsToggleReliabilityContractTest {
 
         String surveillance = read("app/src/main/assets/web/shared/surveillance.js");
         assertOrdered(surveillance);
-        assertTrue(surveillance.contains("_cdrWritesPending"));
-        assertTrue(surveillance.contains("_cdrDirty"));
         assertTrue(surveillance.contains("_writeJson(url, body)"));
         assertTrue(surveillance.contains("_enqueueWrite(() => this._applySettingsNow())"));
         assertTrue(surveillance.contains("_nextImmediateWrite(key)"));
@@ -103,13 +101,26 @@ public class WebSettingsToggleReliabilityContractTest {
     }
 
     @Test
-    public void factoryDashcamCleanupBelongsToStorageNotRecording() throws IOException {
+    public void factoryDashcamCleanupBelongsToStorageNotRecordingOrSurveillance() throws IOException {
         String recordingHtml = read("app/src/main/assets/web/local/recording.html");
         String recording = read("app/src/main/assets/web/shared/recording.js");
         assertTrue(!recordingHtml.contains("id=\"cdrCleanupCard\""));
         assertTrue(!recording.contains("/api/storage/external"));
         assertTrue(!recording.contains("_cdrReady"));
         assertTrue(!recording.contains("loadCdrConfig"));
+
+        String surveillance = read("app/src/main/assets/web/shared/surveillance.js");
+        assertTrue(!surveillance.contains("/api/storage/external"));
+        assertTrue(!surveillance.contains("_cdrReady"));
+        assertTrue(!surveillance.contains("loadCdrConfig"));
+        assertTrue(!surveillance.contains("updateCdrCleanupVisibility"));
+        for (String page : new String[]{"surveillance.html", "byd-cloud.html",
+                "live-view.html", "notifications.html"}) {
+            String html = read("app/src/main/assets/web/local/" + page);
+            assertTrue(!html.contains("id=\"cdrCleanupCard\""));
+            assertTrue(!html.contains("SurvSettings.toggleCdrCleanup"));
+            assertTrue(!html.contains("SurvSettings.triggerCdrCleanup"));
+        }
 
         String storageHtml = read("app/src/main/assets/web/local/storage.html");
         String storage = read("app/src/main/assets/web/shared/storage.js");
