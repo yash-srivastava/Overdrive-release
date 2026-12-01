@@ -1391,6 +1391,34 @@ public class QualitySettingsApiHandler {
                 .put("stale", result.stale));
     }
 
+    // Quality and codec remain shared; only an explicit OEM override may set DVR FPS.
+    static JSONObject buildOemQualityDelta(JSONObject settings, String pendingQuality,
+            String pendingCodec) throws Exception {
+        JSONObject oemDelta = new JSONObject();
+        if (pendingQuality != null) oemDelta.put("recordingQuality", pendingQuality);
+        if (pendingCodec != null)   oemDelta.put("codec", pendingCodec);
+        // Explicit OEM overrides remain supported for API clients.
+        JSONObject oemBlock = settings.optJSONObject("oemDashcam");
+        if (oemBlock != null) {
+            if (oemBlock.has("recordingQuality")) {
+                String t = oemBlock.optString("recordingQuality", "").toUpperCase(Locale.ROOT);
+                if (t.equals("ECONOMY") || t.equals("STANDARD")
+                        || t.equals("HIGH") || t.equals("PREMIUM") || t.equals("MAX")) {
+                    oemDelta.put("recordingQuality", t);
+                }
+            }
+            if (oemBlock.has("codec")) {
+                String c = oemBlock.optString("codec", "").toUpperCase(Locale.ROOT);
+                if (c.equals("H264") || c.equals("H265")) oemDelta.put("codec", c);
+            }
+            if (oemBlock.has("fps")) {
+                int f = oemBlock.optInt("fps", -1);
+                if (f >= 10 && f <= 30) oemDelta.put("fps", f);
+            }
+        }
+        return oemDelta;
+    }
+
     private static void handleQualitySettingsPost(OutputStream out, String body) throws Exception {
         try {
             JSONObject settings = new JSONObject(body);
@@ -1463,43 +1491,10 @@ public class QualitySettingsApiHandler {
                 }
             }
 
-            // Mirror recording quality / codec / fps into the OEM Dashcam
-            // section. Without this, the new oem.recordingQuality slot is
-            // never written by the existing recording.html UI and OEM falls
-            // back to legacy `recording.*` keys via applyRecordingConfigFromUcm
-            // — which defeats the budget-cap fix that depends on the two
-            // pipelines having independent quality values.
-            //
-            // OEM-specific overrides (when web UI lands a dedicated picker)
-            // can use settings.oemDashcam.* keys; for now we just mirror the
-            // pano picks.
-            JSONObject oemDelta = new JSONObject();
-            if (pendingQuality != null) oemDelta.put("recordingQuality", pendingQuality);
-            if (pendingCodec != null)   oemDelta.put("codec", pendingCodec);
-            // A "follow" DVR keeps its HAL rate and reads camera.targetFps itself, so
-            // the copy is skipped (the marker survives); the restart below still runs.
+            JSONObject oemDelta = buildOemQualityDelta(settings, pendingQuality, pendingCodec);
+            // Follow reads camera.targetFps; fixed DVR FPS stays independent.
             boolean oemFollowsFps = pendingFps != null
                 && com.overdrive.app.config.UnifiedConfigManager.isOemFpsFollow();
-            if (pendingFps != null && !oemFollowsFps) oemDelta.put("fps", pendingFps);
-            // Also accept explicit oemDashcam.* overrides from a future UI.
-            JSONObject oemBlock = settings.optJSONObject("oemDashcam");
-            if (oemBlock != null) {
-                if (oemBlock.has("recordingQuality")) {
-                    String t = oemBlock.optString("recordingQuality", "").toUpperCase(Locale.ROOT);
-                    if (t.equals("ECONOMY") || t.equals("STANDARD")
-                            || t.equals("HIGH") || t.equals("PREMIUM") || t.equals("MAX")) {
-                        oemDelta.put("recordingQuality", t);
-                    }
-                }
-                if (oemBlock.has("codec")) {
-                    String c = oemBlock.optString("codec", "").toUpperCase(Locale.ROOT);
-                    if (c.equals("H264") || c.equals("H265")) oemDelta.put("codec", c);
-                }
-                if (oemBlock.has("fps")) {
-                    int f = oemBlock.optInt("fps", -1);
-                    if (f >= 10 && f <= 30) oemDelta.put("fps", f);
-                }
-            }
             if (oemDelta.length() > 0 || oemFollowsFps) {
                 if (oemDelta.length() > 0) {
                     com.overdrive.app.config.UnifiedConfigManager.setOemDashcam(oemDelta);

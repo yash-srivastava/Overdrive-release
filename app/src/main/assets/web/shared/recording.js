@@ -1840,8 +1840,9 @@ BYD.recording = {
         if (note) {
             const n = this._oemFollowEncodeFps;
             const p = this._oemFollowEncodeFpsParked;
-            note.style.display = n ? '' : 'none';
-            if (n) {
+            const following = this.config.oemFpsMode === 'follow' && n > 0;
+            note.style.display = following ? '' : 'none';
+            if (following) {
                 const split = p && p !== n;
                 const key = split ? 'oem_dashcam.fps_follow_note_split' : 'oem_dashcam.fps_follow_note';
                 let t = BYD.i18n && BYD.i18n.t ? BYD.i18n.t(key, { n: n, p: p }) : null;
