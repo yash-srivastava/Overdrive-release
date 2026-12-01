@@ -103,6 +103,8 @@
                             <button type="button" class="btn btn-secondary" id="raAddPhoneBtn" data-i18n="remote_access.add" disabled>Add</button>
                         </div>
                         <p class="ra-roster-hint" data-i18n="remote_access.roster_hint">Up to 8 approved phones. Each phone has its own saved signal thresholds.</p>
+                        <button type="button" class="btn btn-secondary" id="raKeyFobOnlySetup" data-i18n="remote_access.keyfob_only_setup" aria-describedby="raKeyFobOnlyHint" disabled>Prepare keyfob-only learning mode</button>
+                        <p class="ra-radio-note" id="raKeyFobOnlyHint" data-i18n="remote_access.keyfob_only_setup_hint">On supported cars, disable every approved phone and use the physical keyfob instead. Save rules to apply. Learning mode will be on; shared Bluetooth and phone pairing stay unchanged.</p>
                         <div class="ra-radio-note" id="raRadioNote" data-i18n="remote_access.radio_note_initial">Pair phones in the car's Bluetooth settings first. Proximity can retry approved phones while parked and keeps existing active phone connections.</div>
                         <div class="ra-summary-line ra-advanced"><span data-i18n="remote_access.arrival_detection">Arrival detection</span><strong id="raArmedState" data-i18n="remote_access.disarmed">Disarmed</strong></div>
                         <div class="ra-summary-line"><span data-i18n="remote_access.last_lock_result">Last lock result</span><strong id="raLockState" data-i18n="remote_access.state_unknown">Unknown</strong></div>
@@ -355,7 +357,7 @@
     <script src="../shared/auth.js?v=18"></script>
     <script src="../shared/core.js?v=31"></script>
     <script src="../shared/update-flow.js?v=7"></script>
-    <script src="../shared/remote-access.js?v=37"></script>
+    <script src="../shared/remote-access.js?v=38"></script>
     <script>
         function toggleSidebar() {
             var sidebar = document.getElementById('sidebar');

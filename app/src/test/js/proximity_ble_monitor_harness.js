@@ -132,6 +132,52 @@ function fixture(repeat = true) {
     await denied.respond({ success: false }, 403);
     assert.match(denied.result(), /car's screen/);
     assert.equal(denied.timers.size, 0);
+    // Exercise the setup handler without starting the page's live subscription.
+    const setupNodes = {};
+    const setupDocument = { getElementById(id) {
+        return setupNodes[id] || (setupNodes[id] = { checked: false });
+    } };
+    let renderCalls = 0, dirtyCalls = 0;
+    const setupContext = { document: setupDocument, window: {},
+        fetch() { throw new Error('Setup must not send requests before Save'); },
+        onRender() { renderCalls++; }, onDirty() { dirtyCalls++; } };
+    vm.runInNewContext(source.replace(marker,
+        'renderDevices = onRender; renderSignal = onRender; markDirty = onDirty;' +
+        'return { prepareKeyFobOnly, keyFobOnlySetupAvailable, state };'), setupContext);
+    const setup = setupContext.RemoteAccess;
+    const first = { address: 'phone-a', enabled: true, nearThreshold: -40, awayThreshold: -65 };
+    const second = { address: 'phone-b', enabled: false, nearThreshold: -42, awayThreshold: -70 };
+    setup.state.phones = [first, second];
+    setup.state.status = { capabilities: { keyFob: true } };
+    const setupGet = id => setupDocument.getElementById(id);
+    setupGet('raKeepBluetoothOn').checked = true;
+    setupGet('raUnlockOnArrival').checked = true;
+    for (const blocked of [
+        () => { setup.state.ready = false; },
+        () => { setup.state.ready = true; setup.state.status.capabilities.keyFob = false; },
+        () => { setup.state.status.capabilities.keyFob = true; setup.state.saving = true; }
+    ]) {
+        blocked();
+        assert.equal(setup.keyFobOnlySetupAvailable(), false);
+        setup.prepareKeyFobOnly();
+        assert.equal(first.enabled, true);
+        assert.equal(dirtyCalls, 0);
+    }
+    setup.state.saving = false;
+    assert.equal(setup.keyFobOnlySetupAvailable(), true);
+    setup.prepareKeyFobOnly();
+    assert.deepEqual(first, { address: 'phone-a', enabled: false, nearThreshold: -40, awayThreshold: -65 });
+    assert.deepEqual(second, { address: 'phone-b', enabled: false, nearThreshold: -42, awayThreshold: -70 });
+    assert.equal(setupGet('raKeyFobEnabled').checked, true);
+    assert.equal(setupGet('raLearningMode').checked, true);
+    assert.equal(setupGet('raKeepBluetoothOn').checked, true);
+    assert.equal(setupGet('raUnlockOnArrival').checked, true);
+    assert.equal(setupGet('raLockOnDeparture').checked, false);
+    assert.equal(setupGet('raKeyFobLockEnabled').checked, false);
+    assert.equal(setup.state.enabled, false);
+    assert.equal(dirtyCalls, 1);
+    assert.equal(renderCalls, 2);
+
     const invalid = fixture();
     invalid.get('raBleProbeUuid').value = 'bad';
     invalid.page.runBleProbe();
