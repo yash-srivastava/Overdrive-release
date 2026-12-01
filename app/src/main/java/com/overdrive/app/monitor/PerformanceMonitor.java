@@ -1,6 +1,5 @@
 package com.overdrive.app.monitor;
 
-import android.app.ActivityManager;
 import android.content.Context;
 import android.os.Debug;
 import android.os.Process;
@@ -56,9 +55,7 @@ public class PerformanceMonitor {
     private static final long CLIENT_TIMEOUT_MS = 10_000;  // 10 seconds heartbeat timeout
     private static final long CLEANUP_INTERVAL_MS = 5_000;  // Check for stale clients every 5s
     
-    // Context
-    private Context context;
-    private ActivityManager activityManager;
+    // Process identity
     private int pid;
     private int uid;
     
@@ -147,10 +144,6 @@ public class PerformanceMonitor {
     // ==================== LIFECYCLE ====================
     
     public void init(Context context) {
-        this.context = context;
-        if (context != null) {
-            this.activityManager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
-        }
         this.pid = Process.myPid();
         this.uid = Process.myUid();
         logger.info("PerformanceMonitor initialized (PID: " + pid + ", UID: " + uid + ")");
@@ -879,7 +872,6 @@ public class PerformanceMonitor {
             snapshot.threadCount = Thread.activeCount();
             
             // GC stats
-            Runtime runtime = Runtime.getRuntime();
             snapshot.gcCount = 0;  // Would need to track via GC callbacks
             
             // File descriptors
