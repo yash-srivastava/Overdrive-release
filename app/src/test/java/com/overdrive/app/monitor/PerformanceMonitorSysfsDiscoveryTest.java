@@ -86,6 +86,24 @@ public class PerformanceMonitorSysfsDiscoveryTest {
         assertEquals(47.341, result.getJSONObject(8).getDouble("temp"), 0.001);
     }
 
+    @Test
+    public void devfreqPrefersMeasuredLoadOverEarlierFrequencyOnlyDevice() throws Exception {
+        File gpuClock = temp.newFolder("gpu-clock");
+        File gpuLoad = temp.newFolder("mali-load");
+        Files.write(new File(gpuClock, "cur_freq").toPath(), "300000000\n".getBytes(StandardCharsets.UTF_8));
+        Files.write(new File(gpuLoad, "cur_freq").toPath(), "500000000\n".getBytes(StandardCharsets.UTF_8));
+        Files.write(new File(gpuLoad, "gpu_busy_percentage").toPath(), "0\n".getBytes(StandardCharsets.UTF_8));
+        PerformanceMonitor.PerformanceSnapshot snapshot = new PerformanceMonitor.PerformanceSnapshot();
+        PerformanceMonitor.collectDevfreqMetrics(new File[]{gpuClock, gpuLoad}, snapshot);
+        assertEquals("devfreq_load", snapshot.gpuUsageSource);
+        assertEquals(0.0, snapshot.gpuUsagePercent, 0.0);
+        assertEquals(500.0, snapshot.gpuFreqMhz, 0.0);
+        PerformanceMonitor.PerformanceSnapshot frequencyOnly = new PerformanceMonitor.PerformanceSnapshot();
+        PerformanceMonitor.collectDevfreqMetrics(new File[]{gpuClock}, frequencyOnly);
+        assertEquals("unavailable", frequencyOnly.gpuUsageSource);
+        assertEquals(300.0, frequencyOnly.gpuFreqMhz, 0.0);
+    }
+
     private static void assertUnavailableZone(JSONObject zone, int index, String type)
             throws Exception {
         assertEquals(index, zone.getInt("zone"));
