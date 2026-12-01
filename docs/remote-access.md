@@ -97,6 +97,19 @@ the target phones and head units. A missing advertisement is not proof that a
 phone has left, and an advertisement's RSSI alone does not authorize a vehicle
 command. Do not substitute scan results for the existing connection evidence.
 
+The Advanced Proximity page's **Connectionless BLE signal (experimental)**
+card can run a single five-second scan or repeat scans while the page is
+visible. Disable and save proximity monitoring, keep the car's Bluetooth
+radio on, and advertise a custom service UUID on the phone without pairing
+or connecting. Enter that UUID and select **Repeat scans while this page is
+visible**, then **Start monitoring**. Each scan is followed by an eleven-second
+interval to respect the app's scan cooldown. **Stop**, leaving the page,
+turning Advanced mode off or enabling proximity access stops further requests;
+an already requested scan may finish within its existing five-second window.
+A missing signal, a stopped scan or a failure is not evidence of departure.
+This foreground diagnostic does not reconnect phones, enable the radio,
+change audio profiles, run in the background or drive automatic access.
+
 For a diagnostic report, record the head-unit model and firmware, phone model
 and OS, app version, operating mode, whether wireless projection and call/media
 profiles remain connected after switch-off, whether proximity still receives

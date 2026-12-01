@@ -328,6 +328,10 @@ window.KM = (function () {
         { id: 'screen_brightness', i18n: 'keymap.act_screen_brightness', kind: 'api',
           method: 'POST', path: '/api/vehicle/media', body: '{"target":"brightness","value":${v}}',
           payloads: [ { v: '0', i18n: 'keymap.level_0' }, { v: '25', i18n: 'keymap.level_25' }, { v: '50', i18n: 'keymap.level_50' }, { v: '75', i18n: 'keymap.level_75' }, { v: '100', i18n: 'keymap.level_100' } ] },
+        // #1687: Sealion 7 — take the HDMI cluster back from CarPlay's map (which can stay
+        //    stuck after a route ends). Re-presents an active cast only.
+        { id: 'cluster_reclaim', i18n: 'keymap.act_cluster_reclaim', kind: 'api',
+          method: 'POST', path: '/api/cluster/reclaim', body: '' },
         { id: 'cluster_brightness', i18n: 'keymap.act_cluster_brightness', kind: 'api',
           method: 'POST', path: '/api/vehicle/media', body: '{"target":"cluster_brightness","value":${v}}',
           payloads: [ { v: '0', i18n: 'keymap.level_0' }, { v: '25', i18n: 'keymap.level_25' }, { v: '50', i18n: 'keymap.level_50' }, { v: '75', i18n: 'keymap.level_75' }, { v: '100', i18n: 'keymap.level_100' } ] },

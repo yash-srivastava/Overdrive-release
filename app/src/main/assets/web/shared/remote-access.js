@@ -20,6 +20,7 @@ var RemoteAccess = (function () {
         safeZones: [], safeZoneIds: [], safeZonesReady: false, safeZonesError: '', safeZonesRequest: null,
         safeZonesValidationError: false
     };
+    var bleProbeSession = null, bleProbePending = false;
     var fields = [
         'raDeviceSelect', 'raNearThreshold', 'raAwayThreshold', 'raMedianSeconds',
         'raDwellSeconds', 'raCooldownSeconds', 'raNearWindowSeconds', 'raNearDwellSeconds', 'raLearningMode',
@@ -533,6 +534,7 @@ var RemoteAccess = (function () {
     function updateAdvancedView() {
         var advanced = el('raAdvancedMode').checked;
         el('remoteAccessPage').classList.toggle('ra-advanced-mode', advanced);
+        if (!advanced) stopBleProbe();
         text('raCalibrationDetail', advanced && !(state.config && state.config.advancedMode) ?
             tr('calibration_save_advanced', 'Save Advanced mode before capturing your phone signal.') :
             tr('calibration_detail', 'Captures fill this phone\'s draft thresholds. Edit them as needed, then Save rules.'));
@@ -1501,6 +1503,7 @@ var RemoteAccess = (function () {
         state.status = data; state.config = copy(data.config); state.savedConfig = data.savedConfig || data.config; state.receivedAt = Date.now();
         if (Object.prototype.hasOwnProperty.call(data, 'bluetooth')) updateBluetoothStatus(data.bluetooth, false);
         state.sequence = data.sequence; state.enabled = !!data.config.enabled; state.ready = true;
+        if (state.enabled) stopBleProbe();
         // This preference saves independently of proximity-rule drafts and is
         // shared with Surveillance, Automations and key bindings.
         if (!state.bluetoothSaving) el('raKeepBluetoothOn').checked = data.config.keepBluetoothOn === true;
@@ -1792,7 +1795,7 @@ var RemoteAccess = (function () {
     function toggleMaster() {
         if (state.saving) return;
         var requested = el('raMasterToggle').checked;
-        if (requested) syncSafeZoneSelection();
+        if (requested) { stopBleProbe(); syncSafeZoneSelection(); }
         var device = selectedDevice();
         if (requested && !el('raKeyFobEnabled').checked && !state.phones.some(function (profile) { return profile.enabled; })) {
             el('raMasterToggle').checked = state.enabled;
@@ -1882,13 +1885,14 @@ var RemoteAccess = (function () {
     }
     function pause() {
         if (!state.enabled && !state.modelPosterValid) { state.offRenderTried = false; state.cachePreviewTried = false; }
-        state.paused = true; stopLive();
+        state.paused = true; stopBleProbe(); stopLive();
     }
     function resume() {
         state.paused = false;
         if (visible()) { refresh(); if (state.enabled) refreshSafeZones(); }
     }
     function relocalize() {
+        updateBleProbeControls();
         renderBluetoothStatus();
         if (state.streamLabel) setStreamLabel(state.streamLabel[0], state.streamLabel[1], state.streamLabel[2]);
         if (!state.ready || !state.status) { drawChart(); return; }
@@ -1899,16 +1903,42 @@ var RemoteAccess = (function () {
         renderSignal(); drawChart(); renderEvents(data.events); renderLock(data.lastAction);
         renderSafeZoneStatus(); renderSafeZoneChoices();
     }
-    function runBleProbe() {
-        var button = el('raBleProbeBtn'), input = el('raBleProbeUuid');
-        var uuid = input.value.trim();
-        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(uuid)) {
-            text('raBleProbeResult', tr('ble_probe_invalid_uuid', 'Enter a full 128-bit service UUID.'));
-            return;
+    function updateBleProbeControls() {
+        var repeat = el('raBleProbeRepeat'), button = el('raBleProbeBtn');
+        repeat.disabled = el('raBleProbeUuid').disabled = !!bleProbeSession || bleProbePending;
+        button.disabled = !bleProbeSession && bleProbePending;
+        text('raBleProbeBtn', bleProbeSession ? tr('ble_probe_stop', 'Stop') : repeat.checked ?
+            tr('ble_probe_monitor', 'Start monitoring') : tr('ble_probe_start', 'Scan for 5 s'));
+    }
+    function stopBleProbe() {
+        if (!bleProbeSession) return;
+        clearTimeout(bleProbeSession.timer);
+        bleProbeSession = null;
+        text('raBleProbeResult', tr('ble_probe_stopped', 'Monitoring stopped. Phone presence is unknown.'));
+        updateBleProbeControls();
+    }
+    function bleProbeAllowed() {
+        return visible() && !state.enabled && el('raAdvancedMode').checked && !el('raMasterToggle').checked;
+    }
+    function completeBleProbe(session, message, repeatable) {
+        bleProbePending = false;
+        if (bleProbeSession !== session) { updateBleProbeControls(); return; }
+        if (!bleProbeAllowed()) { stopBleProbe(); return; }
+        text('raBleProbeResult', message);
+        if (session.repeat && repeatable) {
+            // The app enforces a ten-second cooldown after each bounded scan.
+            session.timer = setTimeout(function () { scanBleProbe(session); }, 11000);
+        } else {
+            bleProbeSession = null;
+            updateBleProbeControls();
         }
-        button.disabled = input.disabled = true;
+    }
+    function scanBleProbe(session) {
+        if (bleProbeSession !== session) return;
+        if (!bleProbeAllowed()) { stopBleProbe(); return; }
+        bleProbePending = true;
         text('raBleProbeResult', tr('ble_probe_running', 'Scanning for advertisements…'));
-        api('/ble-probe', { serviceUuid: uuid }).then(function (data) {
+        api('/ble-probe', { serviceUuid: session.uuid }).then(function (data) {
             var messages = {
                 invalid_uuid: tr('ble_probe_invalid_uuid', 'Enter a full 128-bit service UUID.'),
                 monitoring_on: tr('ble_probe_monitoring_on', 'Disable saved proximity monitoring and wait for the collector to stop. Service Mode must also allow proximity.'),
@@ -1917,16 +1947,30 @@ var RemoteAccess = (function () {
                 no_signal: tr('ble_probe_no_signal', 'No matching advertisements received. Phone presence is unknown.'),
                 failed: tr('ble_probe_failed', 'Scan unavailable or failed. No conclusion about phone presence.')
             };
-            text('raBleProbeResult', data.status === 'observed' ?
+            completeBleProbe(session, data.status === 'observed' ?
                 tr('ble_probe_observed', 'Last scan: {rssi} dBm · {count} matching readings (identity unverified).', { rssi: data.rssi, count: data.sampleCount }) :
-                (messages[data.status] || messages.failed));
+                (messages[data.status] || messages.failed), data.status === 'observed' || data.status === 'no_signal');
         }).catch(function (err) {
-            if (err && err.status === 403) {
-                text('raBleProbeResult', tr('ble_probe_local_only', 'This scan only runs from the browser on the car\'s screen.'));
-                return;
-            }
-            text('raBleProbeResult', tr('ble_probe_failed', 'Scan unavailable or failed. No conclusion about phone presence.'));
-        }).then(function () { button.disabled = input.disabled = false; });
+            completeBleProbe(session, err && err.status === 403 ?
+                tr('ble_probe_local_only', 'This scan only runs from the browser on the car\'s screen.') :
+                tr('ble_probe_failed', 'Scan unavailable or failed. No conclusion about phone presence.'), false);
+        });
+    }
+    function runBleProbe() {
+        if (bleProbeSession) { stopBleProbe(); return; }
+        if (bleProbePending) return;
+        var uuid = el('raBleProbeUuid').value.trim();
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(uuid)) {
+            text('raBleProbeResult', tr('ble_probe_invalid_uuid', 'Enter a full 128-bit service UUID.'));
+            return;
+        }
+        if (!bleProbeAllowed()) {
+            text('raBleProbeResult', tr('ble_probe_monitoring_on', 'Disable saved proximity monitoring and wait for the collector to stop. Service Mode must also allow proximity.'));
+            return;
+        }
+        bleProbeSession = { uuid: uuid, repeat: el('raBleProbeRepeat').checked, timer: null };
+        updateBleProbeControls();
+        scanBleProbe(bleProbeSession);
     }
 
     function init() {
@@ -1947,10 +1991,11 @@ var RemoteAccess = (function () {
         el('raMasterToggle').addEventListener('change', toggleMaster);
         el('raRefreshBtn').addEventListener('click', refreshAll);
         el('raBleProbeBtn').addEventListener('click', runBleProbe);
+        el('raBleProbeRepeat').addEventListener('change', updateBleProbeControls);
         el('raCaptureNear').addEventListener('click', function () { calibrate('near'); });
         el('raCaptureAway').addEventListener('click', function () { calibrate('away'); });
         document.addEventListener('visibilitychange', function () {
-            if (document.hidden) stopLive(); else if (!state.paused) {
+            if (document.hidden) { stopBleProbe(); stopLive(); } else if (!state.paused) {
                 refresh(); if (state.enabled) refreshSafeZones();
             }
         });

@@ -4826,165 +4826,19 @@ BYD.surveillance = {
                 selector.removeAttribute('data-hydrating');
             }
 
-            const statusEl = document.getElementById('oemPipelineStatus');
-            const statusHint = document.getElementById('oemPipelineStatusHint');
-            const badge = document.getElementById('oemPipelineBadge');
-            const off = mode === 'off';
-            const running = !!(sdata && sdata.pipelineRunning);
-            const recording = !!(sdata && sdata.recording);
-            // Off mode masks the error state — see recording.js mirror.
-            // Two distinct error sources: lastStartError (pipeline failed
-            // to come up) and lastWriteError (disk writer aborted mid-clip,
-            // typically SD unmount). Either one paints the badge red so
-            // the user doesn't see "Recording" while the muxer is dead.
-            const startErr = !!(sdata && sdata.lastStartError && !running && !recording && !off);
-            const writeErr = !!(sdata && sdata.lastWriteError && !off);
-            const errored = startErr || writeErr;
-            const errorMsg = (sdata && sdata.lastWriteError) || (sdata && sdata.lastStartError) || '';
-            if (badge) {
-                // Mutually-exclusive class state — see recording.js mirror.
-                const isActive = !off && (running || recording);
-                const isInactive = !errored && !isActive;
-                badge.classList.toggle('errored', errored);
-                badge.classList.toggle('active', isActive);
-                badge.classList.toggle('inactive', isInactive);
-                // Mirror data-i18n to the live key — see recording.js
-                // mirror. Without this, a language switch resets the
-                // badge to whatever static "status_idle" was on the
-                // markup at page-load, regardless of true state.
-                const badgeKey = errored ? 'oem_dashcam.status_error'
-                    : off ? 'oem_dashcam.status_idle'
-                    : recording ? 'oem_dashcam.status_recording'
-                    : running ? 'oem_dashcam.status_armed'
-                    : 'oem_dashcam.status_starting';
-                badge.setAttribute('data-i18n', badgeKey);
-                badge.textContent = BYD.i18n.t(badgeKey);
-                // Reveal post-hydration. Use opacity (not visibility) so
-                // the badge stays in the a11y tree before hydration.
-                badge.style.opacity = '';
-            }
-            if (statusEl) {
-                if (errored) {
-                    // Concatenated string — strip data-i18n so a
-                    // language switch doesn't blow away the appended
-                    // dynamic suffix. See recording.js mirror.
-                    const prefixKey = writeErr
-                        ? 'oem_dashcam.write_error_prefix'
-                        : 'oem_dashcam.start_error_prefix';
-                    statusEl.removeAttribute('data-i18n');
-                    statusEl.textContent = BYD.i18n.t(prefixKey) + errorMsg;
-                    if (errorMsg !== this._lastShownOemError) {
-                        this._lastShownOemError = errorMsg;
-                        if (BYD.utils && BYD.utils.toast) BYD.utils.toast(statusEl.textContent, 'error');
-                    }
-                } else {
-                    this._lastShownOemError = null;
-                    const statusKey = off ? 'oem_dashcam.status_idle'
-                        : recording ? 'oem_dashcam.status_recording'
-                        : running ? 'oem_dashcam.status_armed'
-                        : 'oem_dashcam.status_starting';
-                    statusEl.setAttribute('data-i18n', statusKey);
-                    statusEl.textContent = BYD.i18n.t(statusKey);
-                }
-            }
-            if (statusHint) {
-                const hintKey = off ? 'oem_dashcam.status_hint_off'
-                    : (mode === 'continuous'
-                        ? 'oem_dashcam.status_hint_continuous_surveillance'
-                        : 'oem_dashcam.status_hint_smart_surveillance');
-                statusHint.setAttribute('data-i18n', hintKey);
-                statusHint.textContent = BYD.i18n.t(hintKey);
-            }
-            // See recording.js mirror — mark hydrated so transient
-            // catch-path clobbers can't regress the badge to Idle.
-            this._oemEverHydrated = true;
+            BYD.oemDashcamSettings.renderStatus(this, mode, sdata,
+                'oem_dashcam.status_hint_continuous_surveillance',
+                'oem_dashcam.status_hint_smart_surveillance');
         } catch (e) {
             console.warn('Failed to load OEM surveillance mode:', e);
-            if (this._oemLoadToken === myToken && !this._oemEverHydrated) {
-                const b = document.getElementById('oemPipelineBadge');
-                if (b) {
-                    b.classList.remove('errored', 'active');
-                    b.classList.add('inactive');
-                    // BYD.i18n is guaranteed loaded by init order.
-                    b.textContent = BYD.i18n.t('oem_dashcam.status_idle');
-                }
-            }
+            BYD.oemDashcamSettings.loadFailed(this, myToken);
         } finally {
-            // The dim-clear is unconditional — even a superseded run (token
-            // bumped by a concurrent reload) must lift the busy state on
-            // its way out. Without this, a network blip during init's call
-            // followed by an immediately-superseding visibilitychange call
-            // could leave aria-busy="true" sticky if the second call also
-            // fails. Costs nothing to clear it twice; costs a permanently
-            // un-clickable picker to clear it never.
-            if (selectorForBusy) {
-                selectorForBusy.removeAttribute('aria-busy');
-                selectorForBusy.removeAttribute('data-hydrating');
-            }
-            // Only the winner clears badge state — see recording.js mirror.
-            if (this._oemLoadToken === myToken) {
-                const _b = document.getElementById('oemPipelineBadge');
-                if (_b) {
-                    _b.style.opacity = '';
-                    // Don't resurrect the badge when this run was an
-                    // id-unset early-return, OR when the cached
-                    // id-unset gate fired in any prior run that the
-                    // current call didn't reach (fetch failed before
-                    // updating runIsIdUnset). See recording.js mirror.
-                    if (!runIsIdUnset && this._oemIdUnset !== true) _b.style.display = '';
-                }
-            }
+            BYD.oemDashcamSettings.finishLoad(this, myToken, selectorForBusy, runIsIdUnset);
         }
     },
 
     _pollOemDashcamUntilSettled() {
-        const token = (this._oemPollToken || 0) + 1;
-        this._oemPollToken = token;
-        const delays = [500, 1000, 2000, 3000, 4000, 5000, 5000, 5000];
-        let prevSerialized = null;
-        const tick = async (i) => {
-            if (this._oemPollToken !== token) return;
-            if (i >= delays.length) {
-                // Hard ceiling — see recording.js mirror.
-                try { await this.loadOemDashcam(); } catch (_) {}
-                if (BYD.utils && BYD.utils.toast) {
-                    BYD.utils.toast(BYD.i18n.t('oem_dashcam.start_timeout'), 'warn');
-                }
-                return;
-            }
-            await new Promise(r => setTimeout(r, delays[i]));
-            if (this._oemPollToken !== token) return;
-            try {
-                const r = await fetch('/api/oem-dashcam/config');
-                const d = await r.json();
-                // Post-fetch token check — supersedes prevents a stale
-                // tick's terminal branch overwriting fresh state.
-                if (this._oemPollToken !== token) return;
-                if (!d || !d.success) {
-                    if (d && d.starting === false) {
-                        // Permanent rejection — see recording.js mirror.
-                        await this.loadOemDashcam();
-                        return;
-                    }
-                    return tick(i + 1);
-                }
-                if (d.pipelineRunning || d.lastStartError) {
-                    await this.loadOemDashcam();
-                    return;
-                }
-                // Refresh on snapshot change — see recording.js mirror.
-                const serialized = JSON.stringify(d);
-                if (serialized !== prevSerialized) {
-                    prevSerialized = serialized;
-                    try { await this.loadOemDashcam(); } catch (_) {}
-                    if (this._oemPollToken !== token) return;
-                }
-                return tick(i + 1);
-            } catch (e) {
-                return tick(i + 1);
-            }
-        };
-        tick(0);
+        BYD.oemDashcamSettings.poll(this);
     },
 
     setOemSurveillanceMode(mode) {
