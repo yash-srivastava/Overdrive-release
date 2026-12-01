@@ -470,15 +470,16 @@ public class PerformanceMonitor {
             long value = 0;
             while (cursor < length && !Character.isWhitespace(line.charAt(cursor))) {
                 char c = line.charAt(cursor);
-                if (c < '0' || c > '9' || cursor - start >= 18) {
-                    return false;
-                }
-                value = value * 10 + (c - '0');
+                if (c < '0' || c > '9') return false;
+                int digit = c - '0';
+                if (value > (Long.MAX_VALUE - digit) / 10) return false;
+                value = value * 10 + digit;
                 cursor++;
             }
             if (cursor == start) {
                 return false;
             }
+            if (total > Long.MAX_VALUE - value) return false;
             total += value;
             if (field == 4 || field == 5) {
                 idle += value;

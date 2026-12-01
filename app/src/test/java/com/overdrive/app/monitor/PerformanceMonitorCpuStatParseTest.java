@@ -117,4 +117,16 @@ public class PerformanceMonitorCpuStatParseTest {
         assertFalse(PerformanceMonitor.parseAggregateCpuTimes("cpu 1 2 3 4 5 6 7", new long[1]));
         assertFalse(PerformanceMonitor.parseAggregateCpuTimes("cpu 1 2 3 4 5 6 7", null));
     }
+    @Test
+    public void aggregateCountersAcceptLongRangeButRejectOverflowingSum() {
+        long[] out = {-1L, -1L};
+        assertTrue(PerformanceMonitor.parseAggregateCpuTimes(
+                "cpu 9223372036854775800 1 1 1 1 1 2", out));
+        assertArrayEquals(new long[]{Long.MAX_VALUE, 2L}, out);
+        assertFalse(PerformanceMonitor.parseAggregateCpuTimes(
+                "cpu 9223372036854775807 1 0 0 0 0 0", out));
+        assertFalse(PerformanceMonitor.parseAggregateCpuTimes(
+                "cpu 9223372036854775808 0 0 0 0 0 0", out));
+        assertArrayEquals(new long[]{Long.MAX_VALUE, 2L}, out);
+    }
 }
