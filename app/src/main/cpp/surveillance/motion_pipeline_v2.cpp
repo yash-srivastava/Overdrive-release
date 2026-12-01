@@ -295,13 +295,25 @@ static int stage2_blockAnalysis(
             int startX = bx * V2_BLOCK_SIZE;
             int startY = by * V2_BLOCK_SIZE;
             int blockHeight = std::min(V2_BLOCK_SIZE, V2_QUADRANT_HEIGHT - startY);
+            // The configured density is calibrated for 64 samples. Preserve it
+            // exactly on existing rows and use the same changed fraction on the
+            // partial cell, rounding up so a fractional sample never admits it.
+            const int fullSamples = (V2_BLOCK_SIZE / 4) * (V2_BLOCK_SIZE / 4);
+            int density = config->densityThreshold;
+            if (blockHeight < V2_BLOCK_SIZE) {
+                int samples = ((blockHeight + 3) / 4) * (V2_BLOCK_SIZE / 4);
+                int64_t scaled = static_cast<int64_t>(density) * samples;
+                if (scaled > 0) scaled += fullSamples - 1;
+                density = static_cast<int>(scaled / fullSamples);
+            }
             int lumaChangedCount = 0;
             int edgeChangedCount = 0;
             int shadowPixelCount = 0;   // Pixels that changed but look like shadow
             int totalChangedPixels = 0; // All pixels that passed luma gate
+            bool blockConfirmed = false;
             
             // Full cells retain 64 stride-4 samples. The 16 px last row has 32.
-            for (int y = 0; y < blockHeight; y += 4) {
+            for (int y = 0; y < blockHeight && !blockConfirmed; y += 4) {
                 int gy = startY + y;
                 if (gy >= V2_QUADRANT_HEIGHT) break;
                 
@@ -337,30 +349,41 @@ static int stage2_blockAnalysis(
 
                     lumaChangedCount++;
                     
-                    // Gate 2: Edge movement
-                    int maxEdgeDiff = 0;
-                    
-                    // Horizontal gradient
-                    int gxr = gx + 4;
-                    if (gxr < V2_QUADRANT_WIDTH) {
-                        int edgeH1 = std::abs(luma1 - currentLuma[sample + 1]);
-                        int edgeH2 = std::abs(luma2 - referenceLuma[sample + 1]);
+                    // Only two edge hits are needed: further gradient work
+                    // cannot change either the activation or shadow decision.
+                    if (edgeChangedCount < 2) {
+                        // Gate 2: Edge movement
+                        int maxEdgeDiff = 0;
 
-                        maxEdgeDiff = std::abs(edgeH1 - edgeH2);
-                    }
-                    
-                    // Vertical gradient
-                    int gyb = gy + 4;
-                    if (gyb < V2_QUADRANT_HEIGHT) {
-                        int edgeV1 = std::abs(luma1 - currentLuma[sample + V2_SAMPLED_WIDTH]);
-                        int edgeV2 = std::abs(luma2 - referenceLuma[sample + V2_SAMPLED_WIDTH]);
+                        // Horizontal gradient
+                        int gxr = gx + 4;
+                        if (gxr < V2_QUADRANT_WIDTH) {
+                            int edgeH1 = std::abs(luma1 - currentLuma[sample + 1]);
+                            int edgeH2 = std::abs(luma2 - referenceLuma[sample + 1]);
 
-                        int vertDiff = std::abs(edgeV1 - edgeV2);
-                        if (vertDiff > maxEdgeDiff) maxEdgeDiff = vertDiff;
+                            maxEdgeDiff = std::abs(edgeH1 - edgeH2);
+                        }
+
+                        // Vertical gradient
+                        int gyb = gy + 4;
+                        if (gyb < V2_QUADRANT_HEIGHT) {
+                            int edgeV1 = std::abs(luma1 - currentLuma[sample + V2_SAMPLED_WIDTH]);
+                            int edgeV2 = std::abs(luma2 - referenceLuma[sample + V2_SAMPLED_WIDTH]);
+
+                            int vertDiff = std::abs(edgeV1 - edgeV2);
+                            if (vertDiff > maxEdgeDiff) maxEdgeDiff = vertDiff;
+                        }
+
+                        if (maxEdgeDiff >= config->edgeDiffThreshold) {
+                            edgeChangedCount++;
+                        }
                     }
-                    
-                    if (maxEdgeDiff >= config->edgeDiffThreshold) {
-                        edgeChangedCount++;
+                    // Both gates are monotonic. Once satisfied, shadow-block
+                    // suppression is also impossible, so the remaining samples
+                    // cannot change this block's result.
+                    if (edgeChangedCount >= 2 && lumaChangedCount >= density) {
+                        blockConfirmed = true;
+                        break;
                     }
                 }
             }
@@ -386,17 +409,6 @@ static int stage2_blockAnalysis(
                 }
             }
             
-            // The configured density is calibrated for 64 samples. Preserve it
-            // exactly on existing rows and use the same changed fraction on the
-            // partial cell, rounding up so a fractional sample never admits it.
-            const int fullSamples = (V2_BLOCK_SIZE / 4) * (V2_BLOCK_SIZE / 4);
-            int density = config->densityThreshold;
-            if (blockHeight < V2_BLOCK_SIZE) {
-                int samples = ((blockHeight + 3) / 4) * (V2_BLOCK_SIZE / 4);
-                int64_t scaled = static_cast<int64_t>(density) * samples;
-                if (scaled > 0) scaled += fullSamples - 1;
-                density = static_cast<int>(scaled / fullSamples);
-            }
             bool hasEnoughLuma = (lumaChangedCount >= density);
             bool hasEdgeEvidence = (edgeChangedCount >= 2);
             
