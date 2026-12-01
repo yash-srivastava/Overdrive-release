@@ -117,9 +117,62 @@ function exercise(type, customYUV444, reusePlaneTextures) {
     }
 }
 
+// The two upload policies intentionally differ when custom 444 strides are omitted.
+function omitted444Strides(reusePlaneTextures) {
+    const mock = fakeCanvas();
+    const renderer = new YUVCanvas({ canvas: mock.canvas, customYUV444: true,
+        reusePlaneTextures, width: 12, height: 8 });
+    const w = reusePlaneTextures ? 12 : 6, h = reusePlaneTextures ? 8 : 4;
+    mock.calls.length = 0;
+    renderer.drawNextOutputPicture({ yData: new Uint8Array(96),
+        uData: new Uint8Array(w * h), vData: new Uint8Array(w * h) });
+    const uploads = mock.calls.filter(c => c[0] === 'texImage2D');
+    assert.deepEqual(uploads.map(c => c.slice(4, 6)), [[12, 8], [w, h], [w, h]]);
+    const coords = mock.calls.filter(c => c[0] === 'bufferData').map(c => c[2]);
+    assert.deepEqual(coords, [expectedCoords(1, 1), expectedCoords(12 / w, 8 / h),
+        expectedCoords(12 / w, 8 / h)]);
+}
+
+// A rejected pooled plane must not stop later planes from updating, and the
+// next valid frame must allocate the rejected plane again before drawing.
+function rejectedPlaneRecovery() {
+    const mock = fakeCanvas();
+    const renderer = new YUVCanvas({ canvas: mock.canvas, reusePlaneTextures: true,
+        width: 12, height: 8 });
+    const frame = { yData: new Uint8Array(96), uData: new Uint8Array(24),
+        vData: new Uint8Array(24) };
+    renderer.drawNextOutputPicture(frame);
+    mock.calls.length = 0;
+    renderer.drawNextOutputPicture({ ...frame, yData: new Uint8Array(95) });
+    assert.equal(mock.calls.filter(c => c[0] === 'drawArrays').length, 0);
+    assert.deepEqual(mock.calls.filter(c => c[0] === 'texSubImage2D').map(c => c.at(-1)),
+        [frame.uData, frame.vData]);
+    mock.calls.length = 0;
+    renderer.drawNextOutputPicture(frame);
+    assert.deepEqual(mock.calls.filter(c => c[0] === 'texImage2D').map(c => c.at(-1)),
+        [frame.yData]);
+    assert.equal(mock.calls.filter(c => c[0] === 'drawArrays').length, 1);
+}
+
+function rgbaFallback() {
+    const pixels = new Uint8ClampedArray(8);
+    const calls = [];
+    const image = { data: pixels };
+    const ctx = { getImageData: (...args) => { calls.push(args); return image; },
+        putImageData: (...args) => calls.push(args) };
+    const renderer = new YUVCanvas({ canvas: { getContext: type => type === '2d' ? ctx : null } });
+    const data = Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8);
+    renderer.drawNextOutputPicture(2, 1, { left: 1, top: 1, width: 1, height: 1 }, data);
+    assert.deepEqual(Array.from(pixels), Array.from(data));
+    assert.deepEqual(calls, [[0, 0, 2, 1], [image, 0, 0]]);
+}
+
 for (const reuse of [false, true]) {
     exercise('yuv420', false, reuse);
     exercise('yuv420', true, reuse);
     exercise('yuv422', false, reuse);
+    omitted444Strides(reuse);
 }
+rejectedPlaneRecovery();
+rgbaFallback();
 console.log('YUV coordinate regression checks passed');

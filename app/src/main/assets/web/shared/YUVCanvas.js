@@ -73,183 +73,76 @@
       this.initTextures();
     };
 
+    if (this.type === "yuv420") {
+      this.drawNextOuptutPictureGL = this.drawPlanarPicture;
+    } else if (this.type === "yuv422") {
+      this.drawNextOuptutPictureGL = this.drawPackedPicture;
+    }
+  }
 
-/**
- * Draw the next output picture using WebGL
- */
+  YUVCanvas.prototype.drawPlanarPicture = function(par) {
+    var gl = this.contextGL;
+    var width = this.width;
+    var height = this.height;
+    var chromaWidth = this.customYUV444 ? width : width / 2;
+    var chromaHeight = this.customYUV444 ? height : height / 2;
+    var yDataPerRow = par.yDataPerRow || width;
+    var yRowCnt = par.yRowCnt || height;
+    // Legacy uploads default to half-size strides even in custom 444 mode.
+    var uDataPerRow = par.uDataPerRow || (this.reusePlaneTextures ? chromaWidth : width / 2);
+    var uRowCnt = par.uRowCnt || (this.reusePlaneTextures ? chromaHeight : height / 2);
+    var vDataPerRow = par.vDataPerRow || uDataPerRow;
+    var vRowCnt = par.vRowCnt || uRowCnt;
+
+    gl.viewport(0, 0, width, height);
+    this.uploadTextureCoordinates(this.texturePosBuffer, this.yCoords,
+        width / yDataPerRow, height / yRowCnt);
+    this.uploadTextureCoordinates(this.uTexturePosBuffer, this.uCoords,
+        chromaWidth / uDataPerRow, chromaHeight / uRowCnt);
+    this.uploadTextureCoordinates(this.vTexturePosBuffer, this.vCoords,
+        chromaWidth / vDataPerRow, chromaHeight / vRowCnt);
+
+    // Attempt every plane even when another fails, so each cache can recover.
+    var yReady = this.uploadFramePlane(gl.TEXTURE0, this.yTextureRef, this.yTextureSize,
+        yDataPerRow, yRowCnt, par.yData);
+    var uReady = this.uploadFramePlane(gl.TEXTURE1, this.uTextureRef, this.uTextureSize,
+        uDataPerRow, uRowCnt, par.uData);
+    var vReady = this.uploadFramePlane(gl.TEXTURE2, this.vTextureRef, this.vTextureSize,
+        vDataPerRow, vRowCnt, par.vData);
+    if (yReady && uReady && vReady) gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  };
+
+  YUVCanvas.prototype.drawPackedPicture = function(par) {
+    var gl = this.contextGL;
+    var width = this.width;
+    var height = this.height;
+    var dataPerRow = par.dataPerRow || (width * 2);
+    var rowCnt = par.rowCnt || height;
+
+    gl.viewport(0, 0, width, height);
+    this.uploadTextureCoordinates(this.texturePosBuffer, this.yCoords,
+        width / (dataPerRow / 2), height / rowCnt);
+
     if (!this.reusePlaneTextures) {
-    if (this.type === "yuv420"){
-      this.drawNextOuptutPictureGL = function(par) {
-        var gl = this.contextGL;
-        var texturePosBuffer = this.texturePosBuffer;
-        var uTexturePosBuffer = this.uTexturePosBuffer;
-        var vTexturePosBuffer = this.vTexturePosBuffer;
+      gl.uniform2f(gl.getUniformLocation(this.shaderProgram, 'resolution'), dataPerRow, height);
+    } else if (this.lastResolutionWidth !== dataPerRow || this.lastResolutionHeight !== height) {
+      gl.uniform2f(this.resolutionLocation, dataPerRow, height);
+      this.lastResolutionWidth = dataPerRow;
+      this.lastResolutionHeight = height;
+    }
 
-        var yTextureRef = this.yTextureRef;
-        var uTextureRef = this.uTextureRef;
-        var vTextureRef = this.vTextureRef;
+    if (this.uploadFramePlane(gl.TEXTURE0, this.textureRef, this.yTextureSize,
+        dataPerRow, rowCnt, par.data)) gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  };
 
-        var yData = par.yData;
-        var uData = par.uData;
-        var vData = par.vData;
-
-        var width = this.width;
-        var height = this.height;
-
-        var yDataPerRow = par.yDataPerRow || width;
-        var yRowCnt     = par.yRowCnt || height;
-
-        var uDataPerRow = par.uDataPerRow || (width / 2);
-        var uRowCnt     = par.uRowCnt || (height / 2);
-
-        var vDataPerRow = par.vDataPerRow || uDataPerRow;
-        var vRowCnt     = par.vRowCnt || uRowCnt;
-
-        gl.viewport(0, 0, width, height);
-
-        var chromaWidth = this.customYUV444 ? width : width / 2;
-        var chromaHeight = this.customYUV444 ? height : height / 2;
-        this.uploadTextureCoordinates(texturePosBuffer, this.yCoords,
-            width / yDataPerRow, height / yRowCnt);
-        this.uploadTextureCoordinates(uTexturePosBuffer, this.uCoords,
-            chromaWidth / uDataPerRow, chromaHeight / uRowCnt);
-        this.uploadTextureCoordinates(vTexturePosBuffer, this.vCoords,
-            chromaWidth / vDataPerRow, chromaHeight / vRowCnt);
-
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, yTextureRef);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, yDataPerRow, yRowCnt, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, yData);
-
-        gl.activeTexture(gl.TEXTURE1);
-        gl.bindTexture(gl.TEXTURE_2D, uTextureRef);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, uDataPerRow, uRowCnt, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, uData);
-
-        gl.activeTexture(gl.TEXTURE2);
-        gl.bindTexture(gl.TEXTURE_2D, vTextureRef);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, vDataPerRow, vRowCnt, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, vData);
-
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      };
-
-    }else if (this.type === "yuv422"){
-      this.drawNextOuptutPictureGL = function(par) {
-        var gl = this.contextGL;
-        var texturePosBuffer = this.texturePosBuffer;
-
-        var textureRef = this.textureRef;
-
-        var data = par.data;
-
-        var width = this.width;
-        var height = this.height;
-
-        var dataPerRow = par.dataPerRow || (width * 2);
-        var rowCnt     = par.rowCnt || height;
-
-        gl.viewport(0, 0, width, height);
-
-        this.uploadTextureCoordinates(texturePosBuffer, this.yCoords,
-            width / (dataPerRow / 2), height / rowCnt);
-
-        gl.uniform2f(gl.getUniformLocation(this.shaderProgram, 'resolution'), dataPerRow, height);
-
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, textureRef);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, dataPerRow, rowCnt, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, data);
-
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      };
-    };
-
-    } else {
-    if (this.type === "yuv420"){
-      this.drawNextOuptutPictureGL = function(par) {
-        var gl = this.contextGL;
-        var texturePosBuffer = this.texturePosBuffer;
-        var uTexturePosBuffer = this.uTexturePosBuffer;
-        var vTexturePosBuffer = this.vTexturePosBuffer;
-
-        var yTextureRef = this.yTextureRef;
-        var uTextureRef = this.uTextureRef;
-        var vTextureRef = this.vTextureRef;
-
-        var yData = par.yData;
-        var uData = par.uData;
-        var vData = par.vData;
-
-        var width = this.width;
-        var height = this.height;
-
-        var yDataPerRow = par.yDataPerRow || width;
-        var yRowCnt     = par.yRowCnt || height;
-
-        var chromaWidth = this.customYUV444 ? width : width / 2;
-        var chromaHeight = this.customYUV444 ? height : height / 2;
-        var uDataPerRow = par.uDataPerRow || chromaWidth;
-        var uRowCnt     = par.uRowCnt || chromaHeight;
-
-        // U and V normally share the decoder's stride and row count.
-        var vDataPerRow = par.vDataPerRow || uDataPerRow;
-        var vRowCnt     = par.vRowCnt || uRowCnt;
-
-        gl.viewport(0, 0, width, height);
-
-        this.uploadTextureCoordinates(texturePosBuffer, this.yCoords,
-            width / yDataPerRow, height / yRowCnt);
-        this.uploadTextureCoordinates(uTexturePosBuffer, this.uCoords,
-            chromaWidth / uDataPerRow, chromaHeight / uRowCnt);
-        this.uploadTextureCoordinates(vTexturePosBuffer, this.vCoords,
-            chromaWidth / vDataPerRow, chromaHeight / vRowCnt);
-
-        gl.activeTexture(gl.TEXTURE0);
-        var yReady = this.uploadPlane(yTextureRef, this.yTextureSize,
-            yDataPerRow, yRowCnt, yData);
-        gl.activeTexture(gl.TEXTURE1);
-        var uReady = this.uploadPlane(uTextureRef, this.uTextureSize,
-            uDataPerRow, uRowCnt, uData);
-        gl.activeTexture(gl.TEXTURE2);
-        var vReady = this.uploadPlane(vTextureRef, this.vTextureSize,
-            vDataPerRow, vRowCnt, vData);
-        if (!yReady || !uReady || !vReady) return;
-
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      };
-
-    }else if (this.type === "yuv422"){
-      this.drawNextOuptutPictureGL = function(par) {
-        var gl = this.contextGL;
-        var texturePosBuffer = this.texturePosBuffer;
-
-        var textureRef = this.textureRef;
-
-        var data = par.data;
-
-        var width = this.width;
-        var height = this.height;
-
-        var dataPerRow = par.dataPerRow || (width * 2);
-        var rowCnt     = par.rowCnt || height;
-
-        gl.viewport(0, 0, width, height);
-
-        this.uploadTextureCoordinates(texturePosBuffer, this.yCoords,
-            width / (dataPerRow / 2), height / rowCnt);
-
-        if (this.lastResolutionWidth !== dataPerRow ||
-            this.lastResolutionHeight !== height) {
-          gl.uniform2f(this.resolutionLocation, dataPerRow, height);
-          this.lastResolutionWidth = dataPerRow;
-          this.lastResolutionHeight = height;
-        }
-
-        gl.activeTexture(gl.TEXTURE0);
-        if (!this.uploadPlane(textureRef, this.yTextureSize, dataPerRow, rowCnt, data)) return;
-
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      };
-    };
-
-    };
+  YUVCanvas.prototype.uploadFramePlane = function(unit, texture, size, width, height, data) {
+    var gl = this.contextGL;
+    gl.activeTexture(unit);
+    if (this.reusePlaneTextures) return this.uploadPlane(texture, size, width, height, data);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, width, height, 0,
+        gl.LUMINANCE, gl.UNSIGNED_BYTE, data);
+    return true;
   };
 
   // Reuse the CPU-side coordinates in both upload modes. Keep bufferData each
@@ -359,7 +252,6 @@
 YUVCanvas.prototype.initProgram = function() {
     var gl = this.contextGL;
 
-  // vertex shader is the same for all types
   var vertexShaderScript;
   var fragmentShaderScript;
 
@@ -432,8 +324,6 @@ YUVCanvas.prototype.initProgram = function() {
       '  highp float u = texture2D(sampler, vec2((logHalfPixX * uvSteps), textureCoord.y)).r;',
       '  highp float v = texture2D(sampler, vec2((logHalfPixX * uvSteps) + texPixX + texPixX, textureCoord.y)).r;',
 
-      //'  highp float y = texture2D(sampler,  textureCoord).r;',
-      //'  gl_FragColor = vec4(y, u, v, 1) * YUV2RGB;',
       '  gl_FragColor = vec4(y, u, v, 1.0) * YUV2RGB;',
       '}'
     ].join('\n');
@@ -548,83 +438,47 @@ YUVCanvas.prototype.initBuffers = function() {
 
 
 
-  var texturePosBuffer = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, texturePosBuffer);
+  this.initCoordinateBuffer('texturePos', 'texturePosBuffer', 'yCoords');
+  if (this.type === "yuv420") {
+    this.initCoordinateBuffer('uTexturePos', 'uTexturePosBuffer', 'uCoords');
+    this.initCoordinateBuffer('vTexturePos', 'vTexturePosBuffer', 'vCoords');
+  }
+};
+
+YUVCanvas.prototype.initCoordinateBuffer = function(attribute, bufferKey, coordsKey) {
+  var gl = this.contextGL;
+  var buffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([1, 0, 0, 0, 1, 1, 0, 1]), gl.STATIC_DRAW);
 
-  var texturePosRef = gl.getAttribLocation(program, 'texturePos');
-  gl.enableVertexAttribArray(texturePosRef);
-  gl.vertexAttribPointer(texturePosRef, 2, gl.FLOAT, false, 0, 0);
+  var ref = gl.getAttribLocation(this.shaderProgram, attribute);
+  gl.enableVertexAttribArray(ref);
+  gl.vertexAttribPointer(ref, 2, gl.FLOAT, false, 0, 0);
 
-  this.texturePosBuffer = texturePosBuffer;
-  this.yCoords = { right: 1, bottom: 1,
+  this[bufferKey] = buffer;
+  this[coordsKey] = { right: 1, bottom: 1,
       values: new Float32Array([1, 0, 0, 0, 1, 1, 0, 1]) };
-
-  if (this.type === "yuv420"){
-    var uTexturePosBuffer = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, uTexturePosBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([1, 0, 0, 0, 1, 1, 0, 1]), gl.STATIC_DRAW);
-
-    var uTexturePosRef = gl.getAttribLocation(program, 'uTexturePos');
-    gl.enableVertexAttribArray(uTexturePosRef);
-    gl.vertexAttribPointer(uTexturePosRef, 2, gl.FLOAT, false, 0, 0);
-
-    this.uTexturePosBuffer = uTexturePosBuffer;
-    this.uCoords = { right: 1, bottom: 1,
-        values: new Float32Array([1, 0, 0, 0, 1, 1, 0, 1]) };
-
-
-    var vTexturePosBuffer = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, vTexturePosBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([1, 0, 0, 0, 1, 1, 0, 1]), gl.STATIC_DRAW);
-
-    var vTexturePosRef = gl.getAttribLocation(program, 'vTexturePos');
-    gl.enableVertexAttribArray(vTexturePosRef);
-    gl.vertexAttribPointer(vTexturePosRef, 2, gl.FLOAT, false, 0, 0);
-
-    this.vTexturePosBuffer = vTexturePosBuffer;
-    this.vCoords = { right: 1, bottom: 1,
-        values: new Float32Array([1, 0, 0, 0, 1, 1, 0, 1]) };
-  };
-
 };
 
 /**
  * Initialize GL textures and attach to shader program
  */
 YUVCanvas.prototype.initTextures = function() {
+  if (this.type === "yuv420") {
+    this.initPlaneTexture('ySampler', 0, 'yTextureRef', 'yTextureSize');
+    this.initPlaneTexture('uSampler', 1, 'uTextureRef', 'uTextureSize');
+    this.initPlaneTexture('vSampler', 2, 'vTextureRef', 'vTextureSize');
+  } else if (this.type === "yuv422") {
+    this.initPlaneTexture('sampler', 0, 'textureRef', 'yTextureSize');
+  }
+};
+
+YUVCanvas.prototype.initPlaneTexture = function(sampler, unit, textureKey, sizeKey) {
   var gl = this.contextGL;
-  var program = this.shaderProgram;
-
-  if (this.type === "yuv420"){
-
-    var yTextureRef = this.initTexture();
-    var ySamplerRef = gl.getUniformLocation(program, 'ySampler');
-    gl.uniform1i(ySamplerRef, 0);
-    this.yTextureRef = yTextureRef;
-    if (this.reusePlaneTextures) this.yTextureSize = { width: 0, height: 0, reuseFrames: 0 };
-
-    var uTextureRef = this.initTexture();
-    var uSamplerRef = gl.getUniformLocation(program, 'uSampler');
-    gl.uniform1i(uSamplerRef, 1);
-    this.uTextureRef = uTextureRef;
-    if (this.reusePlaneTextures) this.uTextureSize = { width: 0, height: 0, reuseFrames: 0 };
-
-    var vTextureRef = this.initTexture();
-    var vSamplerRef = gl.getUniformLocation(program, 'vSampler');
-    gl.uniform1i(vSamplerRef, 2);
-    this.vTextureRef = vTextureRef;
-    if (this.reusePlaneTextures) this.vTextureSize = { width: 0, height: 0, reuseFrames: 0 };
-
-  }else if (this.type === "yuv422"){
-    // only one texture for 422
-    var textureRef = this.initTexture();
-    var samplerRef = gl.getUniformLocation(program, 'sampler');
-    gl.uniform1i(samplerRef, 0);
-    this.textureRef = textureRef;
-    if (this.reusePlaneTextures) this.yTextureSize = { width: 0, height: 0, reuseFrames: 0 };
-
-  };
+  var texture = this.initTexture();
+  gl.uniform1i(gl.getUniformLocation(this.shaderProgram, sampler), unit);
+  this[textureKey] = texture;
+  if (this.reusePlaneTextures) this[sizeKey] = { width: 0, height: 0, reuseFrames: 0 };
 };
 
 /**
@@ -665,21 +519,11 @@ YUVCanvas.prototype.drawNextOutputPicture = function(width, height, croppingPara
  * Draw next output picture using ARGB data on a 2d canvas.
  */
 YUVCanvas.prototype.drawNextOuptutPictureRGBA = function(width, height, croppingParams, data) {
-    var canvas = this.canvasElement;
-
-    var croppingParams = null;
-
-    var argbData = data;
-
-    var ctx = canvas.getContext('2d');
+    var ctx = this.canvasElement.getContext('2d');
     var imageData = ctx.getImageData(0, 0, width, height);
-    imageData.data.set(argbData);
-
-    if(croppingParams === null) {
-        ctx.putImageData(imageData, 0, 0);
-    } else {
-        ctx.putImageData(imageData, -croppingParams.left, -croppingParams.top, 0, 0, croppingParams.width, croppingParams.height);
-    }
+    imageData.data.set(data);
+    // This fallback has always drawn the complete image (cropping was disabled).
+    ctx.putImageData(imageData, 0, 0);
 };
 
   return YUVCanvas;
