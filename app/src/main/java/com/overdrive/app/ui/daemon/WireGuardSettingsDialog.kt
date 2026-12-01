@@ -57,6 +57,8 @@ class WireGuardSettingsDialog private constructor(
     private lateinit var switchExpose: SwitchMaterial
     private lateinit var tvExposeUrl: TextView
     private var closed = false
+    // Main-thread only; slow status reads must not accumulate on the IO executor.
+    private var statusPending = false
 
     private val poll = object : Runnable {
         override fun run() {
@@ -171,10 +173,14 @@ class WireGuardSettingsDialog private constructor(
     // ---- status ----
 
     private fun refreshStatus() {
-        if (closed) return
+        if (closed || statusPending) return
+        statusPending = true
         io.execute {
             val reply = request("GET", "/api/wireguard", null)
-            main.post { if (!closed) renderStatus(reply?.second) }
+            main.post {
+                statusPending = false
+                if (!closed) renderStatus(reply?.second)
+            }
         }
     }
 
