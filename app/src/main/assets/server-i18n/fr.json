@@ -350,7 +350,8 @@
     "trips_range_pick_out_of_band": "La valeur choisie est hors de la plage confirmée par vos trajets",
     "trips_range_calibration_save_failed": "Le calibrage n'a pas pu être enregistré",
     "trips_range_calibration_remove_failed": "Le calibrage n'a pas pu être supprimé",
-    "trips_analytics_not_initialized": "L'analyse des trajets n'est pas initialisée"
+    "trips_analytics_not_initialized": "L'analyse des trajets n'est pas initialisée",
+    "charging_analytics_not_initialized": "L'analyse des recharges n'est pas initialisée"
   },
   "notifications": {
     "charging_started": "Recharge démarrée",
