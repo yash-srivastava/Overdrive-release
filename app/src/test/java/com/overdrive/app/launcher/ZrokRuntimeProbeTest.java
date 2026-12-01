@@ -165,4 +165,21 @@ public class ZrokRuntimeProbeTest {
                 ZrokRuntimeProbe.redactOutput(
                         "your reserved share token is 'secret-share-token'"));
     }
+    @Test
+    public void watchdogLogDistinguishesMissingEvidenceFromNewShareStart() throws Exception {
+        java.nio.file.Path log = java.nio.file.Files.createTempFile("zrok-log", ".txt");
+        try {
+            assertNull(ZrokRuntimeProbe.readLastShareName(log.toFile()));
+            java.nio.file.Files.write(log, ("https://old.share.zrok.io\nStarting zrok share...\nnoise\n")
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            assertEquals("", ZrokRuntimeProbe.readLastShareName(log.toFile()));
+            java.nio.file.Files.write(log, "https://new.share.zrok.io\n"
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.APPEND);
+            assertEquals("new", ZrokRuntimeProbe.readLastShareName(log.toFile()));
+            java.nio.file.Files.delete(log);
+            assertNull(ZrokRuntimeProbe.readLastShareName(log.toFile()));
+        } finally {
+            java.nio.file.Files.deleteIfExists(log);
+        }
+    }
 }

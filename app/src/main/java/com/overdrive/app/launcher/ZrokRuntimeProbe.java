@@ -252,9 +252,11 @@ public final class ZrokRuntimeProbe {
             if (sentinel.exists() || parked.exists()) return;
 
             String loggedName = readLastShareName(logFile);
-            if (!loggedName.isEmpty()) lastName = loggedName;
+            if (loggedName != null) lastName = loggedName;
             String name = lastName.isEmpty() ? readFirstLine(uniqueNameFile) : lastName;
             if (name.isEmpty()) {
+                failures = 0;
+                previousProbeName = "";
                 if (!sleep(intervalMs)) return;
                 continue;
             }
@@ -373,16 +375,17 @@ public final class ZrokRuntimeProbe {
         }
     }
 
-    private static String readLastShareName(File file) {
-        String last = "";
+    static String readLastShareName(File file) {
+        String last = null;
         try (BufferedReader reader = new BufferedReader(new FileReader(file))) {
             String line;
             while ((line = reader.readLine()) != null) {
-                if (line.contains("Starting zrok share...")) last = "";
-                String found = extractLastShareName(line);
-                if (!found.isEmpty()) last = found;
+                String found = extractCurrentShareName(line);
+                if (found != null) last = found;
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+            return null;
+        }
         return last;
     }
 
