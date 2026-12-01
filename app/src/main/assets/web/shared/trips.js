@@ -41,19 +41,6 @@ const TRIPS = {
     currency: '$',
     _hydrated: false,
     _writeQueue: Promise.resolve(),
-    _cdrReady: false,
-    _cdrWritePending: false,
-    _cdrCleanupPending: false,
-    _cdrWritesPending: 0,
-    _cdrWriteVersion: 0,
-    _cdrSaveTimer: null,
-    _cdrDirty: {},
-    cdrCleanupEnabled: false,
-    cdrConfig: {
-        reservedSpaceMb: 2000,
-        protectedHours: 24,
-        minFilesKeep: 10
-    },
     // Pack capacity from SohEstimator (user override or auto-detected).
     // Used as the fallback nominal when a trip's kwhStart wasn't recorded.
     // 0 means the daemon hasn't surfaced one yet; falls through to the
@@ -332,9 +319,6 @@ const TRIPS = {
             BYD.utils.unlockSettingsHydration();
         }
         this._openRangeCalibrationFromLink();
-        // CDR status can recursively scan a slow or unhealthy SD card. Keep
-        // its controls gated by _cdrReady instead of holding the whole page.
-        this.loadCdrInfo();
         this._startStorageRefresh();
         // Repaint when the unit preference changes elsewhere (core.js's /status
         // poll, or another page). Idempotent guard: init() can run more than once.
@@ -432,8 +416,7 @@ const TRIPS = {
      * loadStorageSettings()/_applyStoragePayload(), which rewrite the whole storage
      * card: on a 10s cadence that reset the shared Apply button (silently killing
      * unsaved COST edits, whose inputs only call showApplyNeeded and so are invisible
-     * to any storage-dirty guard), re-ran loadCdrInfo() (snapping the three CDR
-     * sliders back under the user's finger), and rewrote slider.value. Reading a
+     * to any storage-dirty guard), and rewrote slider.value. Reading a
      * payload and touching nothing but the advisory has none of those side effects,
      * so it needs no dirty-guard at all.
      */
@@ -995,17 +978,6 @@ const TRIPS = {
             else pathEl.textContent = BYD.i18n.t('trip.internal_path_default');
         }
 
-        // CDR cleanup card is SD-only (BYD's built-in dashcam)
-        const cdrCard = document.getElementById('tripCdrCleanupCard');
-        const cdrWasVisible = cdrCard && cdrCard.style.display !== 'none';
-        if (cdrCard) cdrCard.style.display = s.storageType === 'SD_CARD' ? 'block' : 'none';
-        if (s.storageType === 'SD_CARD') {
-            if (!cdrWasVisible) this._cdrReady = false;
-            this._setCdrEnabled(this.cdrCleanupEnabled);
-            this._applyCdrConfig(this.cdrConfig);
-            this.loadCdrInfo();
-        }
-
         this.pendingStorageType = null;
         this.pendingStorageLimit = null;
         this.resetApplyButton();
@@ -1023,7 +995,7 @@ const TRIPS = {
      *
      * Split out of _applyStoragePayload so the 10s poll can refresh it too.
      * It writes only display state and the `disabled` flag — never a slider
-     * value, the Apply button, or the CDR sliders — so unlike the rest of the
+     * value or the Apply button — so unlike the rest of the
      * storage card it needs no dirty-guard and can run under the user's hands.
      * That matters because the SD button starts disabled when the card isn't
      * detected, and a disabled button cannot POST the type change whose mount
@@ -1150,15 +1122,6 @@ const TRIPS = {
             }
         }
 
-        const cdrCard = document.getElementById('tripCdrCleanupCard');
-        const cdrWasVisible = cdrCard && cdrCard.style.display !== 'none';
-        if (cdrCard) cdrCard.style.display = type === 'SD_CARD' ? 'block' : 'none';
-        if (type === 'SD_CARD') {
-            if (!cdrWasVisible) this._cdrReady = false;
-            this._setCdrEnabled(this.cdrCleanupEnabled);
-            this._applyCdrConfig(this.cdrConfig);
-            this.loadCdrInfo();
-        }
         // The destination volume changed, so re-evaluate against ITS capacity.
         this.updateBudgetBanner();
         this.showApplyNeeded();
@@ -1285,352 +1248,6 @@ const TRIPS = {
             console.warn('[Trips] Apply storage failed:', e);
             this._toastSaveFailed();
             if (btn) { btn.disabled = false; btn.textContent = BYD.i18n.t('trip.apply_changes'); }
-        }
-    },
-
-    // ==================== CDR CLEANUP ====================
-
-    async toggleCdrCleanup() {
-        const el = document.getElementById('tripCdrEnabled');
-        if (!el || !this._hydrated || !this._cdrReady
-                || this._cdrWritePending || this._cdrCleanupPending
-                || this._cdrWritesPending > 0 || this._cdrSaveTimer
-                || Object.keys(this._cdrDirty).length > 0) return;
-        const enabled = el ? el.checked : false;
-        const previous = this.cdrCleanupEnabled;
-        let saved = false;
-        this._cdrWriteVersion++;
-        this._cdrWritePending = true;
-        this._cdrWritesPending++;
-        this._setCdrEnabled(previous);
-        try {
-            const data = await this._postJson('/api/storage/external/config', { enabled: enabled });
-            if (data) {
-                saved = true;
-                this._setCdrEnabled(data.cleanupEnabled == null ? enabled : !!data.cleanupEnabled);
-                this._applyCdrConfig(data);
-            } else {
-                this._setCdrEnabled(previous);
-                this._toastSaveFailed();
-            }
-        } finally {
-            this._cdrWritesPending--;
-            this._cdrWritePending = false;
-            if (!saved) this._cdrReady = false;
-            this._setCdrEnabled(this.cdrCleanupEnabled);
-            if (!this._cdrReady && this._cdrWritesPending === 0 && !this._cdrSaveTimer) {
-                this.loadCdrInfo();
-            }
-        }
-    },
-
-    _setCdrEnabled(enabled) {
-        this.cdrCleanupEnabled = !!enabled;
-        const el = document.getElementById('tripCdrEnabled');
-        const badge = document.getElementById('tripCdrBadge');
-        const cleanupButton = document.getElementById('tripCdrCleanupNow');
-        if (el) {
-            if (!this._cdrWritePending) el.checked = this.cdrCleanupEnabled;
-            el.disabled = !this._cdrReady
-                || this._cdrWritePending || this._cdrCleanupPending
-                || this._cdrWritesPending > 0 || !!this._cdrSaveTimer
-                || Object.keys(this._cdrDirty).length > 0;
-        }
-        if (cleanupButton) {
-            cleanupButton.disabled = !this._cdrReady || !this.cdrCleanupEnabled
-                || this._cdrCleanupPending || this._cdrWritesPending > 0
-                || !!this._cdrSaveTimer || Object.keys(this._cdrDirty).length > 0;
-        }
-        if (badge) {
-            badge.textContent = this.cdrCleanupEnabled
-                ? BYD.i18n.t('status.on') : BYD.i18n.t('status.off');
-            badge.className = 'status-badge '
-                + (this.cdrCleanupEnabled ? 'active' : 'inactive');
-        }
-    },
-
-    updateCdrReserved(val) {
-        if (!this._hydrated || !this._cdrReady || this._cdrCleanupPending
-                || this._cdrWritePending || this._cdrWritesPending > 0) return;
-        this.cdrConfig.reservedSpaceMb = parseInt(val, 10);
-        this._cdrDirty.reservedSpaceMb = this.cdrConfig.reservedSpaceMb;
-        this._cdrWriteVersion++;
-        const el = document.getElementById('tripCdrReservedValue');
-        if (el) el.textContent = (val / 1000).toFixed(1) + ' GB';
-        this.saveCdrConfig();
-    },
-
-    updateCdrProtected(val) {
-        if (!this._hydrated || !this._cdrReady || this._cdrCleanupPending
-                || this._cdrWritePending || this._cdrWritesPending > 0) return;
-        this.cdrConfig.protectedHours = parseInt(val, 10);
-        this._cdrDirty.protectedHours = this.cdrConfig.protectedHours;
-        this._cdrWriteVersion++;
-        const el = document.getElementById('tripCdrProtectedValue');
-        if (el) el.textContent = val + BYD.units.hourSuffix(true);
-        this.saveCdrConfig();
-    },
-
-    updateCdrMinKeep(val) {
-        if (!this._hydrated || !this._cdrReady || this._cdrCleanupPending
-                || this._cdrWritePending || this._cdrWritesPending > 0) return;
-        this.cdrConfig.minFilesKeep = parseInt(val, 10);
-        this._cdrDirty.minFilesKeep = this.cdrConfig.minFilesKeep;
-        this._cdrWriteVersion++;
-        const el = document.getElementById('tripCdrMinKeepValue');
-        if (el) el.textContent = val;
-        this.saveCdrConfig();
-    },
-
-    saveCdrConfig() {
-        if (this._cdrSaveTimer) clearTimeout(this._cdrSaveTimer);
-        this._cdrSaveTimer = setTimeout(() => {
-            this._cdrSaveTimer = null;
-            this._flushCdrConfig();
-        }, 200);
-        this._setCdrEnabled(this.cdrCleanupEnabled);
-    },
-
-    async _flushCdrConfig() {
-        if (!this._hydrated || !this._cdrReady) return;
-        const body = this._cdrDirty;
-        this._cdrDirty = {};
-        if (Object.keys(body).length === 0) return;
-        const writeVersion = this._cdrWriteVersion;
-        this._cdrWritesPending++;
-        this._setCdrEnabled(this.cdrCleanupEnabled);
-        this._applyCdrConfig(this.cdrConfig);
-        let saved = false;
-        try {
-            const data = await this._postJson('/api/storage/external/config', body);
-            if (!data) return;
-            saved = true;
-            if (writeVersion !== this._cdrWriteVersion) return;
-            if (data.cleanupEnabled != null) {
-                this._setCdrEnabled(!!data.cleanupEnabled);
-            }
-            this._applyCdrConfig(data);
-        } finally {
-            this._cdrWritesPending--;
-            if (!saved) this._cdrReady = false;
-            this._setCdrEnabled(this.cdrCleanupEnabled);
-            if (!this._cdrReady && this._cdrWritesPending === 0 && !this._cdrSaveTimer) {
-                this.loadCdrInfo();
-            }
-        }
-    },
-
-    async triggerCdrCleanup() {
-        const button = document.getElementById('tripCdrCleanupNow');
-        if (!this._hydrated || !this._cdrReady || !this.cdrCleanupEnabled
-                || this._cdrCleanupPending || this._cdrWritesPending > 0
-                || this._cdrSaveTimer || Object.keys(this._cdrDirty).length > 0
-                || (button && button.disabled)) return;
-        if (!confirm(BYD.i18n.t('trip.cdr.delete_confirm'))) return;
-        this._cdrCleanupPending = true;
-        this._setCdrEnabled(this.cdrCleanupEnabled);
-        this._applyCdrConfig(this.cdrConfig);
-        try {
-            const resp = await fetch('/api/storage/external/cleanup', { method: 'POST' });
-            const data = await resp.json();
-            if (data.success) {
-                const msg = data.filesDeleted > 0
-                    ? BYD.i18n.t('recording.cdr_freed', {
-                        size: data.freedFormatted, files: data.filesDeleted
-                    })
-                    : BYD.i18n.t('recording.cdr_no_cleanup');
-                if (BYD.utils && BYD.utils.toast) BYD.utils.toast(msg, 'success');
-                this.loadCdrInfo();
-            } else if (BYD.utils && BYD.utils.toast) {
-                BYD.utils.toast(
-                    data.error || BYD.i18n.t('recording.cdr_cleanup_failed'), 'error');
-            }
-        } catch (e) {
-            console.warn('[Trips] CDR cleanup failed:', e);
-            if (BYD.utils && BYD.utils.toast) {
-                BYD.utils.toast(BYD.i18n.t('recording.cdr_trigger_failed'), 'error');
-            }
-        } finally {
-            this._cdrCleanupPending = false;
-            this._setCdrEnabled(this.cdrCleanupEnabled);
-            this._applyCdrConfig(this.cdrConfig);
-        }
-    },
-
-    // Rebuild trip rows from telemetry files still on disk (history lost when
-    // the storage volume was briefly undetected). User-triggered only. The scan
-    // runs server-side on a background thread (can take minutes on a large SD),
-    // so we START it then POLL /api/trips/recover/status instead of holding one
-    // long request open (which would tie up an HTTP pool thread + hang the UI).
-    async recoverTrips() {
-        const btn = document.getElementById('tripRecoverBtn');
-        const out = document.getElementById('tripRecoverResult');
-        const t = (k, fb) => (window.BYD && BYD.i18n && BYD.i18n.t(k) && BYD.i18n.t(k) !== k) ? BYD.i18n.t(k) : fb;
-        if (btn) { btn.disabled = true; btn.textContent = t('trip.recover.scanning', 'Scanning…'); }
-        if (out) out.style.display = 'none';
-
-        const finish = (data) => {
-            const msg = (data && data.message) || (data && data.success
-                ? t('trip.recover.done', 'Recovery complete.')
-                : t('trip.recover.failed', 'Recovery failed.'));
-            if (out) { out.textContent = msg; out.style.display = 'block'; }
-            if (window.BYD && BYD.utils && BYD.utils.toast) {
-                BYD.utils.toast(msg, (data && data.success) ? (data.recovered > 0 ? 'success' : 'info') : 'error');
-            }
-            if (data && data.success && data.recovered > 0) {
-                // Recovered trips are OLD history, so widen the window + switch
-                // to the Trips tab so they're actually visible.
-                const RECOVER_WINDOW_DAYS = 3650;
-                this.currentDays = RECOVER_WINDOW_DAYS;
-                this.currentOffset = 0;
-                this.currentCursor = null;
-                this.rangeFromMs = null;
-                this.rangeToMs = null;
-                this._invalidateSummaryRequests();
-                const rangeRow = document.getElementById('tripRangeRow');
-                if (rangeRow) rangeRow.classList.remove('open');
-                try { document.querySelectorAll('.filter-tab').forEach(el => el.classList.remove('active')); } catch (e) {}
-                Promise.resolve()
-                    .then(() => this.loadTrips(RECOVER_WINDOW_DAYS, 0)).catch(() => {})
-                    .then(() => this.loadSummary && this.loadSummary(RECOVER_WINDOW_DAYS)).catch(() => {})
-                    .then(() => this.loadStorageSettings()).catch(() => {})
-                    .then(() => {
-                        try {
-                            const tripsTabBtn = document.querySelector('[data-tab-target="trips"]');
-                            if (tripsTabBtn) tripsTabBtn.click();
-                        } catch (e) {}
-                    });
-            }
-            if (btn) { btn.disabled = false; btn.textContent = t('trip.recover.button', 'Scan & Recover Trips'); }
-        };
-
-        const poll = async (attempt) => {
-            // Up to ~10 min (200 * 3s) — generous for a large FUSE-bridged SD.
-            if (attempt > 200) { finish({ success: false, message: t('trip.recover.timeout', 'Recovery is taking too long. Check the Trips tab shortly.') }); return; }
-            try {
-                const r = await fetch('/api/trips/recover/status');
-                const s = await r.json();
-                if (s && s.done) { finish(s); return; }
-                setTimeout(() => poll(attempt + 1), 3000);
-            } catch (e) {
-                setTimeout(() => poll(attempt + 1), 3000);   // transient — keep polling
-            }
-        };
-
-        try {
-            const resp = await fetch('/api/trips/recover', { method: 'POST' });
-            const data = await resp.json();
-            if (!resp.ok || (data && data.error)) {
-                finish({ success: false, message: (data && (data.message || data.error)) || t('trip.recover.failed', 'Recovery failed.') });
-                return;
-            }
-            if (data && data.started === false && data.running) {
-                // Another run is already going — just start polling it.
-                poll(0);
-                return;
-            }
-            poll(0);
-        } catch (e) {
-            console.warn('[Trips] recover start failed:', e);
-            finish({ success: false, message: t('trip.recover.failed', 'Recovery failed.') });
-        }
-    },
-
-    async loadCdrInfo() {
-        // The CDR card moved to storage.html; skip the (possibly slow) SD scan here.
-        if (!document.getElementById('tripCdrCleanupCard')) return false;
-        if (this._cdrWritesPending > 0) return false;
-        const writeVersion = this._cdrWriteVersion;
-        try {
-            const resp = await fetch('/api/storage/external');
-            const data = await resp.json();
-            if (!data.success
-                    || this._cdrWritesPending > 0
-                    || writeVersion !== this._cdrWriteVersion) return false;
-            this._cdrReady = true;
-
-            // SD status row (tripSdCardStatus/tripSdStatusDot/tripSdStatusText/
-            // tripSdSpaceInfo) is owned by _paintVolumeAvailability() — reached
-            // from both the initial load and the 10s poll — and reads from
-            // /api/trips/storage → StorageManager.isSdCardAvailable(). Don't
-            // paint it here: ExternalStorageCleaner keeps its own cached
-            // sdCardAvailable flag and on some firmwares diverges from
-            // StorageManager (the cleaner won't refresh once cached true,
-            // even after StorageManager remounts the volume), which would
-            // flip the row to "SD Card: Not detected" right after Apply.
-
-            // CDR info
-            this.setEl('tripCdrPath', data.cdrPath || '--');
-            this.setEl('tripCdrUsage', data.cdrUsageFormatted || '--');
-            this.setEl('tripCdrFileCount',
-                data.cdrFileCount == null ? '--' : data.cdrFileCount);
-            this.setEl('tripCdrProtected', data.cdrProtectedFormatted || '--');
-            this.setEl('tripCdrDeletable', data.cdrDeletableFormatted || '--');
-            this.setEl('tripCdrTotalFreed', data.totalBytesFreedFormatted || '--');
-            this.setEl('tripCdrTotalDeleted',
-                data.totalFilesDeleted == null ? '--' : data.totalFilesDeleted);
-
-            // Background monitor + last cleanup + recommend banner
-            const monEl = document.getElementById('tripCdrMonitoring');
-            if (monEl) {
-                if (!data.cleanupEnabled) {
-                    monEl.textContent = BYD.i18n.t('common.disabled');
-                    monEl.style.color = '';
-                } else if (data.monitoringActive) {
-                    monEl.textContent = BYD.i18n.t('common.running');
-                    monEl.style.color = '#22c55e';
-                } else {
-                    monEl.textContent = BYD.i18n.t('common.idle');
-                    monEl.style.color = '#94a3b8';
-                }
-            }
-
-            const lastEl = document.getElementById('tripCdrLastCleanup');
-            if (lastEl) lastEl.textContent = this._formatCdrRelativeTime(data.lastCleanupTime || 0);
-
-            const banner = document.getElementById('tripCdrRecommendBanner');
-            if (banner) banner.style.display = data.recommendAutoCleanup ? 'block' : 'none';
-
-            // Config
-            this._setCdrEnabled(!!data.cleanupEnabled);
-            this._applyCdrConfig(data);
-            return true;
-        } catch (e) { /* CDR info not critical */ }
-        return false;
-    },
-
-    _applyCdrConfig(data) {
-        const rs = document.getElementById('tripCdrReservedSlider');
-        if (typeof data.reservedSpaceMb === 'number') {
-            this.cdrConfig.reservedSpaceMb = data.reservedSpaceMb;
-            if (rs) rs.value = data.reservedSpaceMb;
-            this.setEl('tripCdrReservedValue', (data.reservedSpaceMb / 1000).toFixed(1) + ' GB');
-        }
-        if (rs) {
-            rs.disabled = !this._cdrReady || this._cdrCleanupPending
-                || this._cdrWritePending || this._cdrWritesPending > 0;
-        }
-
-        const ps = document.getElementById('tripCdrProtectedSlider');
-        if (typeof data.protectedHours === 'number') {
-            this.cdrConfig.protectedHours = data.protectedHours;
-            if (ps) ps.value = data.protectedHours;
-            this.setEl('tripCdrProtectedValue', data.protectedHours + BYD.units.hourSuffix(true));
-        }
-        if (ps) {
-            ps.disabled = !this._cdrReady || this._cdrCleanupPending
-                || this._cdrWritePending || this._cdrWritesPending > 0;
-        }
-
-        const ms = document.getElementById('tripCdrMinKeepSlider');
-        if (typeof data.minFilesKeep === 'number') {
-            this.cdrConfig.minFilesKeep = data.minFilesKeep;
-            if (ms) ms.value = data.minFilesKeep;
-            this.setEl('tripCdrMinKeepValue', data.minFilesKeep);
-        }
-        if (ms) {
-            ms.disabled = !this._cdrReady || this._cdrCleanupPending
-                || this._cdrWritePending || this._cdrWritesPending > 0;
         }
     },
 
@@ -5879,35 +5496,6 @@ const TRIPS = {
     setEl(id, val) {
         const el = document.getElementById(id);
         if (el) el.textContent = val;
-    },
-
-    _formatCdrRelativeTime(ts) {
-        const tRC = (k, fb) => (window.BYD && BYD.i18n && BYD.i18n.t(k) && BYD.i18n.t(k) !== k) ? BYD.i18n.t(k) : fb;
-        if (!ts || ts <= 0) return tRC('recording.never', 'Never');
-        const diffSec = Math.floor((Date.now() - ts) / 1000);
-        if (diffSec < 0) return tRC('recording.just_now', 'Just now');
-        if (diffSec < 60) {
-            var secsAgo = diffSec;
-            var secPhrase = (window.BYD && BYD.i18n && BYD.i18n.t)
-                ? BYD.i18n.t('recording.seconds_ago', { n: secsAgo }) : null;
-            if (secPhrase && secPhrase !== 'recording.seconds_ago') return secPhrase;
-            return secsAgo + 's ago';
-        }
-        if (diffSec < 3600) {
-            var minsAgo = Math.floor(diffSec / 60);
-            var phrase = (window.BYD && BYD.i18n && BYD.i18n.t)
-                ? BYD.i18n.t('recording.minutes_ago', { n: minsAgo }) : null;
-            if (phrase && phrase !== 'recording.minutes_ago') return phrase;
-            return minsAgo + ' min ago';
-        }
-        if (diffSec < 86400) {
-            var hoursAgo = Math.floor(diffSec / 3600);
-            var hourPhrase = (window.BYD && BYD.i18n && BYD.i18n.t)
-                ? BYD.i18n.t('recording.hours_ago', { n: hoursAgo }) : null;
-            if (hourPhrase && hourPhrase !== 'recording.hours_ago') return hourPhrase;
-            return hoursAgo + 'h ago';
-        }
-        return Math.floor(diffSec / 86400) + 'd ago';
     },
 
     getAvgScore(trip) {

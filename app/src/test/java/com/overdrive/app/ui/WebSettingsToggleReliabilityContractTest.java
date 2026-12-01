@@ -18,7 +18,7 @@ public class WebSettingsToggleReliabilityContractTest {
     public void immediateSavePagesLockUntilHydratedAndSerializeWrites() throws IOException {
         assertPageLock("recording.html", "recording.js?v=codecavailability5-cdrstorage2");
         assertPageLock("road-sense.html", "road-sense.js?v=bsux3");
-        assertPageLock("trips.html", "trips.js?v=routebatch1-calendar1-ratesave2-metrics1");
+        assertPageLock("trips.html", "trips.js?v=routebatch1-calendar1-ratesave2-metrics1-cdrstorage1");
         assertPageLock("abrp.html", "abrp.js?v=toggle3");
         assertPageLock("surveillance.html", "surveillance.js?v=impactdeterrent1-cdrstorage1");
         assertPageLock("byd-cloud.html", "surveillance.js?v=impactdeterrent1-cdrstorage1");
@@ -57,24 +57,6 @@ public class WebSettingsToggleReliabilityContractTest {
         String trips = read("app/src/main/assets/web/shared/trips.js");
         assertOrdered(trips);
         assertTrue(trips.contains("_postJson(url, body)"));
-        assertTrue(trips.contains("_setCdrEnabled(enabled)"));
-        assertTrue(trips.contains("saveCdrConfig()"));
-        assertTrue(trips.contains("_cdrDirty"));
-        assertTrue(trips.contains("_applyCdrConfig(data)"));
-        assertTrue(trips.contains("_cdrReady"));
-        assertTrue(trips.contains("_cdrCleanupPending"));
-        assertTrue(trips.contains("Object.keys(this._cdrDirty).length > 0"));
-        assertTrue(trips.contains("if (!saved) this._cdrReady = false;"));
-        assertTrue(trips.contains("if (data.cleanupEnabled != null)"));
-        assertTrue(trips.contains("!this._hydrated || !this._cdrReady"));
-        assertTrue(trips.contains(
-                "!this._cdrReady || !this.cdrCleanupEnabled"));
-        assertTrue(trips.contains("data.filesDeleted"));
-        assertTrue(!trips.contains("data.deletedCount"));
-        assertTrue(trips.contains(
-                "data.cdrFileCount == null ? '--' : data.cdrFileCount"));
-        assertTrue(trips.contains(
-                "data.totalFilesDeleted == null ? '--' : data.totalFilesDeleted"));
         assertTrue(trips.contains("data.success !== true"));
 
         String surveillance = read("app/src/main/assets/web/shared/surveillance.js");
@@ -101,7 +83,7 @@ public class WebSettingsToggleReliabilityContractTest {
     }
 
     @Test
-    public void factoryDashcamCleanupBelongsToStorageNotRecordingOrSurveillance() throws IOException {
+    public void factoryDashcamCleanupBelongsToStoragePage() throws IOException {
         String recordingHtml = read("app/src/main/assets/web/local/recording.html");
         String recording = read("app/src/main/assets/web/shared/recording.js");
         assertTrue(!recordingHtml.contains("id=\"cdrCleanupCard\""));
@@ -131,6 +113,17 @@ public class WebSettingsToggleReliabilityContractTest {
             assertTrue(!html.contains("SurvSettings.triggerCdrCleanup"));
         }
 
+        String tripsHtml = read("app/src/main/assets/web/local/trips.html");
+        String trips = read("app/src/main/assets/web/shared/trips.js");
+        assertTrue(tripsHtml.contains("href=\"storage.html\" data-tab=\"storage\""));
+        assertTrue(!tripsHtml.contains("id=\"tripCdr"));
+        assertTrue(!tripsHtml.contains("id=\"tripRecover"));
+        assertTrue(!trips.contains("/api/storage/external"));
+        assertTrue(!trips.contains("/api/trips/recover"));
+        assertTrue(!trips.contains("loadCdrInfo"));
+        assertTrue(!trips.contains("_cdrReady"));
+        assertTrue(!trips.contains("recoverTrips()"));
+
         String storageHtml = read("app/src/main/assets/web/local/storage.html");
         String storage = read("app/src/main/assets/web/shared/storage.js");
         assertTrue(storageHtml.contains("id=\"cdrCleanupCard\""));
@@ -159,10 +152,17 @@ public class WebSettingsToggleReliabilityContractTest {
         assertTrue(storage.contains("data.success !== true"));
         assertTrue(storage.contains("if (!await this._confirmCdrCleanup()) return;"));
         assertTrue(storage.contains("if (this._hydrated) return this.loadCdrConfig();"));
+        assertTrue(storage.contains("data.filesDeleted"));
+        assertTrue(!storage.contains("data.deletedCount"));
+        assertTrue(storage.contains("info.cdrFileCount == null ? '--' : info.cdrFileCount"));
+        assertTrue(storage.contains("info.totalDeleted == null ? '--' : info.totalDeleted"));
+        assertTrue(storageHtml.contains("onclick=\"StoragePage.recoverTrips()\""));
+        assertTrue(storage.contains("fetch('/api/trips/recover', { method: 'POST' })"));
+        assertTrue(storage.contains("fetch('/api/trips/recover/status')"));
     }
 
     @Test
-    public void slowCdrStatusDoesNotHoldStorageOrTripsHydration() throws IOException {
+    public void slowCdrStatusDoesNotHoldStorageHydration() throws IOException {
         String storage = read("app/src/main/assets/web/shared/storage.js");
         int start = storage.indexOf("async init() {");
         int end = storage.indexOf("_startPolling() {", start);
@@ -172,10 +172,6 @@ public class WebSettingsToggleReliabilityContractTest {
         int cdrLoad = init.indexOf("if (this._cdrVisible()) this.loadCdrConfig();");
         assertTrue(hydrated >= 0 && cdrLoad > hydrated);
         assertTrue(!init.contains("await this.loadCdrConfig("));
-        assertCdrLoadsAfterHydration(
-                read("app/src/main/assets/web/shared/trips.js"),
-                "_startStorageRefresh()",
-                "this.loadCdrInfo();");
     }
 
     @Test
@@ -226,23 +222,6 @@ public class WebSettingsToggleReliabilityContractTest {
         assertTrue(script.contains("_writeQueue: Promise.resolve()"));
         assertTrue(script.contains("_enqueueWrite(task)"));
         assertTrue(script.contains("this._writeQueue.then(run, run)"));
-    }
-
-    private static void assertCdrLoadsAfterHydration(
-            String script, String initEndNeedle, String cdrLoadNeedle) {
-        int initStart = script.indexOf("async init() {");
-        int initEnd = script.indexOf(initEndNeedle, initStart);
-        assertTrue(initStart >= 0);
-        assertTrue(initEnd > initStart);
-        String init = script.substring(initStart, initEnd);
-
-        assertTrue(!init.contains("await " + cdrLoadNeedle));
-        int hydrated = init.indexOf("this._hydrated = true;");
-        int unlock = init.indexOf("unlockSettingsHydration");
-        int cdrLoad = init.lastIndexOf(cdrLoadNeedle);
-        assertTrue(hydrated >= 0);
-        assertTrue(unlock > hydrated);
-        assertTrue(cdrLoad > unlock);
     }
 
     private static String read(String relativePath) throws IOException {
