@@ -256,9 +256,32 @@
 
     function hasKey(set, s) { return !!set && !!s && set.has(s.id + '|' + s.fp); }
 
-    function sourcesAt(segs, w, blocked) {
+    // The list is sorted by start, not end. A prefix maximum preserves long
+    // clips overlapping shorter ones while letting scans skip expired footage.
+    // Build on data replacement; blocked clips are still checked at lookup time.
+    function segmentEndIndex(segs) {
+        const ends = new Float64Array(segs.length);
+        let max = -Infinity;
+        for (let i = 0; i < segs.length; i++) {
+            if (isPlayable(segs[i])) max = Math.max(max, segs[i].end);
+            ends[i] = max;
+        }
+        return ends;
+    }
+
+    function firstSegmentEndingAfter(ends, wall, padding = 0) {
+        if (!ends || !isNum(wall)) return 0;
+        let lo = 0, hi = ends.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if (ends[mid] + padding > wall) hi = mid; else lo = mid + 1;
+        }
+        return lo;
+    }
+
+    function sourcesAt(segs, w, blocked, ends) {
         const fam = {};
-        for (let i = 0; i < (segs ? segs.length : 0); i++) {
+        for (let i = firstSegmentEndingAfter(ends, w); i < (segs ? segs.length : 0); i++) {
             const s = segs[i];
             if (s.start > w) break;
             if (isPlayable(s) && s.end > w && !hasKey(blocked, s)) fam[familyOf(s)] = true;
@@ -363,9 +386,9 @@
     }
 
     // Where playback lands for wall w: inside playable footage -> w, else the next playable start.
-    function landing(w, segs, blocked) {
+    function landing(w, segs, blocked, ends) {
         let hit = null, blockedSeg = null, next = null;
-        for (let i = 0; i < (segs ? segs.length : 0); i++) {
+        for (let i = firstSegmentEndingAfter(ends, w); i < (segs ? segs.length : 0); i++) {
             const s = segs[i];
             if (!isPlayable(s)) continue;
             if (s.start > w) {
@@ -381,9 +404,9 @@
         return { wall: w, seg: null, blockedSeg: blockedSeg };
     }
 
-    function nextPlayableStart(segs, after, blocked) {
+    function nextPlayableStart(segs, after, blocked, ends) {
         let best = null;
-        for (let i = 0; i < (segs ? segs.length : 0); i++) {
+        for (let i = firstSegmentEndingAfter(ends, after + SEAM_MS); i < (segs ? segs.length : 0); i++) {
             const s = segs[i];
             if (best !== null && s.start >= best) break;
             if (!isPlayable(s) || s.end <= after + SEAM_MS || hasKey(blocked, s)) continue;
@@ -393,8 +416,8 @@
         return best;
     }
 
-    function hasFootage(segs, a, b, blocked) {
-        for (let i = 0; i < (segs ? segs.length : 0); i++) {
+    function hasFootage(segs, a, b, blocked, ends) {
+        for (let i = firstSegmentEndingAfter(ends, a); i < (segs ? segs.length : 0); i++) {
             const s = segs[i];
             if (s.start >= b) break;
             if (isPlayable(s) && s.end > a && !hasKey(blocked, s)) return true;
@@ -428,7 +451,7 @@
     }
 
     // Scrub frame request for wall w: one key per GOP inside the playlist, 1 s buckets elsewhere.
-    function frameTarget(tb, segById, segs, w) {
+    function frameTarget(tb, segById, segs, w, ends) {
         if (tb && tb.n && w >= tb.ws[0] - SEAM_MS && w <= tb.we[tb.n - 1] + SEAM_MS) {
             const r = wallToMedia(tb, w);
             const it = tb.items[tb.itemOf[r.i]];
@@ -440,7 +463,7 @@
                 return { id: it.id, fp: it.fp, at: clamp(Math.round(mid - base), 0, AT_MAX_MS), key: it.key + '|g' + Math.round(tb.ws[r.i]) };
             }
         }
-        const land = landing(w, segs, null);
+        const land = landing(w, segs, null, ends);
         const s = land.seg;
         if (!s || !s.id) return null;
         const x = Math.max(0, land.wall - s.start);
@@ -667,6 +690,7 @@
         this.dataReady = false;
         this.dataFailed = false;
         this.segs = [];
+        this.segEnds = null;
         this.segById = new Map();
         this.busy = [];
         this.blocked = new Map();
@@ -855,6 +879,7 @@
         this.dataReady = false;
         this.dataFailed = false;
         this.segs = [];
+        this.segEnds = null;
         this.segById = new Map();
         this.busy = [];
         this.reloads = [];
@@ -886,7 +911,7 @@
         if (this.gapHold) {
             const g = this.gapHold;
             if (!g.item && !isNum(g.wall) && isNum(g.from)) {
-                const nx = this.dataReady ? nextPlayableStart(this.segs, g.from, this.blocked) : null;
+                const nx = this.dataReady ? nextPlayableStart(this.segs, g.from, this.blocked, this.segEnds) : null;
                 if (nx === null || !this.outer || nx >= this.outer.to) {
                     // Nothing recorded after the hold in this day: stay put, and say so.
                     this.intent = 'pause';
@@ -978,7 +1003,7 @@
         if (!this.scrub) this.beginScrub();
         ms = clamp(ms, this.outer.from, this.outer.to);
         this.scrub.wall = ms;
-        const tgt = frameTarget(this.tb, this.segById, this.segs, ms);
+        const tgt = frameTarget(this.tb, this.segById, this.segs, ms, this.segEnds);
         if (!tgt) return;
         tgt.w = frameWidth(this.el.clientWidth, root.devicePixelRatio || 1);
         tgt.key += '|w' + tgt.w + (isNum(this.strength) ? '|s' + this.strength : '');
@@ -1201,13 +1226,14 @@
         segs.sort(function (a, b) { return a.start - b.start; });
         this.data = json;
         this.segs = segs;
+        this.segEnds = segmentEndIndex(segs);
         this.segById = new Map(segs.map(function (s) { return [s.id, s]; }));
         this.busy = busyIntervals({ marks: json && json.marks, road: json && json.road, segments: segs });
         this.dataReady = true;
         const h = this.gapHold;
         if (h && !h.item && !isNum(h.wall) && isNum(h.from) && this.outer) {
             // The hold came before the clip list: now the next footage is known.
-            const nx = nextPlayableStart(segs, h.from, this.blocked);
+            const nx = nextPlayableStart(segs, h.from, this.blocked, this.segEnds);
             if (nx !== null && nx < this.outer.to) {
                 h.wall = nx;
                 this._emit('gap', { from: h.from, to: nx, user: true });
@@ -1240,7 +1266,7 @@
         let target = this.pendingWall;
         if (target === null) {
             if (!this.dataReady && !this.dataFailed) return;
-            target = this.dataReady ? nextPlayableStart(this.segs, this.outer.from - SEAM_MS - 1, this.blocked) : this.outer.from;
+            target = this.dataReady ? nextPlayableStart(this.segs, this.outer.from - SEAM_MS - 1, this.blocked, this.segEnds) : this.outer.from;
             if (target === null || target >= this.outer.to) { this._setEmpty(); return; }
         }
         this._openWindow(target);
@@ -1258,7 +1284,7 @@
 
     Player.prototype._openWindow = function (wall) {
         if (this.dead || !this.outer) return;
-        const land = this.dataReady ? landing(wall, this.segs, this.blocked) : { wall: wall, blockedSeg: null };
+        const land = this.dataReady ? landing(wall, this.segs, this.blocked, this.segEnds) : { wall: wall, blockedSeg: null };
         this.pendingOverlay = land.blockedSeg && land.blockedSeg.start <= wall ? { seg: land.blockedSeg, wall: wall } : null;
         this.win = playbackWindow(land.wall, this.outer);
         this._openSource(land.wall);
@@ -1567,11 +1593,11 @@
         let next = null;
         if (ur.past) {
             if (!(uw > tb.we[tb.n - 1])) return false;
-            next = this.dataReady ? nextPlayableStart(this.segs, Math.max(uw, tb.we[tb.n - 1]), this.blocked) : null;
+            next = this.dataReady ? nextPlayableStart(this.segs, Math.max(uw, tb.we[tb.n - 1]), this.blocked, this.segEnds) : null;
         } else if (ur.gap) {
             if (tb.items[tb.itemOf[ur.i]].ws - uw < SEAM_MS) return false;
             if (this.dataReady) {
-                const land = landing(uw, this.segs, this.blocked);
+                const land = landing(uw, this.segs, this.blocked, this.segEnds);
                 if (land.blockedSeg && land.blockedSeg.start <= uw) return false;
             }
             next = tb.items[tb.itemOf[ur.i]].ws;
@@ -1609,7 +1635,7 @@
         const r = wallToMedia(tb, ms);
         if (!r) return;
         if (r.past) {
-            const next = this.dataReady ? nextPlayableStart(this.segs, Math.max(ms, tb.we[tb.n - 1]), this.blocked) : null;
+            const next = this.dataReady ? nextPlayableStart(this.segs, Math.max(ms, tb.we[tb.n - 1]), this.blocked, this.segEnds) : null;
             if (user && ms > tb.we[tb.n - 1]) {
                 this._holdInGap(ms, next !== null && next < this.outer.to ? next : null);
                 return;
@@ -1628,7 +1654,7 @@
         }
         const it = tb.items[tb.itemOf[r.i]];
         if (r.gap && this.dataReady) {
-            const land = landing(ms, this.segs, this.blocked);
+            const land = landing(ms, this.segs, this.blocked, this.segEnds);
             if (land.blockedSeg && land.blockedSeg.start <= ms) {
                 this._enterBlocked(this._segItem(land.blockedSeg), ms, it.ws);
                 return;
@@ -1666,8 +1692,8 @@
         if (!this.dataReady) return true;
         const d = slideDir(w, this.win, this.outer);
         const nw = playbackWindow(w, this.outer);
-        if (d === -1 || (d === 2 && w < this.win.from)) return hasFootage(this.segs, nw.from, this.win.from, this.blocked);
-        if (d === 1 || d === 2) return hasFootage(this.segs, this.win.to, nw.to, this.blocked);
+        if (d === -1 || (d === 2 && w < this.win.from)) return hasFootage(this.segs, nw.from, this.win.from, this.blocked, this.segEnds);
+        if (d === 1 || d === 2) return hasFootage(this.segs, this.win.to, nw.to, this.blocked, this.segEnds);
         return false;
     };
 
@@ -1683,14 +1709,14 @@
             // A user seek into a window with no footage at all holds where the user put it. The empty
             // window is dropped, so the next seek or Play opens a fresh one instead of waiting on it.
             this.pendingUser = null;
-            const nx = this.dataReady ? nextPlayableStart(this.segs, u.wall, this.blocked) : null;
+            const nx = this.dataReady ? nextPlayableStart(this.segs, u.wall, this.blocked, this.segEnds) : null;
             this._closeSource();
             this.win = null;
             this.tb = null;
             this._holdInGap(u.wall, nx !== null && nx < this.outer.to ? nx : null);
             return;
         }
-        const next = this.dataReady ? nextPlayableStart(this.segs, lastWall, this.blocked) : null;
+        const next = this.dataReady ? nextPlayableStart(this.segs, lastWall, this.blocked, this.segEnds) : null;
         if (next !== null && next < this.outer.to) {
             if (!emptyPlaylist && !this.continueNext && next - lastWall > SEAM_MS) {
                 this.video.pause();
@@ -2092,7 +2118,7 @@
         }
         const after = isNum(it.we) ? it.we : (tb && tb.n ? tb.we[tb.n - 1] : null);
         if (after === null || !this.dataReady) return null;
-        const next = nextPlayableStart(this.segs, after, this.blocked);
+        const next = nextPlayableStart(this.segs, after, this.blocked, this.segEnds);
         return next !== null && next < this.outer.to ? next : null;
     };
 
@@ -2273,7 +2299,7 @@
         if (!force && now - this.sourcesAt < SOURCES_INTERVAL_MS) return;
         this.sourcesAt = now;
         const w = this._currentWall();
-        const families = this.dataReady && isNum(w) ? sourcesAt(this.segs, w, this.blocked) : [];
+        const families = this.dataReady && isNum(w) ? sourcesAt(this.segs, w, this.blocked, this.segEnds) : [];
         const it = this.curItem;
         const active = it && it.type ? familyOf(it.seg || { type: it.type }) : null;
         const offer = families.length > 1 ? this._dvOffer(w) : null;
@@ -2873,7 +2899,7 @@
         // The playing grid item counts across its own seams (index end and playlist end may differ slightly).
         const cur = ci && ci.seg && familyOf(ci.seg) === MOSAIC && mosaicRank(ci.seg) < 3 && isPlayable(ci.seg) && ci.ws - DV_SEAM_MS <= w && w < ci.we + DV_SEAM_MS ? ci.seg : null;
         let m = cur, o = null;
-        for (let i = 0; i < segs.length; i++) {
+        for (let i = firstSegmentEndingAfter(this.segEnds, w, DV_SEAM_MS); i < segs.length; i++) {
             const s = segs[i];
             if (s.start > w + DV_SEAM_MS) break;
             if (!isPlayable(s) || hasKey(this.blocked, s)) continue;
@@ -3239,7 +3265,7 @@
 
     Player.prototype._dvOemAt = function (w) {
         const segs = this.segs;
-        for (let i = 0; i < segs.length; i++) {
+        for (let i = firstSegmentEndingAfter(this.segEnds, w); i < segs.length; i++) {
             const s = segs[i];
             if (s.start > w) break;
             if (familyOf(s) === OEM && isPlayable(s) && s.end > w && !hasKey(this.blocked, s)) return true;
@@ -3631,6 +3657,7 @@
             parseIsoMs: parseIsoMs, parsePlaylist: parsePlaylist, buildTable: buildTable, idFromUrl: idFromUrl,
             skimOfUrl: skimOfUrl, fragIndexAtMedia: fragIndexAtMedia, itemAtMedia: itemAtMedia,
             mediaToWall: mediaToWall, wallToMedia: wallToMedia, familyOf: familyOf, isPlayable: isPlayable,
+            segmentEndIndex: segmentEndIndex, firstSegmentEndingAfter: firstSegmentEndingAfter,
             sourcesAt: sourcesAt, mergeIntervals: mergeIntervals, busyIntervals: busyIntervals, inIntervals: inIntervals,
             newQuietState: newQuietState, skipQuietStep: skipQuietStep, playbackWindow: playbackWindow, slideDir: slideDir,
             landing: landing, nextPlayableStart: nextPlayableStart, hasFootage: hasFootage, timelineUrl: timelineUrl,

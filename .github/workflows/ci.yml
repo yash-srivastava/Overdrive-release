@@ -50,6 +50,8 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: '26.13.1'
+      - name: Timeline segment index
+        run: node app/src/test/js/timeline_segment_index_harness.js
       - name: Vehicle canvas lifecycle
         run: node tools/test-vehicle-canvas-lifecycle.js
       - name: Vehicle immersive lifecycle
