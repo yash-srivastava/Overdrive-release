@@ -998,7 +998,9 @@ final class VoiceEngine implements PcmSink {
 
     private void loadModels() {
         VoiceAssistantConfig c = config;
-        if (WakeWordDetector.isModelPresent(app, WakeWordDetector.DEFAULT_ASSET_BASE)) {
+        if (!c.wakeWord) {
+            Log.i(TAG, "Wake word off in the settings: push-to-talk only");
+        } else if (WakeWordDetector.isModelPresent(app, WakeWordDetector.DEFAULT_ASSET_BASE)) {
             try {
                 wake = WakeWordDetector.load(app, WakeWordDetector.DEFAULT_ASSET_BASE);
                 wake.setSensitivity(c.sensitivity);
@@ -1121,6 +1123,28 @@ final class VoiceEngine implements PcmSink {
     }
 
     private void applyConfig(VoiceAssistantConfig cfg) {
+        boolean turnedOn = false;
+        if (!cfg.wakeWord && wake != null) {
+            // Wake word switched off: stop listening; a key still starts a turn (push-to-talk).
+            Log.i(TAG, "Wake word off in the settings: push-to-talk only");
+            wake.close();
+            wake = null;
+            wakeLoaded = false;
+            if (phase == ARMED && !wantsCapture) captureOff();
+            host.onStatus("push_to_talk", null);
+        } else if (cfg.wakeWord && wake == null
+                && WakeWordDetector.isModelPresent(app, WakeWordDetector.DEFAULT_ASSET_BASE)) {
+            turnedOn = true;
+            try {
+                wake = WakeWordDetector.load(app, WakeWordDetector.DEFAULT_ASSET_BASE);
+                nearMiss.setFloor(wake.toModel(WakeNearMiss.FLOOR));
+                wakeLoaded = true;
+                Log.i(TAG, "Wake word on in the settings: listening");
+            } catch (Throwable t) {
+                Log.w(TAG, "Wake model failed to load: " + t.getMessage());
+                wake = null;
+            }
+        }
         if (wake != null) wake.setSensitivity(cfg.sensitivity);
         if (cfg.usesLocal() || wake != null) {
             loadSpotter();
@@ -1130,6 +1154,18 @@ final class VoiceEngine implements PcmSink {
             spotterTried = false;
         }
         applyPersonalWake(cfg);
+        if (turnedOn && wake != null) {
+            if (spotter == null) {
+                // Same rule as at start: the first stage alone wakes on ordinary speech.
+                Log.w(TAG, "Wake verifier unavailable; wake word stays off");
+                wake.close();
+                wake = null;
+                wakeLoaded = false;
+            } else {
+                captureOn();
+                host.onStatus("listening", null);
+            }
+        }
     }
 
     /** The enrolled lines whose every token this model knows, and the enrolled stage-1 cutoff. */
