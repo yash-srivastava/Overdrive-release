@@ -392,6 +392,7 @@ class RecordingsFragment : Fragment() {
         warmingRetryRunnable = null
         libraryFragment?.apply {
             onPlayRecording = null
+            onShowInTimeline = null
             onListChanged = null
             onContentChanged = null
             onClearAllFiltersRequested = null
@@ -435,6 +436,12 @@ class RecordingsFragment : Fragment() {
             { recording -> showInlinePreview(recording) }
         } else {
             null
+        }
+        // Landscape has the preview pane's "Show in timeline" button; portrait gets it in the row menu.
+        lib.onShowInTimeline = if (isLandscape) {
+            null
+        } else {
+            { recording -> view?.let { showInTimeline(it, recording) } }
         }
         lib.onListChanged = { list ->
             currentPlaylist = list
@@ -2153,12 +2160,7 @@ class RecordingsFragment : Fragment() {
         }
         root.findViewById<View>(R.id.btnPreviewShowInTimeline)?.setOnClickListener {
             val recording = selectedInlineRecording ?: return@setOnClickListener
-            val at = TimelineLinks.timeFromFilename(recording.file.name) ?: recording.timestamp
-            // Only the List/Timeline toggle sets the default view; this is a one-off jump.
-            suppressViewToggle = true
-            toggle.check(R.id.btnViewTimeline)
-            suppressViewToggle = false
-            enterTimelineMode(root, at, true)
+            showInTimeline(root, recording)
         }
         updateTimelineDatePill(root, if (timelineDayMs > 0L) timelineDayMs else System.currentTimeMillis())
         if (!timelineMode) return
@@ -2185,6 +2187,18 @@ class RecordingsFragment : Fragment() {
             timelineDayMs = day
             view?.let { updateTimelineDatePill(it, day) }
         }
+    }
+
+    /** Opens the timeline at [recording]'s start and plays it: a one-off jump from the List. */
+    private fun showInTimeline(root: View, recording: RecordingFile) {
+        val at = TimelineLinks.timeFromFilename(recording.file.name) ?: recording.timestamp
+        // Only the List/Timeline toggle sets the default view.
+        root.findViewById<MaterialButtonToggleGroup>(R.id.recViewToggle)?.let { toggle ->
+            suppressViewToggle = true
+            toggle.check(R.id.btnViewTimeline)
+            suppressViewToggle = false
+        }
+        enterTimelineMode(root, at, true)
     }
 
     /** Stops inline playback first so nothing keeps playing behind the timeline. */
