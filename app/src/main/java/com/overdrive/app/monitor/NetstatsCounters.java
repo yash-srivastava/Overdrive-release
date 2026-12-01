@@ -7,7 +7,7 @@ import java.io.IOException;
 final class NetstatsCounters {
     private NetstatsCounters() {}
 
-    /** Return {wifi, mobile, other, app, system}, or null if UID stats are absent.
+    /** Return {wifi, mobile, other, app, system}, or null if UID stats are absent or overflow.
      * The caller owns the reader; an I/O failure must not publish partial totals. */
     static long[] read(BufferedReader reader, int appUid, int shellUid) throws IOException {
         long wifi = 0, mobile = 0, other = 0, app = 0, system = 0;
@@ -46,7 +46,13 @@ final class NetstatsCounters {
             if (blockMatches && line.startsWith("st=")) {
                 long rb = parseLongAfter(line, "rb=");
                 long tb = parseLongAfter(line, "tb=");
+                if (rb < 0 || tb < 0 || rb > Long.MAX_VALUE - tb) return null;
                 long bytes = rb + tb;
+                long transportTotal = blockTransport == 1 ? wifi : blockTransport == 2 ? mobile : other;
+                long uidTotal = blockIsApp ? app : system;
+                if (transportTotal > Long.MAX_VALUE - bytes || uidTotal > Long.MAX_VALUE - bytes) {
+                    return null;
+                }
                 if (blockTransport == 1) wifi += bytes;
                 else if (blockTransport == 2) mobile += bytes;
                 else other += bytes;

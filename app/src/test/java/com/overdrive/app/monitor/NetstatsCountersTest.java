@@ -89,4 +89,14 @@ public class NetstatsCountersTest {
             }
         }
     }
+    @Test public void rejectsNegativeBucketsAndOverflowInsteadOfPublishingPartialTotals() throws Exception {
+        String header = "UID stats:\n  ident=[{type=WIFI}] uid=2000 tag=0x0\n";
+        assertNull(read(header + "    st=1 rb=-1 tb=8\n", APP_UID));
+        assertNull(read(header + "    st=1 rb=9223372036854775807 tb=1\n", APP_UID));
+        String max = header + "    st=1 rb=9223372036854775807 tb=0\n";
+        assertArrayEquals(new long[]{Long.MAX_VALUE, 0, 0, 0, Long.MAX_VALUE}, read(max, APP_UID));
+        assertNull(read(max + "    st=2 rb=0 tb=1\n", APP_UID));
+        assertNull(read(max + "  ident=[{type=MOBILE}] uid=2000 tag=0x0\n    st=1 rb=1 tb=0\n", APP_UID));
+        assertNull(read(max + "  ident=[{type=WIFI}] uid=10234 tag=0x0\n    st=1 rb=1 tb=0\n", APP_UID));
+    }
 }
