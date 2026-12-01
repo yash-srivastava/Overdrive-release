@@ -996,7 +996,10 @@ public class HttpServer {
             // The app taking the device secret, or asking for a new one: a session, from this head unit only.
             boolean secretRequest = pathOnly.equals("/api/auth/handoff") || pathOnly.equals("/api/auth/regenerate");
             // Signed-in browsers: a real session, and changes only from this site's own pages.
-            boolean sessionsRequest = pathOnly.equals("/api/auth/sessions") || pathOnly.startsWith("/api/auth/sessions/");
+            boolean sessionsRequest = pathOnly.equals("/api/auth/sessions") || pathOnly.startsWith("/api/auth/sessions/")
+                    // #1483: managing Shortcut tokens needs a real browser session too.
+                    || pathOnly.equals("/api/auth/shortcut-tokens")
+                    || pathOnly.startsWith("/api/auth/shortcut-tokens/");
             if (sessionsRequest && !method.equals("GET") && !method.equals("OPTIONS")
                     && !GenAiRequestSecurity.isAllowedOrigin(originHeader, hostHeader, forwardedHostHeader)) {
                 HttpResponse.sendError(out, 403, "Forbidden origin");
@@ -1067,14 +1070,17 @@ public class HttpServer {
                     || pathOnly.equals("/factory-dvr.html")
                     || pathOnly.equals("/api/factory-dvr")
                     || pathOnly.startsWith("/api/factory-dvr/");
-            boolean authenticated = remoteDevRequest || genAiRequest || wireGuardRequest || remoteAccessRequest
+            // #1483: an iPhone Shortcut token authorizes only the exact climate routes.
+            boolean shortcutAuthorized = AuthMiddleware.isShortcutAuthorized(method, pathOnly, authHeader);
+            boolean authenticated = shortcutAuthorized || (remoteDevRequest || genAiRequest || wireGuardRequest
+                    || remoteAccessRequest
                     || widgetWriteRequest || dashboardBuilderRequest || briefingRequest || secretRequest || sessionsRequest
                     || factoryDvrRequest || rangeCalibrationWrite || serviceModeRequest || storageFormatApi
                     || adasCaptureWrite
                 ? AuthMiddleware.checkJwtOnly(path, cookieHeader, authHeader, out)
                 : AuthMiddleware.checkAuth(path, cookieHeader, authHeader, out,
                     client.getRemoteSocketAddress(), hasTunnelHeaders,
-                    originHeader, client.getLocalPort(), hostHeader);
+                    originHeader, client.getLocalPort(), hostHeader));
             if (!authenticated) {
                 client.close();
                 return;
@@ -1597,6 +1603,10 @@ public class HttpServer {
         }
         if (path.equals("/api/auth/handoff") || path.equals("/api/auth/regenerate")) {
             AuthApiHandler.handleSecret(method, path, isLocalSessionCaller(), out);
+            return true;
+        }
+        if (path.equals("/api/auth/shortcut-tokens") || path.startsWith("/api/auth/shortcut-tokens/")) {
+            AuthApiHandler.handleShortcutTokens(method, path, body, out);
             return true;
         }
         if (path.equals("/api/auth/sessions") || path.startsWith("/api/auth/sessions/")) {

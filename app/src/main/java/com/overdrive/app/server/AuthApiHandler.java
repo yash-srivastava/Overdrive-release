@@ -186,6 +186,64 @@ public class AuthApiHandler {
     }
 
     /**
+     * Shortcut tokens (#1483): GET /api/auth/shortcut-tokens (never the token values),
+     * POST /api/auth/shortcut-tokens {label} (returns the token once), POST
+     * /api/auth/shortcut-tokens/revoke {id}. HttpServer requires a real browser session (no
+     * loopback fallback); creating and revoking also ask for the Face ID / fingerprint step-up
+     * when that lock is on.
+     */
+    static void handleShortcutTokens(String method, String path, String body, OutputStream out)
+            throws Exception {
+        if (path.equals("/api/auth/shortcut-tokens") && "GET".equals(method)) {
+            HttpResponse.sendJsonNoCors(out, new JSONObject()
+                    .put("success", true)
+                    .put("tokens", AuthManager.listShortcutTokens()).toString());
+            return;
+        }
+        if (path.equals("/api/auth/shortcut-tokens") && "POST".equals(method)) {
+            if (!StepUpGate.requireWhenEnabled("shortcut", "Create a Shortcut token", out)) return;
+            String label = "";
+            try {
+                label = new JSONObject(body == null ? "" : body).optString("label", "");
+            } catch (Exception ignored) {}
+            String token = AuthManager.generateShortcutToken(label.isEmpty() ? "iPhone Shortcut" : label);
+            if (token == null) {
+                HttpResponse.sendJsonNoCors(out, 409, new JSONObject().put("success", false)
+                        .put("error", Messages.get("errors.shortcut_token_unavailable")).toString());
+                return;
+            }
+            log("Created a Shortcut token (climate)");
+            // The base URL is the one the user opens the dashboard on; the page adds it.
+            JSONObject recipe = new JSONObject()
+                    .put("method", "POST")
+                    .put("path", "/api/vehicle/climate-preset")
+                    .put("header", "Authorization")
+                    .put("headerValue", "Bearer " + token)
+                    .put("body", new JSONObject().put("temp", 21).put("durationMinutes", 15)
+                            .put("driverHeat", "keep"));
+            HttpResponse.sendJsonNoCors(out, new JSONObject()
+                    .put("success", true)
+                    .put("token", token)
+                    .put("recipe", recipe)
+                    .put("tokens", AuthManager.listShortcutTokens()).toString());
+            return;
+        }
+        if (path.equals("/api/auth/shortcut-tokens/revoke") && "POST".equals(method)) {
+            if (!StepUpGate.requireWhenEnabled("shortcut", "Revoke a Shortcut token", out)) return;
+            String id = "";
+            try {
+                id = new JSONObject(body == null ? "" : body).optString("id", "");
+            } catch (Exception ignored) {}
+            boolean ok = com.overdrive.app.auth.ShortcutTokens.revoke(id);
+            if (ok) log("Revoked a Shortcut token");
+            HttpResponse.sendJsonNoCors(out, ok ? 200 : 404, new JSONObject()
+                    .put("success", ok).put("tokens", AuthManager.listShortcutTokens()).toString());
+            return;
+        }
+        HttpResponse.sendJsonNoCors(out, 404, "{\"success\":false,\"error\":\"Not found\"}");
+    }
+
+    /**
      * Signed-in browsers: GET /api/auth/sessions, POST /api/auth/sessions/revoke {id},
      * POST /api/auth/sessions/revoke-others. The caller holds a valid JWT (checked by HttpServer).
      */

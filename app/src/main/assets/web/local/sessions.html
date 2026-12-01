@@ -74,6 +74,49 @@
                         </div>
                     </div>
                 </div>
+
+                <!-- #1483: tokens an iPhone Shortcut uses to start the climate in one tap. -->
+                <div class="card">
+                    <div class="card-header">
+                        <div class="card-title">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><line x1="11" y1="18" x2="13" y2="18"/></svg>
+                            <span data-i18n="shortcuts.title">Shortcut tokens</span>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div class="setting-desc" data-i18n="shortcuts.subtitle">A token lets an iPhone Shortcut start your car's climate in one tap, without signing in. It works only for starting and stopping the climate.</div>
+                        <div class="setting-desc ss-note" data-i18n="shortcuts.warning">Anyone with this token can start your car's climate. Revoke it if your phone is lost. If the Face ID / fingerprint lock is on for switching the car on, a Shortcut can't answer it, so climate start from a Shortcut is refused while that lock is on.</div>
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <input type="text" id="shortcutLabel" class="form-input" maxlength="48" autocomplete="off" placeholder="iPhone Shortcut" style="width:100%;">
+                            </div>
+                            <div class="setting-control">
+                                <button class="btn btn-secondary" id="shortcutCreateBtn" type="button" data-i18n="shortcuts.create">Create token</button>
+                            </div>
+                        </div>
+                        <div id="shortcutCreated" hidden>
+                            <div class="setting-desc ss-note" data-i18n="shortcuts.shown_once">Copy it now: the token is shown only once.</div>
+                            <input type="text" id="shortcutToken" class="form-input" readonly style="width:100%;font-family:monospace;">
+                            <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">
+                                <button class="btn btn-secondary" id="shortcutCopyBtn" type="button" data-i18n="shortcuts.copy">Copy token</button>
+                                <button class="btn btn-secondary" id="shortcutDoneBtn" type="button" data-i18n="shortcuts.done">Done</button>
+                            </div>
+                            <div class="setting-name" style="margin-top:12px;" data-i18n="shortcuts.recipe_title">Set up the iPhone Shortcut</div>
+                            <ol class="setting-desc" style="padding-left:18px;">
+                                <li data-i18n="shortcuts.step1">In Shortcuts, create a new shortcut and add the action "Get Contents of URL".</li>
+                                <li><span data-i18n="shortcuts.step2">URL:</span> <code id="shortcutUrl"></code></li>
+                                <li data-i18n="shortcuts.step3">Tap Show More. Method: POST. Add a header with the line below (Key: Authorization, Value: Bearer + token).</li>
+                                <li><code id="shortcutHeader" style="word-break:break-all;"></code></li>
+                                <li data-i18n="shortcuts.step4">Request Body: JSON, with these fields (temp 17-31 °C, durationMinutes 10/15/20/25/30, driverHeat keep/off/low/high):</li>
+                                <li><pre id="shortcutBody" style="white-space:pre-wrap;margin:0;"></pre></li>
+                                <li data-i18n="shortcuts.step5">Optionally add "Show Result", then add the shortcut to your Home Screen.</li>
+                            </ol>
+                        </div>
+                        <div id="shortcutList"></div>
+                        <div class="setting-desc ss-empty" id="shortcutEmpty" style="display:none" data-i18n="shortcuts.empty">No Shortcut tokens.</div>
+                        <div class="setting-desc ss-empty" id="shortcutLoadError" style="display:none" data-i18n="shortcuts.load_failed">Couldn't load the tokens.</div>
+                    </div>
+                </div>
             </div>
         </main>
     </div>
@@ -83,6 +126,7 @@
     <script src="../shared/core.js?v=31"></script>
     <script src="../shared/update-flow.js?v=7"></script>
     <script src="../shared/sessions.js?v=2"></script>
+    <script src="../shared/shortcut-tokens.js?v=1"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
@@ -93,9 +137,13 @@
                 BYD.i18n.init().then(function () {
                     BYD.core.init();
                     BYD.sessions.refresh();
+                    BYD.shortcutTokens.refresh();
                 });
             }
             document.getElementById('signOutOthersBtn').addEventListener('click', function () { BYD.sessions.signOutOthers(); });
+            document.getElementById('shortcutCreateBtn').addEventListener('click', function () { BYD.shortcutTokens.create(); });
+            document.getElementById('shortcutCopyBtn').addEventListener('click', function () { BYD.shortcutTokens.copyToken(); });
+            document.getElementById('shortcutDoneBtn').addEventListener('click', function () { BYD.shortcutTokens.hideCreated(); });
             document.addEventListener('visibilitychange', function () { if (!document.hidden) BYD.sessions.refresh(); });
         });
     </script>

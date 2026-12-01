@@ -218,6 +218,40 @@ public class AuthMiddleware {
     }
 
     /**
+     * Shortcut tokens (#1483): the only requests a {@code typ "SCT"} bearer may authorize. Exact
+     * method + path, scope "climate". Anything else carrying one falls through to the normal check,
+     * where {@link AuthManager#validateJwt} refuses its type.
+     */
+    static final java.util.Set<String> SHORTCUT_CLIMATE_ROUTES = java.util.Collections.unmodifiableSet(
+            new HashSet<>(Arrays.asList(
+                    "POST /api/vehicle/climate-preset",
+                    "POST /api/vehicle/climate")));
+
+    /** Whether the route is on the climate Shortcut allowlist (pure; unit-tested). */
+    static boolean isShortcutClimateRoute(String method, String pathOnly) {
+        return method != null && pathOnly != null
+                && SHORTCUT_CLIMATE_ROUTES.contains(method + " " + pathOnly);
+    }
+
+    /**
+     * True when the request is an allowlisted climate route carrying a live, unrevoked Shortcut
+     * token in {@code Authorization: Bearer}. Cookies never carry one. The token is never logged.
+     */
+    public static boolean isShortcutAuthorized(String method, String pathOnly, String authHeader) {
+        if (!isShortcutClimateRoute(method, pathOnly)) return false;
+        if (authHeader == null || !authHeader.startsWith("Bearer ")) return false;
+        String token = authHeader.substring(7).trim();
+        if (!com.overdrive.app.auth.ShortcutTokenCodec.TYP.equals(
+                com.overdrive.app.auth.ShortcutTokenCodec.typOf(token))) {
+            return false;
+        }
+        boolean ok = AuthManager.validateShortcutToken(token,
+                com.overdrive.app.auth.ShortcutTokenCodec.SCOPE_CLIMATE);
+        if (!ok) log("Shortcut token refused for " + method + " " + pathOnly);
+        return ok;
+    }
+
+    /**
      * Require a valid JWT with no public-path or loopback fallback.
      * Use this for sensitive surfaces where same-device shell access must not
      * silently become browser control.
