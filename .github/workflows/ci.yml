@@ -64,6 +64,8 @@ jobs:
         run: node tools/tests/vehicle-state-hydration/run.cjs
       - name: Climate preset editing
         run: node tools/tests/climate-preset-edit/run.cjs
+      - name: Trips metrics rendering and request ordering
+        run: node app/src/test/js/trips_metrics_harness.js
 
   build:
     name: OSS build

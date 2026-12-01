@@ -2590,29 +2590,21 @@ const TRIPS = {
 
     async loadSummary(days) {
         const d = days == null ? 7 : days;
-        const request = this._beginSummaryRequest(this._daysSummaryKey(d), true);
-        try {
-            const url = '/api/trips/summary?days=' + d;
-            const resp = request.controller
-                ? await fetch(url, { signal: request.controller.signal })
-                : await fetch(url);
-            const data = await resp.json();
-            if (!this._isCurrentSummaryRequest(request)) return;
-            this._applySummaryPayload(data, request);
-        } catch (e) {
-            if (!this._isCurrentSummaryRequest(request) || this._isAbortError(e)) return;
-            console.warn('[Trips] Summary load failed:', e);
-        } finally {
-            this._finishSummaryRequest(request);
-        }
+        return this._loadSummary(this._daysSummaryKey(d), '/api/trips/summary?days=' + d,
+            '[Trips] Summary load failed:');
     },
 
     // Exact totals for the picked From → To range (the response's `period`).
     async loadSummaryRange(fromMs, toMs) {
-        const request = this._beginSummaryRequest(this._rangeListKey(fromMs, toMs), true);
+        let url = '/api/trips/summary?from=' + fromMs;
+        if (toMs != null) url += '&to=' + toMs;
+        return this._loadSummary(this._rangeListKey(fromMs, toMs), url,
+            '[Trips] Range summary load failed:');
+    },
+
+    async _loadSummary(key, url, errorMessage) {
+        const request = this._beginSummaryRequest(key, true);
         try {
-            let url = '/api/trips/summary?from=' + fromMs;
-            if (toMs != null) url += '&to=' + toMs;
             const resp = request.controller
                 ? await fetch(url, { signal: request.controller.signal })
                 : await fetch(url);
@@ -2621,7 +2613,7 @@ const TRIPS = {
             this._applySummaryPayload(data, request);
         } catch (e) {
             if (!this._isCurrentSummaryRequest(request) || this._isAbortError(e)) return;
-            console.warn('[Trips] Range summary load failed:', e);
+            console.warn(errorMessage, e);
         } finally {
             this._finishSummaryRequest(request);
         }
@@ -2647,41 +2639,37 @@ const TRIPS = {
         if (!data || !Array.isArray(data.summary)) return false;
         this._lastSummaryPayload = data;
         if (data.summary.length === 0) {
-            this.setEl('summaryTrips', 0);
-            this.setEl('summaryDistance', '0.0');
-            this.setEl('summaryTime', '0.0');
-            this.setEl('summaryEfficiency', '--');
-            // Clear the energy/cost half of the card too. Writing only the four
-            // fields above left the previous window's numbers on screen, so
-            // narrowing the range to one with no trips showed "0 trips / 0.0 km"
-            // beside a stale "47.2 kWh / $6.80".
-            this.setEl('summaryEnergy', '--');
-            this.setEl('summaryConsumption', '--');
-            this.setEl('summaryEfficiency2', '--');
-            this.setEl('summaryCost', '--');
-            const emptyFuelTile = document.getElementById('summaryFuelTile');
-            if (emptyFuelTile) emptyFuelTile.style.display = 'none';
+            this._renderEmptySummary('0.0');
             return true;
         }
         const s = data.summary[0];
-        this.setEl('summaryTrips', s.tripCount || s.trip_count || 0);
-        this.setEl('summaryDistance', BYD.units.distVal(s.totalDistanceKm || s.total_distance_km || 0).toFixed(1));
-        this.setEl('summaryTime', ((s.totalDurationSeconds || s.total_duration_seconds || 0) / 3600).toFixed(1));
-        // Compute overall from 5 sub-scores (matching backend integer division)
+        // Overall from five sub-scores (matching backend integer division).
         const sA = s.avgAnticipation || s.avg_anticipation || 0;
         const sS = s.avgSmoothness || s.avg_smoothness || 0;
         const sSD = s.avgSpeedDiscipline || s.avg_speed_discipline || 0;
         const sE = s.avgEfficiencyScore || s.avg_efficiency_score || 0;
         const sC = s.avgConsistency || s.avg_consistency || 0;
-        this.setEl('summaryEfficiency', Math.floor((sA + sS + sSD + sE + sC) / 5));
+        this._renderSummaryCore(s.tripCount || s.trip_count || 0,
+            BYD.units.distVal(s.totalDistanceKm || s.total_distance_km || 0).toFixed(1),
+            ((s.totalDurationSeconds || s.total_duration_seconds || 0) / 3600).toFixed(1),
+            Math.floor((sA + sS + sSD + sE + sC) / 5));
         return true;
     },
 
+    _renderSummaryCore(count, distance, hours, score) {
+        this.setEl('summaryTrips', count);
+        this.setEl('summaryDistance', distance);
+        this.setEl('summaryTime', hours);
+        this.setEl('summaryEfficiency', score);
+    },
+
     _resetCoreSummary() {
-        this.setEl('summaryTrips', '--');
-        this.setEl('summaryDistance', '--');
-        this.setEl('summaryTime', '--');
-        this.setEl('summaryEfficiency', '--');
+        this._renderSummaryCore('--', '--', '--', '--');
+    },
+
+    _renderEmptySummary(distanceAndHours) {
+        this._renderSummaryCore(0, distanceAndHours, distanceAndHours, '--');
+        this._renderSummaryMetrics(0, 0, 0, 0, 0, false);
     },
 
     // ==================== CLIENT-SIDE SUMMARY ====================
@@ -2698,18 +2686,7 @@ const TRIPS = {
         // that early-returned before still behave the same (they never reached
         // here with an empty list mid-session).
         if (!trips || trips.length === 0) {
-            if (this.rangeFromMs != null) {
-                this.setEl('summaryTrips', 0);
-                this.setEl('summaryDistance', '--');
-                this.setEl('summaryTime', '--');
-                this.setEl('summaryEfficiency', '--');
-                this.setEl('summaryEnergy', '--');
-                this.setEl('summaryConsumption', '--');
-                this.setEl('summaryEfficiency2', '--');
-                this.setEl('summaryCost', '--');
-                const fuelTile = document.getElementById('summaryFuelTile');
-                if (fuelTile) fuelTile.style.display = 'none';
-            }
+            if (this.rangeFromMs != null) this._renderEmptySummary('--');
             return;
         }
 
@@ -2720,7 +2697,6 @@ const TRIPS = {
         // and a flag tracking whether any trip in scope was PHEV (gates the
         // tile visibility — BEV-only windows hide it entirely).
         let totalLitres = 0;
-        let totalFuelCost = 0;
         let anyPhev = false;
         trips.forEach(t => {
             totalDist += t.distanceKm || t.distance_km || 0;
@@ -2754,86 +2730,31 @@ const TRIPS = {
             // aggregation is a pure sum — no live config dependency.
             if (t.isPhev || t.is_phev) anyPhev = true;
             totalLitres += t.litresUsed || t.litres_used || 0;
-            totalFuelCost += t.fuelCost || t.fuel_cost || 0;
         });
 
         // Preset-day core totals come from /api/trips/summary and represent the
         // complete server-side period. Only a custom range is client-owned;
         // otherwise pagination would replace full totals with the loaded subset.
         if (this.rangeFromMs != null) {
-            this.setEl('summaryTrips', trips.length);
-            this.setEl('summaryDistance', BYD.units.distVal(totalDist).toFixed(1));
-            this.setEl('summaryTime', (totalDur / 3600).toFixed(1));
-            this.setEl('summaryEfficiency', scoreCount > 0 ? Math.floor(scoreSum / scoreCount) : '--');
+            this._renderSummaryCore(trips.length, BYD.units.distVal(totalDist).toFixed(1),
+                (totalDur / 3600).toFixed(1), scoreCount > 0 ? Math.floor(scoreSum / scoreCount) : '--');
         }
-        this.setEl('summaryEnergy', totalEnergy > 0 ? totalEnergy.toFixed(1) : '--');
-
-        // Average consumption: kWh/100km or kWh/100mi (works for BEV and PHEV)
-        // Prefer direct kWh measurement, fall back to SOC-based estimate.
-        if (totalDist > 0.5) {
-            if (totalEnergy > 0) {
-                const kwhPer100km = (totalEnergy / totalDist) * 100;
-                this.setEl('summaryConsumption', BYD.units.per100Val(kwhPer100km).toFixed(1));
-            } else if (totalSocDelta > 0) {
-                const socPer100km = (totalSocDelta / totalDist) * 100;
-                this.setEl('summaryConsumption', BYD.units.per100Val(socPer100km).toFixed(1) + '%');
-            } else {
-                this.setEl('summaryConsumption', '--');
-            }
-        } else {
-            this.setEl('summaryConsumption', '--');
-        }
-
-        // Distance-per-energy efficiency: km/kWh (or mi/kWh). The intuitive
-        // "how far per unit of energy" metric — only meaningful with measured
-        // kWh, so no SoC fallback (that lives in the consumption tile above).
-        if (totalDist > 0.5 && totalEnergy > 0) {
-            const kmPerKwh = totalDist / totalEnergy;
-            this.setEl('summaryEfficiency2', BYD.units.effVal(kmPerKwh).toFixed(1));
-        } else {
-            this.setEl('summaryEfficiency2', '--');
-        }
-
-        if (totalCost > 0) {
-            this.setEl('summaryCost', (this.currency || '$') + totalCost.toFixed(1));
-        } else if (totalEnergy > 0 && this.electricityRate > 0) {
-            const computed = totalEnergy * this.electricityRate;
-            this.setEl('summaryCost', (this.currency || '$') + computed.toFixed(1));
-        } else {
-            this.setEl('summaryCost', '--');
-        }
-
-        // Petrol roll-up — visible only when at least one PHEV trip is in
-        // scope. Shows aggregate litres (or gallons in user's chosen unit)
-        // with a sub-line of total petrol cost when known.
-        var fuelTile = document.getElementById('summaryFuelTile');
-        if (fuelTile) {
-            if (anyPhev && totalLitres > 0) {
-                var label;
-                if (this.fuelUnit === 'gal') {
-                    label = (totalLitres / this.LITRES_PER_GAL).toFixed(1) + ' gal';
-                } else {
-                    label = totalLitres.toFixed(1) + ' L';
-                }
-                this.setEl('summaryFuel', label);
-                fuelTile.style.display = '';
-            } else {
-                fuelTile.style.display = 'none';
-            }
-        }
+        this._renderSummaryMetrics(totalDist, totalEnergy, totalSocDelta, totalCost, totalLitres, anyPhev);
     },
 
-    // Fill every period-summary tile from the daemon's totals for the listed window.
+    // Daemon totals cover the whole listed window, not just loaded pages.
     _renderPeriodTotals(p) {
         const dist = Number(p.totalDistanceKm) || 0;
-        const energy = Number(p.totalEnergyKwh) || 0;
-        const socDelta = Number(p.totalSocDelta) || 0;
-        const cost = Number(p.totalCost) || 0;
-        const litres = Number(p.totalLitres) || 0;
-        this.setEl('summaryTrips', Number(p.tripCount) || 0);
-        this.setEl('summaryDistance', BYD.units.distVal(dist).toFixed(1));
-        this.setEl('summaryTime', ((Number(p.totalDurationSeconds) || 0) / 3600).toFixed(1));
-        this.setEl('summaryEfficiency', p.avgScore != null ? p.avgScore : '--');
+        this._renderSummaryCore(Number(p.tripCount) || 0, BYD.units.distVal(dist).toFixed(1),
+            ((Number(p.totalDurationSeconds) || 0) / 3600).toFixed(1),
+            p.avgScore != null ? p.avgScore : '--');
+        this._renderSummaryMetrics(dist, Number(p.totalEnergyKwh) || 0,
+            Number(p.totalSocDelta) || 0, Number(p.totalCost) || 0,
+            Number(p.totalLitres) || 0, p.anyPhev);
+    },
+
+    // Shared formatting for both daemon and client totals.
+    _renderSummaryMetrics(dist, energy, socDelta, cost, litres, anyPhev) {
         this.setEl('summaryEnergy', energy > 0 ? energy.toFixed(1) : '--');
         if (dist > 0.5 && energy > 0) {
             this.setEl('summaryConsumption', BYD.units.per100Val((energy / dist) * 100).toFixed(1));
@@ -2852,7 +2773,7 @@ const TRIPS = {
         }
         const fuelTile = document.getElementById('summaryFuelTile');
         if (fuelTile) {
-            if (p.anyPhev && litres > 0) {
+            if (anyPhev && litres > 0) {
                 this.setEl('summaryFuel', this.fuelUnit === 'gal'
                     ? (litres / this.LITRES_PER_GAL).toFixed(1) + ' gal'
                     : litres.toFixed(1) + ' L');
@@ -2935,11 +2856,11 @@ const TRIPS = {
     },
 
     /**
-     * Generic circle gauge renderer — used by range and cost cards.
+     * Shared ring renderer. Score cards supply an explicit, wider glow.
      */
-    renderCircleGauge(canvasId, percent, color) {
+    renderCircleGauge(canvasId, percent, color, scoreGlow) {
         const canvas = document.getElementById(canvasId);
-        if (!canvas) return;
+        if (!canvas) return false;
         const dpr = window.devicePixelRatio || 1;
         const size = 140;
         canvas.width = size * dpr;
@@ -2958,15 +2879,15 @@ const TRIPS = {
         ctx.lineWidth = lineWidth;
         ctx.stroke();
 
-        if (percent > 0) {
+        if (percent > 0 || scoreGlow) {
             const startAngle = -Math.PI / 2;
             const endAngle = startAngle + (percent / 100) * Math.PI * 2;
 
             // Glow
             ctx.beginPath();
             ctx.arc(cx, cy, radius, startAngle, endAngle);
-            ctx.strokeStyle = color.replace(')', ',0.3)').replace('rgb', 'rgba');
-            ctx.lineWidth = lineWidth + 6;
+            ctx.strokeStyle = scoreGlow || color.replace(')', ',0.3)').replace('rgb', 'rgba');
+            ctx.lineWidth = lineWidth + (scoreGlow ? 8 : 6);
             ctx.lineCap = 'round';
             ctx.stroke();
 
@@ -2978,6 +2899,7 @@ const TRIPS = {
             ctx.lineCap = 'round';
             ctx.stroke();
         }
+        return true;
     },
 
     async loadRange() {
@@ -4861,52 +4783,12 @@ const TRIPS = {
     // ==================== SCORE CIRCLE ====================
 
     renderScoreCircle(score) {
-        const canvas = document.getElementById('scoreCircleCanvas');
-        if (!canvas) return;
-
-        const dpr = window.devicePixelRatio || 1;
-        const size = 140;
-        canvas.width = size * dpr;
-        canvas.height = size * dpr;
-        canvas.style.width = size + 'px';
-        canvas.style.height = size + 'px';
-
-        const ctx = canvas.getContext('2d');
-        ctx.scale(dpr, dpr);
-
-        const cx = size / 2, cy = size / 2, radius = 58, lineWidth = 8;
-
-        let color, glowColor;
-        if (score >= 80) { color = '#22C55E'; glowColor = 'rgba(34,197,94,0.3)'; }
-        else if (score >= 60) { color = '#00D4AA'; glowColor = 'rgba(0,212,170,0.3)'; }
-        else if (score >= 40) { color = '#F59E0B'; glowColor = 'rgba(245,158,11,0.3)'; }
-        else { color = '#EF4444'; glowColor = 'rgba(239,68,68,0.3)'; }
-
-        // Background ring
-        ctx.beginPath();
-        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-        ctx.strokeStyle = this.colors.arcTrack;
-        ctx.lineWidth = lineWidth;
-        ctx.stroke();
-
-        const startAngle = -Math.PI / 2;
-        const endAngle = startAngle + (score / 100) * Math.PI * 2;
-
-        // Glow
-        ctx.beginPath();
-        ctx.arc(cx, cy, radius, startAngle, endAngle);
-        ctx.strokeStyle = glowColor;
-        ctx.lineWidth = lineWidth + 8;
-        ctx.lineCap = 'round';
-        ctx.stroke();
-
-        // Main arc
-        ctx.beginPath();
-        ctx.arc(cx, cy, radius, startAngle, endAngle);
-        ctx.strokeStyle = color;
-        ctx.lineWidth = lineWidth;
-        ctx.lineCap = 'round';
-        ctx.stroke();
+        let cls, color, rgb;
+        if (score >= 80) { cls = 'excellent'; color = '#22C55E'; rgb = '34,197,94'; }
+        else if (score >= 60) { cls = 'good'; color = '#00D4AA'; rgb = '0,212,170'; }
+        else if (score >= 40) { cls = 'average'; color = '#F59E0B'; rgb = '245,158,11'; }
+        else { cls = 'poor'; color = '#EF4444'; rgb = '239,68,68'; }
+        if (!this.renderCircleGauge('scoreCircleCanvas', score, color, `rgba(${rgb},0.3)`)) return;
 
         // Update text
         const numberEl = document.getElementById('scoreHeroNumber');
@@ -4915,12 +4797,7 @@ const TRIPS = {
         if (numberEl) numberEl.textContent = score;
         if (starEl) starEl.style.color = color;
 
-        let label, cls, tierKey;
-        if (score >= 80) { tierKey = 'excellent'; cls = 'excellent'; }
-        else if (score >= 60) { tierKey = 'good'; cls = 'good'; }
-        else if (score >= 40) { tierKey = 'average'; cls = 'average'; }
-        else { tierKey = 'needs_improvement'; cls = 'poor'; }
-        label = BYD.i18n.t('trip.tier.' + tierKey);
+        const label = BYD.i18n.t('trip.tier.' + (cls === 'poor' ? 'needs_improvement' : cls));
 
         if (labelEl) {
             labelEl.textContent = label;
@@ -4930,19 +4807,10 @@ const TRIPS = {
         // Dynamic card background based on score tier
         const card = document.getElementById('scoreHeroCard');
         if (card) {
-            if (score >= 80) {
-                card.style.background = 'linear-gradient(135deg, rgba(34,197,94,0.1) 0%, rgba(34,197,94,0.04) 100%)';
-                card.style.borderColor = 'rgba(34,197,94,0.2)';
-            } else if (score >= 60) {
-                card.style.background = 'linear-gradient(135deg, rgba(0,212,170,0.08) 0%, rgba(14,165,233,0.06) 100%)';
-                card.style.borderColor = 'rgba(0,212,170,0.15)';
-            } else if (score >= 40) {
-                card.style.background = 'linear-gradient(135deg, rgba(245,158,11,0.1) 0%, rgba(245,158,11,0.04) 100%)';
-                card.style.borderColor = 'rgba(245,158,11,0.2)';
-            } else {
-                card.style.background = 'linear-gradient(135deg, rgba(239,68,68,0.1) 0%, rgba(239,68,68,0.04) 100%)';
-                card.style.borderColor = 'rgba(239,68,68,0.2)';
-            }
+            card.style.background = cls === 'good'
+                ? 'linear-gradient(135deg, rgba(0,212,170,0.08) 0%, rgba(14,165,233,0.06) 100%)'
+                : `linear-gradient(135deg, rgba(${rgb},0.1) 0%, rgba(${rgb},0.04) 100%)`;
+            card.style.borderColor = `rgba(${rgb},${cls === 'good' ? 0.15 : 0.2})`;
         }
 
         // Update tooltip content based on score and DNA breakdown
@@ -4956,21 +4824,12 @@ const TRIPS = {
         // Highlight active tier
         tierPills.forEach(pill => {
             pill.classList.remove('active');
-            if (score >= 80 && pill.classList.contains('t-excellent')) pill.classList.add('active');
-            else if (score >= 60 && score < 80 && pill.classList.contains('t-good')) pill.classList.add('active');
-            else if (score >= 40 && score < 60 && pill.classList.contains('t-average')) pill.classList.add('active');
-            else if (score < 40 && pill.classList.contains('t-poor')) pill.classList.add('active');
+            if ((cls !== 'poor' || score < 40) && pill.classList.contains('t-' + cls)) {
+                pill.classList.add('active');
+            }
         });
 
-        // Dynamic description based on score tier
-        if (tooltipDesc) {
-            var descKey;
-            if (score >= 80) descKey = 'excellent';
-            else if (score >= 60) descKey = 'good';
-            else if (score >= 40) descKey = 'average';
-            else descKey = 'poor';
-            tooltipDesc.textContent = BYD.i18n.t('trip.tier_desc.' + descKey);
-        }
+        if (tooltipDesc) tooltipDesc.textContent = BYD.i18n.t('trip.tier_desc.' + cls);
 
         // Dynamic tip based on actual weakest DNA score. Score keys are read
         // from the API (snake_case server, camelCase legacy alias); both shapes
