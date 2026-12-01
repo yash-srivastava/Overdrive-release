@@ -18,6 +18,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntPredicate;
+import java.util.function.LongPredicate;
+import java.util.function.LongSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -321,13 +324,26 @@ public final class ZrokRuntimeProbe {
     }
 
     public static boolean waitForProxy(long waitMs) {
+        return waitForProxy(waitMs, System::nanoTime,
+                timeout -> portOpen(PROXY_PORT, timeout), ZrokRuntimeProbe::sleep);
+    }
+
+    static boolean waitForProxy(long waitMs, LongSupplier clock, IntPredicate probe,
+                                LongPredicate pause) {
         long timeoutNanos = TimeUnit.MILLISECONDS.toNanos(Math.max(0L, waitMs));
-        long started = System.nanoTime();
+        long started = clock.getAsLong();
         do {
-            if (portOpen(PROXY_PORT, PORT_TIMEOUT_MS)) return true;
-            if (!sleep(250L)) return false;
-        } while (!hasWaitExpired(started, System.nanoTime(), timeoutNanos));
-        return portOpen(PROXY_PORT, PORT_TIMEOUT_MS);
+            // Even a zero-budget caller gets one immediate loopback probe.
+            long remaining = timeoutNanos - (clock.getAsLong() - started);
+            int connectMs = (int) Math.min(PORT_TIMEOUT_MS,
+                    Math.max(1L, TimeUnit.NANOSECONDS.toMillis(remaining)));
+            if (probe.test(connectMs)) return true;
+            remaining = timeoutNanos - (clock.getAsLong() - started);
+            if (remaining <= 0) return false;
+            long pauseMs = Math.min(250L, Math.max(1L, TimeUnit.NANOSECONDS.toMillis(remaining)));
+            if (!pause.test(pauseMs)) return false;
+        } while (!hasWaitExpired(started, clock.getAsLong(), timeoutNanos));
+        return false;
     }
 
     /** Elapsed-time comparison that remains correct when the monotonic counter wraps. */

@@ -5,6 +5,11 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class ZrokRuntimeProbeTest {
 
@@ -53,6 +58,49 @@ public class ZrokRuntimeProbeTest {
                 Long.MIN_VALUE + 10L, 21L));
         assertFalse(ZrokRuntimeProbe.hasWaitExpired(Long.MAX_VALUE - 10L,
                 Long.MIN_VALUE + 10L, 22L));
+    }
+
+    @Test
+    public void proxyWaitDoesNotSleepOrProbeAgainAfterDeadline() {
+        AtomicLong clock = new AtomicLong();
+        List<Integer> probes = new ArrayList<>();
+        List<Long> pauses = new ArrayList<>();
+        assertFalse(ZrokRuntimeProbe.waitForProxy(600, clock::get, timeout -> {
+            probes.add(timeout);
+            clock.addAndGet(TimeUnit.MILLISECONDS.toNanos(timeout));
+            return false;
+        }, delay -> {
+            pauses.add(delay);
+            clock.addAndGet(TimeUnit.MILLISECONDS.toNanos(delay));
+            return true;
+        }));
+        assertEquals(Arrays.asList(500), probes);
+        assertEquals(Arrays.asList(100L), pauses);
+        assertEquals(TimeUnit.MILLISECONDS.toNanos(600), clock.get());
+
+        probes.clear();
+        pauses.clear();
+        assertFalse(ZrokRuntimeProbe.waitForProxy(0, clock::get, timeout -> {
+            probes.add(timeout);
+            return false;
+        }, delay -> { pauses.add(delay); return true; }));
+        assertEquals(Arrays.asList(1), probes);
+        assertTrue(pauses.isEmpty());
+    }
+
+    @Test
+    public void proxyWaitFindsListenerOnRetryAndHonorsInterruptedPause() {
+        AtomicLong clock = new AtomicLong();
+        List<Integer> probes = new ArrayList<>();
+        assertTrue(ZrokRuntimeProbe.waitForProxy(300, clock::get, timeout -> {
+            probes.add(timeout);
+            return probes.size() == 2;
+        }, delay -> {
+            clock.addAndGet(TimeUnit.MILLISECONDS.toNanos(delay));
+            return true;
+        }));
+        assertEquals(Arrays.asList(300, 50), probes);
+        assertFalse(ZrokRuntimeProbe.waitForProxy(300, clock::get, timeout -> false, delay -> false));
     }
 
     @Test
