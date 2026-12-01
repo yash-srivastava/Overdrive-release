@@ -543,46 +543,18 @@ BYD.performance = {
             const targetTime = timeStart
                 + ((mouseX - socPadLeft) / socChartW) * (timeEnd - timeStart);
             dataIndex = this.findClosestTimeIndex(history, targetTime);
-        } else if (chartType === 'voltage') {
-            const d = this.batteryHealthData;
-            if (!d || !d.voltageHistory || d.voltageHistory.length < 2) return;
-            // Mirror renderVoltageChart EXACTLY. It draws only the points inside
-            // the user-selected batteryTimeRange window (the shared fetch can
-            // hold a longer series when healthTimeRange is larger) and pads
-            // left:50/right:20. Hover must index the SAME filtered array with
-            // the SAME x mapping: drawVoltageCrosshair applies this index to
-            // the filtered array, so a full-array index snapped the crosshair
-            // to a point k entries newer than the cursor (or drew nothing).
-            const history = d.voltageHistory.filter(
-                p => p.t >= Date.now() - this.batteryTimeRange * 3600 * 1000);
+        } else if (chartType === 'voltage' || chartType === 'thermal') {
+            const { history: rawHistory, hours } = this._batteryChartData(chartType);
+            const history = this._filterBatteryHistory(rawHistory, hours);
             if (history.length < 2) return;
-            const vPadLeft = 50, vPadRight = 20;
-            const vChartW = width - vPadLeft - vPadRight;
-            if (mouseX < vPadLeft || mouseX > width - vPadRight) {
+            const { left, right } = this._batteryChartPadding();
+            if (mouseX < left || mouseX > width - right) {
                 this.tooltip.visible = false; this.renderChartByType(chartType); return;
             }
             const timeStart = history[0].t;
             const timeEnd = history[history.length - 1].t;
             const targetTime = timeStart
-                + ((mouseX - vPadLeft) / vChartW) * (timeEnd - timeStart);
-            dataIndex = this.findClosestTimeIndex(history, targetTime);
-        } else if (chartType === 'thermal') {
-            // Same contract as the voltage branch: renderThermalChart filters
-            // by healthTimeRange and pads left:50/right:20.
-            const d = this.batteryHealthData;
-            if (!d || !d.thermalHistory || d.thermalHistory.length < 2) return;
-            const history = d.thermalHistory.filter(
-                p => p.t >= Date.now() - this.healthTimeRange * 3600 * 1000);
-            if (history.length < 2) return;
-            const tPadLeft = 50, tPadRight = 20;
-            const tChartW = width - tPadLeft - tPadRight;
-            if (mouseX < tPadLeft || mouseX > width - tPadRight) {
-                this.tooltip.visible = false; this.renderChartByType(chartType); return;
-            }
-            const timeStart = history[0].t;
-            const timeEnd = history[history.length - 1].t;
-            const targetTime = timeStart
-                + ((mouseX - tPadLeft) / tChartW) * (timeEnd - timeStart);
+                + ((mouseX - left) / (width - left - right)) * (timeEnd - timeStart);
             dataIndex = this.findClosestTimeIndex(history, targetTime);
         } else if (chartType === 'dataUsage') {
             // Discrete daily BARS (not a time-series line). The bar chart uses its
@@ -2457,245 +2429,155 @@ BYD.performance = {
         });
     },
 
-    _thermalSeries() {
-        return [
-            { key: 'high', color: '#ef4444' },
-            { key: 'low', color: '#22c55e' },
-            { key: 'avg', color: '#3b82f6' }
+    _batteryChartData(type) {
+        const d = this.batteryHealthData;
+        return type === 'voltage'
+            ? { history: (d && d.voltageHistory) || [], hours: this.batteryTimeRange }
+            : { history: (d && d.thermalHistory) || [], hours: this.healthTimeRange };
+    },
+
+    _filterBatteryHistory(history, hours) {
+        const cutoff = Date.now() - hours * 3600 * 1000;
+        return history.filter(p => p.t >= cutoff);
+    },
+
+    _batteryChartPadding() {
+        return { top: 20, right: 20, bottom: 30, left: 50 };
+    },
+
+    _batterySeries(type) {
+        return type === 'voltage' ? [{ key: 'voltage', color: '#fbbf24' }] : [
+            { key: 'high', color: '#ef4444', label: 'performance.tooltip_temp_hi' },
+            { key: 'low', color: '#22c55e', label: 'performance.tooltip_temp_lo' },
+            { key: 'avg', color: '#3b82f6', label: 'performance.tooltip_temp_avg' }
         ];
     },
 
     renderVoltageChart() {
-        const d = this.batteryHealthData;
-        if (!d || !d.voltageHistory || d.voltageHistory.length < 2) return;
-        const chart = this._prepareBatteryChart('voltage');
-        if (!chart) return;
-        const { ctx, width: W, height: H } = chart;
-
-        const cutoff = Date.now() - this.batteryTimeRange * 3600 * 1000;
-        const history = d.voltageHistory.filter(p => p.t >= cutoff);
-        if (history.length < 2) return;
-        const padding = { top: 20, right: 20, bottom: 30, left: 50 };
-        const cW = W - padding.left - padding.right;
-        const cH = H - padding.top - padding.bottom;
-
-        const timeStart = history[0].t;
-        const timeEnd = history[history.length - 1].t;
-        // `> 0 ? :` not `|| 1` — matches the SOC render and also guards a NEGATIVE range,
-        // which a non-monotonic series would produce (|| 1 only catches exactly 0).
-        const rawTimeRange = timeEnd - timeStart;
-        const timeRange = rawTimeRange > 0 ? rawTimeRange : 1;
-
-        let minV = Infinity, maxV = -Infinity;
-        history.forEach(p => { if (p.voltage < minV) minV = p.voltage; if (p.voltage > maxV) maxV = p.voltage; });
-        minV = Math.floor(minV * 2) / 2 - 0.5;
-        maxV = Math.ceil(maxV * 2) / 2 + 0.5;
-        if (minV > 10.5) minV = 10.5;
-        const vRange = maxV - minV || 1;
-
-        this._drawBatteryGrid(ctx, padding, W, cH, minV, vRange, Math.ceil(minV), maxV, 0.5, v => v.toFixed(1) + 'V');
-
-        // Warning threshold
-        const warnY = padding.top + cH - ((11.5 - minV) / vRange) * cH;
-        ctx.strokeStyle = 'rgba(239, 68, 68, 0.4)';
-        ctx.setLineDash([4, 4]);
-        ctx.beginPath(); ctx.moveTo(padding.left, warnY); ctx.lineTo(W - padding.right, warnY); ctx.stroke();
-        ctx.setLineDash([]);
-
-        // Charging regions
-        this.drawChargingRegions(ctx, history, padding, cW, cH, timeStart, timeRange);
-
-        // Voltage line
-        ctx.strokeStyle = '#fbbf24';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        history.forEach((p, i) => {
-            const x = padding.left + ((p.t - timeStart) / timeRange) * cW;
-            const y = padding.top + cH - ((p.voltage - minV) / vRange) * cH;
-            i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
-        });
-        ctx.stroke();
-
-        this._drawBatteryTimeLabels(ctx, padding, cW, H, timeStart, timeEnd, timeRange, this.batteryTimeRange);
-
-        // Crosshair tooltip (same pattern as SOC chart)
-        if (this.tooltip.visible && this.tooltip.chartId === 'voltage') {
-            this.drawVoltageCrosshair(ctx, history, padding, cW, cH, timeStart, timeRange, minV, vRange, W);
-        }
+        this._renderBatteryChart('voltage');
     },
 
     renderThermalChart() {
-        const d = this.batteryHealthData;
-        if (!d || !d.thermalHistory || d.thermalHistory.length < 2) return;
-        const chart = this._prepareBatteryChart('thermal');
+        this._renderBatteryChart('thermal');
+    },
+
+    _renderBatteryChart(type) {
+        const { history: rawHistory, hours } = this._batteryChartData(type);
+        if (rawHistory.length < 2) return;
+        const chart = this._prepareBatteryChart(type);
         if (!chart) return;
         const { ctx, width: W, height: H } = chart;
-
-        const cutoff = Date.now() - this.healthTimeRange * 3600 * 1000;
-        const history = d.thermalHistory.filter(p => p.t >= cutoff);
+        const history = this._filterBatteryHistory(rawHistory, hours);
         if (history.length < 2) return;
-        const padding = { top: 20, right: 20, bottom: 30, left: 50 };
+        const voltage = type === 'voltage';
+        const padding = this._batteryChartPadding();
         const cW = W - padding.left - padding.right;
         const cH = H - padding.top - padding.bottom;
-
         const timeStart = history[0].t;
         const timeEnd = history[history.length - 1].t;
-        // `> 0 ? :` not `|| 1` — matches the SOC render and also guards a NEGATIVE range,
-        // which a non-monotonic series would produce (|| 1 only catches exactly 0).
+        // Guard equal or descending timestamps, as in the SOC chart.
         const rawTimeRange = timeEnd - timeStart;
         const timeRange = rawTimeRange > 0 ? rawTimeRange : 1;
+        const series = this._batterySeries(type);
 
-        // Auto-scale Y
-        let minT = Infinity, maxT = -Infinity;
+        let min = Infinity, max = -Infinity;
         history.forEach(p => {
-            [p.high, p.low, p.avg].forEach(v => {
-                if (v != null) { if (v < minT) minT = v; if (v > maxT) maxT = v; }
+            series.forEach(({ key }) => {
+                const value = p[key];
+                if (!voltage && value == null) return;
+                if (value < min) min = value;
+                if (value > max) max = value;
             });
         });
-        minT = Math.floor(minT / 5) * 5 - 5;
-        maxT = Math.ceil(maxT / 5) * 5 + 5;
-        const tRange = maxT - minT || 1;
+        const step = voltage ? 0.5 : 5;
+        min = Math.floor(min / step) * step - step;
+        max = Math.ceil(max / step) * step + step;
+        if (voltage && min > 10.5) min = 10.5;
+        const range = max - min || 1;
+        const xAt = p => padding.left + ((p.t - timeStart) / timeRange) * cW;
+        const yAt = value => padding.top + cH - ((value - min) / range) * cH;
 
-        this._drawBatteryGrid(ctx, padding, W, cH, minT, tRange, Math.ceil(minT / 5) * 5, maxT, 5, t => t + '°C');
+        this._drawBatteryGrid(ctx, padding, W, cH, min, range,
+            voltage ? Math.ceil(min) : Math.ceil(min / step) * step,
+            max, step, voltage ? v => v.toFixed(1) + 'V' : t => t + '°C');
 
-        // Charging regions (background highlight)
+        if (voltage) {
+            const warnY = yAt(11.5);
+            ctx.strokeStyle = 'rgba(239, 68, 68, 0.4)';
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath(); ctx.moveTo(padding.left, warnY); ctx.lineTo(W - padding.right, warnY); ctx.stroke();
+            ctx.setLineDash([]);
+        }
         this.drawChargingRegions(ctx, history, padding, cW, cH, timeStart, timeRange);
 
-        // Draw lines: high (red), low (green), avg (blue)
-        const series = this._thermalSeries();
-
-        series.forEach(s => {
-            ctx.strokeStyle = s.color;
+        series.forEach(({ key, color }) => {
+            ctx.strokeStyle = color;
             ctx.lineWidth = 2;
             ctx.beginPath();
             let started = false;
             history.forEach(p => {
-                if (p[s.key] == null) return;
-                const x = padding.left + ((p.t - timeStart) / timeRange) * cW;
-                const y = padding.top + cH - ((p[s.key] - minT) / tRange) * cH;
+                if (!voltage && p[key] == null) return;
+                const x = xAt(p), y = yAt(p[key]);
                 if (!started) { ctx.moveTo(x, y); started = true; } else { ctx.lineTo(x, y); }
             });
             ctx.stroke();
         });
 
-        this._drawBatteryTimeLabels(ctx, padding, cW, H, timeStart, timeEnd, timeRange, this.healthTimeRange);
-
-        // Crosshair tooltip (same pattern as SOC chart)
-        if (this.tooltip.visible && this.tooltip.chartId === 'thermal') {
-            this.drawThermalCrosshair(ctx, history, padding, cW, cH, timeStart, timeRange, minT, tRange, W);
+        this._drawBatteryTimeLabels(ctx, padding, cW, H, timeStart, timeEnd, timeRange, hours);
+        if (this.tooltip.visible && this.tooltip.chartId === type) {
+            const idx = this.tooltip.dataIndex;
+            if (idx < 0 || idx >= history.length) return;
+            this._drawBatteryCrosshair(ctx, history[idx], padding, cH, W, xAt, yAt, series, voltage);
         }
     },
 
-    /**
-     * Draw crosshair and tooltip for voltage chart (matches SOC chart style).
-     */
-    drawVoltageCrosshair(ctx, history, padding, cW, cH, timeStart, timeRange, minV, vRange, width) {
-        const idx = this.tooltip.dataIndex;
-        if (idx < 0 || idx >= history.length) return;
-        const point = history[idx];
-        const x = padding.left + ((point.t - timeStart) / timeRange) * cW;
-        const y = padding.top + cH - ((point.voltage - minV) / vRange) * cH;
-
-        // Vertical crosshair
+    _drawBatteryCrosshair(ctx, point, padding, cH, width, xAt, yAt, series, voltage) {
+        const x = xAt(point);
+        const visibleSeries = voltage ? series : series.filter(s => point[s.key] != null);
         this._drawVerticalCrosshair(ctx, x, padding.top, cH);
-
-        this._drawHoverPoint(ctx, x, y, '#fbbf24', 7);
-
-        // Tooltip box
-        const timeLabel = this._historyTimeLabel(point.t);
-        const boxPadding = 10;
-        const lineHeight = 16;
-        const boxWidth = 130;
-        const lines = 3 + (point.charging ? 1 : 0);
-        const boxHeight = boxPadding * 2 + lineHeight * lines;
-
-        let tooltipX = x + 15;
-        if (tooltipX + boxWidth > width - padding.right) tooltipX = x - boxWidth - 15;
-        let tooltipY = Math.max(padding.top + 10, y - boxHeight / 2);
-
-        this._drawTooltipBackground(ctx, tooltipX, tooltipY, boxWidth, boxHeight);
-
-        this._drawTooltipHeading(ctx, timeLabel, tooltipX + boxPadding, tooltipY + boxPadding + 10);
-
-        ctx.fillStyle = '#fbbf24';
-        ctx.font = 'bold 16px JetBrains Mono, monospace';
-        ctx.fillText(point.voltage.toFixed(2) + 'V', tooltipX + boxPadding, tooltipY + boxPadding + 30);
-
-        let yOff = 48;
-        if (point.charging) {
-            ctx.fillStyle = this.colors.charging || '#0ea5e9';
-            ctx.font = '11px Inter, sans-serif';
-            ctx.fillText(BYD.i18n.t('performance.status_charging'), tooltipX + boxPadding, tooltipY + boxPadding + yOff);
-            yOff += 16;
-        }
-        ctx.fillStyle = point.voltage < 11.5 ? '#ef4444' : '#22c55e';
-        ctx.font = '11px Inter, sans-serif';
-        ctx.fillText(point.voltage < 11.5 ? BYD.i18n.t('performance.status_low_voltage') : BYD.i18n.t('performance.status_normal'), tooltipX + boxPadding, tooltipY + boxPadding + yOff);
-    },
-
-    /**
-     * Draw crosshair and tooltip for thermal chart (matches SOC chart style).
-     */
-    drawThermalCrosshair(ctx, history, padding, cW, cH, timeStart, timeRange, minT, tRange, width) {
-        const idx = this.tooltip.dataIndex;
-        if (idx < 0 || idx >= history.length) return;
-        const point = history[idx];
-        const x = padding.left + ((point.t - timeStart) / timeRange) * cW;
-
-        // Vertical crosshair
-        this._drawVerticalCrosshair(ctx, x, padding.top, cH);
-
-        // Dots on each line
-        const series = this._thermalSeries();
-        series.forEach(s => {
-            if (point[s.key] == null) return;
-            const y = padding.top + cH - ((point[s.key] - minT) / tRange) * cH;
-            this._drawHoverPoint(ctx, x, y, s.color, 5);
+        visibleSeries.forEach(s => {
+            this._drawHoverPoint(ctx, x, yAt(point[s.key]), s.color, voltage ? 7 : 5);
         });
 
-        // Tooltip box
         const timeLabel = this._historyTimeLabel(point.t);
         const boxPadding = 10;
         const lineHeight = 16;
-        const boxWidth = 140;
-        let lineCount = 1; // header
-        if (point.high != null) lineCount++;
-        if (point.low != null) lineCount++;
-        if (point.avg != null) lineCount++;
-        if (point.charging) lineCount++;
-        const boxHeight = boxPadding * 2 + lineHeight * lineCount + 4;
-
+        const boxWidth = voltage ? 130 : 140;
+        const lines = (voltage ? 3 : 1 + visibleSeries.length) + (point.charging ? 1 : 0);
+        const boxHeight = boxPadding * 2 + lineHeight * lines + (voltage ? 0 : 4);
         let tooltipX = x + 15;
         if (tooltipX + boxWidth > width - padding.right) tooltipX = x - boxWidth - 15;
-        let tooltipY = padding.top + 10;
+        const tooltipY = voltage
+            ? Math.max(padding.top + 10, yAt(point.voltage) - boxHeight / 2)
+            : padding.top + 10;
+        const textX = tooltipX + boxPadding, textY = tooltipY + boxPadding;
 
         this._drawTooltipBackground(ctx, tooltipX, tooltipY, boxWidth, boxHeight);
+        this._drawTooltipHeading(ctx, timeLabel, textX, textY + 10);
 
-        this._drawTooltipHeading(ctx, timeLabel, tooltipX + boxPadding, tooltipY + boxPadding + 10);
-
-        let yOff = 28;
-        if (point.high != null) {
-            ctx.fillStyle = '#ef4444';
-            ctx.font = '12px JetBrains Mono, monospace';
-            ctx.fillText(BYD.i18n.t('performance.tooltip_temp_hi', {value: point.high.toFixed(1)}), tooltipX + boxPadding, tooltipY + boxPadding + yOff);
-            yOff += lineHeight;
-        }
-        if (point.low != null) {
-            ctx.fillStyle = '#22c55e';
-            ctx.font = '12px JetBrains Mono, monospace';
-            ctx.fillText(BYD.i18n.t('performance.tooltip_temp_lo', {value: point.low.toFixed(1)}), tooltipX + boxPadding, tooltipY + boxPadding + yOff);
-            yOff += lineHeight;
-        }
-        if (point.avg != null) {
-            ctx.fillStyle = '#3b82f6';
-            ctx.font = '12px JetBrains Mono, monospace';
-            ctx.fillText(BYD.i18n.t('performance.tooltip_temp_avg', {value: point.avg.toFixed(1)}), tooltipX + boxPadding, tooltipY + boxPadding + yOff);
-            yOff += lineHeight;
+        let yOff = voltage ? 48 : 28;
+        if (voltage) {
+            ctx.fillStyle = series[0].color;
+            ctx.font = 'bold 16px JetBrains Mono, monospace';
+            ctx.fillText(point.voltage.toFixed(2) + 'V', textX, textY + 30);
+        } else {
+            visibleSeries.forEach(s => {
+                ctx.fillStyle = s.color;
+                ctx.font = '12px JetBrains Mono, monospace';
+                ctx.fillText(BYD.i18n.t(s.label, {value: point[s.key].toFixed(1)}), textX, textY + yOff);
+                yOff += lineHeight;
+            });
         }
         if (point.charging) {
             ctx.fillStyle = this.colors.charging || '#0ea5e9';
             ctx.font = '11px Inter, sans-serif';
-            ctx.fillText(BYD.i18n.t('performance.status_charging'), tooltipX + boxPadding, tooltipY + boxPadding + yOff);
+            ctx.fillText(BYD.i18n.t('performance.status_charging'), textX, textY + yOff);
+            yOff += lineHeight;
+        }
+        if (voltage) {
+            ctx.fillStyle = point.voltage < 11.5 ? '#ef4444' : '#22c55e';
+            ctx.font = '11px Inter, sans-serif';
+            ctx.fillText(point.voltage < 11.5 ? BYD.i18n.t('performance.status_low_voltage') : BYD.i18n.t('performance.status_normal'), textX, textY + yOff);
         }
     },
 
