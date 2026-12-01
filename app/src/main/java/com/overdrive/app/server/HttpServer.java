@@ -1516,6 +1516,8 @@ public class HttpServer {
         if (clean.equals("/api/system/ivi-reboot")) return true;
         // Exact route only: the rest of /api/audio/ (uploads, playback, mic probes) stays off this surface.
         if (clean.equals("/api/audio/engine-sound")) return true;
+        // Exact route only: re-presents OverDrive's own active cluster cast (#1687), never starts one.
+        if (clean.equals("/api/cluster/reclaim")) return true;
         if (clean.startsWith("/api/surveillance/")) {
             return clean.equals("/api/surveillance/enable")
                     || clean.equals("/api/surveillance/disable")
@@ -1992,6 +1994,11 @@ public class HttpServer {
         }
         if (path.startsWith("/api/cluster/apps/")) {
             return ClusterAppToolsApiHandler.handle(method, path, body, out);
+        }
+        // #1687: take the Sealion 7 HDMI cluster back from CarPlay's map.
+        if (path.equals(ClusterReclaimApiHandler.PATH)
+                || path.startsWith(ClusterReclaimApiHandler.PATH + "?")) {
+            return ClusterReclaimApiHandler.handle(method, path, out);
         }
 
         // Autoservice AIDL debug sweep — read-only reach probes for the BYD

@@ -5292,6 +5292,7 @@
     "level_9": "Level 9",
     "level_11": "Level 11",
     "act_screen_brightness": "Screen brightness",
+    "act_cluster_reclaim": "Take the cluster back from CarPlay",
     "act_cluster_brightness": "Cluster brightness",
     "act_hud_brightness": "HUD brightness",
     "act_volume_media": "Media volume",

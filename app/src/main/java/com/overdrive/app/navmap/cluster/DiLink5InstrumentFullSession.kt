@@ -125,6 +125,19 @@ internal object DiLink5InstrumentFullSession {
             return false
         }
 
+        /**
+         * Re-sends this session's open (Full, presentation, navi state, map focus 1) for the live,
+         * non-closing owner [generation] — the CarPlay reclaim (#1687). Never starts a new session.
+         */
+        fun reassert(generation: Long): Boolean {
+            val owner = io.readOwner() ?: return false
+            if (owner.generation != generation || owner.closing || owner.closeNotSent ||
+                owner.savedOffPending || owner.savedFullPending || !io.accOn()
+            ) return false
+            val reply = io.dispatch(owner)
+            return reply.ok() && reply.sent == owner.expectedCommandCount
+        }
+
         fun release(generation: Long?, bootId: String): Boolean {
             val owner = io.readOwner() ?: return true
             if (generation != null && generation != owner.generation) return true
@@ -294,6 +307,12 @@ internal object DiLink5InstrumentFullSession {
 
     fun release(context: Context, generation: Long, bootId: String): Boolean =
         restore(context, generation, bootId)
+
+    /** CarPlay reclaim (#1687): re-send the live session's open; false without one. */
+    fun reassert(context: Context, generation: Long): Boolean {
+        if (!Sealion7HdmiProjection.isTestedFirmware()) return false
+        return synchronized(lock) { attempt { Lifecycle(RuntimeIo(context)).reassert(generation) } }
+    }
 
     fun recover(context: Context, bootId: String): Boolean = restore(context, null, bootId)
 

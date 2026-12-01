@@ -42,6 +42,25 @@ class DiLink5InstrumentFullSessionTest {
         assertEquals(1, io.savedOffAttempts)
     }
 
+    /** #1687: reclaim from CarPlay re-sends the live owner's open, and nothing else. */
+    @Test
+    fun reassertResendsTheLiveOpenOnlyForTheCurrentNonClosingOwner() {
+        val io = FakeIo()
+        val lifecycle = Lifecycle(io)
+        assertFalse("no session yet", lifecycle.reassert(owner.generation))
+        assertTrue(lifecycle.start(owner.generation, owner.bootId) { true })
+        val sentBefore = io.commands.size
+        assertTrue(lifecycle.reassert(owner.generation))
+        assertEquals(owner, io.commands.last())
+        assertEquals(sentBefore + 1, io.commands.size)
+        assertFalse("other generation", lifecycle.reassert(owner.generation + 1))
+        io.acc = false
+        assertFalse("ACC off", lifecycle.reassert(owner.generation))
+        io.acc = true
+        assertTrue(lifecycle.release(owner.generation, owner.bootId))
+        assertFalse("released", lifecycle.reassert(owner.generation))
+    }
+
     @Test
     fun alreadyFullNeedsNoCommandOrOwnershipEvenWithoutAccConfirmation() {
         var output = "4"
