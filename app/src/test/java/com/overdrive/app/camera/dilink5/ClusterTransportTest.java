@@ -18,7 +18,31 @@ public class ClusterTransportTest {
                 ClusterTransport.resolve("legacy", true, 30, "DX_BYD_AUTO", null, null).transport);
         assertFalse(ClusterTransport.isAaosHdmiFirmware("DiLink5.0", 30));
         assertFalse(ClusterTransport.isAaosHdmiFirmware("DX_BYD_AUTO_EXTRA", 30));
-        assertFalse(ClusterTransport.isAaosHdmiFirmware("DX_BYD_AUTO", 33));
+        assertFalse(ClusterTransport.isAaosHdmiFirmware("DX_BYD_AUTO", 29));
+        assertFalse(ClusterTransport.isAaosHdmiFirmware("DX_BYD_AUTO", 34));
+    }
+
+    /** #1677: firmware 2608/2609 moved the Sealion 7 to Android 12 and kept the HDMI cluster. */
+    @Test
+    public void sealionAndroid12And13KeepTheHdmiTransport() {
+        for (int sdk : new int[] {31, 32, 33}) {
+            assertTrue("sdk " + sdk, ClusterTransport.isAaosHdmiFirmware("DX_BYD_AUTO", sdk));
+            assertEquals(ClusterTransport.AAOS_HDMI,
+                    ClusterTransport.resolve("auto", true, sdk, "DX_BYD_AUTO", null, null).transport);
+        }
+        assertEquals("firmware", ClusterTransport.resolve("auto", false, 31, "DX_BYD_AUTO", null, null).source);
+    }
+
+    @Test
+    public void aaosHdmiOverrideForcesTheHdmiTransportEvenInDiLink5Mode() {
+        ClusterTransport.Resolution r = ClusterTransport.resolve(
+                "aaos_hdmi", true, 32, DILINK5_PRODUCT, DILINK5_PRODUCT, DILINK5_FINGERPRINT);
+        assertEquals(ClusterTransport.AAOS_HDMI, r.transport);
+        assertEquals(ClusterTransport.SOURCE_CONFIG, r.source);
+        assertEquals(ClusterTransport.AAOS_HDMI, ClusterTransport.normalizeConfigured(" AAOS_HDMI "));
+        // Without the override a DiLink 5.0 product still uses its DI5 transport.
+        assertEquals(ClusterTransport.DILINK5, ClusterTransport.resolve(
+                "auto", true, 32, DILINK5_PRODUCT, DILINK5_PRODUCT, DILINK5_FINGERPRINT).transport);
     }
 
     private static final String DILINK5_PRODUCT = "DiLink5.0";
