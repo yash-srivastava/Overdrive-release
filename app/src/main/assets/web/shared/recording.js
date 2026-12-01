@@ -1,9 +1,4 @@
-/**
- * BYD Champ - Recording Settings Module
- * SOTA: Uses unified config for cross-UID access (app UI + web UI sync)
- * SOTA: Storage limits with auto-cleanup (100MB - 100GB internal/SD card)
- * SOTA: Storage type selection (internal vs SD card)
- */
+/** Recording settings and status; storage controls live on storage.html. */
 
 window.BYD = window.BYD || {};
 
@@ -23,8 +18,6 @@ BYD.recording = {
         recordingQualityOptions: {},
         activeRecordingEstimate: null,
         nativeResolution: null,
-        recordingsLimitMb: 500,
-        recordingsStorageType: 'INTERNAL',
         recordingMode: 'NONE',
         proximityGuard: {
             triggerLevel: 'RED',
@@ -50,23 +43,6 @@ BYD.recording = {
         // surveillance page via recording.segmentDurationMinutes — one control
         // governs both ACC-on dashcam and ACC-off surveillance rotation.
         segmentDurationMinutes: 2
-    },
-    storageInfo: {
-        sdCardAvailable: false,
-        sdCardPath: null,
-        sdCardFreeSpace: 0,
-        sdCardTotalSpace: 0,
-        usbAvailable: false,
-        usbPath: null,
-        usbFreeSpace: 0,
-        usbTotalSpace: 0,
-        // Dynamic per-volume ceilings; server pulls these from live StatFs.
-        maxLimitMb: 100000,
-        maxLimitMbSdCard: 100000,
-        maxLimitMbUsb: 100000,
-        // Combined-limit advisory (one entry per targeted volume). See
-        // shared/storage-budget.js — rendered, never enforced.
-        storageBudget: []
     },
     savedConfig: null,
     hasUnsavedChanges: false,
@@ -122,19 +98,14 @@ BYD.recording = {
     },
 
     async init() {
-        // loadConfig already chains into loadStorageSettings (line 245);
-        // calling it again here was a redundant /api/settings/storage
-        // round-trip on every page load. The remaining six loaders are
-        // idempotent reads that don't touch this.config, so they run in
-        // parallel — first-paint goes from ~8 sequential RTTs to ~2.
-        // Before the reads below: a page with a handler is refreshed in place, never reloaded.
+        // Reconnect in place rather than reloading the page.
         if (!this._reconnectBound && window.BYD && BYD.offline && typeof BYD.offline.onReconnect === 'function') {
             this._reconnectBound = true;
             BYD.offline.onReconnect(() => this._refreshAfterReconnect());
         }
         await this.loadConfig();
         await Promise.all([
-            this.loadStorageStats(),
+            this.loadTodayCount(),
             this.loadTelemetryOverlay(),
             this.loadAudioRecording(),
             this.loadGeocoding(),
@@ -155,9 +126,7 @@ BYD.recording = {
         
         // Reload config when page becomes visible (user switches back to tab)
         document.addEventListener('visibilitychange', () => {
-            // reloadConfig self-gates on hasUnsavedChanges (and falls back to the
-            // banner-only refresh when dirty), so no second gate here — returning to a
-            // dirty tab should still pick up a peer page's limit change.
+            // reloadConfig protects unsaved edits.
             if (document.visibilityState === 'visible') {
                 this.reloadConfig();
             }
@@ -165,12 +134,9 @@ BYD.recording = {
         
         // SOTA: More frequent config refresh (every 10s) to catch app UI changes quickly
         setInterval(() => {
-            // Configuration and storage cards are not visible in a hidden WebView.
+            // Configuration and status are not visible in a hidden WebView.
             // The visibilitychange handler above refreshes on return.
             if (document.hidden) return;
-            // Unconditional while visible: reloadConfig self-gates on hasUnsavedChanges and, when
-            // dirty, refreshes only the overcommit banner (which writes no control).
-            // Gating here as well would leave a dirty page's banner stale forever.
             this.reloadConfig();
             if (this.hasUnsavedChanges) this.refreshCodecAvailability();
             // Skip 2 of every 3 ticks while the recordings index is down
@@ -178,7 +144,7 @@ BYD.recording = {
             // polled 6×/min for as long as the page stays open.
             this._statsSkip = (this._statsSkip || 0) + 1;
             if (!this._indexDown || this._statsSkip % 3 === 0) {
-                this.loadStorageStats();  // Always refresh storage stats
+                this.loadTodayCount();
             }
         }, 10000);
 
@@ -247,16 +213,7 @@ BYD.recording = {
     },
     
     async reloadConfig() {
-        // Only reload if no unsaved changes
-        if (this.hasUnsavedChanges) {
-            // ...but the overcommit advisory still must track PEER pages: it's a
-            // function of the other categories' limits, so a dirty page would
-            // otherwise keep asserting an overcommit the user already fixed elsewhere
-            // (or stay silent about a new one) for as long as it stays dirty. Safe to
-            // run while dirty because it writes no control — only the banner.
-            this.refreshBudgetOnly();
-            return;
-        }
+        if (this.hasUnsavedChanges) return;
 
         try {
             const resp = await fetch('/api/settings/quality');
@@ -397,9 +354,6 @@ BYD.recording = {
             this._modeLoaded = true;
         }
         
-        // Also reload storage settings
-        await this.loadStorageSettings();
-        
         // Reload telemetry overlay state
         await this.loadTelemetryOverlay();
         await this.loadAudioRecording();
@@ -452,17 +406,7 @@ BYD.recording = {
             }
         } catch (e) {}
 
-        // Kick the storage read NOW and join it at the end, so the expensive
-        // /api/settings/storage overlaps the two cheap reads below instead of
-        // running after them. It writes only recordingsLimitMb /
-        // recordingsStorageType / storageInfo.*, which nothing below touches.
-        //
-        // NOTE the mode reads below stay SERIAL with respect to each other on
-        // purpose: /api/recording/mode and /api/settings/unified both write
-        // config.recordingMode, and unified is meant to win. Parallelising that
-        // pair would make the winner depend on response order.
-        const storageSettingsPromise = this.loadStorageSettings();
-
+        // Keep the mode and unified reads serial: unified takes precedence.
         // Load recording mode
         try {
             const modeResp = await fetch('/api/recording/mode');
@@ -529,396 +473,51 @@ BYD.recording = {
         } catch (e) {
             console.warn('Failed to load unified config:', e);
         }
-
-        // Join the storage read kicked off above. loadStorageSettings() swallows
-        // its own errors, so this can't reject and reach callers.
-        await storageSettingsPromise;
     },
-    
-    async loadStorageSettings() {
-        try {
-            const resp = await fetch('/api/settings/storage');
-            const data = await resp.json();
-            if (data.success) {
-                // Dirty-guard the user-editable picker fields. loadStorageSettings
-                // is called from reloadConfig() (periodic 10s + visibility), and
-                // without this guard a reload that lands right after Apply (which
-                // clears hasUnsavedChanges) would overwrite the just-saved slider
-                // value with a stale server read and snap the slider back. The
-                // storageInfo/ceiling fields below are display-only and always
-                // refresh. Mirrors the clip-duration mid-flight guard above.
-                if (!this.hasUnsavedChanges) {
-                    this.config.recordingsLimitMb = data.recordingsLimitMb || 500;
-                    this.config.recordingsStorageType = data.recordingsStorageType || 'INTERNAL';
-                }
-                // Active (resolved) type may differ from configured when the
-                // chosen external volume is unavailable/full and recordings
-                // fell back to internal. Used to surface the fallback banner.
-                this.config.recordingsStorageTypeActive =
-                    data.recordingsStorageTypeActive || this.config.recordingsStorageType;
 
-                // SD card info
-                this.storageInfo.sdCardAvailable = data.sdCardAvailable || false;
-                this.storageInfo.sdCardPath = data.sdCardPath || null;
-                this.storageInfo.sdCardFreeSpace = data.sdCardFreeSpace || 0;
-                this.storageInfo.sdCardTotalSpace = data.sdCardTotalSpace || 0;
-
-                // USB info
-                this.storageInfo.usbAvailable = data.usbAvailable || false;
-                this.storageInfo.usbPath = data.usbPath || null;
-                this.storageInfo.usbFreeSpace = data.usbFreeSpace || 0;
-                this.storageInfo.usbTotalSpace = data.usbTotalSpace || 0;
-
-                // Dynamic per-volume ceilings (live StatFs from server) — now the
-                // FULL usable volume per category (no /N division).
-                this.storageInfo.maxLimitMb       = data.maxLimitMb       || 100000;
-                this.storageInfo.maxLimitMbSdCard = data.maxLimitMbSdCard || 100000;
-                this.storageInfo.maxLimitMbUsb    = data.maxLimitMbUsb    || 100000;
-                // Effective enforced limit = configured clamped to the active
-                // volume's capacity. Differs from recordingsLimitMb only during a
-                // fallback to internal; drives the honest banner copy below.
-                this.storageInfo.recordingsEffectiveLimitMb = data.recordingsEffectiveLimitMb || 0;
-                this.storageInfo.recordingsPath = data.recordingsPath || '';
-                this.storageInfo.storageBudget = data.storageBudget || [];
-
-                this.updateStorageLimitUI();
-                this.updateStorageTypeUI();
-            }
-        } catch (e) {
-            console.warn('Failed to load storage settings:', e);
-        }
-    },
-    
-    async loadStorageStats() {
+    // Only the Today counter remains on this page. Storage owns usage and quota UI.
+    async loadTodayCount() {
         try {
             const resp = await fetch('/api/recordings/stats');
             const data = await resp.json();
-            // Recordings index is down — the zeroed counters in this payload
-            // are not authoritative, so show "--" rather than asserting the
-            // library is empty. Also mark the outage so the 10s poller backs
-            // off instead of hammering the daemon 6×/min for the page's whole
-            // lifetime (each 503 takes the index monitor server-side).
+            const today = document.getElementById('recToday');
             if (data.indexUnavailable) {
                 this._indexDown = true;
-                var rdIds = ['storageUsed', 'storageLimit'];
-                for (var ri = 0; ri < rdIds.length; ri++) {
-                    var rel = document.getElementById(rdIds[ri]);
-                    if (rel) rel.textContent = '--';
-                }
-                var rFill = document.getElementById('storageFill');
-                if (rFill) rFill.style.width = '0%';
-                // Today's clip count is written only in the success branch, so
-                // without this it keeps its hardcoded "0 →" default and asserts
-                // that nothing was recorded today.
-                var rToday = document.getElementById('recToday');
-                if (rToday) rToday.textContent = '--';
+                if (today) today.textContent = '--';
                 return;
             }
             this._indexDown = false;
             if (data.success) {
-                const usedEl = document.getElementById('storageUsed');
-                const limitEl = document.getElementById('storageLimit');
-                const fillEl = document.getElementById('storageFill');
-
-                // Prefer the structured byType block; fall back to legacy
-                // flat fields so a stale daemon still renders correctly.
-                // Instant replays are typed 'replay' since index schema v3
-                // but still live in the recordings dirs and count against
-                // recordingsLimitMb (StorageManager reaps cam_* + replay_*
-                // together), so they must stay inside this card's usage
-                // math. Old daemons have no replay fields → 0.
-                const counts = data.byType ? {
-                    normal: data.byType.normal || {},
-                    proximity: data.byType.proximity || {},
-                    replay: data.byType.replay || {}
-                } : {
-                    normal: {
-                        count: data.normalCount,
-                        bytes: data.normalSize,
-                        bytesFormatted: data.normalSizeFormatted,
-                        todayCount: data.normalTodayCount
-                    },
-                    proximity: {
-                        count: data.proximityCount,
-                        bytes: data.proximitySize,
-                        bytesFormatted: data.proximitySizeFormatted,
-                        todayCount: data.proximityTodayCount
-                    },
-                    replay: {
-                        count: data.replayCount || 0,
-                        bytes: data.replaySize || 0,
-                        todayCount: data.replayTodayCount || 0
-                    }
-                };
-
-                // Used = everything the recordings quota actually holds
-                // (cam_*/dvr_* + replay_* + proximity_*), matching the server-side
-                // reaper. Proximity shares the recordings cap, so leaving it out made
-                // the bar read "in cap" while dashcam clips were being deleted.
-                const usedBytes = (counts.normal.bytes || 0) + (counts.replay.bytes || 0)
-                    + (counts.proximity.bytes || 0);
-                if (usedEl) usedEl.textContent = BYD.i18n.t('recording.storage_used', {size: this.formatSize(usedBytes)});
-
-                const limitMb = this.config.recordingsLimitMb || 500;
-                if (limitEl) limitEl.textContent = BYD.i18n.t('recording.storage_limit_mb', {mb: limitMb});
-
-                // Calculate percentage
-                const limitBytes = limitMb * 1024 * 1024;
-                const percent = Math.min(100, Math.round(usedBytes * 100 / limitBytes));
-                if (fillEl) fillEl.style.width = percent + '%';
-
-                // Update Recordings Today count
-                const recTodayEl = document.getElementById('recToday');
-                if (recTodayEl) {
-                    // Include normal + proximity + replay recordings for today
-                    const todayCount = (counts.normal.todayCount || 0)
-                        + (counts.proximity.todayCount || 0)
-                        + (counts.replay.todayCount || 0);
-                    recTodayEl.textContent = todayCount + ' →';
+                if (today) {
+                    // Exclude sentry clips; old daemons expose the same counts as flat fields.
+                    const types = data.byType;
+                    const count = ['normal', 'proximity', 'replay'].reduce((sum, type) => {
+                        const value = types ? (types[type] || {}).todayCount : data[type + 'TodayCount'];
+                        return sum + (value || 0);
+                    }, 0);
+                    today.textContent = count + ' →';
                 }
 
-                // Daemon's recording index is still building — repurpose the
-                // storage-card "used" line to surface progress so the user
-                // doesn't see a stale 0 MB while H2 catches up. Self-refresh
-                // until indexState disappears from the payload.
-                // Single in-flight timer + exponential backoff (2s → 4s →
-                // 8s → 10s cap). Page revisits / segment switches stack
-                // independent polling chains otherwise.
+                // Retain the single warming retry chain so the count catches up with the index.
                 if (this._warmingPollTimer) {
                     clearTimeout(this._warmingPollTimer);
                     this._warmingPollTimer = null;
                 }
                 if (data.indexState && data.indexState.warming) {
-                    const done = data.indexState.done || 0;
-                    const total = data.indexState.total || 0;
-                    const pct = total > 0 ? Math.round(done * 100 / total) : 0;
-                    const tmpl = BYD.i18n.t('recording.storage_indexing', {done: done, total: total, pct: pct});
-                    const text = (tmpl && tmpl !== 'recording.storage_indexing')
-                        ? tmpl
-                        : 'Indexing — ' + done + ' / ' + total + ' (' + pct + '%)';
-                    if (usedEl) usedEl.textContent = text;
-                    var self = this;
-                    var attempt = Math.min(this._warmingPollAttempt || 0, 8);
-                    var delay = Math.min(2000 * Math.pow(2, attempt), 10000);
+                    const attempt = Math.min(this._warmingPollAttempt || 0, 8);
+                    const delay = Math.min(2000 * Math.pow(2, attempt), 10000);
                     this._warmingPollAttempt = (this._warmingPollAttempt || 0) + 1;
-                    this._warmingPollTimer = setTimeout(function () {
-                        self._warmingPollTimer = null;
-                        if (self.loadStorageStats) self.loadStorageStats();
+                    this._warmingPollTimer = setTimeout(() => {
+                        this._warmingPollTimer = null;
+                        this.loadTodayCount();
                     }, delay);
                 } else {
                     this._warmingPollAttempt = 0;
                 }
             }
         } catch (e) {
-            console.warn('Failed to load storage stats:', e);
+            console.warn('Failed to load recording count:', e);
         }
-    },
-    
-    /**
-     * Resolve the slider's effective max based on the selected storage
-     * type. Pulls the live per-volume ceiling from storageInfo so card
-     * swaps update the slider after the next loadStorageSettings.
-     */
-    effectiveMaxLimitMb() {
-        switch (this.config.recordingsStorageType) {
-            case 'SD_CARD': return this.storageInfo.maxLimitMbSdCard;
-            case 'USB':     return this.storageInfo.maxLimitMbUsb;
-            default:        return this.storageInfo.maxLimitMb;
-        }
-    },
-
-    updateStorageLimitUI() {
-        const slider = document.getElementById('recLimitSlider');
-        const value = document.getElementById('recLimitValue');
-
-        const maxLimit = this.effectiveMaxLimitMb();
-
-        if (slider) {
-            slider.max = maxLimit;
-            slider.value = Math.min(this.config.recordingsLimitMb, maxLimit);
-        }
-        if (value) {
-            const mb = this.config.recordingsLimitMb;
-            value.textContent = mb >= 1000 ? BYD.i18n.t('recording.unit_gb', {n: (mb / 1000)}) : BYD.i18n.t('recording.unit_mb', {n: mb});
-        }
-
-        const minLabel = document.getElementById('recLimitMin');
-        const maxLabel = document.getElementById('recLimitMax');
-        if (minLabel) minLabel.textContent = BYD.i18n.t('recording.unit_mb', {n: 100});
-        if (maxLabel) maxLabel.textContent = maxLimit >= 1000 ? BYD.i18n.t('recording.unit_gb', {n: (maxLimit / 1000)}) : BYD.i18n.t('recording.unit_mb', {n: maxLimit});
-
-        this.updateBudgetBanner();
-    },
-
-    /**
-     * Render the combined-limit advisory. Passes the CURRENT (possibly unsaved)
-     * slider value as pending so the warning appears while dragging, not only
-     * after Apply. Guarded on the shared module being present so a cached page
-     * without the new script tag doesn't throw.
-     */
-    updateBudgetBanner() {
-        if (!BYD.storageBudget) return;
-        BYD.storageBudget.render('recBudgetBanner', this.storageInfo.storageBudget,
-            'recordings', this.config.recordingsLimitMb, this.config.recordingsStorageType);
-    },
-
-    /**
-     * Re-read ONLY the storage budget and re-render the advisory — for the dirty-page
-     * case, where the full reloadConfig is (correctly) suppressed to protect unsaved
-     * edits. Writes no control, so it is safe with edits in flight; the pending slider
-     * value in this.config is what the banner renders against either way.
-     */
-    async refreshBudgetOnly() {
-        if (!BYD.storageBudget || !document.getElementById('recBudgetBanner')) return;
-        try {
-            const resp = await fetch('/api/settings/storage');
-            const data = await resp.json();
-            if (!data || !data.success || !data.storageBudget) return;
-            this.storageInfo.storageBudget = data.storageBudget;
-            this.updateBudgetBanner();
-        } catch (e) { /* advisory only — keep the last render */ }
-    },
-    
-    updateStorageTypeUI() {
-        // Update storage type buttons
-        document.querySelectorAll('#recStorageTypeBtns .btn-toggle').forEach(btn =>
-            btn.classList.toggle('active', btn.dataset.value === this.config.recordingsStorageType));
-
-        // Storage fallback banner: configured an external volume but it's
-        // unavailable/full so recordings are actually landing on internal.
-        // The active!=configured divergence is computed server-side
-        // (recordingsStorageTypeActive); only render when the user picked an
-        // external target and it fell back to INTERNAL.
-        var fallbackBanner = document.getElementById('recStorageFallbackBanner');
-        if (fallbackBanner) {
-            var configured = this.config.recordingsStorageType;
-            var active = this.config.recordingsStorageTypeActive || configured;
-            var fellBack = (configured === 'SD_CARD' || configured === 'USB')
-                && active === 'INTERNAL';
-            fallbackBanner.style.display = fellBack ? 'flex' : 'none';
-            // Honest enforcement copy: while on the internal fallback the configured
-            // limit is clamped to what internal can hold. When that clamp is active
-            // (effective < configured), say so, so the user understands why fewer
-            // clips are retained than their (external-sized) limit implies.
-            var textEl = document.getElementById('recStorageFallbackText');
-            if (textEl && fellBack) {
-                var eff = this.storageInfo.recordingsEffectiveLimitMb || 0;
-                var cfg = this.config.recordingsLimitMb || 0;
-                if (eff > 0 && cfg > 0 && eff < cfg) {
-                    textEl.textContent = BYD.i18n.t('recording.storage_fallback_enforcing', {mb: eff});
-                } else {
-                    textEl.textContent = BYD.i18n.t('recording.storage_fallback_internal');
-                }
-            }
-        }
-
-        // SD card button state
-        const sdCardBtn = document.getElementById('btnRecSdCard');
-        if (sdCardBtn) {
-            sdCardBtn.disabled = !this.storageInfo.sdCardAvailable;
-            sdCardBtn.title = this.storageInfo.sdCardAvailable ? '' : BYD.i18n.t('recording.sd_card_unavailable');
-        }
-
-        // USB button state
-        const usbBtn = document.getElementById('btnRecUsb');
-        if (usbBtn) {
-            usbBtn.disabled = !this.storageInfo.usbAvailable;
-            usbBtn.title = this.storageInfo.usbAvailable ? '' : BYD.i18n.t('recording.usb_unavailable');
-        }
-
-        // SD card status block
-        const sdStatusEl = document.getElementById('recSdCardStatus');
-        if (sdStatusEl) {
-            sdStatusEl.style.display = 'block';
-            const dotEl = document.getElementById('recSdStatusDot');
-            const textEl = document.getElementById('recSdStatusText');
-            const spaceEl = document.getElementById('recSdSpaceInfo');
-            if (this.storageInfo.sdCardAvailable) {
-                if (dotEl) dotEl.className = 'sd-status-dot online';
-                if (textEl) textEl.textContent = BYD.i18n.t('recording.sd_card_available');
-                if (spaceEl) {
-                    spaceEl.style.display = 'block';
-                    document.getElementById('recSdFree').textContent = BYD.i18n.t('recording.size_free', {size: this.formatSize(this.storageInfo.sdCardFreeSpace)});
-                    document.getElementById('recSdTotal').textContent = BYD.i18n.t('recording.size_total', {size: this.formatSize(this.storageInfo.sdCardTotalSpace)});
-                }
-            } else {
-                if (dotEl) dotEl.className = 'sd-status-dot offline';
-                if (textEl) textEl.textContent = BYD.i18n.t('recording.sd_card_not_detected');
-                if (spaceEl) spaceEl.style.display = 'none';
-            }
-        }
-
-        // USB status block
-        const usbStatusEl = document.getElementById('recUsbStatus');
-        if (usbStatusEl) {
-            usbStatusEl.style.display = 'block';
-            const dotEl = document.getElementById('recUsbStatusDot');
-            const textEl = document.getElementById('recUsbStatusText');
-            const spaceEl = document.getElementById('recUsbSpaceInfo');
-            if (this.storageInfo.usbAvailable) {
-                if (dotEl) dotEl.className = 'sd-status-dot online';
-                if (textEl) textEl.textContent = BYD.i18n.t('recording.usb_available');
-                if (spaceEl) {
-                    spaceEl.style.display = 'block';
-                    document.getElementById('recUsbFree').textContent = BYD.i18n.t('recording.size_free', {size: this.formatSize(this.storageInfo.usbFreeSpace)});
-                    document.getElementById('recUsbTotal').textContent = BYD.i18n.t('recording.size_total', {size: this.formatSize(this.storageInfo.usbTotalSpace)});
-                }
-            } else {
-                if (dotEl) dotEl.className = 'sd-status-dot offline';
-                if (textEl) textEl.textContent = BYD.i18n.t('recording.usb_not_detected');
-                if (spaceEl) spaceEl.style.display = 'none';
-            }
-        }
-
-        // Storage path display
-        const pathEl = document.getElementById('recStoragePath');
-        if (pathEl && this.storageInfo.recordingsPath) {
-            const shortPath = this.storageInfo.recordingsPath.replace('/storage/emulated/0/', '');
-            pathEl.textContent = BYD.i18n.t('recording.saved_to', {path: shortPath});
-        }
-    },
-    
-    formatSize(bytes) {
-        if (bytes >= 1000000000) return (bytes / 1000000000).toFixed(1) + ' GB';
-        if (bytes >= 1000000) return (bytes / 1000000).toFixed(1) + ' MB';
-        if (bytes >= 1000) return (bytes / 1000).toFixed(1) + ' KB';
-        return bytes + ' B';
-    },
-    
-    setStorageType(type) {
-        if (type === 'SD_CARD' && !this.storageInfo.sdCardAvailable) {
-            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('recording.sd_card_unavailable'), 'error');
-            return;
-        }
-        if (type === 'USB' && !this.storageInfo.usbAvailable) {
-            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('recording.usb_unavailable'), 'error');
-            return;
-        }
-
-        this.config.recordingsStorageType = type;
-        document.querySelectorAll('#recStorageTypeBtns .btn-toggle').forEach(btn =>
-            btn.classList.toggle('active', btn.dataset.value === type));
-
-        // Re-clamp slider value to the new volume's effective max so we don't
-        // ship a 80GB value to the server when the user just switched to a
-        // 32GB USB stick.
-        const newMax = this.effectiveMaxLimitMb();
-        if (this.config.recordingsLimitMb > newMax) {
-            this.config.recordingsLimitMb = newMax;
-        }
-        this.updateStorageLimitUI();
-        this.markChanged();
-    },
-    
-    updateRecLimit(value) {
-        this.config.recordingsLimitMb = parseInt(value);
-        const v = parseInt(value);
-        const limitLabel = document.getElementById('recLimitValue');
-        if (limitLabel) limitLabel.textContent = v >= 1000 ? BYD.i18n.t('recording.unit_gb', {n: (v / 1000)}) : BYD.i18n.t('recording.unit_mb', {n: v});
-        // Live advisory while dragging — the point at which the user crosses the
-        // volume's capacity is exactly when they need to know.
-        this.updateBudgetBanner();
-        this.markChanged();
     },
 
     /**
@@ -1005,8 +604,7 @@ BYD.recording = {
      *   quality  — recordingQuality, recordingCodec, cameraFps
      *   oem      — oemRecordingMode
      *   status   — read-only
-     * Storage moved to storage.html: its fields still load here but are not
-     * edited, so they must not mark this page dirty.
+     * Storage is managed separately on storage.html.
      * (recordingBitrate field removed; tier-based recordingQuality replaces it.
      *  streamingQuality moved to the camera controller dropdown in index.html.)
      */
@@ -1152,8 +750,6 @@ BYD.recording = {
             }
         }
 
-        this.updateStorageLimitUI();
-        this.updateStorageTypeUI();
         // File size estimate is now rendered by renderActiveEstimate() (called
         // earlier in updateUI). The legacy updateFileSizeEstimate() that
         // computed sizes locally from a hardcoded bitrate map was removed —
@@ -1451,7 +1047,6 @@ BYD.recording = {
             // could have been edited on the visible tab. Saves on Quality
             // tab no longer overwrite Storage/Proximity-Guard prefs the user
             // may have changed on another device while this tab was open.
-            let storageData = {};
             let qualityRejectedFields = [];
             const prevFps = this.savedConfig ? this.savedConfig.cameraFps : 15;
 
@@ -1549,45 +1144,6 @@ BYD.recording = {
                 if (!proxResp.ok || !proxData || proxData.success !== true) {
                     throw new Error((proxData && proxData.error) || ('proximity guard ' + proxResp.status));
                 }
-            } else if (activeTab === 'storage') {
-                const storageResp = await fetch('/api/settings/storage', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        recordingsLimitMb: this.config.recordingsLimitMb,
-                        recordingsStorageType: this.config.recordingsStorageType
-                    })
-                });
-                storageData = await storageResp.json();
-                // The daemon answers HTTP 200 with {success:false} when a
-                // requested storage-TYPE change is rejected (target volume
-                // unavailable). The server handles the type change FIRST and
-                // returns before touching the limit, so on rejection neither
-                // field was committed — revert both optimistic fields to the
-                // last-applied baseline, re-render, and throw so the catch shows
-                // an error toast instead of a false "applied" + baking the
-                // rejected value into savedConfig.
-                if (!storageResp.ok || !storageData || storageData.success !== true) {
-                    if (this.savedConfig) {
-                        this.config.recordingsStorageType = this.savedConfig.recordingsStorageType;
-                        this.config.recordingsLimitMb = this.savedConfig.recordingsLimitMb;
-                    }
-                    this.updateStorageLimitUI();
-                    this.updateStorageTypeUI();
-                    throw new Error((storageData && storageData.error)
-                        || ('storage ' + storageResp.status));
-                }
-                // Re-sync config to the value the daemon actually committed
-                // (it clamps to the active volume ceiling). This closes the
-                // stale-read window: the savedConfig snapshot below — and any
-                // reload that fires after — now baseline off the true persisted
-                // value instead of the optimistic pre-save number.
-                if (typeof storageData.recordingsLimitMb === 'number') {
-                    this.config.recordingsLimitMb = storageData.recordingsLimitMb;
-                }
-                if (storageData.recordingsStorageType) {
-                    this.config.recordingsStorageType = storageData.recordingsStorageType;
-                }
             } else if (activeTab === 'oem') {
                 const oemMode = this.config.oemRecordingMode || 'off';
                 const oemBody = { recordingMode: oemMode };
@@ -1671,8 +1227,8 @@ BYD.recording = {
                 this.refetchQualityOptions();
             }
 
-            // Refresh storage stats after save (cleanup may have run)
-            setTimeout(() => this.loadStorageStats(), 1000);
+            // Refresh the Today counter after saving.
+            setTimeout(() => this.loadTodayCount(), 1000);
 
             // Toast policy: a single toast at the end of save. Severity is
             // derived from the most-pessimistic outcome — if the server kept
@@ -1699,9 +1255,6 @@ BYD.recording = {
                 }
                 if (activeTab === 'quality' && this.config.cameraFps !== prevFps) {
                     msg += ' - ' + BYD.i18n.t('recording.fps_next_acc_on');
-                }
-                if (storageData.cleanup && storageData.cleanup.recordingsToDelete) {
-                    msg = BYD.i18n.t('recording.settings_applied_deleting', {files: storageData.cleanup.recordingsFilesEstimate, size: storageData.cleanup.recordingsToDelete});
                 }
             }
 
