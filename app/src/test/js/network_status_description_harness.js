@@ -13,12 +13,15 @@ async function main() {
     let translated = 'Localized hotspot description';
     const desc = { textContent: translated };
     const badge = { textContent: '' };
+    const toggle = { checked: false };
+    const warning = { style: { display: 'none' } };
+    const elements = { hsStateDesc: desc, hsStateBadge: badge, hsEnabled: toggle, hsWarn: warning };
     const context = vm.createContext({
         BYD: { i18n: { t: key => key === 'network.enable_desc' && translated ? translated : key } },
         performance: { now: () => 1000 },
         document: {
             hidden: false,
-            getElementById: id => id === 'hsStateDesc' ? desc : id === 'hsStateBadge' ? badge : null
+            getElementById: id => elements[id] || null
         },
         fetch: async url => {
             assert.strictEqual(url, '/api/hotspot');
@@ -48,7 +51,36 @@ async function main() {
     translated = '';
     await check({ enabled: true }, 'On', fallback, 'missing translation uses English fallback');
 
-    console.log('Network status description: all 10 scenarios passed');
+    const actions = [];
+    page.post = path => actions.push(path);
+    page.saveSettings = body => actions.push(body.warnAck);
+    await page.refresh();
+    await check({ enabled: false, warnAck: false }, 'Off', fallback, 'before confirmation');
+    toggle.checked = true;
+    page.onToggle();
+    assert.strictEqual(warning.style.display, 'block');
+    await page.refresh();
+    assert.strictEqual(toggle.checked, true, 'poll must preserve pending confirmation');
+    toggle.checked = false;
+    page.onToggle();
+    assert.strictEqual(warning.style.display, 'none');
+    page.acceptWarn();
+    assert.deepStrictEqual(actions, [], 'cancelled warning must not enable or disable the hotspot');
+
+    toggle.checked = true;
+    page.onToggle();
+    page.acceptWarn();
+    assert.deepStrictEqual(actions, [true, '/api/hotspot/enable']);
+    page.acceptWarn();
+    assert.strictEqual(actions.length, 2, 'confirmation must not submit twice');
+
+    toggle.checked = true;
+    page.onToggle();
+    await check({ enabled: true }, 'On', fallback, 'hotspot enabled elsewhere');
+    assert.strictEqual(warning.style.display, 'none');
+    page.acceptWarn();
+    assert.strictEqual(actions.length, 2, 'obsolete warning must not submit');
+    console.log('Network status description and confirmation: all scenarios passed');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });
