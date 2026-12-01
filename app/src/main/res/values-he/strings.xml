@@ -843,7 +843,7 @@
     <string name="settings_about_vehicle_vin_show_a11y">הצג מספר שלדה (VIN)</string>
     <string name="settings_about_vehicle_vin_hide_a11y">הסתר מספר שלדה (VIN)</string>
     <string name="settings_about_vehicle_vin_hidden_a11y">מספר שלדה (VIN) מוסתר</string>
-    <string name="settings_about_vehicle_loading">טוען&amp;#8230;</string>
+    <string name="settings_about_vehicle_loading">טוען&#8230;</string>
     <string name="settings_about_vehicle_unavailable">לא זמין</string>
     <string name="settings_about_check_update_value">בדוק את הגרסה האחרונה ב-GitHub והתקן אם קיימת גרסה חדשה יותר.</string>
     <string name="settings_backup_export_title">ייצוא הגדרות</string>

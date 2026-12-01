@@ -102,24 +102,44 @@ def has_tags(raw):
     return re.search(r'<\s*/?\s*[A-Za-z]', raw) is not None
 
 
+NCR = re.compile(r'&#(\d{1,7}|x[0-9a-fA-F]{1,6});')
+
+
+def ncr_char(ref):
+    """The character a numeric reference ("8209" or "x2011") stands for, or None."""
+    n = int(ref[1:], 16) if ref[0] == 'x' else int(ref)
+    return chr(n) if 0 < n <= 0x10FFFF else None
+
+
+def decode_ncr(s):
+    return NCR.sub(lambda m: ncr_char(m.group(1)) or m.group(0), s)
+
+
 def a_display(raw):
     s = raw.strip()
     if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
         s = s[1:-1]
     s = s.replace("\\'", "'").replace('\\"', '"').replace('\\@', '@').replace('\\?', '?')
     if not has_tags(s):
+        # Numeric references before &amp;, so "&amp;#8209;" stays the literal text it is.
+        s = decode_ncr(s)
         s = s.replace('&lt;', '<').replace('&gt;', '>').replace('&quot;', '"').replace('&apos;', "'").replace('&amp;', '&')
     return s
 
 
 def a_raw(text, en_raw):
-    """Display text back to resource XML in the English string's style (quoted, markup)."""
+    """Display text back to resource XML in the English string's style (quoted, markup, character references)."""
     t = text.replace('\r\n', '\n').replace('\r', '\n').replace('\n', '\\n')
     tagged = has_tags(en_raw)
     if tagged:
         t = re.sub(r'&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)', '&amp;', t)
     else:
-        t = t.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+        # A numeric reference copied from an older sheet stays one instead of showing as text.
+        t = re.sub(r'&(?!#\d+;|#x[0-9a-fA-F]+;)', '&amp;', t).replace('<', '&lt;').replace('>', '&gt;')
+    for ref in set(NCR.findall(en_raw)):
+        c = ncr_char(ref)
+        if c and ord(c) > 0x7f:  # e.g. the non-breaking hyphen in "Wi&#8209;Fi"
+            t = t.replace(c, '&#%s;' % ref)
     # Quotes inside tags (attribute values) stay as written.
     parts = re.split(r'(<[^>]*>)', t) if tagged else [t]
     for k in range(0, len(parts), 2):
@@ -321,6 +341,9 @@ def import_sheet(path, lang, dry, allow_english=False):
                 skipped.append((rid, 'not in OverDrive any more'))
             continue
         en, cur = current[rid]
+        if rid.startswith('android:') and not has_tags(en):
+            # Sheets made before references were decoded show "Wi&#8209;Fi" as text.
+            tr, en_sheet = decode_ncr(tr), decode_ncr(en_sheet)
         # Whitespace-only differences are not edits; new text loses stray edge spaces English doesn't have.
         if cur is not None and tr.strip() == cur.strip():
             continue

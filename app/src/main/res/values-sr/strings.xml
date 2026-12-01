@@ -442,9 +442,9 @@
     <string name="daemons_hero_title">Позадински сервиси</string>
     <string name="daemons_count_pending">Учитавање сервиса…</string>
     <string name="daemons_count_fmt">Ради %1$d од %2$d</string>
-    <string name="daemons_wifi_auto_enable_title">Wi&amp;#8209;Fi</string>
-    <string name="daemons_wifi_auto_enable_subtitle">Одмах укључује или искључује Wi&amp;#8209;Fi. Када је искључен, OverDrive позадински сервиси надзора га неће поново укључити.</string>
-    <string name="daemons_wifi_auto_enable_save_failed">Није могуће променити стање Wi&amp;#8209;Fi везе.</string>
+    <string name="daemons_wifi_auto_enable_title">Wi&#8209;Fi</string>
+    <string name="daemons_wifi_auto_enable_subtitle">Одмах укључује или искључује Wi&#8209;Fi. Када је искључен, OverDrive позадински сервиси надзора га неће поново укључити.</string>
+    <string name="daemons_wifi_auto_enable_save_failed">Није могуће променити стање Wi&#8209;Fi везе.</string>
     <string name="update_preparing">Припрема ажурирања…</string>
     <string name="update_percent_zero">0%</string>
     <string name="battery_health_title">Стање батерије</string>
@@ -841,7 +841,7 @@
     <string name="settings_about_vehicle_vin_show_a11y">Прикажите VIN</string>
     <string name="settings_about_vehicle_vin_hide_a11y">Сакријте VIN</string>
     <string name="settings_about_vehicle_vin_hidden_a11y">VIN је скривен</string>
-    <string name="settings_about_vehicle_loading">Учитавање&amp;#8230;</string>
+    <string name="settings_about_vehicle_loading">Учитавање&#8230;</string>
     <string name="settings_about_vehicle_unavailable">Недоступно</string>
     <string name="settings_about_check_update_value">Проверите најновије GitHub издање и инсталирајте ако је новије.</string>
     <string name="settings_backup_export_title">Извезите подешавања</string>

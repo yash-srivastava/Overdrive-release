@@ -1653,9 +1653,9 @@
     <string name="toast_safekeep_lock_full">L’espace des clips verrouillés est plein — déverrouillez un clip ou augmentez la limite dans SafeKeep.</string>
     <string name="toast_safekeep_action_failed">SafeKeep n’a pas pu effectuer l’action : %1$s</string>
     <string name="toast_safekeep_open_failed">Aucune application ne peut ouvrir ce lien</string>
-    <string name="daemons_wifi_auto_enable_title">Wi&amp;#8209;Fi</string>
-    <string name="daemons_wifi_auto_enable_subtitle">Active ou désactive le Wi&amp;#8209;Fi maintenant. Désactivé, les services de surveillance d’OverDrive ne le réactiveront pas.</string>
-    <string name="daemons_wifi_auto_enable_save_failed">Impossible de modifier l’état du Wi&amp;#8209;Fi.</string>
+    <string name="daemons_wifi_auto_enable_title">Wi&#8209;Fi</string>
+    <string name="daemons_wifi_auto_enable_subtitle">Active ou désactive le Wi&#8209;Fi maintenant. Désactivé, les services de surveillance d’OverDrive ne le réactiveront pas.</string>
+    <string name="daemons_wifi_auto_enable_save_failed">Impossible de modifier l’état du Wi&#8209;Fi.</string>
     <string name="settings_auto_update_title">Installer les mises à jour automatiquement</string>
     <string name="settings_auto_update_desc">Désactivé par défaut ; Braveheart uniquement. Vérifie au démarrage, puis environ toutes les 6 heures (30 minutes si une mise à jour est en attente) tant que le service tourne. Nécessite un Wi-Fi confirmé non limité par Android (y compris votre réglage réseau Limité ; refus si ce réglage est illisible), ACC coupé depuis 30 minutes, surveillance désactivée et aucun enregistrement. Le mode véhicule allumé uniquement ne peut pas installer automatiquement, car son service s’arrête à la coupure de l’ACC. Nécessite un libellé de version et un versionCode plus récents, avec la même clé de signature APK ; les builds personnalisés aux libellés plus anciens peuvent quand même être remplacés. OverDrive redémarre après l’installation.</string>
     <string name="settings_auto_update_save_failed">Impossible d’enregistrer la préférence de mise à jour automatique</string>
@@ -1794,7 +1794,7 @@
     <string name="settings_about_vehicle_vin_show_a11y">Afficher le VIN</string>
     <string name="settings_about_vehicle_vin_hide_a11y">Masquer le VIN</string>
     <string name="settings_about_vehicle_vin_hidden_a11y">VIN masqué</string>
-    <string name="settings_about_vehicle_loading">Chargement&amp;#8230;</string>
+    <string name="settings_about_vehicle_loading">Chargement&#8230;</string>
     <string name="settings_about_vehicle_unavailable">Indisponible</string>
     <string name="settings_about_tier_hall_of_fame">Hall of Fame</string>
     <string name="settings_about_tier_diamond">Diamant</string>
