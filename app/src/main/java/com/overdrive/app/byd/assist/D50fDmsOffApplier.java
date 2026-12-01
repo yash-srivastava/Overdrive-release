@@ -51,8 +51,28 @@ public final class D50fDmsOffApplier {
     private static final int ATTEMPTS = 3;
     // The settings app spaces writes to one ECU group by 200 ms; these share a group.
     private static final long WRITE_GAP_MS = 300L;
-    /** Re-check after a verified SLW off, in case the car restores it late in start-up. */
-    static final long SLW_RECHECK_MS = 15_000L;
+    /**
+     * After the first pass, keep watching while the car stays stationary (#1252: a BYD-app
+     * pre-heat wakes the head unit, the pass runs then, and the car restores DMS at the real
+     * start with no new ignition edge). Ends when the car moves, at ACC OFF, or after this long.
+     */
+    static final long WATCH_MAX_MS = 45L * 60_000L;
+    static final long WATCH_POLL_MS = 10_000L;
+    /** Re-applies per switch per ignition, so a driver who turns one back on isn't fought. */
+    static final int MAX_REAPPLY = 3;
+
+    /** The resolved settings device and ids, kept for the watch. */
+    private static final class DmsHandle {
+        final Object device;
+        final int[][] ids;
+        final int studyId;
+
+        DmsHandle(Object device, int[][] ids, int studyId) {
+            this.device = device;
+            this.ids = ids;
+            this.studyId = studyId;
+        }
+    }
 
     /** D50F-only opt-in (vehicle section); not part of the Sealion 7 profile's controls. */
     public static final String KEY_SLW = "assistOffSlw";
@@ -149,8 +169,9 @@ public final class D50fDmsOffApplier {
         logger.info("D50F DMS off: cycle " + cycle + " (" + trigger + ", mode "
                 + (DiLink5Platform.isSelected() ? "DiLink 5" : "default") + ")");
         try {
-            if (optedInDms()) runDms(context, cycle);
+            DmsHandle dms = optedInDms() ? runDms(context, cycle) : null;
             if (optedInSlw()) runSlw(cycle);
+            watch(dms, cycle);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             logger.info("D50F DMS off: interrupted (ACC OFF)");
@@ -159,43 +180,90 @@ public final class D50fDmsOffApplier {
         }
     }
 
-    private static void runDms(Context context, long cycle) throws InterruptedException {
+    /** The first pass; returns the handle for the watch, or null when DMS can't be reached. */
+    private static DmsHandle runDms(Context context, long cycle) throws InterruptedException {
         if (!Dilink5SdkInjector.ensure(context)) {
             logger.warn("D50F DMS off: skipped: SDK not loaded");
-            return;
+            return null;
         }
         int[][] ids = resolveIds();
         Integer studyId = settingId("SETTING_DMS_STUDY_CONFIG");
         if (ids == null || studyId == null) {
             logger.warn("D50F DMS off: skipped: DMS feature ids not in this framework");
-            return;
+            return null;
         }
         Object device = BydDeviceHelper.getDevice(SETTING_DEVICE, context);
         if (device == null) {
             logger.warn("D50F DMS off: skipped: setting device unavailable");
-            return;
+            return null;
         }
+        DmsHandle handle = new DmsHandle(device, ids, studyId);
         // Ready = the car reports a DMS (the settings page's own visibility check) and the
         // car is stationary.
         long start = SystemClock.elapsedRealtime();
         while (true) {
-            if (!current(cycle)) return;
+            if (!current(cycle)) return null;
             int study = read(device, studyId);
             String motion = motion();
             if (study == 1 && motion == null) break;
             if (SystemClock.elapsedRealtime() - start >= READY_DEADLINE_MS) {
-                logger.warn("D50F DMS off: skipped: not ready (dms config=" + study
-                        + (motion != null ? ", " + motion : "") + ")");
-                return;
+                logger.warn("D50F DMS off: not ready yet (dms config=" + study
+                        + (motion != null ? ", " + motion : "") + "); the watch keeps checking");
+                return handle;
             }
             Thread.sleep(POLL_MS);
         }
         for (int i = 0; i < SWITCHES.length; i++) {
             if (!applyOne(device, cycle, SWITCHES[i][0], ids[i][0], ids[i][1],
                     Integer.parseInt(SWITCHES[i][3]))) {
-                return;
+                return handle;
             }
         }
+        return handle;
+    }
+
+    /**
+     * Keeps the switches off while the car is stationary after the first pass. A switch that reads
+     * ON again is written off again, at most {@link #MAX_REAPPLY} times per ignition.
+     */
+    private static void watch(DmsHandle dms, long cycle) throws InterruptedException {
+        int[] dmsReapplied = new int[SWITCHES.length];
+        int slwReapplied = 0;
+        long start = SystemClock.elapsedRealtime();
+        while (SystemClock.elapsedRealtime() - start < WATCH_MAX_MS) {
+            Thread.sleep(WATCH_POLL_MS);
+            if (!current(cycle)) return;
+            String motion = motion();
+            if (motion != null) {
+                logger.info("D50F DMS off: car moving (" + motion + "), watch ended");
+                return;
+            }
+            // Only once the car reports its DMS (the settings page's own check): before that a
+            // 0 is not a real "on".
+            if (dms != null && optedInDms() && read(dms.device, dms.studyId) == 1) {
+                for (int i = 0; i < SWITCHES.length; i++) {
+                    int state = read(dms.device, dms.ids[i][0]);
+                    if (!isOn(SWITCHES[i][0], state) || dmsReapplied[i] >= MAX_REAPPLY) continue;
+                    dmsReapplied[i]++;
+                    logger.info("D50F DMS off " + SWITCHES[i][0] + ": back on (" + state
+                            + "), writing again (" + dmsReapplied[i] + "/" + MAX_REAPPLY + ")");
+                    if (!applyOne(dms.device, cycle, SWITCHES[i][0], dms.ids[i][0], dms.ids[i][1],
+                            Integer.parseInt(SWITCHES[i][3]))) {
+                        return;
+                    }
+                }
+            }
+            if (optedInSlw() && slwReapplied < MAX_REAPPLY) {
+                Boolean slw = BydDataCollector.getInstance().readSpeedLimitWarningNow();
+                if (Boolean.TRUE.equals(slw)) {
+                    slwReapplied++;
+                    logger.info("D50F SLW off: back on, writing again ("
+                            + slwReapplied + "/" + MAX_REAPPLY + ")");
+                    if (!slwOff(BydDataCollector.getInstance(), cycle, slw)) return;
+                }
+            }
+        }
+        logger.info("D50F DMS off: watch ended after " + (WATCH_MAX_MS / 60_000L) + " min");
     }
 
     /** Speed-limit warning off: wait for a readable state while stationary, write, verify. */
@@ -216,15 +284,8 @@ public final class D50fDmsOffApplier {
             }
             Thread.sleep(POLL_MS);
         }
-        if (!slwOff(collector, cycle, state)) return;
-        // The car may restore SLW a few seconds into start-up; look once more.
-        Thread.sleep(SLW_RECHECK_MS);
-        if (!current(cycle) || !optedInSlw()) return;
-        Boolean later = collector.readSpeedLimitWarningNow();
-        if (Boolean.TRUE.equals(later)) {
-            logger.info("D50F SLW off: car turned it back on, writing again");
-            slwOff(collector, cycle, later);
-        }
+        // A later restore by the car is caught by watch().
+        slwOff(collector, cycle, state);
     }
 
     /** False when the run must stop (moving, superseded, opt-in cleared). */
@@ -294,6 +355,11 @@ public final class D50fDmsOffApplier {
         }
         logger.warn("D50F DMS off " + name + ": not confirmed, readback " + state);
         return true;
+    }
+
+    /** A clean ON reading (not a failed read): master 0/1, warnings 1. */
+    static boolean isOn(String name, int state) {
+        return "dms".equals(name) ? (state == 0 || state == 1) : state == 1;
     }
 
     /** Car's own readings: master is on at 0/1 and off at 2; the warnings are 1 on, 2 off. */
