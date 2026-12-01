@@ -813,23 +813,6 @@ public class ExternalStorageCleaner {
         return cachedDeletable;
     }
     
-    private long getDirectorySize(File dir) {
-        if (dir == null || !RemovableStorageFs.exists(dir)) return 0;
-        
-        long size = 0;
-        File[] files = RemovableStorageFs.listFiles(dir);
-        if (files != null) {
-            for (File file : files) {
-                if (RemovableStorageFs.isFile(file)) {
-                    size += RemovableStorageFs.length(file);
-                } else if (RemovableStorageFs.isDirectory(file)) {
-                    size += getDirectorySize(file);
-                }
-            }
-        }
-        return size;
-    }
-    
     /**
      * Get all CDR video files, including subdirectories.
      */
