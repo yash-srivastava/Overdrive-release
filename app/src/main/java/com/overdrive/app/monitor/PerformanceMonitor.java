@@ -85,9 +85,8 @@ public class PerformanceMonitor {
     // Lets the freq-ratio fallback tag its estimate honestly (issue #173).
     // Sampler-thread-confined (collectMetrics runs on a single scheduler task).
     private boolean lastGpuMaxFreqWasReal = false;
-    // Frequency-table maximum or the not-found result: 0 = unresolved, -1 = none readable.
-    // max_gpuclk and devfreq max_freq follow thermal/policy caps, so they are read every sample.
-    private double cachedGpuMaxFreqMhz = 0;
+    // Live policy limits take precedence over a cached hardware frequency table.
+    private final GpuMaxFrequencySampler gpuMaxFrequencySampler = new GpuMaxFrequencySampler();
     // Cache the resolved busy-counter path, including a confirmed missing path.
     // The kernel's sysfs topology is stable for the daemon's lifetime.
     private java.io.File resolvedGpuBusyFile = null;
@@ -724,50 +723,9 @@ public class PerformanceMonitor {
      * conservative Adreno default if no sysfs path resolves.
      */
     private double readGpuMaxFrequency() {
-        if (cachedGpuMaxFreqMhz != 0) {
-            lastGpuMaxFreqWasReal = cachedGpuMaxFreqMhz > 0;
-            return cachedGpuMaxFreqMhz > 0 ? cachedGpuMaxFreqMhz : 650.0;
-        }
-        lastGpuMaxFreqWasReal = false;
-        String[] paths = {
-            "/sys/class/kgsl/kgsl-3d0/max_gpuclk",
-            "/sys/class/kgsl/kgsl-3d0/devfreq/max_freq",
-            "/sys/class/devfreq/kgsl-3d0/max_freq",
-            "/sys/devices/platform/mali.0/max_clock",
-            "/sys/class/misc/mali0/device/max_clock",
-            "/sys/class/kgsl/kgsl-3d0/gpu_available_frequencies",
-            "/sys/class/kgsl/kgsl-3d0/devfreq/available_frequencies"
-        };
-        for (String path : paths) {
-            try (BufferedReader br = new BufferedReader(new FileReader(path))) {
-                String line = br.readLine();
-                if (line == null || line.trim().isEmpty()) continue;
-                if (path.contains("available_frequencies")) {
-                    long maxRaw = 0;
-                    for (String f : line.trim().split("\\s+")) {
-                        try {
-                            long v = Long.parseLong(f.trim());
-                            if (v > maxRaw) maxRaw = v;
-                        } catch (NumberFormatException ignored) {}
-                    }
-                    if (maxRaw > 0) {
-                        lastGpuMaxFreqWasReal = true;
-                        cachedGpuMaxFreqMhz = normalizeFrequency(maxRaw);
-                        return cachedGpuMaxFreqMhz;
-                    }
-                } else {
-                    try {
-                        long v = Long.parseLong(line.trim());
-                        if (v > 0) { lastGpuMaxFreqWasReal = true; return normalizeFrequency(v); }
-                    } catch (NumberFormatException ignored) {}
-                }
-            } catch (Exception ignored) {}
-        }
-        // Conservative estimate for Adreno GPUs — matches the original behavior
-        // before the multi-sample rewrite. lastGpuMaxFreqWasReal stays false so
-        // the caller can tag this as a hardcoded (not measured) ratio.
-        cachedGpuMaxFreqMhz = -1;
-        return 650.0;
+        long raw = gpuMaxFrequencySampler.readMaxRaw();
+        lastGpuMaxFreqWasReal = raw > 0;
+        return lastGpuMaxFreqWasReal ? normalizeFrequency(raw) : 650.0;
     }
 
     /**
