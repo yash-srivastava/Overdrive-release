@@ -387,14 +387,33 @@ public final class ZrokRuntimeProbe {
     }
 
     public static String extractLastShareName(String text) {
-        if (text == null) return "";
-        String last = "";
+        String name = extractCurrentShareName(text);
+        return name == null ? "" : name;
+    }
+
+    /** Latest logged name, empty after a new start, or null when the log has no evidence. */
+    public static String extractCurrentShareName(String text) {
+        if (text == null) return null;
+        String last = null;
         for (String line : text.split("\r?\n")) {
             if (line.contains("Starting zrok share...")) last = "";
             Matcher matcher = SHARE_URL.matcher(line);
             while (matcher.find()) last = matcher.group(1);
         }
         return last;
+    }
+
+    /** Resolve the dashboard URL without treating a missing log as a new share. */
+    public static String resolveShareUrl(String loggedName, String cachedUrl, String reservedName) {
+        if (loggedName != null && !loggedName.isEmpty()) {
+            return "https://" + loggedName + ".share.zrok.io";
+        }
+        if (cachedUrl == null || cachedUrl.isEmpty()) return null;
+        if (reservedName != null) {
+            String expected = "https://" + reservedName + ".share.zrok.io";
+            return cachedUrl.equalsIgnoreCase(expected) ? cachedUrl : null;
+        }
+        return loggedName == null ? cachedUrl : null;
     }
 
     private static void terminateZrok(int pid) {
