@@ -3050,6 +3050,20 @@ open class MainActivity : AppCompatActivity() {
         val saveOemDashcamButton = dialogView.findViewById<View>(R.id.btnSaveOemDashcamId)
         val concurrentProbeSwitch = dialogView.findViewById<com.google.android.material.materialswitch.MaterialSwitch>(R.id.swConcurrentAvmProbe)
         val decoupledLaneSwitch = dialogView.findViewById<com.google.android.material.materialswitch.MaterialSwitch>(R.id.swDecoupledEncoderLane)
+        val panoRadioIds = intArrayOf(
+            R.id.rbManualCamera0, R.id.rbManualCamera1, R.id.rbManualCamera2,
+            R.id.rbManualCamera3, R.id.rbManualCamera4, R.id.rbManualCamera5
+        )
+        val oemRadioIds = intArrayOf(
+            R.id.rbOemDashcam0, R.id.rbOemDashcam1, R.id.rbOemDashcam2,
+            R.id.rbOemDashcam3, R.id.rbOemDashcam4, R.id.rbOemDashcam5
+        )
+        fun radioIdForManualCameraId(id: Int): Int =
+            panoRadioIds.getOrElse(id) { R.id.rbManualCameraAuto }
+        fun radioIdForOemDashcamId(id: Int): Int =
+            oemRadioIds.getOrElse(id) { R.id.rbOemDashcamAuto }
+        fun selectedPanoId(): Int = panoRadioIds.indexOf(manualCameraGroup.checkedRadioButtonId)
+        fun selectedOemId(): Int = oemRadioIds.indexOf(oemDashcamGroup.checkedRadioButtonId)
         summaryView.text = state.summary
 
         val roleAdapter = android.widget.ArrayAdapter(
@@ -3114,6 +3128,22 @@ open class MainActivity : AppCompatActivity() {
             updateRoleExplainer()
         }
 
+        // Both preview paths call this on a worker thread, never the UI looper.
+        fun fetchPreviewBitmap(path: String): android.graphics.Bitmap? {
+            return try {
+                val conn = com.overdrive.app.util.DaemonHttpClient.open(path, "GET", 2500, 4000)
+                val bytes = if (conn.responseCode == 200) {
+                    conn.inputStream.use { it.readBytes() }
+                } else null
+                conn.disconnect()
+                if (bytes != null && bytes.isNotEmpty()) {
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                } else null
+            } catch (_: Exception) {
+                null
+            }
+        }
+
         fun refreshPreview(scheduleNext: Boolean) {
             if (dialogClosed || state.candidates.isEmpty()) return
             if (fetchInFlight) {
@@ -3145,35 +3175,7 @@ open class MainActivity : AppCompatActivity() {
             }
             fetchInFlight = true
             Thread {
-                // Network + JPEG decode both happen on this worker thread —
-                // never block the UI thread on Bitmap.decodeByteArray (5-15 ms
-                // per tick at 2 s cadence is enough to cause visible jank on
-                // the BYD head unit).
-                var bitmap: android.graphics.Bitmap? = null
-                try {
-                    // 4 s read budget — daemon does AVMCamera open + ≤800 ms
-                    // frame-wait + teardown for direct kind, ~50 ms volatile
-                    // read + JPEG decode/crop for slice/virtual kinds. Both
-                    // are well inside this window.
-                    val conn = com.overdrive.app.util.DaemonHttpClient.open(
-                        previewPath,
-                        "GET",
-                        2500,
-                        4000
-                    )
-                    val bytes = if (conn.responseCode == 200) {
-                        conn.inputStream.use { it.readBytes() }
-                    } else null
-                    conn.disconnect()
-                    if (bytes != null && bytes.isNotEmpty()) {
-                        bitmap = android.graphics.BitmapFactory
-                            .decodeByteArray(bytes, 0, bytes.size)
-                    }
-                } catch (_: Exception) {
-                    bitmap = null
-                }
-
-                val finalBitmap = bitmap
+                val finalBitmap = fetchPreviewBitmap(previewPath)
                 runOnUiThread {
                     fetchInFlight = false
                     if (dialogClosed || activePreviewCandidateId != candidate.id) {
@@ -3290,6 +3292,30 @@ open class MainActivity : AppCompatActivity() {
             .setNegativeButton(getString(R.string.dialog_close), null)
             .create()
 
+        fun showMappingSaveError(message: String? = null) {
+            Toast.makeText(
+                this, message ?: getString(R.string.toast_failed_to_save_short), Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        fun postMappingAndRestart(
+            payload: String,
+            successMessage: Int = R.string.camera_mapping_saved,
+            beforeRestart: () -> Unit = {},
+            onFailure: (String?) -> Unit
+        ) {
+            postSurveillanceConfig(payload) { success, message ->
+                if (success) {
+                    beforeRestart()
+                    Toast.makeText(this, getString(successMessage), Toast.LENGTH_SHORT).show()
+                    restartCameraDaemonForCameraSettings()
+                    dialog.dismiss()
+                } else {
+                    onFailure(message)
+                }
+            }
+        }
+
         // NOTE: the dismiss listener is registered ONCE at the end of this method (after
         // dialog.show()), so it can also unregister the ACC-dismiss receiver and notify
         // the onboarding coach. It preserves this same teardown (recycle bitmap, stop the
@@ -3337,23 +3363,9 @@ open class MainActivity : AppCompatActivity() {
                 })
             }.toString()
             setActionsEnabled(false)
-            postSurveillanceConfig(payload) { success, message ->
-                if (success) {
-                    Toast.makeText(
-                        this,
-                        getString(R.string.camera_mapping_saved),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    restartCameraDaemonForCameraSettings()
-                    dialog.dismiss()
-                } else {
-                    Toast.makeText(
-                        this,
-                        message ?: getString(R.string.toast_failed_to_save_short),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    setActionsEnabled(true)
-                }
+            postMappingAndRestart(payload) { message ->
+                showMappingSaveError(message)
+                setActionsEnabled(true)
             }
         }
 
@@ -3366,23 +3378,9 @@ open class MainActivity : AppCompatActivity() {
                 })
             }.toString()
             setActionsEnabled(false)
-            postSurveillanceConfig(payload) { success, message ->
-                if (success) {
-                    Toast.makeText(
-                        this,
-                        getString(R.string.camera_mapping_cleared),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    restartCameraDaemonForCameraSettings()
-                    dialog.dismiss()
-                } else {
-                    Toast.makeText(
-                        this,
-                        message ?: getString(R.string.toast_failed_to_save_short),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    setActionsEnabled(true)
-                }
+            postMappingAndRestart(payload, R.string.camera_mapping_cleared) { message ->
+                showMappingSaveError(message)
+                setActionsEnabled(true)
             }
         }
 
@@ -3392,30 +3390,13 @@ open class MainActivity : AppCompatActivity() {
         // manualCameraId field is read on next pipeline init (typically the
         // next ACC OFF/ON cycle) — operators can also restart the daemon
         // manually from the Daemons screen if they want it to take effect now.
-        val initialManualRadioId = when (state.manualCameraId) {
-            0 -> R.id.rbManualCamera0
-            1 -> R.id.rbManualCamera1
-            2 -> R.id.rbManualCamera2
-            3 -> R.id.rbManualCamera3
-            4 -> R.id.rbManualCamera4
-            5 -> R.id.rbManualCamera5
-            else -> R.id.rbManualCameraAuto
-        }
-        manualCameraGroup.check(initialManualRadioId)
+        manualCameraGroup.check(radioIdForManualCameraId(state.manualCameraId ?: -1))
         currentManualCameraView.text = state.manualCameraId?.let {
             getString(R.string.camera_mapping_current_format, getString(R.string.diagnostics_camera_value_camera_n, it))
         } ?: getString(R.string.camera_current_auto)
 
         saveManualCameraButton.setOnClickListener {
-            val selectedId = when (manualCameraGroup.checkedRadioButtonId) {
-                R.id.rbManualCamera0 -> 0
-                R.id.rbManualCamera1 -> 1
-                R.id.rbManualCamera2 -> 2
-                R.id.rbManualCamera3 -> 3
-                R.id.rbManualCamera4 -> 4
-                R.id.rbManualCamera5 -> 5
-                else -> -1
-            }
+            val selectedId = selectedPanoId()
             val payload = org.json.JSONObject().apply {
                 if (selectedId >= 0) {
                     put("manualCameraId", selectedId)
@@ -3459,13 +3440,14 @@ open class MainActivity : AppCompatActivity() {
             else -> R.id.rbCameraModeDefault
         }
         cameraModeGroup.check(initialModeRadioId)
-        currentCameraModeView.text = when (state.cameraMode) {
-            "dilink4" -> getString(R.string.camera_mode_current_dilink4)
-            "dilink5" -> getString(R.string.camera_mode_current_dilink5)
-            "camera2" -> getString(R.string.camera_mode_current_camera2)
-            com.overdrive.app.camera.AvmSurfaceTexturePlatform.MODE -> getString(R.string.camera_mode_current_surfacetexture)
-            else -> getString(R.string.camera_mode_current_default)
+        fun cameraModeLabel(mode: String): Int = when (mode) {
+            "dilink4" -> R.string.camera_mode_current_dilink4
+            "dilink5" -> R.string.camera_mode_current_dilink5
+            "camera2" -> R.string.camera_mode_current_camera2
+            com.overdrive.app.camera.AvmSurfaceTexturePlatform.MODE -> R.string.camera_mode_current_surfacetexture
+            else -> R.string.camera_mode_current_default
         }
+        currentCameraModeView.text = getString(cameraModeLabel(state.cameraMode))
 
         // DiLink 5 hardware order override. This is deliberately separate
         // from legacy role/slice mapping: the native bridge consumes physical
@@ -3526,23 +3508,9 @@ open class MainActivity : AppCompatActivity() {
                 put("dilink5CameraMapping", selectedMapping)
             }.toString()
             saveDilink5MappingButton.isEnabled = false
-            postSurveillanceConfig(payload) { success, message ->
-                if (success) {
-                    Toast.makeText(
-                        this,
-                        getString(R.string.camera_mapping_saved),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    restartCameraDaemonForCameraSettings()
-                    dialog.dismiss()
-                } else {
-                    refreshDilink5MappingAction()
-                    Toast.makeText(
-                        this,
-                        message ?: getString(R.string.toast_failed_to_save_short),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+            postMappingAndRestart(payload) { message ->
+                refreshDilink5MappingAction()
+                showMappingSaveError(message)
             }
         }
 
@@ -3594,23 +3562,9 @@ open class MainActivity : AppCompatActivity() {
                 put("camera2SliceOrder", selectedOrder)
             }.toString()
             saveCamera2OrderButton.isEnabled = false
-            postSurveillanceConfig(payload) { success, message ->
-                if (success) {
-                    Toast.makeText(
-                        this,
-                        getString(R.string.camera_mapping_saved),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    restartCameraDaemonForCameraSettings()
-                    dialog.dismiss()
-                } else {
-                    refreshCamera2OrderAction()
-                    Toast.makeText(
-                        this,
-                        message ?: getString(R.string.toast_failed_to_save_short),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+            postMappingAndRestart(payload) { message ->
+                refreshCamera2OrderAction()
+                showMappingSaveError(message)
             }
         }
 
@@ -3636,33 +3590,11 @@ open class MainActivity : AppCompatActivity() {
                 put("cameraMode", selectedMode)
             }.toString()
             saveCameraModeButton.isEnabled = false
-            postSurveillanceConfig(payload) { success, message ->
-                if (success) {
-                    currentCameraModeView.text = when (selectedMode) {
-                        "dilink4" -> getString(R.string.camera_mode_current_dilink4)
-                        "dilink5" -> getString(R.string.camera_mode_current_dilink5)
-                        "camera2" -> getString(R.string.camera_mode_current_camera2)
-                        com.overdrive.app.camera.AvmSurfaceTexturePlatform.MODE -> getString(R.string.camera_mode_current_surfacetexture)
-                        else -> getString(R.string.camera_mode_current_default)
-                    }
-                    Toast.makeText(
-                        this,
-                        getString(R.string.camera_mapping_saved),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    // Mode changes are read at PanoramicCameraGpu construction
-                    // — only a daemon restart picks up the new path. Reuse the
-                    // existing prepare-restart flow used by role-mapping saves.
-                    restartCameraDaemonForCameraSettings()
-                    dialog.dismiss()
-                } else {
-                    saveCameraModeButton.isEnabled = true
-                    Toast.makeText(
-                        this,
-                        message ?: getString(R.string.toast_failed_to_save_short),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+            postMappingAndRestart(payload, beforeRestart = {
+                currentCameraModeView.text = getString(cameraModeLabel(selectedMode))
+            }) { message ->
+                saveCameraModeButton.isEnabled = true
+                showMappingSaveError(message)
             }
         }
 
@@ -3676,23 +3608,9 @@ open class MainActivity : AppCompatActivity() {
                 put("dilink4RedMask", dilink4RedMaskSwitch.isChecked)
             }.toString()
             saveDilink4TweaksButton.isEnabled = false
-            postSurveillanceConfig(payload) { success, message ->
-                if (success) {
-                    Toast.makeText(
-                        this,
-                        getString(R.string.camera_mapping_saved),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    restartCameraDaemonForCameraSettings()
-                    dialog.dismiss()
-                } else {
-                    saveDilink4TweaksButton.isEnabled = legacyMappingEditable
-                    Toast.makeText(
-                        this,
-                        message ?: getString(R.string.toast_failed_to_save_short),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+            postMappingAndRestart(payload) { message ->
+                saveDilink4TweaksButton.isEnabled = legacyMappingEditable
+                showMappingSaveError(message)
             }
         }
 
@@ -3704,15 +3622,6 @@ open class MainActivity : AppCompatActivity() {
         // boot re-probes — the previous probe result was keyed against the
         // old (pano,dashcam) pair and could be stale once the user picks a
         // different dashcam id.
-        fun radioIdForOemDashcamId(id: Int): Int = when (id) {
-            0 -> R.id.rbOemDashcam0
-            1 -> R.id.rbOemDashcam1
-            2 -> R.id.rbOemDashcam2
-            3 -> R.id.rbOemDashcam3
-            4 -> R.id.rbOemDashcam4
-            5 -> R.id.rbOemDashcam5
-            else -> R.id.rbOemDashcamAuto
-        }
         val initialOemDashcamRadioId = if (state.oemDashcamManualOverride) {
             radioIdForOemDashcamId(state.oemDashcamCameraId)
         } else {
@@ -3776,73 +3685,48 @@ open class MainActivity : AppCompatActivity() {
         dialogView.findViewById<TextView>(R.id.tvRecordingEngineStatus)?.text =
             recordingEngineStatusText(state.recordingEngineActive, state.recordingEngineWhy)
         recordingEngineSwitch?.isChecked = state.recordingEngineCpu
-        val recordingEngineReverting = java.util.concurrent.atomic.AtomicBoolean(false)
-        recordingEngineSwitch?.setOnCheckedChangeListener { switchView, checked ->
-            if (recordingEngineReverting.get()) return@setOnCheckedChangeListener
-            switchView.isEnabled = false
-            Thread {
-                val ok = try {
-                    com.overdrive.app.camera.CameraConfigResolver.saveRecordingEngine(checked)
-                } catch (e: Exception) {
-                    false
-                }
-                runOnUiThread {
-                    if (isFinishing || isDestroyed) return@runOnUiThread
-                    if (ok) {
-                        restartCameraDaemonForCameraSettings()
-                        dialog.dismiss()
-                    } else {
-                        switchView.isEnabled = true
-                        recordingEngineReverting.set(true)
-                        try {
-                            (switchView as? android.widget.CompoundButton)?.isChecked = !checked
-                        } finally {
-                            recordingEngineReverting.set(false)
-                        }
-                        Toast.makeText(
-                            this,
-                            getString(R.string.toast_failed_to_save_short),
-                            Toast.LENGTH_SHORT
-                        ).show()
+        fun bindRestartingSwitch(
+            control: android.widget.CompoundButton?,
+            save: (Boolean) -> Boolean
+        ) {
+            val reverting = java.util.concurrent.atomic.AtomicBoolean(false)
+            control?.setOnCheckedChangeListener { switchView, checked ->
+                if (reverting.get()) return@setOnCheckedChangeListener
+                switchView.isEnabled = false
+                Thread {
+                    val ok = try {
+                        save(checked)
+                    } catch (e: Exception) {
+                        false
                     }
-                }
-            }.start()
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        if (ok) {
+                            restartCameraDaemonForCameraSettings()
+                            dialog.dismiss()
+                        } else {
+                            switchView.isEnabled = true
+                            reverting.set(true)
+                            try {
+                                switchView.isChecked = !checked
+                            } finally {
+                                reverting.set(false)
+                            }
+                            showMappingSaveError()
+                        }
+                    }
+                }.start()
+            }
+        }
+        bindRestartingSwitch(recordingEngineSwitch) { checked ->
+            com.overdrive.app.camera.CameraConfigResolver.saveRecordingEngine(checked)
         }
 
-        // AI frame copy: same write-through and camera restart as the engine switch.
+        // AI frame copy uses the same write-through and camera restart.
         val fastAiCopySwitch = dialogView.findViewById<com.google.android.material.materialswitch.MaterialSwitch>(R.id.swFastAiFrameCopy)
         fastAiCopySwitch?.isChecked = state.fastAiFrameCopy
-        val fastAiCopyReverting = java.util.concurrent.atomic.AtomicBoolean(false)
-        fastAiCopySwitch?.setOnCheckedChangeListener { switchView, checked ->
-            if (fastAiCopyReverting.get()) return@setOnCheckedChangeListener
-            switchView.isEnabled = false
-            Thread {
-                val ok = try {
-                    com.overdrive.app.camera.CameraConfigResolver.saveFastAiFrameCopy(checked)
-                } catch (e: Exception) {
-                    false
-                }
-                runOnUiThread {
-                    if (isFinishing || isDestroyed) return@runOnUiThread
-                    if (ok) {
-                        restartCameraDaemonForCameraSettings()
-                        dialog.dismiss()
-                    } else {
-                        switchView.isEnabled = true
-                        fastAiCopyReverting.set(true)
-                        try {
-                            (switchView as? android.widget.CompoundButton)?.isChecked = !checked
-                        } finally {
-                            fastAiCopyReverting.set(false)
-                        }
-                        Toast.makeText(
-                            this,
-                            getString(R.string.toast_failed_to_save_short),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                }
-            }.start()
+        bindRestartingSwitch(fastAiCopySwitch) { checked ->
+            com.overdrive.app.camera.CameraConfigResolver.saveFastAiFrameCopy(checked)
         }
 
         fun refreshOemDashcamSubLabel(
@@ -3879,15 +3763,7 @@ open class MainActivity : AppCompatActivity() {
         )
 
         saveOemDashcamButton.setOnClickListener {
-            val selectedId = when (oemDashcamGroup.checkedRadioButtonId) {
-                R.id.rbOemDashcam0 -> 0
-                R.id.rbOemDashcam1 -> 1
-                R.id.rbOemDashcam2 -> 2
-                R.id.rbOemDashcam3 -> 3
-                R.id.rbOemDashcam4 -> 4
-                R.id.rbOemDashcam5 -> 5
-                else -> -1
-            }
+            val selectedId = selectedOemId()
             val manualOverride = selectedId >= 0
             val probeOptIn = concurrentProbeSwitch?.isChecked ?: false
             saveOemDashcamButton.isEnabled = false
@@ -3998,36 +3874,6 @@ open class MainActivity : AppCompatActivity() {
         val pairThumbTargetId = intArrayOf(-1, -1)
         val pairRetryHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
-        fun radioIdForManualCameraId(id: Int): Int = when (id) {
-            0 -> R.id.rbManualCamera0
-            1 -> R.id.rbManualCamera1
-            2 -> R.id.rbManualCamera2
-            3 -> R.id.rbManualCamera3
-            4 -> R.id.rbManualCamera4
-            5 -> R.id.rbManualCamera5
-            else -> R.id.rbManualCameraAuto
-        }
-
-        fun selectedPanoId(): Int = when (manualCameraGroup.checkedRadioButtonId) {
-            R.id.rbManualCamera0 -> 0
-            R.id.rbManualCamera1 -> 1
-            R.id.rbManualCamera2 -> 2
-            R.id.rbManualCamera3 -> 3
-            R.id.rbManualCamera4 -> 4
-            R.id.rbManualCamera5 -> 5
-            else -> -1
-        }
-
-        fun selectedOemId(): Int = when (oemDashcamGroup.checkedRadioButtonId) {
-            R.id.rbOemDashcam0 -> 0
-            R.id.rbOemDashcam1 -> 1
-            R.id.rbOemDashcam2 -> 2
-            R.id.rbOemDashcam3 -> 3
-            R.id.rbOemDashcam4 -> 4
-            R.id.rbOemDashcam5 -> 5
-            else -> -1
-        }
-
         // Displayed id = the checked manual id, or what Auto resolves to.
         // Auto-dashcam mirrors the daemon's pano XOR 1 inference so the
         // card previews what a save would actually produce.
@@ -4065,22 +3911,7 @@ open class MainActivity : AppCompatActivity() {
             pairThumbAttempts[slot]++
             pairThumbInFlight[slot] = true
             Thread {
-                var bitmap: android.graphics.Bitmap? = null
-                try {
-                    val conn = com.overdrive.app.util.DaemonHttpClient.open(
-                        path, "GET", 2500, 4000)
-                    val bytes = if (conn.responseCode == 200) {
-                        conn.inputStream.use { it.readBytes() }
-                    } else null
-                    conn.disconnect()
-                    if (bytes != null && bytes.isNotEmpty()) {
-                        bitmap = android.graphics.BitmapFactory
-                            .decodeByteArray(bytes, 0, bytes.size)
-                    }
-                } catch (_: Exception) {
-                    bitmap = null
-                }
-                val finalBitmap = bitmap
+                val finalBitmap = fetchPreviewBitmap(path)
                 runOnUiThread {
                     pairThumbInFlight[slot] = false
                     if (dialogClosed) {
