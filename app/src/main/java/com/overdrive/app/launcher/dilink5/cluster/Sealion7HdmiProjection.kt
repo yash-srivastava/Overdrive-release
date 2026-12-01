@@ -15,7 +15,11 @@ object Sealion7HdmiProjection {
     const val CONFIG_KEY = "sealion7FullHdmiProjection"
     internal const val WIDTH = 1920
     internal const val HEIGHT = 720
-    private const val SUPPORTED_FIRMWARE = "eng.scm.20260603.212028"
+    /**
+     * Builds with the HDMI cluster measured on-car: June 2026 (0603), and September 2026 "2609"
+     * (0920, #1677: same DX_BYD_AUTO Android 11 product and the same local:3 1920x720 panel).
+     */
+    private val SUPPORTED_FIRMWARE = setOf("eng.scm.20260603.212028", "eng.scm.20260920.214554")
 
     @JvmStatic
     fun isSupported(context: Context): Boolean = findDisplay(context, requireOptIn = false) != null
@@ -84,7 +88,7 @@ object Sealion7HdmiProjection {
     // on-car, even though the HDMI cast transport now also covers Android 12-13 (#1677).
     internal fun matchesFirmware(product: String?, sdk: Int, incremental: String?): Boolean =
         sdk == Build.VERSION_CODES.R && ClusterTransport.isAaosHdmiFirmware(product, sdk) &&
-            incremental == SUPPORTED_FIRMWARE
+            incremental in SUPPORTED_FIRMWARE
 
     internal fun isUserSelected(modelId: Any?, modelSource: Any?): Boolean =
         modelId is String && modelSource is String &&

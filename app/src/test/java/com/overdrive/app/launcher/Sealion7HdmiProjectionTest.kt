@@ -46,6 +46,9 @@ class Sealion7HdmiProjectionTest {
         assertFalse(Sealion7HdmiProjection.matchesFirmware("other_$product", 30, firmware))
         assertFalse(Sealion7HdmiProjection.matchesFirmware(product, 30, "$firmware.1"))
         assertFalse(Sealion7HdmiProjection.matchesFirmware(product, 30, null))
+        // #1677: the 2609 build (same product, Android 11, same HDMI panel).
+        assertTrue(Sealion7HdmiProjection.matchesFirmware(product, 30, "eng.scm.20260920.214554"))
+        assertFalse(Sealion7HdmiProjection.matchesFirmware(product, 31, "eng.scm.20260920.214554"))
 
         assertTrue(Sealion7HdmiProjection.isUserSelected("sealion7", "user"))
         for (source in listOf(null, "unset", "auto", "legacy", true)) {
