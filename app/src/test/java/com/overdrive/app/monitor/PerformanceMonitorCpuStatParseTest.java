@@ -1,6 +1,7 @@
 package com.overdrive.app.monitor;
 
 import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -8,6 +9,17 @@ import org.junit.Test;
 
 /** Aggregate {@code cpu } line parsing used by {@link PerformanceMonitor}'s system CPU sampler. */
 public class PerformanceMonitorCpuStatParseTest {
+
+    @Test
+    public void cpuUsageIsBoundedWhenIdleCountersRegressOrJump() {
+        assertEquals(75.0, PerformanceMonitor.cpuUsageForDelta(100, 25), 0.0);
+        assertEquals(100.0, PerformanceMonitor.cpuUsageForDelta(100, 0), 0.0);
+        assertEquals(0.0, PerformanceMonitor.cpuUsageForDelta(100, 100), 0.0);
+        assertEquals(100.0, PerformanceMonitor.cpuUsageForDelta(100, -20), 0.0);
+        assertEquals(0.0, PerformanceMonitor.cpuUsageForDelta(100, 120), 0.0);
+        assertEquals(0.0, PerformanceMonitor.cpuUsageForDelta(0, 10), 0.0);
+        assertEquals(0.0, PerformanceMonitor.cpuUsageForDelta(-100, -50), 0.0);
+    }
 
     @Test
     public void parsesTypicalAggregateLine() {
