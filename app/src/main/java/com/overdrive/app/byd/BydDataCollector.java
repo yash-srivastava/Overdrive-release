@@ -25614,11 +25614,31 @@ public class BydDataCollector {
         if (isMainAppProcess()) return;
         AdasCanMonitor monitor = adasCanMonitor;
         if (monitor == null) {
-            monitor = AdasCanMonitor.create(this::readAccLampNow);
+            monitor = AdasCanMonitor.create(this::readAccLampNow, new AdasCaptureEgo());
             adasCanMonitor = monitor;
         }
         monitor.open(context);
     }
+
+    /** The ego state an ADAS CAN capture records, read on its own thread only while one runs. No yaw source here. */
+    private final class AdasCaptureEgo implements com.overdrive.app.byd.can.CaptureEgo {
+        @Override public double speedKmh() { return readSpeedNowKmh(ADAS_CAPTURE_EGO_AGE_MS); }
+
+        @Override public int gear() {
+            int gear = readGearNow(ADAS_CAPTURE_EGO_AGE_MS);
+            return gear == BydVehicleData.UNAVAILABLE ? -1 : gear;
+        }
+
+        @Override public double steeringDeg() {
+            int steering = readSteeringNow();
+            return steering == BydVehicleData.UNAVAILABLE ? Double.NaN : steering;
+        }
+
+        @Override public double yawRateDps() { return Double.NaN; }
+    }
+
+    // A capture samples ten times a second; a reading another poller took in that time is reused.
+    private static final long ADAS_CAPTURE_EGO_AGE_MS = 100L;
 
     private void endAdasCanIgnitionCycle() {
         AdasCanMonitor monitor = adasCanMonitor;
