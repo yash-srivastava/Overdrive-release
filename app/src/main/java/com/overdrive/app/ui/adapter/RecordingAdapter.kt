@@ -79,6 +79,9 @@ class RecordingAdapter(
 
     /** When set, a row's ⋮ goes through the host, which may refresh SafeKeep state before calling show. */
     var actionsMenuGate: ((anchor: View, recording: RecordingFile, show: () -> Unit) -> Unit)? = null
+
+    /** When set, the ⋮ menu offers "Show in timeline" (portrait has no preview pane with that button). */
+    var onShowInTimeline: ((RecordingFile) -> Unit)? = null
     
     // Cache for thumbnails — size-bounded LRU. The cap is set in BYTES so a
     // mix of small sidecar JPEGs (~50 KB decoded) and full-res
@@ -189,7 +192,10 @@ class RecordingAdapter(
             if (skLocked) R.string.action_safekeep_unlock else R.string.action_safekeep_lock
         )
         val cloudTitle = anchor.context.getString(R.string.action_safekeep_open_cloud)
+        val timelineTitle = anchor.context.getString(R.string.timeline_show_in_timeline)
+        val showInTimeline = onShowInTimeline
         PopupMenu(anchor.context, anchor).apply {
+            if (showInTimeline != null) menu.add(timelineTitle)
             if (includeDirectActions && onShare != null) menu.add(shareTitle)
             if (onEvidencePack != null && !recording.recordingId.isNullOrEmpty()) {
                 menu.add(evidenceTitle)
@@ -203,6 +209,10 @@ class RecordingAdapter(
             if (menu.size() == 0) return
             setOnMenuItemClickListener { item ->
                 when (item.title?.toString()) {
+                    timelineTitle -> {
+                        showInTimeline?.invoke(recording)
+                        true
+                    }
                     cloudTitle -> {
                         onSafeKeepAction?.invoke(recording, SafeKeepAction.OPEN_CLOUD)
                         true

@@ -291,6 +291,13 @@ class RecordingLibraryFragment : Fragment() {
      */
     var onPlayRecording: ((RecordingFile) -> Unit)? = null
 
+    /** Host action behind the row menu's "Show in timeline"; null hides the item. */
+    var onShowInTimeline: ((RecordingFile) -> Unit)? = null
+        set(value) {
+            field = value
+            if (::recordingAdapter.isInitialized) recordingAdapter.onShowInTimeline = value
+        }
+
     /**
      * Fires every time the visible recording list changes (after filters /
      * date apply). Used by [RecordingsFragment] to keep the inline player's
@@ -577,6 +584,7 @@ class RecordingLibraryFragment : Fragment() {
         recordingAdapter.actionsMenuGate = { anchor, recording, show ->
             openActionsMenu(anchor, recording, { true }, show)
         }
+        recordingAdapter.onShowInTimeline = onShowInTimeline
 
         val gridLayoutManager = GridLayoutManager(context, 1)
         recyclerRecordings.apply {
