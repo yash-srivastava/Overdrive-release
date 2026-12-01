@@ -85,7 +85,8 @@ const NetworkPage = {
         try {
             const on = !!s.enabled;
             const transitioning = !!s.transitioning;
-            this.chk('hsEnabled', on || transitioning);
+            if (on || transitioning) this.pendingEnable = false;
+            this.chk('hsEnabled', on || transitioning || this.pendingEnable);
 
             const badge = document.getElementById('hsStateBadge');
             if (badge) {
@@ -207,6 +208,10 @@ const NetworkPage = {
         const el = document.getElementById('hsEnabled');
         if (!el) return;
         if (!el.checked) {
+            if (this.pendingEnable) {
+                this.cancelWarn();
+                return;
+            }
             this.post('/api/hotspot/disable', null, 'network.stopping');
             return;
         }
@@ -221,6 +226,7 @@ const NetworkPage = {
     },
 
     acceptWarn() {
+        if (!this.pendingEnable) return;
         this.pendingEnable = false;
         const warn = document.getElementById('hsWarn');
         if (warn) warn.style.display = 'none';

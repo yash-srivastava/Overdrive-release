@@ -52,6 +52,8 @@ jobs:
           node-version: '26.13.1'
       - name: Network clipboard feedback
         run: node app/src/test/js/network_clipboard_harness.js
+      - name: Network status and hotspot confirmation
+        run: node app/src/test/js/network_status_description_harness.js
       - name: Vehicle canvas lifecycle
         run: node tools/test-vehicle-canvas-lifecycle.js
       - name: Vehicle immersive lifecycle
