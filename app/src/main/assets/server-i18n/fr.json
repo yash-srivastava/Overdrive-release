@@ -2046,6 +2046,7 @@
     "incident_report_reason_empty_provider_response": "réponse du fournisseur vide",
     "incident_report_reason_provider_request_failed": "échec de la requête au fournisseur",
     "incident_report_reason_provider_response_too_large": "réponse du fournisseur trop volumineuse",
+    "incident_report_timeline_entry": "{0} : {1}",
     "missing_body": "Corps JSON manquant.",
     "invalid_json": "Corps JSON mal formé.",
     "message_required": "Saisissez un message.",

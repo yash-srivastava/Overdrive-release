@@ -1111,9 +1111,14 @@ public final class GenAiIncidentPacks {
     }
 
     private static String bodyList(List<String> codes) {
+        List<String> words = codeWords(codes);
+        return bodyLocalized() ? listWords(words) : joinWords(words);
+    }
+
+    private static List<String> codeWords(List<String> codes) {
         List<String> words = new ArrayList<>(codes.size());
         for (String code : codes) words.add(codeWord(code));
-        return bodyLocalized() ? listWords(words) : joinWords(words);
+        return words;
     }
 
     /**
@@ -1773,8 +1778,8 @@ public final class GenAiIncidentPacks {
         JSONObject stats = evidence.optJSONObject("stats");
         JSONObject place = evidence.optJSONObject("approximatePlace");
         List<String> cameras = evidenceCameras(evidence);
-        // Labels follow the report language; values, file names and hashes
-        // stay as stored.
+        // Labels follow the report language; sidecar codes become words with the
+        // body keys; file names and hashes stay as stored.
         text.append(heading("incident_report_pack_title",
                         "OverDrive Incident Evidence Pack", '='))
                 .append('\n')
@@ -1795,7 +1800,7 @@ public final class GenAiIncidentPacks {
                                 dateLocale)))
                 .append('\n')
                 .append(tr("incident_report_type", "Type: {0}",
-                        clean(metadata.optString("recordingType", "unknown"), 40)))
+                        codeWord(clean(metadata.optString("recordingType", "unknown"), 40))))
                 .append('\n')
                 .append(tr("incident_report_file", "File: {0}",
                         clean(metadata.optString("filename", ""), 240)))
@@ -1813,7 +1818,7 @@ public final class GenAiIncidentPacks {
         }
         if (!cameras.isEmpty()) {
             text.append(tr("incident_report_cameras", "Cameras with detections: {0}",
-                    listWords(cameras))).append('\n');
+                    listWords(codeWords(cameras)))).append('\n');
         }
         if (previewIncluded) {
             text.append(tr("incident_report_preview",
@@ -1861,11 +1866,11 @@ public final class GenAiIncidentPacks {
                     stats.optString("peakProximity", ""), 24);
             if (!severity.isEmpty()) {
                 text.append('\n').append(tr("incident_report_peak_severity",
-                        "Peak severity: {0}", severity));
+                        "Peak severity: {0}", codeWord(severity)));
             }
             if (!proximity.isEmpty()) {
                 text.append('\n').append(tr("incident_report_peak_proximity",
-                        "Peak proximity band: {0}", proximity));
+                        "Peak proximity band: {0}", codeWord(proximity)));
             }
             if (stats.has("peakSeverityMs")) {
                 text.append('\n').append(tr("incident_report_peak_time",
@@ -1960,9 +1965,9 @@ public final class GenAiIncidentPacks {
             text.append("- ")
                     .append(readableOffset(item.optLong("atMs", 0L)))
                     .append(" · ")
-                    .append(clean(item.optString("label", "Event"), 120))
-                    .append(": ")
-                    .append(clean(item.optString("observation", ""), 500))
+                    .append(tr("incident_report_timeline_entry", "{0}: {1}",
+                            clean(item.optString("label", "Event"), 120),
+                            clean(item.optString("observation", ""), 500)))
                     .append(refs(item.optJSONArray("evidenceRefs")))
                     .append('\n');
         }
