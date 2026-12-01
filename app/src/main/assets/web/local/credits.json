@@ -5,6 +5,13 @@
       "version": "1.7.4",
       "license": "Apache-2.0",
       "url": "https://github.com/video-dev/hls.js"
+    },
+    {
+      "name": "OverDrive traffic models (truck, motorcycle rider, pedestrian)",
+      "version": "1",
+      "license": "CC0-1.0",
+      "url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source": "Made for OverDrive from simple solids by its own generator script; no third-party content"
     }
   ],
   "contributors": [
