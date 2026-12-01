@@ -1772,6 +1772,12 @@ public class HttpServer {
             return GpsApiHandler.handle(method, path, body, out);
         }
 
+        // Cloudflared tunnel settings (#1670): token pasted from the web instead of the car keyboard.
+        if (path.equals(CloudflaredConfigApiHandler.PATH)
+                || path.startsWith(CloudflaredConfigApiHandler.PATH + "?")) {
+            return CloudflaredConfigApiHandler.handle(method, path, body, out);
+        }
+
         // Read-only daemon status for the web Daemons page.
         if (path.equals("/api/daemons") || path.startsWith("/api/daemons?")) {
             return DaemonsApiHandler.handle(method, path, body, out);

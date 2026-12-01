@@ -67,6 +67,36 @@
                         <p class="pr-note" data-i18n="daemons.service_setup_note">Service start, stop and setup remain in Settings → Daemons in the OverDrive app in the car.</p>
                     </div>
                 </div>
+                <!-- #1670: paste the Cloudflared token here instead of typing it on the car keyboard. -->
+                <div class="card" id="cloudflaredCard">
+                    <div class="card-header">
+                        <div class="card-title"><span data-i18n="daemons.cf_title">Cloudflared tunnel</span></div>
+                        <span class="status-badge inactive" id="cfTokenBadge">—</span>
+                    </div>
+                    <div class="card-body">
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" id="cfPaidLabel" data-i18n="daemons.cf_paid">Named tunnel (your Cloudflare account)</div>
+                                <div class="setting-desc" id="cfPaidDesc" data-i18n="daemons.cf_paid_desc">Off uses a free quick tunnel with a random address. On uses the tunnel token from your Cloudflare dashboard.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="cfPaid" aria-labelledby="cfPaidLabel" aria-describedby="cfPaidDesc" disabled>
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+                        <label class="setting-name" for="cfToken" data-i18n="daemons.cf_token">Tunnel token</label>
+                        <input type="password" id="cfToken" class="form-input" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="4096"
+                               style="width:100%;margin-top:6px;" placeholder="Paste a new token (leave empty to keep the saved one)">
+                        <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
+                            <button class="pr-btn" id="cfSaveBtn" type="button" disabled data-i18n="daemons.cf_save">Save</button>
+                            <button class="pr-btn" id="cfClearBtn" type="button" disabled data-i18n="daemons.cf_clear">Remove token</button>
+                        </div>
+                        <p class="pr-note" id="cfStatus" role="status" hidden></p>
+                        <p class="pr-note" data-i18n="daemons.cf_note">Changes apply the next time Cloudflared starts. A wrong token can cut off remote access through Cloudflare until it is fixed from the car.</p>
+                    </div>
+                </div>
             </div>
         </main>
     </div>
@@ -75,7 +105,7 @@
     <script src="../shared/auth.js?v=18"></script>
     <script src="../shared/core.js?v=31"></script>
     <script src="../shared/update-flow.js?v=7"></script>
-    <script src="../shared/daemons.js?v=3"></script>
+    <script src="../shared/daemons.js?v=4"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
@@ -192,6 +222,50 @@
             });
         }
         var loading = false;
+        // #1670: Cloudflared token from the web. The field is write-only: the saved token is
+        // never sent to the page, only whether one exists.
+        var cfBusy = false;
+        function renderCloudflared(data) {
+            var badge = document.getElementById('cfTokenBadge');
+            badge.textContent = data.hasToken ? t('daemons.cf_token_saved', 'Token saved') : t('daemons.cf_no_token', 'No token');
+            badge.className = 'status-badge ' + (data.hasToken ? 'active' : 'inactive');
+            document.getElementById('cfPaid').checked = !!data.isPaid;
+            ['cfPaid', 'cfSaveBtn'].forEach(function (id) { document.getElementById(id).disabled = false; });
+            document.getElementById('cfClearBtn').disabled = !data.hasToken;
+        }
+        function cfStatus(text, isError) {
+            var el = document.getElementById('cfStatus');
+            el.hidden = !text;
+            el.textContent = text || '';
+            el.style.color = isError ? 'var(--danger, #e5484d)' : '';
+        }
+        function refreshCloudflared() {
+            D.loadCloudflared().then(renderCloudflared).catch(function () {
+                cfStatus(t('daemons.cf_load_failed', "Couldn't load the Cloudflared settings."), true);
+            });
+        }
+        function saveCloudflared(clear) {
+            if (cfBusy) return;
+            var paid = document.getElementById('cfPaid').checked;
+            if (clear) paid = false;
+            var input = document.getElementById('cfToken');
+            cfBusy = true;
+            ['cfSaveBtn', 'cfClearBtn'].forEach(function (id) { document.getElementById(id).disabled = true; });
+            D.saveCloudflared(paid, input.value, clear).then(function (data) {
+                if (data && data.success) {
+                    input.value = '';
+                    cfStatus(data.message || t('daemons.cf_saved', 'Saved. Applies the next time Cloudflared starts.'), false);
+                    renderCloudflared(data);
+                } else {
+                    cfStatus((data && data.error) || t('daemons.cf_save_failed', "Couldn't save the Cloudflared settings."), true);
+                    refreshCloudflared();
+                }
+            }).catch(function () {
+                cfStatus(t('daemons.cf_save_failed', "Couldn't save the Cloudflared settings."), true);
+                refreshCloudflared();
+            }).then(function () { cfBusy = false; });
+        }
+
         function refresh() {
             if (loading) return;
             loading = true;
@@ -205,9 +279,14 @@
                     BYD.core.init();
                     refresh();
                     refreshWifiAutoEnable();
+                    refreshCloudflared();
+                    document.getElementById('cfToken').placeholder =
+                        t('daemons.cf_token_placeholder', 'Paste a new token (leave empty to keep the saved one)');
                 });
             }
             document.getElementById('refreshBtn').addEventListener('click', refresh);
+            document.getElementById('cfSaveBtn').addEventListener('click', function () { saveCloudflared(false); });
+            document.getElementById('cfClearBtn').addEventListener('click', function () { saveCloudflared(true); });
             setInterval(function () { if (!document.hidden) refresh(); }, 5000);
             document.addEventListener('visibilitychange', function () { if (!document.hidden) refreshWifiAutoEnable(); });
             window.addEventListener('focus', refreshWifiAutoEnable);
