@@ -5110,9 +5110,100 @@ public class BydDataCollector {
         return (rear ? bridge.rearFog : bridge.frontFog) ? 1 : 0;
     }
 
+    /** Raw stop-lamp state, or UNAVAILABLE. DiLink 3 reads 3 with the lamp off; the lit value is unverified. */
+    public int readStopLightRawNow() {
+        return readLegacyInt(lightDevice, "getStopLightState", 0, 15);
+    }
+
+    /** Reversing lamp: 1 lit, 0 off (raw 1 on / 2 off, like the sibling lamp getters), or UNAVAILABLE. */
+    public int readReverseLightNow() {
+        int raw = readLegacyInt(lightDevice, "getReversingLightState", 0, 15);
+        return raw == 1 ? 1 : raw == 2 ? 0 : BydVehicleData.UNAVAILABLE;
+    }
+
+    /** Light sensor level per the SDK: 1 brightest (over 230 lux) … 5 darkest (under 80 lux), or UNAVAILABLE. */
+    public int readLightIntensityNow() {
+        return readLegacyInt(sensorDevice, "getLightIntensity", 1, 5);
+    }
+
+    /** ACC set-speed register (km/h), or UNAVAILABLE. Answers on DiLink 3; its live meaning is unverified. */
+    public int readAccSetSpeedNow() {
+        return readLegacyInt(instrumentDevice, "getAccCruisingSpeedValue", 0, 250);
+    }
+
+    /**
+     * ACC set-speed display status ({@code getAccCruisingSpeed}): 1 shown, 0 hidden, or UNAVAILABLE. BYD's cluster
+     * draws the set speed exactly while its status reads "display"; the raw values are unverified while cruising.
+     */
+    public int readAccSetSpeedShownNow() {
+        return normalizeInstrumentLamp(readLegacyInt(instrumentDevice, "getAccCruisingSpeed", 0, 15));
+    }
+
+    /** Plain cruise-control lamp: 1 lit, 0 off, or UNAVAILABLE. */
+    public int readCruiseLampNow() {
+        return normalizeInstrumentLamp(readLegacyInt(instrumentDevice, "getCruiseCtrlIndicatorState", 0, 15));
+    }
+
+    /** Raw ACC/cruise instrument registers for diagnostics, in {@link #ACC_REGISTER_GETTERS} order. */
+    public int[] readAccRegistersRawNow() {
+        int[] out = new int[ACC_REGISTER_GETTERS.length];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = readLegacyInt(instrumentDevice, ACC_REGISTER_GETTERS[i], Integer.MIN_VALUE + 1, Integer.MAX_VALUE);
+        }
+        return out;
+    }
+
+    public static final String[] ACC_REGISTER_GETTERS = {
+        "getACCIndicateLightState", "getACCIndicateLightColor", "getAccCruisingSpeed", "getAccCruisingSpeedValue",
+        "getAccCruisingSpeedColor", "getCruiseCtrlIndicatorState", "getCruiseCtrlIndicatorColor",
+        "get2in1AccWorkInterface",
+    };
+
+    /** The driver-selected EV/HEV preference as an ENERGY_MODE value (EV or HEV), or UNAVAILABLE; legacy cars only. */
+    public int readSelectedEnergyModeNow() {
+        if (energyDevice == null || isDiLink5Vehicle() || isDiLink5BridgeConsumer()) return BydVehicleData.UNAVAILABLE;
+        int mode = VehicleActuatorBridge.energyModeForMandatoryElectricState(
+                VehicleActuatorBridge.readMandatoryElectricState(energyDevice));
+        return mode > 0 ? mode : BydVehicleData.UNAVAILABLE;
+    }
+
+    /** ACC following-distance register, or UNAVAILABLE. Answers on DiLink 3; its live meaning is unverified. */
+    public int readAccGapNow() {
+        return readLegacyInt(instrumentDevice, "get2in1AccDistance", 0, 15);
+    }
+
+    /** Selected following interval as used by the installed cluster, or zero without a valid selection. */
+    public int readClusterAccGapLevelNow() {
+        if (!accIsOn || isDiLink5Vehicle() || isDiLink5BridgeConsumer()) return 0;
+        return ClusterAdasFirmware.readGap(clusterAdasDevice(), bodyworkDevice, instrumentDevice,
+                this::readPowerLevelNow);
+    }
+
     /** ACC cluster lamp: 1 lit, 0 off, or UNAVAILABLE. */
     public int readAccLampNow() {
         return normalizeInstrumentLamp(readLegacyInt(instrumentDevice, "getACCIndicateLightState", 0, 15));
+    }
+
+    /** Electric parking brake lamp: 1 lit, 0 off, or UNAVAILABLE (DiLink 3 reads 1 while applied). */
+    public int readEpbLampNow() {
+        return normalizeInstrumentLamp(readLegacyInt(instrumentDevice, "getELECParkingState", 0, 15));
+    }
+
+    /** OK / READY lamp: 1 lit, 0 off, or UNAVAILABLE. */
+    public int readOkLampNow() {
+        return normalizeInstrumentLamp(readLegacyInt(instrumentDevice, "getOKIndicatorState", 0, 15));
+    }
+
+    /** Raw Auto Hold state, or UNAVAILABLE. DiLink 3 reads 0 in P; the other values are unverified. */
+    public int readAvhStateRawNow() {
+        if (isDiLink5Vehicle() || isDiLink5BridgeConsumer()) return BydVehicleData.UNAVAILABLE;
+        return readLegacyInt(clusterAdasDevice(), "getAVHState", 0, 15);
+    }
+
+    /** {@link #getLaneAssistMode} (0 off … 3) for a periodic caller, or -1; legacy cars only. */
+    public int readLaneAssistModeNow() {
+        if (isDiLink5Vehicle() || isDiLink5BridgeConsumer() || clusterAdasDevice() == null) return -1;
+        return getLaneAssistMode();
     }
 
     private volatile long clusterAdasRetryAtMs;
@@ -5147,6 +5238,11 @@ public class BydDataCollector {
     private int latestClusterCrossTraffic(int id) {
         long observed = clusterCrossLevelFor(id).get();
         return observed != 0 && (observed & 1) == 0 && SystemClock.elapsedRealtime() - (observed >>> 1) < 450 ? 1 : 0;
+    }
+
+    /** The Seal's matched directional display uses its fresh side levels. Resolve the hash off-thread. */
+    public boolean shouldUseLegacyClusterBlindSpotEvents() {
+        return isDiLink5Vehicle() || ClusterAdasFirmware.isKnownNonmatch();
     }
 
     /** Positive factory warning bits for the current gear and standstill state. No I/O on the caller. */
@@ -5371,6 +5467,9 @@ public class BydDataCollector {
 
     /** The cluster's stored, driver-resettable TRIP A in km, or NaN when the car does not answer. */
     public double readTripAKmNow() { return readStoredTripKm(BydFeatureIds.STAT_DD_MILEAGE1); }
+
+    /** The cluster's stored, driver-resettable TRIP B in km, or NaN when the car does not answer. */
+    public double readTripBKmNow() { return readStoredTripKm(BydFeatureIds.STAT_DD_MILEAGE2); }
 
     private double readStoredTripKm(int featureId) {
         if (statisticDevice == null || isDiLink5Vehicle() || isDiLink5BridgeConsumer()) return Double.NaN;
@@ -20541,6 +20640,10 @@ public class BydDataCollector {
         return confirmed;
     }
 
+    public boolean isAcChargingCurrentLimitSupported() {
+        return Boolean.TRUE.equals(getAcChargingCurrentLimitStatus().supported);
+    }
+
     /** Current OEM AC current-limit state (1..5), or UNAVAILABLE. */
     public int getAcChargingCurrentLimitState() {
         return getAcChargingCurrentLimitStatus().state;
@@ -25282,6 +25385,12 @@ public class BydDataCollector {
             logger.warn("setPadRotation(" + rotation + ") failed: " + e.getMessage());
             return false;
         }
+    }
+
+    /** Legacy caller compatibility; horizontal was the old hard-coded behavior. */
+    @Deprecated
+    public boolean rotatePad() {
+        return setPadRotation(PAD_ROTATION_HORIZONTAL);
     }
 
     /**
