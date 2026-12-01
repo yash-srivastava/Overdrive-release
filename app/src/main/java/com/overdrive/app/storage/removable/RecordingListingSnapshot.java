@@ -22,7 +22,8 @@ public final class RecordingListingSnapshot {
     }
 
     /**
-     * Emit changed names and missing MP4 names. Returns false for a suspect empty-clip
+     * Emit changed names (including removed sidecars for surviving clips) and missing
+     * MP4 names. Returns false for a suspect empty-clip
      * listing; callers must retain the prior snapshot. Missing names still need a stat.
      * The first successful listing establishes a baseline without emitting changes.
      */
@@ -39,7 +40,13 @@ public final class RecordingListingSnapshot {
             refresh.accept(entry.getKey());
         }
         for (String name : previous.entries.keySet()) {
-            if (name.endsWith(".mp4") && !entries.containsKey(name)) missing.accept(name);
+            if (entries.containsKey(name)) continue;
+            if (name.endsWith(".mp4")) {
+                missing.accept(name);
+            } else if (name.endsWith(".json")
+                    && entries.containsKey(name.substring(0, name.length() - 5) + ".mp4")) {
+                refresh.accept(name);
+            }
         }
         return true;
     }

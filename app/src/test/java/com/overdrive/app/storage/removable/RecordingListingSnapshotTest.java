@@ -37,8 +37,22 @@ public class RecordingListingSnapshotTest {
         next.add("temp.tmp", 5, 5, first);
         Set<String> refresh = new HashSet<>(), missing = new HashSet<>();
         assertTrue(next.dispatchChanges(first, refresh::add, missing::add));
-        assertEquals(new HashSet<>(java.util.Arrays.asList("a.mp4", "b.mp4", "a.json", "new.mp4")), refresh);
+        assertEquals(new HashSet<>(java.util.Arrays.asList("a.mp4", "b.mp4", "a.json", "b.json", "new.mp4")), refresh);
         assertEquals(java.util.Collections.singleton("c.mp4"), missing);
+    }
+
+    @Test public void missingSidecarRefreshesOnlySurvivingClip() {
+        RecordingListingSnapshot first = new RecordingListingSnapshot();
+        first.add("a.mp4", 100, 200, null);
+        first.add("a.json", 5, 10, null);
+        first.add("b.mp4", 100, 200, null);
+        first.add("b.json", 5, 10, null);
+        RecordingListingSnapshot next = new RecordingListingSnapshot();
+        next.add("a.mp4", 100, 200, first);
+        Set<String> refresh = new HashSet<>(), missing = new HashSet<>();
+        assertTrue(next.dispatchChanges(first, refresh::add, missing::add));
+        assertEquals(java.util.Collections.singleton("a.json"), refresh);
+        assertEquals(java.util.Collections.singleton("b.mp4"), missing);
     }
 
     @Test public void stableLargeDirectoryReusesEveryStamp() throws Exception {
@@ -80,7 +94,12 @@ public class RecordingListingSnapshotTest {
                     if (!current.get(name).equals(old.get(name))) expectedRefresh.add(name);
                 }
                 for (String name : old.keySet()) {
-                    if (name.endsWith(".mp4") && !current.containsKey(name)) expectedMissing.add(name);
+                    if (current.containsKey(name)) continue;
+                    if (name.endsWith(".mp4")) expectedMissing.add(name);
+                    else if (name.endsWith(".json")
+                            && current.containsKey(name.substring(0, name.length() - 5) + ".mp4")) {
+                        expectedRefresh.add(name);
+                    }
                 }
             }
             Set<String> refresh = new HashSet<>(), missing = new HashSet<>();
