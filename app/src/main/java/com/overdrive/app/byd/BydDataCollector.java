@@ -13669,12 +13669,22 @@ public class BydDataCollector {
     }
 
     private void collectRadar(BydVehicleData.Builder b) {
-        if (radarDevice == null) return;
+        int[] distances = readRadarDistancesNow();
+        if (distances != null) b.radarDistances(distances);
+    }
+
+    /**
+     * One read of the parking sensors' obstacle distances (cm, one entry per sensor; 0 or 155 and over: nothing in
+     * range), or null without the radar device. Callers that read it while driving must keep it rare.
+     */
+    public int[] readRadarDistancesNow() {
+        if (radarDevice == null) return null;
         try {
             Object distances = BydDeviceHelper.callGetter(radarDevice, "getAllRadarDistance");
-            if (distances instanceof int[]) b.radarDistances((int[]) distances);
+            return distances instanceof int[] ? (int[]) distances : null;
         } catch (Exception e) {
             logger.debug("collectRadar error: " + e.getMessage());
+            return null;
         }
     }
 
