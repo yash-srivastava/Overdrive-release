@@ -1,8 +1,7 @@
 /**
  * BYD Champ - Surveillance Settings Module
  * SOTA: Uses unified config for cross-UID access (app UI + web UI sync)
- * SOTA: Storage limits with auto-cleanup (100MB - 100GB internal/SD card)
- * SOTA: Storage type selection (internal vs SD card)
+ * Storage limits and volume selection live on the Storage page.
  */
 
 window.BYD = window.BYD || {};
@@ -36,7 +35,6 @@ BYD.surveillance = {
         // Server-supplied for UI (filled by load):
         recordingQualityOptions: {},
         activeRecordingEstimate: null,
-        surveillanceLimitMb: 500,
         surveillanceStorageType: 'INTERNAL',
         // V2 Motion Detection
         environmentPreset: 'outdoor',
@@ -148,23 +146,6 @@ BYD.surveillance = {
         // so it stays OUT of the Apply-button tab field map. Default 10 here so
         // the dirty-diff baseline is a real number before loadConfig() lands.
         lowSocCutoffPercent: 10
-    },
-    storageInfo: {
-        sdCardAvailable: false,
-        sdCardPath: null,
-        sdCardFreeSpace: 0,
-        sdCardTotalSpace: 0,
-        usbAvailable: false,
-        usbPath: null,
-        usbFreeSpace: 0,
-        usbTotalSpace: 0,
-        // Dynamic per-volume ceilings (live StatFs from server)
-        maxLimitMb: 100000,
-        maxLimitMbSdCard: 100000,
-        maxLimitMbUsb: 100000,
-        // Combined-limit advisory (one entry per targeted volume). See
-        // shared/storage-budget.js — rendered, never enforced.
-        storageBudget: []
     },
     savedConfig: null,
     _hydrated: false,
@@ -388,7 +369,7 @@ BYD.surveillance = {
             throw new Error('Failed to load surveillance configuration');
         }
         await Promise.all([
-            this.loadStorageStats(),
+            this.loadTodayCount(),
             this.loadCameraFps(),
             this.loadGeocoding(),
             // Sentry's own composition layout (independent of the dashcam layout).
@@ -434,9 +415,7 @@ BYD.surveillance = {
         
         // Reload config when page becomes visible (user switches back to tab)
         document.addEventListener('visibilitychange', () => {
-            // reloadConfig self-gates on hasUnsavedChanges (and falls back to the
-            // banner-only refresh when dirty), so no second gate here — returning to a
-            // dirty tab should still pick up a peer page's limit change.
+            // reloadConfig protects unsaved edits and refreshes independent controls.
             if (document.visibilityState === 'visible') {
                 this.reloadConfig();
                 this._refreshStorageType();
@@ -487,10 +466,6 @@ BYD.surveillance = {
         if (this.hasUnsavedChanges) {
             // These controls are independent of the Apply-based surveillance form.
             await this.loadStatusOverlaySettings();
-            // ...but keep the overcommit advisory current: it depends on the OTHER
-            // categories' limits, so a dirty page would otherwise show a stale verdict
-            // indefinitely. Writes no control, so it's safe with edits in flight.
-            this.refreshBudgetOnly();
             // Read the shared Bluetooth key without replacing unrelated edits.
             await this.refreshBluetoothKeepAlive();
             return;
@@ -505,11 +480,8 @@ BYD.surveillance = {
                 // Check if config actually changed (via timestamp)
                 const newTimestamp = data.config.lastModified || 0;
                 if (newTimestamp > this.lastConfigTimestamp) {
-                    // Load storage settings first (its own dirty-guard protects
-                    // the limit/type fields). Done BEFORE any mutation of
-                    // this.config so the mid-flight guard below can bail without
-                    // leaving config half-replaced.
-                    await this.loadStorageSettings();
+                    // Refresh the storage type needed by the USB-power confirmation.
+                    await this.loadStorageType();
 
                     // Re-check hasUnsavedChanges: reloadConfig() is async with
                     // awaits above. The entry guard only covers entry — if the
@@ -652,57 +624,18 @@ BYD.surveillance = {
         await this.loadStatusOverlaySettings();
     },
 
-    async loadStorageSettings() {
+    async loadStorageType() {
         try {
             const resp = await fetch('/api/settings/storage');
             const data = await resp.json();
-            if (data.success) {
-                // Dirty-guard the user-editable picker fields — see the matching
-                // guard in recording.js loadStorageSettings. A reload landing just
-                // after Apply (hasUnsavedChanges already cleared) would otherwise
-                // overwrite the just-saved slider value with a stale server read
-                // and snap the slider back. Display-only storageInfo/ceilings below
-                // always refresh.
-                if (!this.hasUnsavedChanges) {
-                    this.config.surveillanceLimitMb = data.surveillanceLimitMb || 500;
-                    this.config.surveillanceStorageType = data.surveillanceStorageType || 'INTERNAL';
-                }
-                // Active = where surveillance ACTUALLY writes right now. Differs
-                // from the configured type when the chosen external volume isn't
-                // mounted (the SD card is bridged behind the USB power rail, so
-                // cutting USB power unmounts it) or is full — both fall back to
-                // internal. Captured so updateStorageTypeUI can warn the user
-                // their clips are NOT landing on the SD/USB they picked.
-                this.storageInfo.surveillanceStorageTypeActive =
-                    data.surveillanceStorageTypeActive || this.config.surveillanceStorageType;
-
-                // SD card info
-                this.storageInfo.sdCardAvailable = data.sdCardAvailable || false;
-                this.storageInfo.sdCardPath = data.sdCardPath || null;
-                this.storageInfo.sdCardFreeSpace = data.sdCardFreeSpace || 0;
-                this.storageInfo.sdCardTotalSpace = data.sdCardTotalSpace || 0;
-
-                // USB info
-                this.storageInfo.usbAvailable = data.usbAvailable || false;
-                this.storageInfo.usbPath = data.usbPath || null;
-                this.storageInfo.usbFreeSpace = data.usbFreeSpace || 0;
-                this.storageInfo.usbTotalSpace = data.usbTotalSpace || 0;
-
-                // Dynamic ceilings
-                this.storageInfo.maxLimitMb       = data.maxLimitMb       || 100000;
-                this.storageInfo.maxLimitMbSdCard = data.maxLimitMbSdCard || 100000;
-                this.storageInfo.maxLimitMbUsb    = data.maxLimitMbUsb    || 100000;
-                this.storageInfo.surveillancePath = data.surveillancePath || '';
-                this.storageInfo.storageBudget = data.storageBudget || [];
-
-                this.updateStorageLimitUI();
-                this.updateStorageTypeUI();
+            if (data.success && !this.hasUnsavedChanges) {
+                this.config.surveillanceStorageType = data.surveillanceStorageType || 'INTERNAL';
             }
         } catch (e) {
-            console.warn('Failed to load storage settings:', e);
+            console.warn('Failed to load surveillance storage type:', e);
         }
     },
-    
+
     /**
      * The storage type is edited on storage.html now. Re-read it when this page
      * comes back so the keep-USB prompt (toggleKeepUsbPower) sees the current pick.
@@ -711,113 +644,51 @@ BYD.surveillance = {
         const now = Date.now();
         if (now - (this._storageTypeReadAt || 0) < 2000) return;
         this._storageTypeReadAt = now;
-        this.loadStorageSettings();
+        this.loadStorageType();
     },
 
-    async loadStorageStats() {
+    // The Storage page owns capacity and usage; only the sentry count is displayed here.
+    async loadTodayCount() {
         try {
             const resp = await fetch('/api/recordings/stats');
             const data = await resp.json();
-            // Recordings index is down — zeroed counters are not
-            // authoritative, so show "--" instead of claiming zero events.
-            // Flag it so the 10s poller backs off rather than issuing a
-            // permanent 6-req/min 503 stream at the daemon.
+            const today = document.getElementById('eventsToday');
             if (data.indexUnavailable) {
                 this._indexDown = true;
-                var sdIds = ['survStorageUsed', 'survStorageLimit'];
-                for (var si = 0; si < sdIds.length; si++) {
-                    var sel = document.getElementById(sdIds[si]);
-                    if (sel) sel.textContent = '--';
-                }
-                var sFill = document.getElementById('survStorageFill');
-                if (sFill) sFill.style.width = '0%';
-                // Same as recording.js: today's event count is only written in
-                // the success branch and would otherwise keep its "0 →"
-                // default, asserting no events today.
-                var sToday = document.getElementById('eventsToday');
-                if (sToday) sToday.textContent = '--';
+                if (today) today.textContent = '--';
                 return;
             }
             this._indexDown = false;
             if (data.success) {
-                const usedEl = document.getElementById('survStorageUsed');
-                const limitEl = document.getElementById('survStorageLimit');
-                const fillEl = document.getElementById('survStorageFill');
-
-                // Prefer the structured byType block; fall back to legacy
-                // flat fields so a stale daemon still renders correctly.
-                const counts = data.byType ? {
-                    sentry: data.byType.sentry || {}
-                } : {
-                    sentry: {
-                        count: data.sentryCount,
-                        bytes: data.sentrySize,
-                        bytesFormatted: data.sentrySizeFormatted,
-                        todayCount: data.sentryTodayCount
-                    }
-                };
-
-                const sentryBytesFormatted = counts.sentry.bytesFormatted || data.sentrySizeFormatted;
-                if (usedEl) usedEl.textContent = BYD.i18n.t('surveillance.size_used', {size: sentryBytesFormatted});
-
-                const limitMb = this.config.surveillanceLimitMb || 500;
-                if (limitEl) limitEl.textContent = BYD.i18n.t('surveillance.size_limit_mb', {mb: limitMb});
-
-                // Calculate percentage
-                const usedBytes = counts.sentry.bytes || 0;
-                const limitBytes = limitMb * 1024 * 1024;
-                const percent = Math.min(100, Math.round(usedBytes * 100 / limitBytes));
-                if (fillEl) fillEl.style.width = percent + '%';
-
-                // Update Events Today count
-                const eventsTodayEl = document.getElementById('eventsToday');
-                if (eventsTodayEl) {
-                    const todayCount = counts.sentry.todayCount || 0;
-                    // Arrow lives in its own span so [dir="rtl"] .rtl-flip-arrow
-                    // mirrors it for Hebrew without a re-render on locale change.
-                    eventsTodayEl.innerHTML = (parseInt(todayCount, 10) || 0)
+                if (today) {
+                    const count = data.byType ? (data.byType.sentry || {}).todayCount : data.sentryTodayCount;
+                    // Keep the arrow separate for RTL mirroring.
+                    today.innerHTML = (parseInt(count, 10) || 0)
                         + ' <span class="rtl-flip-arrow" aria-hidden="true">\u2192</span>';
                 }
 
-                // Daemon's recording index is still building — surface a
-                // progress line on the storage card so the user doesn't see
-                // a stale 0 MB while H2 catches up. Self-refresh until
-                // indexState disappears from the payload.
-                // Single in-flight timer + exponential backoff (2s → 4s →
-                // 8s → 10s cap). Page revisits / segment switches stack
-                // independent polling chains otherwise — each scheduled
-                // setTimeout fires its own loadStorageStats which schedules
-                // another one, multiplying daemon HTTP load.
+                // Keep one warming retry chain so the count catches up with the index.
                 if (this._warmingPollTimer) {
                     clearTimeout(this._warmingPollTimer);
                     this._warmingPollTimer = null;
                 }
                 if (data.indexState && data.indexState.warming) {
-                    const done = data.indexState.done || 0;
-                    const total = data.indexState.total || 0;
-                    const pct = total > 0 ? Math.round(done * 100 / total) : 0;
-                    const tmpl = BYD.i18n.t('surveillance.storage_indexing', {done: done, total: total, pct: pct});
-                    const text = (tmpl && tmpl !== 'surveillance.storage_indexing')
-                        ? tmpl
-                        : 'Indexing — ' + done + ' / ' + total + ' (' + pct + '%)';
-                    if (usedEl) usedEl.textContent = text;
-                    var self = this;
-                    var attempt = Math.min(this._warmingPollAttempt || 0, 8);
-                    var delay = Math.min(2000 * Math.pow(2, attempt), 10000);
+                    const attempt = Math.min(this._warmingPollAttempt || 0, 8);
+                    const delay = Math.min(2000 * Math.pow(2, attempt), 10000);
                     this._warmingPollAttempt = (this._warmingPollAttempt || 0) + 1;
-                    this._warmingPollTimer = setTimeout(function () {
-                        self._warmingPollTimer = null;
-                        if (self.loadStorageStats) self.loadStorageStats();
+                    this._warmingPollTimer = setTimeout(() => {
+                        this._warmingPollTimer = null;
+                        this.loadTodayCount();
                     }, delay);
                 } else {
                     this._warmingPollAttempt = 0;
                 }
             }
         } catch (e) {
-            console.warn('Failed to load storage stats:', e);
+            console.warn('Failed to load surveillance event count:', e);
         }
     },
-    
+
     async loadCameraFps() {
         try {
             const resp = await fetch('/api/settings/quality');
@@ -879,221 +750,6 @@ BYD.surveillance = {
         } catch (e) { /* best-effort */ }
     },
     
-    effectiveMaxLimitMb() {
-        switch (this.config.surveillanceStorageType) {
-            case 'SD_CARD': return this.storageInfo.maxLimitMbSdCard;
-            case 'USB':     return this.storageInfo.maxLimitMbUsb;
-            default:        return this.storageInfo.maxLimitMb;
-        }
-    },
-
-    updateStorageLimitUI() {
-        const slider = document.getElementById('survLimitSlider');
-        const value = document.getElementById('survLimitValue');
-
-        const maxLimit = this.effectiveMaxLimitMb();
-
-        if (slider) {
-            slider.max = maxLimit;
-            slider.value = Math.min(this.config.surveillanceLimitMb, maxLimit);
-        }
-        if (value) {
-            const mb = this.config.surveillanceLimitMb;
-            value.textContent = mb >= 1000 ? (mb / 1000) + ' GB' : mb + ' MB';
-        }
-
-        const minLabel = document.getElementById('survLimitMin');
-        const maxLabel = document.getElementById('survLimitMax');
-        if (minLabel) minLabel.textContent = BYD.i18n.t('surveillance.limit_min_default');
-        if (maxLabel) maxLabel.textContent = maxLimit >= 1000 ? (maxLimit / 1000) + ' GB' : maxLimit + ' MB';
-
-        this.updateBudgetBanner();
-    },
-
-    /**
-     * Render the combined-limit advisory. Passes the CURRENT (possibly unsaved)
-     * slider value and storage-type pick so the warning tracks the controls live
-     * rather than only after Apply.
-     */
-    updateBudgetBanner() {
-        if (!BYD.storageBudget) return;
-        BYD.storageBudget.render('survBudgetBanner', this.storageInfo.storageBudget,
-            'surveillance', this.config.surveillanceLimitMb, this.config.surveillanceStorageType);
-    },
-
-    /**
-     * Re-read ONLY the storage budget and re-render the advisory — for the dirty-page
-     * case, where the full reloadConfig is (correctly) suppressed to protect unsaved
-     * edits. Writes no control, so it is safe with edits in flight.
-     */
-    async refreshBudgetOnly() {
-        if (!BYD.storageBudget || !document.getElementById('survBudgetBanner')) return;
-        try {
-            const resp = await fetch('/api/settings/storage');
-            const data = await resp.json();
-            if (!data || !data.success || !data.storageBudget) return;
-            this.storageInfo.storageBudget = data.storageBudget;
-            this.updateBudgetBanner();
-        } catch (e) { /* advisory only — keep the last render */ }
-    },
-    
-    updateStorageTypeUI() {
-        document.querySelectorAll('#survStorageTypeBtns .btn-toggle').forEach(btn =>
-            btn.classList.toggle('active', btn.dataset.value === this.config.surveillanceStorageType));
-
-        // SD/USB both ride the USB power rail; when "Keep USB powered" is OFF they're
-        // unpowered while parked, so disable both regardless of physical presence.
-        const usbOff = (this.config.keepUsbPowerOnAccOff === false);
-        const usbOffTitle = BYD.i18n && BYD.i18n.t
-            ? (BYD.i18n.t('surveillance.storage_blocked_usb_off') || 'Turn "Keep USB powered" on to use SD/USB while parked')
-            : 'Turn "Keep USB powered" on to use SD/USB while parked';
-
-        const sdCardBtn = document.getElementById('btnSurvSdCard');
-        if (sdCardBtn) {
-            sdCardBtn.disabled = !this.storageInfo.sdCardAvailable || usbOff;
-            sdCardBtn.title = usbOff ? usbOffTitle
-                : (this.storageInfo.sdCardAvailable ? '' : BYD.i18n.t('recording.sd_card_unavailable'));
-        }
-        const usbBtn = document.getElementById('btnSurvUsb');
-        if (usbBtn) {
-            usbBtn.disabled = !this.storageInfo.usbAvailable || usbOff;
-            usbBtn.title = usbOff ? usbOffTitle
-                : (this.storageInfo.usbAvailable ? '' : BYD.i18n.t('recording.usb_unavailable'));
-        }
-
-        // SD card status block
-        const sdStatusEl = document.getElementById('survSdCardStatus');
-        if (sdStatusEl) {
-            sdStatusEl.style.display = 'block';
-            const dotEl = document.getElementById('survSdStatusDot');
-            const textEl = document.getElementById('survSdStatusText');
-            const spaceEl = document.getElementById('survSdSpaceInfo');
-            if (this.storageInfo.sdCardAvailable) {
-                if (dotEl) dotEl.className = 'sd-status-dot online';
-                if (textEl) textEl.textContent = BYD.i18n.t('recording.sd_card_available');
-                if (spaceEl) {
-                    spaceEl.style.display = 'block';
-                    const sdFreeEl = document.getElementById('survSdFree');
-                    const sdTotalEl = document.getElementById('survSdTotal');
-                    if (sdFreeEl) sdFreeEl.textContent = BYD.i18n.t('recording.size_free', {size: this.formatSize(this.storageInfo.sdCardFreeSpace)});
-                    if (sdTotalEl) sdTotalEl.textContent = BYD.i18n.t('recording.size_total', {size: this.formatSize(this.storageInfo.sdCardTotalSpace)});
-                }
-            } else {
-                if (dotEl) dotEl.className = 'sd-status-dot offline';
-                if (textEl) textEl.textContent = BYD.i18n.t('recording.sd_card_not_detected');
-                if (spaceEl) spaceEl.style.display = 'none';
-            }
-        }
-
-        // USB status block
-        const usbStatusEl = document.getElementById('survUsbStatus');
-        if (usbStatusEl) {
-            usbStatusEl.style.display = 'block';
-            const dotEl = document.getElementById('survUsbStatusDot');
-            const textEl = document.getElementById('survUsbStatusText');
-            const spaceEl = document.getElementById('survUsbSpaceInfo');
-            if (this.storageInfo.usbAvailable) {
-                if (dotEl) dotEl.className = 'sd-status-dot online';
-                if (textEl) textEl.textContent = BYD.i18n.t('recording.usb_available');
-                if (spaceEl) {
-                    spaceEl.style.display = 'block';
-                    const usbFreeEl = document.getElementById('survUsbFree');
-                    const usbTotalEl = document.getElementById('survUsbTotal');
-                    if (usbFreeEl) usbFreeEl.textContent = BYD.i18n.t('recording.size_free', {size: this.formatSize(this.storageInfo.usbFreeSpace)});
-                    if (usbTotalEl) usbTotalEl.textContent = BYD.i18n.t('recording.size_total', {size: this.formatSize(this.storageInfo.usbTotalSpace)});
-                }
-            } else {
-                if (dotEl) dotEl.className = 'sd-status-dot offline';
-                if (textEl) textEl.textContent = BYD.i18n.t('recording.usb_not_detected');
-                if (spaceEl) spaceEl.style.display = 'none';
-            }
-        }
-
-        const pathEl = document.getElementById('survStoragePath');
-        if (pathEl && this.storageInfo.surveillancePath) {
-            const shortPath = this.storageInfo.surveillancePath.replace('/storage/emulated/0/', '');
-            pathEl.textContent = BYD.i18n.t('surveillance.events_saved_to', {path: shortPath});
-        }
-
-        // Fallback warning. When the configured external volume isn't the one
-        // we're actually writing to (unmounted SD/USB — typically because USB
-        // power is off and the SD rides that rail — or a full external volume),
-        // surface it so the user knows their clips are silently landing on
-        // internal instead of the SD/USB they selected. Per-clip badges in the
-        // recordings library reinforce this at the file level.
-        const fallbackEl = document.getElementById('survStorageFallbackWarning');
-        if (fallbackEl) {
-            const configured = this.config.surveillanceStorageType || 'INTERNAL';
-            const active = this.storageInfo.surveillanceStorageTypeActive || configured;
-            if (configured !== 'INTERNAL' && active === 'INTERNAL') {
-                const volName = configured === 'SD_CARD'
-                    ? (BYD.i18n.t('events.storage_sd_card') || 'SD card')
-                    : (BYD.i18n.t('events.storage_usb') || 'USB');
-                fallbackEl.textContent = BYD.i18n.t('surveillance.storage_fallback_warning', {volume: volName})
-                    || (volName + ' unavailable — saving to internal storage');
-                fallbackEl.style.display = 'block';
-            } else {
-                fallbackEl.style.display = 'none';
-            }
-        }
-    },
-    
-    formatSize(bytes) {
-        if (bytes >= 1000000000) return (bytes / 1000000000).toFixed(1) + ' GB';
-        if (bytes >= 1000000) return (bytes / 1000000).toFixed(1) + ' MB';
-        if (bytes >= 1000) return (bytes / 1000).toFixed(1) + ' KB';
-        return bytes + ' B';
-    },
-    
-    setStorageType(type) {
-        if (type === 'SD_CARD' && !this.storageInfo.sdCardAvailable) {
-            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('recording.sd_card_unavailable'), 'error');
-            return;
-        }
-        if (type === 'USB' && !this.storageInfo.usbAvailable) {
-            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('recording.usb_unavailable'), 'error');
-            return;
-        }
-        // SD/USB both ride the USB power rail, which is unpowered while parked when
-        // "Keep USB powered" is OFF. Block the selection and tell the user to turn
-        // USB power back on first, so we never persist a storage target that silently
-        // can't be written to during a parked session.
-        if ((type === 'SD_CARD' || type === 'USB') && this.config.keepUsbPowerOnAccOff === false) {
-            const t = (k, fb) => (BYD.i18n && BYD.i18n.t ? (BYD.i18n.t(k) || fb) : fb);
-            if (BYD.utils && BYD.utils.toast) {
-                BYD.utils.toast(t('surveillance.storage_blocked_usb_off',
-                    'Turn "Keep USB powered" on to use SD/USB while parked'), 'warning');
-            }
-            return;
-        }
-
-        this.config.surveillanceStorageType = type;
-        document.querySelectorAll('#survStorageTypeBtns .btn-toggle').forEach(btn =>
-            btn.classList.toggle('active', btn.dataset.value === type));
-
-        // Re-clamp limit to the new volume's effective max so we don't
-        // ship a value larger than the destination volume can hold.
-        const newMax = this.effectiveMaxLimitMb();
-        if (this.config.surveillanceLimitMb > newMax) {
-            this.config.surveillanceLimitMb = newMax;
-        }
-        this.updateStorageLimitUI();
-        this.markChanged();
-        var _su = document.getElementById('storageUnsaved'); if (_su) _su.classList.add('show');
-    },
-    
-    updateSurvLimit(value) {
-        this.config.surveillanceLimitMb = parseInt(value);
-        const v = parseInt(value);
-        const valueEl = document.getElementById('survLimitValue');
-        if (valueEl) valueEl.textContent = v >= 1000 ? (v / 1000) + ' GB' : v + ' MB';
-        // Live advisory while dragging — the point at which the user crosses the
-        // volume's capacity is exactly when they need to know.
-        this.updateBudgetBanner();
-        this.markChanged();
-        var _su = document.getElementById('storageUnsaved'); if (_su) _su.classList.add('show');
-    },
-
     startClock() {
         const update = () => {
             const el = document.getElementById('currentTime');
@@ -1110,16 +766,14 @@ BYD.surveillance = {
         
         // Config refresh (every 10s) to catch external changes (Telegram, IPC)
         setInterval(() => {
-            // Unconditional: reloadConfig self-gates on hasUnsavedChanges and, when
-            // dirty, refreshes only the overcommit banner (which writes no control).
-            // Gating here as well would leave a dirty page's banner stale forever.
+            // reloadConfig protects unsaved edits and refreshes independent controls.
             this.reloadConfig();
             this.refreshCodecAvailability();
             // Back off to every 3rd tick (10s → 30s) while the recordings
             // index is down, same rationale as recording.js.
             this._statsSkip = (this._statsSkip || 0) + 1;
             if (!this._indexDown || this._statsSkip % 3 === 0) {
-                this.loadStorageStats();
+                this.loadTodayCount();
             }
         }, 10000);
     },
@@ -1145,16 +799,8 @@ BYD.surveillance = {
             console.warn('Failed to load config:', e);
         }
 
-        // Storage settings run CONCURRENTLY with the unified read below rather
-        // than serially after it. Both must come after the config spread above
-        // (which wholesale-replaces this.config and would clobber their writes),
-        // but they touch disjoint keys — unified writes rectifyStrength /
-        // segmentDurationMinutes / lowPowerWhileParked, storage writes
-        // surveillanceLimitMb / surveillanceStorageType / storageInfo.* — so
-        // there is no ordering dependency between them. This takes
-        // /api/settings/storage (the expensive one) off the tail of the serial
-        // chain, where it was gating everything downstream of loadConfig().
-        const storageSettingsPromise = this.loadStorageSettings();
+        // Read the storage type for USB-power confirmation alongside unified config.
+        const storageTypePromise = this.loadStorageType();
 
         // Pull rectifyStrength from the unified-config recording section.
         // The surveillance API doesn't surface it (it lives under recording.*
@@ -1201,9 +847,7 @@ BYD.surveillance = {
             console.warn('Failed to load rectifyStrength: ' + (e && e.message));
         }
 
-        // Join the storage read kicked off above. loadStorageSettings() swallows
-        // its own errors, so this can't reject and reach callers.
-        await storageSettingsPromise;
+        await storageTypePromise;
         return loaded;
     },
 
@@ -1342,8 +986,6 @@ BYD.surveillance = {
         // Active estimate (per-tier subtitles removed — info is summarised below).
         this.renderActiveEstimate();
 
-        this.updateStorageLimitUI();
-
         // V2 Motion Detection UI
         this.updateV2UI();
 
@@ -1356,7 +998,6 @@ BYD.surveillance = {
         if (btnApply) btnApply.disabled = true;
         var _du = document.getElementById('detectionUnsaved'); if (_du) _du.classList.remove('show');
         var _ru = document.getElementById('recordingUnsaved'); if (_ru) _ru.classList.remove('show');
-        var _su2 = document.getElementById('storageUnsaved'); if (_su2) _su2.classList.remove('show');
     },
 
     updateCheckboxStyles() {
@@ -1982,11 +1623,11 @@ BYD.surveillance = {
                     self.config.keepUsbPowerOnAccOff = true;
                     return;
                 }
-                // Switch surveillance storage to Internal in the UI/config, then
-                // persist USB-off + storage together. Set the flag on config first so
-                // the notice/button-state refresh inside persist reflects USB-off.
+                // Retain the previous type for rollback if the paired write fails.
                 self.config.keepUsbPowerOnAccOff = false;
-                const prevStorageType = self._applyInternalStorageForUsbOff();
+                const prevStorageType = self.config.surveillanceStorageType || 'INTERNAL';
+                self.config.surveillanceStorageType = 'INTERNAL';
+                self.markChanged();
                 self._persistKeepUsbPower(
                     false, el, /*alsoStorage*/ true, prevStorageType, previousOn);
             }).catch(function () {
@@ -2005,27 +1646,6 @@ BYD.surveillance = {
         // Direct persist (ON, or OFF-while-Internal — no consequence to warn about).
         this.config.keepUsbPowerOnAccOff = on;
         this._persistKeepUsbPower(on, el, /*alsoStorage*/ false, null, previousOn);
-    },
-
-    /**
-     * Force surveillance storage to Internal (used when USB power is turned off).
-     * Mirrors the relevant side effects of setStorageType('INTERNAL') without its
-     * availability guards, and refreshes the dependent UI.
-     */
-    _applyInternalStorageForUsbOff() {
-        const prevStorageType = this.config.surveillanceStorageType || 'INTERNAL';
-        this.config.surveillanceStorageType = 'INTERNAL';
-        document.querySelectorAll('#survStorageTypeBtns .btn-toggle').forEach(function (btn) {
-            btn.classList.toggle('active', btn.dataset.value === 'INTERNAL');
-        });
-        const newMax = this.effectiveMaxLimitMb();
-        if (this.config.surveillanceLimitMb > newMax) this.config.surveillanceLimitMb = newMax;
-        this.updateStorageLimitUI();
-        // Re-run the dirty diff so the Apply button and "unsaved" markers stay
-        // consistent; storage fields belong to no tab here (storage.html owns them).
-        this.markChanged();
-        // Return the prior storage type so the caller can revert if persist fails.
-        return prevStorageType;
     },
 
     /**
@@ -2090,13 +1710,7 @@ BYD.surveillance = {
                       BYD.utils.toast(msg, 'success');
                   }
               }
-              // Refresh storage stats from the daemon so the UI doesn't show stale
-              // free/total/availability after the storage type was switched server-side.
-              if (alsoStorage && typeof self.loadStorageSettings === 'function') {
-                  return Promise.resolve(self.loadStorageSettings())
-                      .then(function () { self.updateUsbPowerStorageNotice(); })
-                      .catch(function () {});
-              }
+              if (alsoStorage) return self.loadStorageType();
           })
           .catch(() => {
               if (!self._isLatestImmediateWrite('keepUsbPowerOnAccOff', writeVersion)) return;
@@ -2106,15 +1720,9 @@ BYD.surveillance = {
                   ? self.savedConfig.keepUsbPowerOnAccOff : previousOn;
               self.config.keepUsbPowerOnAccOff = persisted;
               if (el) el.checked = persisted;
-              // Also revert the storage type if we switched it to INTERNAL before
-              // persisting, so storage doesn't stay changed while the USB flag rolls
-              // back (state desync). Re-sync dependent UI + dirty markers.
-              if (alsoStorage && self.config && prevStorageType) {
+              // Roll back the cached storage type alongside the USB flag.
+              if (alsoStorage && prevStorageType) {
                   self.config.surveillanceStorageType = prevStorageType;
-                  document.querySelectorAll('#survStorageTypeBtns .btn-toggle').forEach(function (btn) {
-                      btn.classList.toggle('active', btn.dataset.value === prevStorageType);
-                  });
-                  if (typeof self.updateStorageLimitUI === 'function') self.updateStorageLimitUI();
               }
               // Recalculate the dirty-diff after reverting config so the Apply button
               // and per-tab "unsaved" markers reflect the rolled-back state. Must run
@@ -2720,8 +2328,6 @@ BYD.surveillance = {
         if (note) {
             note.style.display = (this.config.keepUsbPowerOnAccOff === false) ? 'flex' : 'none';
         }
-        // Keep the SD/USB storage buttons' disabled state in sync with the toggle.
-        try { this.updateStorageTypeUI(); } catch (e) {}
     },
 
     setEnvironmentPreset(preset) {
@@ -4041,8 +3647,8 @@ BYD.surveillance = {
             // savedConfig caught up to config.
             this.renderActiveEstimate();
 
-            // Refresh storage stats after save (cleanup may have run)
-            setTimeout(() => this.loadStorageStats(), 1000);
+            // Refresh the sentry event count after saving.
+            setTimeout(() => this.loadTodayCount(), 1000);
 
             const msg = BYD.i18n.t('surveillance.settings_applied');
 
