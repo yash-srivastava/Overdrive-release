@@ -780,6 +780,7 @@ var RemoteAccess = (function () {
         renderSafeZoneChoices();
     }
     function updateUnlockTrigger() {
+        el('raKeyFobOnlySetup').disabled = !keyFobOnlySetupAvailable();
         var near = el('raUnlockTrigger').value === 'near';
         // 20 Oct: the phones' trigger is an Advanced control; normal mode runs the default (near).
         el('raUnlockTrigger').disabled = !state.ready || state.saving || !el('raUnlockOnArrival').checked ||
@@ -838,6 +839,20 @@ var RemoteAccess = (function () {
             tr('lock_active_phone_disconnection_detail', 'Every active phone must be freshly Away. Confirmed disconnection counts as Away; Near or unconfirmed signals pause phone-only locking.') +
                 (fob ? ' ' + tr('lock_keyfob_near_veto_detail', 'A fresh nearby keyfob also blocks phone-only locking.') : '') :
             tr('lock_no_active_sources', 'Departure locking is inactive. Enable parked Bluetooth with an approved phone, or enable keyfob departure locking.');
+    }
+    function keyFobOnlySetupAvailable() {
+        return state.ready && !state.saving && !!(state.status && state.status.capabilities &&
+            state.status.capabilities.keyFob === true);
+    }
+    function prepareKeyFobOnly() {
+        if (!keyFobOnlySetupAvailable()) return;
+        state.phones.forEach(function (profile) { profile.enabled = false; });
+        el('raKeyFobEnabled').checked = true;
+        el('raLearningMode').checked = true;
+        // Draft only: keep calibration, pairing and the shared Bluetooth preference.
+        renderDevices();
+        markDirty();
+        renderSignal();
     }
     function toggleKeyFob() {
         if (!el('raKeyFobEnabled').checked) {
@@ -1990,6 +2005,7 @@ var RemoteAccess = (function () {
         el('raDeviceSelect').addEventListener('change', function () { selectPhone(el('raDeviceSelect').value); });
         el('raAdvancedMode').addEventListener('change', toggleAdvanced);
         el('raKeyFobEnabled').addEventListener('change', toggleKeyFob);
+        el('raKeyFobOnlySetup').addEventListener('click', prepareKeyFobOnly);
         el('raFastUnlockDefaults').addEventListener('click', useFastUnlockDefaults);
         el('raKeepBluetoothOn').addEventListener('change', toggleBluetoothKeepAlive);
         el('raAddPhoneSelect').addEventListener('change', function () { el('raAddPhoneBtn').disabled = state.saving || state.phones.length >= 8 || !el('raAddPhoneSelect').value; });

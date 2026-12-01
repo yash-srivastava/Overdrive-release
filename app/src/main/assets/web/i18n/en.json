@@ -7071,6 +7071,8 @@
     "loading_paired_devices": "Loading paired devices…",
     "add": "Add",
     "roster_hint": "Up to 8 approved phones. Each phone has its own saved signal thresholds.",
+    "keyfob_only_setup": "Prepare keyfob-only learning mode",
+    "keyfob_only_setup_hint": "On supported cars, disable every approved phone and use the physical keyfob instead. Save rules to apply. Learning mode will be on; shared Bluetooth and phone pairing stay unchanged.",
     "radio_note_initial": "Pair phones in the car's Bluetooth settings first. Proximity can retry approved phones while parked and keeps existing active phone connections.",
     "arrival_detection": "Arrival detection",
     "last_lock_result": "Last lock result",

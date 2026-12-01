@@ -86,6 +86,24 @@ the shared setting. Supported key fob rules are independent of phone reconnect.
 Do not rely on automatic phone locking or unlocking after changing Bluetooth
 profiles until supervised acceptance with Learning mode and an independent key.
 
+### Use physical key fob proximity without a phone connection
+
+On a supported vehicle, choose **Prepare keyfob-only learning mode** in the
+phone roster. This prepares a draft with every approved phone disabled,
+key fob detection enabled and Learning mode on. It retains the roster and
+calibration, the master and action switches, and the shared Bluetooth
+preference. Select **Save rules** to apply it; if monitoring is off, enable it
+after saving. For departure locking, separately check key fob departure
+locking support and the automatic lock and key fob locking switches.
+Observe the physical key fob in Learning mode before considering commands,
+and keep an independent means of access.
+
+The shortcut does not unpair phones or disconnect calls, media or projection.
+After the phone collector stops, Proximity does not request phone reconnects
+for the disabled roster. Other Bluetooth users or the firmware may still
+connect independently. A phone-only setup cannot use this mode in place of
+a supported physical key fob.
+
 ### Can phone proximity work without a connection?
 
 Bluetooth Low Energy (BLE) scan results can contain advertisement RSSI without
@@ -328,8 +346,9 @@ missing rail.
 
 ## Experimental connectionless BLE signal check
 
-On the car's local Proximity page, disable and save proximity monitoring, wait
-for the collector to stop and keep Bluetooth on. The experimental BLE signal
+On the car's local Proximity page, disable and save proximity monitoring or
+save key-fob-only rules as described above, wait for the phone collector to
+stop and keep Bluetooth on. The experimental BLE signal
 check scans for five seconds for a user-supplied 128-bit advertised service UUID.
 A phone needs an advertiser capable of broadcasting that UUID in its BLE
 advertisements; merely turning Bluetooth on is not enough. Use a custom UUID
