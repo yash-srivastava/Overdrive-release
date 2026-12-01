@@ -68,7 +68,6 @@ BYD.recording = {
         // shared/storage-budget.js — rendered, never enforced.
         storageBudget: []
     },
-    cdrInfo: null,
     savedConfig: null,
     hasUnsavedChanges: false,
     lastConfigTimestamp: 0,  // Track config file timestamp for sync
@@ -79,13 +78,6 @@ BYD.recording = {
     _unifiedLoaded: false,
     _modeLoaded: false,
     _writeQueue: Promise.resolve(),
-    _cdrReady: false,
-    _cdrWritesPending: 0,
-    _cdrWriteVersion: 0,
-    _cdrTogglePending: false,
-    _cdrCleanupPending: false,
-    _cdrSaveTimer: null,
-    _cdrDirty: {},
     _layoutWritePending: false,
     _layoutWriteVersion: 0,
     _recordingLayout: 'standard',
@@ -159,12 +151,6 @@ BYD.recording = {
         // The hero line is composed from option labels; rebuild it once they are re-translated.
         if (BYD.i18n && BYD.i18n.onChange) BYD.i18n.onChange(() => this.renderHeroSummary());
 
-        // CDR status can recursively scan a slow or unhealthy SD card. Keep
-        // its controls gated by _cdrReady instead of holding the whole page.
-        if (this.config.recordingsStorageType === 'SD_CARD') {
-            this.updateCdrCleanupVisibility();
-        }
-        
         // Status polling is handled by core.js - no need to duplicate
         
         // Reload config when page becomes visible (user switches back to tab)
@@ -193,11 +179,6 @@ BYD.recording = {
             this._statsSkip = (this._statsSkip || 0) + 1;
             if (!this._indexDown || this._statsSkip % 3 === 0) {
                 this.loadStorageStats();  // Always refresh storage stats
-            }
-
-            // Refresh CDR info if visible
-            if (this.config.recordingsStorageType === 'SD_CARD') {
-                this.loadCdrConfig();
             }
         }, 10000);
 
@@ -926,353 +907,7 @@ BYD.recording = {
             this.config.recordingsLimitMb = newMax;
         }
         this.updateStorageLimitUI();
-        this.updateCdrCleanupVisibility();
         this.markChanged();
-    },
-    
-    // ==================== CDR Cleanup ====================
-    
-    cdrConfig: {
-        enabled: false,
-        reservedSpaceMb: 2000,
-        protectedHours: 24,
-        minFilesKeep: 10
-    },
-    
-    async loadCdrConfig() {
-        // The cleanup card moved to storage.html; skip the slow CDR scan when it is not on this page.
-        if (!document.getElementById('cdrCleanupCard')) return false;
-        if (this._cdrWritesPending > 0) return false;
-        const writeVersion = this._cdrWriteVersion;
-        try {
-            const resp = await fetch('/api/storage/external');
-            const data = await resp.json();
-            if (data.success
-                    && this._cdrWritesPending === 0
-                    && writeVersion === this._cdrWriteVersion) {
-                this._cdrReady = true;
-                this.cdrConfig.enabled = !!data.cleanupEnabled;
-                if (typeof data.reservedSpaceMb === 'number') {
-                    this.cdrConfig.reservedSpaceMb = data.reservedSpaceMb;
-                }
-                if (typeof data.protectedHours === 'number') {
-                    this.cdrConfig.protectedHours = data.protectedHours;
-                }
-                if (typeof data.minFilesKeep === 'number') {
-                    this.cdrConfig.minFilesKeep = data.minFilesKeep;
-                }
-                
-                // Store CDR info
-                this.cdrInfo = {
-                    cdrPath: data.cdrPath,
-                    cdrUsage: data.cdrUsageFormatted,
-                    cdrFileCount: data.cdrFileCount,
-                    cdrProtected: data.cdrProtectedFormatted,
-                    cdrDeletable: data.cdrDeletableFormatted,
-                    totalFreed: data.totalBytesFreedFormatted,
-                    totalDeleted: data.totalFilesDeleted,
-                    monitoringActive: !!data.monitoringActive,
-                    lastCleanupTime: data.lastCleanupTime || 0,
-                    recommendAutoCleanup: !!data.recommendAutoCleanup
-                };
-
-                this.updateCdrUI();
-                return true;
-            }
-        } catch (e) {
-            console.warn('Failed to load CDR config:', e);
-        }
-        return false;
-    },
-    
-    updateCdrCleanupVisibility() {
-        const card = document.getElementById('cdrCleanupCard');
-        if (card) {
-            const wasVisible = card.style.display !== 'none';
-            const showCard = this.config.recordingsStorageType === 'SD_CARD' && this.storageInfo.sdCardAvailable;
-            card.style.display = showCard ? 'block' : 'none';
-            
-            if (showCard) {
-                if (!wasVisible) this._cdrReady = false;
-                this.updateCdrUI();
-                return this.loadCdrConfig();
-            }
-        }
-        return Promise.resolve(false);
-    },
-    
-    updateCdrUI() {
-        // Update toggle
-        const toggle = document.getElementById('cdrCleanupEnabled');
-        if (toggle) {
-            if (!this._cdrTogglePending) toggle.checked = this.cdrConfig.enabled;
-            toggle.disabled = !this._cdrReady
-                || this._cdrTogglePending || this._cdrCleanupPending
-                || this._cdrWritesPending > 0 || !!this._cdrSaveTimer
-                || Object.keys(this._cdrDirty).length > 0;
-        }
-        const cleanupButton = document.getElementById('cdrCleanupNow');
-        if (cleanupButton) {
-            cleanupButton.disabled = !this._cdrReady || !this.cdrConfig.enabled
-                || this._cdrCleanupPending || this._cdrWritesPending > 0
-                || !!this._cdrSaveTimer || Object.keys(this._cdrDirty).length > 0;
-        }
-        
-        // Update badge
-        const badge = document.getElementById('cdrCleanupBadge');
-        if (badge) {
-            badge.textContent = this.cdrConfig.enabled ? BYD.i18n.t('status.on') : BYD.i18n.t('status.off');
-            badge.className = 'status-badge ' + (this.cdrConfig.enabled ? 'active' : 'inactive');
-        }
-        
-        // Update sliders
-        const reservedSlider = document.getElementById('cdrReservedSlider');
-        const reservedValue = document.getElementById('cdrReservedValue');
-        if (reservedSlider) {
-            reservedSlider.value = this.cdrConfig.reservedSpaceMb;
-            reservedSlider.disabled = !this._cdrReady || this._cdrCleanupPending
-                || this._cdrTogglePending || this._cdrWritesPending > 0;
-        }
-        if (reservedValue) reservedValue.textContent = this.cdrConfig.reservedSpaceMb >= 1000
-            ? BYD.i18n.t('recording.unit_gb', {n: (this.cdrConfig.reservedSpaceMb / 1000)})
-            : BYD.i18n.t('recording.unit_mb', {n: this.cdrConfig.reservedSpaceMb});
-
-        const protectedSlider = document.getElementById('cdrProtectedSlider');
-        const protectedValue = document.getElementById('cdrProtectedValue');
-        if (protectedSlider) {
-            protectedSlider.value = this.cdrConfig.protectedHours;
-            protectedSlider.disabled = !this._cdrReady || this._cdrCleanupPending
-                || this._cdrTogglePending || this._cdrWritesPending > 0;
-        }
-        if (protectedValue) protectedValue.textContent = BYD.i18n.t('recording.unit_hours', {n: this.cdrConfig.protectedHours});
-        
-        const minKeepSlider = document.getElementById('cdrMinKeepSlider');
-        const minKeepValue = document.getElementById('cdrMinKeepValue');
-        if (minKeepSlider) {
-            minKeepSlider.value = this.cdrConfig.minFilesKeep;
-            minKeepSlider.disabled = !this._cdrReady || this._cdrCleanupPending
-                || this._cdrTogglePending || this._cdrWritesPending > 0;
-        }
-        if (minKeepValue) minKeepValue.textContent = this.cdrConfig.minFilesKeep;
-        
-        // Update info
-        if (this.cdrInfo) {
-            const pathEl = document.getElementById('cdrPath');
-            if (pathEl) pathEl.textContent = this.cdrInfo.cdrPath || BYD.i18n.t('recording.not_found');
-
-            const usageEl = document.getElementById('cdrUsage');
-            if (usageEl) usageEl.textContent = this.cdrInfo.cdrUsage || '--';
-
-            const countEl = document.getElementById('cdrFileCount');
-            if (countEl) countEl.textContent = this.cdrInfo.cdrFileCount || '0';
-
-            const protEl = document.getElementById('cdrProtected');
-            if (protEl) protEl.textContent = this.cdrInfo.cdrProtected || '--';
-
-            const deletableEl = document.getElementById('cdrDeletable');
-            if (deletableEl) deletableEl.textContent = this.cdrInfo.cdrDeletable || '--';
-
-            const monEl = document.getElementById('cdrMonitoring');
-            if (monEl) {
-                if (!this.cdrConfig.enabled) {
-                    monEl.textContent = BYD.i18n.t('common.disabled');
-                    monEl.style.color = '';
-                } else if (this.cdrInfo.monitoringActive) {
-                    monEl.textContent = BYD.i18n.t('common.running');
-                    monEl.style.color = '#22c55e';
-                } else {
-                    monEl.textContent = BYD.i18n.t('common.idle');
-                    monEl.style.color = '#94a3b8';
-                }
-            }
-
-            const lastEl = document.getElementById('cdrLastCleanup');
-            if (lastEl) lastEl.textContent = this._formatRelativeTime(this.cdrInfo.lastCleanupTime);
-
-            const banner = document.getElementById('cdrRecommendBanner');
-            if (banner) banner.style.display = this.cdrInfo.recommendAutoCleanup ? 'block' : 'none';
-
-            const freedEl = document.getElementById('cdrTotalFreed');
-            if (freedEl) freedEl.textContent = this.cdrInfo.totalFreed || '0 B';
-
-            const deletedEl = document.getElementById('cdrTotalDeleted');
-            if (deletedEl) deletedEl.textContent = this.cdrInfo.totalDeleted || '0';
-        }
-    },
-
-    _formatRelativeTime(ts) {
-        if (!ts || ts <= 0) return BYD.i18n.t('recording.never');
-        const diffSec = Math.floor((Date.now() - ts) / 1000);
-        if (diffSec < 0) return BYD.i18n.t('recording.just_now');
-        if (diffSec < 60) return BYD.i18n.t('recording.seconds_ago', {n: diffSec});
-        if (diffSec < 3600) return BYD.i18n.t('recording.minutes_ago', {n: Math.floor(diffSec / 60)});
-        if (diffSec < 86400) return BYD.i18n.t('recording.hours_ago', {n: Math.floor(diffSec / 3600)});
-        return BYD.i18n.t('recording.days_ago', {n: Math.floor(diffSec / 86400)});
-    },
-    
-    async toggleCdrCleanup() {
-        const toggle = document.getElementById('cdrCleanupEnabled');
-        if (!toggle || !this._hydrated || !this._cdrReady
-                || this._cdrTogglePending || this._cdrCleanupPending
-                || this._cdrWritesPending > 0 || this._cdrSaveTimer
-                || Object.keys(this._cdrDirty).length > 0) return;
-        const enabled = toggle.checked;
-        const previous = this.cdrConfig.enabled;
-        let saved = false;
-        this._cdrTogglePending = true;
-        this._cdrWriteVersion++;
-        this._cdrWritesPending++;
-        this.updateCdrUI();
-        try {
-            const data = await this._postJson('/api/storage/external/config', { enabled });
-            if (!data) {
-                this.cdrConfig.enabled = previous;
-                if (BYD.utils && BYD.utils.toast) {
-                    BYD.utils.toast(BYD.i18n.t('recording.cdr_toggle_failed'), 'error');
-                }
-                return;
-            }
-            saved = true;
-            this.cdrConfig.enabled = data.cleanupEnabled == null
-                ? enabled : !!data.cleanupEnabled;
-            if (typeof data.reservedSpaceMb === 'number') {
-                this.cdrConfig.reservedSpaceMb = data.reservedSpaceMb;
-            }
-            if (typeof data.protectedHours === 'number') {
-                this.cdrConfig.protectedHours = data.protectedHours;
-            }
-            if (typeof data.minFilesKeep === 'number') {
-                this.cdrConfig.minFilesKeep = data.minFilesKeep;
-            }
-            this.updateCdrUI();
-            if (BYD.utils && BYD.utils.toast) {
-                BYD.utils.toast(
-                    this.cdrConfig.enabled
-                        ? BYD.i18n.t('recording.cdr_enabled')
-                        : BYD.i18n.t('recording.cdr_disabled'),
-                    'success'
-                );
-            }
-        } finally {
-            this._cdrWritesPending--;
-            this._cdrTogglePending = false;
-            if (!saved) this._cdrReady = false;
-            this.updateCdrUI();
-            if (!this._cdrReady && this._cdrWritesPending === 0 && !this._cdrSaveTimer) {
-                this.loadCdrConfig();
-            }
-        }
-    },
-    
-    updateCdrReserved(value) {
-        if (!this._hydrated || !this._cdrReady || this._cdrCleanupPending
-                || this._cdrTogglePending || this._cdrWritesPending > 0) return;
-        this.cdrConfig.reservedSpaceMb = parseInt(value);
-        this._cdrDirty.reservedSpaceMb = this.cdrConfig.reservedSpaceMb;
-        this._cdrWriteVersion++;
-        const el = document.getElementById('cdrReservedValue');
-        const v = parseInt(value);
-        if (el) el.textContent = v >= 1000 ? BYD.i18n.t('recording.unit_gb', {n: (v / 1000)}) : BYD.i18n.t('recording.unit_mb', {n: v});
-        this.saveCdrConfig();
-    },
-
-    updateCdrProtected(value) {
-        if (!this._hydrated || !this._cdrReady || this._cdrCleanupPending
-                || this._cdrTogglePending || this._cdrWritesPending > 0) return;
-        this.cdrConfig.protectedHours = parseInt(value);
-        this._cdrDirty.protectedHours = this.cdrConfig.protectedHours;
-        this._cdrWriteVersion++;
-        const el = document.getElementById('cdrProtectedValue');
-        if (el) el.textContent = BYD.i18n.t('recording.unit_hours', {n: parseInt(value)});
-        this.saveCdrConfig();
-    },
-    
-    updateCdrMinKeep(value) {
-        if (!this._hydrated || !this._cdrReady || this._cdrCleanupPending
-                || this._cdrTogglePending || this._cdrWritesPending > 0) return;
-        this.cdrConfig.minFilesKeep = parseInt(value);
-        this._cdrDirty.minFilesKeep = this.cdrConfig.minFilesKeep;
-        this._cdrWriteVersion++;
-        const el = document.getElementById('cdrMinKeepValue');
-        if (el) el.textContent = value;
-        this.saveCdrConfig();
-    },
-    
-    saveCdrConfig() {
-        if (this._cdrSaveTimer) clearTimeout(this._cdrSaveTimer);
-        this._cdrSaveTimer = setTimeout(() => {
-            this._cdrSaveTimer = null;
-            this._flushCdrConfig();
-        }, 200);
-        this.updateCdrUI();
-    },
-
-    async _flushCdrConfig() {
-        if (!this._hydrated || !this._cdrReady) return;
-        const body = this._cdrDirty;
-        this._cdrDirty = {};
-        if (Object.keys(body).length === 0) return;
-        const writeVersion = this._cdrWriteVersion;
-        this._cdrWritesPending++;
-        this.updateCdrUI();
-        let saved = false;
-        try {
-            const data = await this._postJson('/api/storage/external/config', body);
-            if (!data) return;
-            saved = true;
-            if (writeVersion !== this._cdrWriteVersion) return;
-            if (data.cleanupEnabled != null) {
-                this.cdrConfig.enabled = !!data.cleanupEnabled;
-            }
-            this.cdrConfig.reservedSpaceMb = data.reservedSpaceMb;
-            this.cdrConfig.protectedHours = data.protectedHours;
-            this.cdrConfig.minFilesKeep = data.minFilesKeep;
-            this.updateCdrUI();
-        } finally {
-            this._cdrWritesPending--;
-            if (!saved) this._cdrReady = false;
-            this.updateCdrUI();
-            if (!this._cdrReady && this._cdrWritesPending === 0 && !this._cdrSaveTimer) {
-                this.loadCdrConfig();
-            }
-        }
-    },
-    
-    async triggerCdrCleanup() {
-        const button = document.getElementById('cdrCleanupNow');
-        if (!this._hydrated || !this._cdrReady || !this.cdrConfig.enabled
-                || this._cdrCleanupPending || this._cdrWritesPending > 0
-                || this._cdrSaveTimer || Object.keys(this._cdrDirty).length > 0
-                || (button && button.disabled)) return;
-        this._cdrCleanupPending = true;
-        this.updateCdrUI();
-        try {
-            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('recording.cdr_cleaning'), 'info');
-
-            const resp = await fetch('/api/storage/external/cleanup', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({})
-            });
-            const data = await resp.json();
-
-            if (data.success) {
-                const msg = data.filesDeleted > 0
-                    ? BYD.i18n.t('recording.cdr_freed', {size: data.freedFormatted, files: data.filesDeleted})
-                    : BYD.i18n.t('recording.cdr_no_cleanup');
-                if (BYD.utils && BYD.utils.toast) BYD.utils.toast(msg, 'success');
-
-                // Refresh CDR info
-                this.loadCdrConfig();
-            } else {
-                if (BYD.utils && BYD.utils.toast) BYD.utils.toast(data.error || BYD.i18n.t('recording.cdr_cleanup_failed'), 'error');
-            }
-        } catch (e) {
-            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('recording.cdr_trigger_failed'), 'error');
-        } finally {
-            this._cdrCleanupPending = false;
-            this.updateCdrUI();
-        }
     },
     
     updateRecLimit(value) {
@@ -1525,9 +1160,6 @@ BYD.recording = {
         // size + qualityEquivalent now come from the server via the
         // recordingQualityOptions / activeRecordingEstimate API fields.
 
-        // Show CDR cleanup card if SD card is selected
-        this.updateCdrCleanupVisibility();
-        
         // Reset Apply button state after UI update (no unsaved changes after load)
         this.hasUnsavedChanges = false;
         const btn = document.getElementById('btnApply');
