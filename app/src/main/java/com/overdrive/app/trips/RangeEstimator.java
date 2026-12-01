@@ -34,6 +34,11 @@ public class RangeEstimator {
     private long historyLoadedAtMs;
     private List<RangeModel.Sample> evHistory = Collections.emptyList();
     private List<RangeModel.Sample> fuelHistory = Collections.emptyList();
+    private List<EfficiencyBaseline.Trip> evRates = Collections.emptyList();
+    private Integer baselineWhPerKm;
+    private long baselineExcludeEndMs = Long.MIN_VALUE;
+    private long baselineAtMs;
+    private static final long BASELINE_TTL_MS = 5L * 60_000L;
     private RangeModel.Curves evCurves = RangeModel.curves(null);
     private RangeModel.Curves fuelCurves = RangeModel.curves(null);
 
@@ -49,6 +54,25 @@ public class RangeEstimator {
 
     public synchronized void invalidate() {
         historyKey = null;
+        baselineAtMs = 0;
+    }
+
+    /**
+     * The car's usual electric consumption in Wh/km (#1605), or null without enough history. The
+     * trip ending at {@code excludeEndMs} (the one on display; 0 for none) is left out. Cached for
+     * a few minutes, as the trip widget asks on every poll.
+     */
+    public synchronized Integer efficiencyBaselineWhPerKm(long excludeEndMs) {
+        long now = System.currentTimeMillis();
+        if (baselineAtMs > 0 && excludeEndMs == baselineExcludeEndMs
+                && now >= baselineAtMs && now - baselineAtMs < BASELINE_TTL_MS) {
+            return baselineWhPerKm;
+        }
+        history(capacityKwh(), true);
+        baselineWhPerKm = EfficiencyBaseline.whPerKm(evRates, now, excludeEndMs);
+        baselineExcludeEndMs = excludeEndMs;
+        baselineAtMs = now;
+        return baselineWhPerKm;
     }
 
     /**
@@ -212,6 +236,7 @@ public class RangeEstimator {
         }
         List<RangeModel.Sample> evSamples = new ArrayList<>();
         List<RangeModel.Sample> fuelSamples = new ArrayList<>();
+        List<EfficiencyBaseline.Trip> rates = new ArrayList<>();
         int skipped = 0;
         for (TripRecord trip : trips) {
             if (livePhev && RangeModel.isLegacyPhevRow(trip)) {
@@ -226,12 +251,15 @@ public class RangeEstimator {
                 skipped++;
             } else if (mode == RangeModel.Mode.EV) {
                 evSamples.add(sample);
+                double rate = EfficiencyBaseline.rateOf(trip, sample);
+                if (Double.isFinite(rate)) rates.add(new EfficiencyBaseline.Trip(trip.endTime, trip.distanceKm, rate));
             } else {
                 fuelSamples.add(sample);
             }
         }
         evHistory = evSamples;
         fuelHistory = fuelSamples;
+        evRates = rates;
         evCurves = RangeModel.curves(evSamples);
         fuelCurves = RangeModel.curves(fuelSamples);
         historyKey = key != null ? key : "unread";
