@@ -450,8 +450,8 @@ BYD.storagePage = {
             this._setFill('storageFill', 0);
             return true;
         }
-        this._indexDown = false;
         if (!data.success) return false;
+        this._indexDown = false;
         // Structured byType first; legacy flat fields for an older daemon.
         const t = data.byType;
         const sentry = t ? (t.sentry || {}) : { bytes: data.sentrySize, bytesFormatted: data.sentrySizeFormatted };
