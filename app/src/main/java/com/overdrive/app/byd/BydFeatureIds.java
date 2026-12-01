@@ -152,7 +152,7 @@ public final class BydFeatureIds {
     /** EV/HEV selector command used by BYDAutoEnergyDevice.setEnergyMode(int). */
     public static final int ENERGY_MODE_SET =
             resolveOrFallback("ENERGY_MODE_SET", 734003254);
-    /** EV/HEV selector readback observed from the OEM control: 1=EV, 3=HEV. */
+    /** The cluster's EV/HEV register, read raw by getEnergyMode: 1 EV, 2 HEV, 3 forced EV (SelectedEnergyMode). */
     public static final int ENERGY_MODE_INSTRUMENT =
             resolveOrFallback("ENERGY_MODE_INSTRUMENT", 874512420);
     /** Live road-surface selector: 1=common, 2=snow on the connected DiCar profile. */
