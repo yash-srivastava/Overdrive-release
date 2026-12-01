@@ -135,10 +135,6 @@ public class SurveillanceIpcServer implements Runnable {
         }
     }
 
-    private static final java.util.concurrent.atomic.AtomicReference<Boolean> pendingDi5AccSync =
-            new java.util.concurrent.atomic.AtomicReference<>();
-    private static final java.util.concurrent.atomic.AtomicBoolean di5AccSyncScheduled =
-            new java.util.concurrent.atomic.AtomicBoolean();
     private static final java.util.concurrent.ExecutorService di5AccSyncExecutor =
             java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
                 Thread t = new Thread(r, "DiLink5AccSync");
@@ -146,70 +142,121 @@ public class SurveillanceIpcServer implements Runnable {
                 return t;
             });
 
+    private static final com.overdrive.app.byd.assist.DiLink5ProducerAccSync.DaemonDispatcher
+            di5AccSyncDispatcher =
+                    new com.overdrive.app.byd.assist.DiLink5ProducerAccSync.DaemonDispatcher(
+                            new com.overdrive.app.byd.assist.DiLink5ProducerAccSync.Transport() {
+                                @Override
+                                public boolean isDiLink5Selected() {
+                                    return com.overdrive.app.camera.dilink5.DiLink5Platform
+                                            .isSelected();
+                                }
+
+                                @Override
+                                public boolean isParkedShutdownMode() {
+                                    return com.overdrive.app.config.UnifiedConfigManager
+                                            .isParkedSentryHoldSuppressedSnapshot();
+                                }
+
+                                @Override
+                                public boolean isAppProcessAlive() {
+                                    return isDiLink5AppProcessAlive();
+                                }
+
+                                @Override
+                                public boolean dispatch(boolean accOn) {
+                                    return dispatchDiLink5AccSyncIntent(accOn);
+                                }
+
+                                @Override
+                                public void sleepMs(long millis) {
+                                    try {
+                                        Thread.sleep(millis);
+                                    } catch (InterruptedException ie) {
+                                        Thread.currentThread().interrupt();
+                                    }
+                                }
+
+                                @Override
+                                public void onDeliveryFailed(boolean accOn, int attempts) {
+                                    logger.warn("Could not notify app DI5 ACC state ("
+                                            + accOn + ") after " + attempts + " attempts");
+                                }
+                            },
+                            di5AccSyncExecutor);
+
     /**
      * Push the daemon's authoritative ACC state to the app-process DiLink 5 producer.
      *
      * <p>Some DiLink 5 firmwares do not deliver {@code com.byd.action.ACC_ON/ACC_OFF} broadcasts
      * to the app process, and the app UID cannot run {@code dumpsys car_service} to probe ACC on
      * its own — leaving {@code appAcc} permanently stuck at its cold {@code true} default. Coalesces
-     * rapid flips so only the latest state is dispatched, and skips waking the app on {@code ACC
-     * OFF} in Vehicle-ON-only parked-shutdown mode.
+     * rapid flips so only the latest state is dispatched, retries once on failure or timeout, and
+     * in Vehicle-ON-only parked-shutdown mode delivers {@code ACC OFF} whenever the app process is
+     * alive (so the producer advances its ignition cycle and stands down) without cold-waking an
+     * already-dead app.
      */
     public static void notifyDiLink5ProducerAccState(boolean accOn) {
-        if (!com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
-            return;
-        }
-        if (!accOn && com.overdrive.app.config.UnifiedConfigManager
-                .isParkedSentryHoldSuppressedSnapshot()) {
-            return;
-        }
-        pendingDi5AccSync.set(accOn);
-        if (di5AccSyncScheduled.compareAndSet(false, true)) {
-            di5AccSyncExecutor.execute(SurveillanceIpcServer::drainDiLink5AccSync);
+        di5AccSyncDispatcher.notifyAccState(accOn);
+    }
+
+    /** Wait briefly for any in-flight DiLink 5 ACC sync push to finish before daemon shutdown. */
+    public static void awaitPendingDiLink5AccSync(long timeoutMs) {
+        di5AccSyncDispatcher.awaitIdle(timeoutMs);
+    }
+
+    private static boolean isDiLink5AppProcessAlive() {
+        Process proc = null;
+        try {
+            proc = new ProcessBuilder("pidof", "com.overdrive.app")
+                    .redirectErrorStream(true)
+                    .start();
+            boolean finished = proc.waitFor(2, java.util.concurrent.TimeUnit.SECONDS);
+            return finished && proc.exitValue() == 0;
+        } catch (Exception e) {
+            logger.debug("Could not probe com.overdrive.app liveness: " + e.getMessage());
+            return false;
+        } finally {
+            if (proc != null && proc.isAlive()) {
+                proc.destroyForcibly();
+            }
         }
     }
 
-    private static void drainDiLink5AccSync() {
+    private static boolean dispatchDiLink5AccSyncIntent(boolean accOn) {
+        Process proc = null;
         try {
-            Boolean target;
-            while ((target = pendingDi5AccSync.getAndSet(null)) != null) {
-                if (!com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
-                    return;
-                }
-                if (!target && com.overdrive.app.config.UnifiedConfigManager
-                        .isParkedSentryHoldSuppressedSnapshot()) {
-                    continue;
-                }
-                Process proc = null;
-                try {
-                    proc = new ProcessBuilder(
-                            "am",
-                            "start-foreground-service",
-                            "-a",
-                            com.overdrive.app.services.DaemonKeepaliveService
-                                    .ACTION_DI5_ACC_SYNC,
-                            "-n",
-                            "com.overdrive.app/.services.DaemonKeepaliveService",
-                            "--ez",
-                            com.overdrive.app.services.DaemonKeepaliveService
-                                    .EXTRA_ACC_ON,
-                            Boolean.toString(target))
-                            .start();
-                    proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
-                } catch (Exception e) {
-                    logger.warn("Could not notify app DI5 ACC state (" + target + "): "
-                            + e.getMessage());
-                } finally {
-                    if (proc != null && proc.isAlive()) {
-                        proc.destroyForcibly();
-                    }
-                }
+            proc = new ProcessBuilder(
+                    "am",
+                    "start-foreground-service",
+                    "-a",
+                    com.overdrive.app.services.DaemonKeepaliveService
+                            .ACTION_DI5_ACC_SYNC,
+                    "-n",
+                    "com.overdrive.app/.services.DaemonKeepaliveService",
+                    "--ez",
+                    com.overdrive.app.services.DaemonKeepaliveService
+                            .EXTRA_ACC_ON,
+                    Boolean.toString(accOn))
+                    .start();
+            boolean finished = proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+            if (!finished) {
+                logger.warn("Timed out notifying app DI5 ACC state (" + accOn + ")");
+                return false;
             }
+            int exit = proc.exitValue();
+            if (exit != 0) {
+                logger.warn("App DI5 ACC state notify (" + accOn + ") exited " + exit);
+                return false;
+            }
+            return true;
+        } catch (Exception e) {
+            logger.warn("Could not notify app DI5 ACC state (" + accOn + "): "
+                    + e.getMessage());
+            return false;
         } finally {
-            di5AccSyncScheduled.set(false);
-            if (pendingDi5AccSync.get() != null
-                    && di5AccSyncScheduled.compareAndSet(false, true)) {
-                di5AccSyncExecutor.execute(SurveillanceIpcServer::drainDiLink5AccSync);
+            if (proc != null && proc.isAlive()) {
+                proc.destroyForcibly();
             }
         }
     }

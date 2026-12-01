@@ -174,6 +174,9 @@ class DaemonKeepaliveService : Service() {
             com.overdrive.app.camera.dilink5.TsAvmCoordinator.ACTION_STOP_AVM
         val probeDiLink5Avm = intent?.action ==
             com.overdrive.app.camera.dilink5.TsAvmCoordinator.ACTION_PROBE_AVM
+        val di5AccSync = intent?.action == ACTION_DI5_ACC_SYNC
+            && intent.hasExtra(EXTRA_ACC_ON)
+        val di5AccOn = intent?.getBooleanExtra(EXTRA_ACC_ON, false) ?: false
         val startupSnapshot = startupOnOnlySnapshot
         val onOnlySnapshot = if (startupSnapshot != null) {
             startupOnOnlySnapshot = null
@@ -214,6 +217,12 @@ class DaemonKeepaliveService : Service() {
                 // and we SHOULD stay up.
                 DaemonStartupManager.noteParkObserved()
                 Log.i(TAG, "parked-shutdown marker present (onOnly=$onOnlySnapshot, not recovering) — not rebuilding; stopping keepalive service")
+                if (di5AccSync && !di5AccOn) {
+                    di5AccSyncExecutor.execute {
+                        com.overdrive.app.byd.BydDataCollector
+                            .syncDiLink5ProducerAuthoritativeAccState(false)
+                    }
+                }
                 if (startDiLink5Avm) {
                     com.overdrive.app.camera.dilink5.TsAvmCoordinator
                         .sendAppProcessResult(
@@ -309,13 +318,16 @@ class DaemonKeepaliveService : Service() {
             return START_STICKY
         }
 
-        if (intent?.action == ACTION_DI5_ACC_SYNC && intent.hasExtra(EXTRA_ACC_ON)) {
-            val accOn = intent.getBooleanExtra(EXTRA_ACC_ON, false)
+        if (di5AccSync) {
             di5AccSyncExecutor.execute {
                 com.overdrive.app.byd.BydDataCollector
-                    .syncDiLink5ProducerAuthoritativeAccState(accOn)
+                    .syncDiLink5ProducerAuthoritativeAccState(di5AccOn)
             }
-            syncVehicleTelemetry()
+            if (!di5AccOn && onOnlySnapshot) {
+                Log.i(TAG, "onOnly + authoritative DI5 ACC_OFF — full app-side standdown")
+                parkStanddown(applicationContext)
+                return START_NOT_STICKY
+            }
             return START_STICKY
         }
 
