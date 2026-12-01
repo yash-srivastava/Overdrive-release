@@ -12,13 +12,19 @@ var WG = {
     exposeEnabled: null,
     refreshGeneration: 0,
     refreshPending: false,
+    fileGeneration: 0,
+    fileReading: false,
 
     init: function () {
         var self = this;
         this.refresh();
         this.refreshInterval = setInterval(function () { self.refresh(); }, 5000);
         var input = document.getElementById('wgConfig');
-        if (input) input.addEventListener('input', function () { self.showError(''); });
+        if (input) input.addEventListener('input', function () {
+            ++self.fileGeneration;
+            self.fileReading = false;
+            self.showError('');
+        });
     },
 
     // i18n lookup with an English fallback while the catalog is still loading.
@@ -189,22 +195,31 @@ var WG = {
         var self = this;
         var file = input.files && input.files[0];
         if (!file) return;
+        var generation = ++this.fileGeneration;
+        input.value = '';
+        this.fileReading = false;
         if (file.size > this.MAX_BYTES) {
             this.showError(this.T('wireguard.file_too_large', 'That file is too large for a WireGuard config'));
-            input.value = '';
             return;
         }
+        this.fileReading = true;
         var reader = new FileReader();
         reader.onload = function () {
+            if (generation !== self.fileGeneration) return;
+            self.fileReading = false;
             document.getElementById('wgConfig').value = String(reader.result || '');
             self.showError('');
-            input.value = '';
         };
         reader.onerror = function () {
+            if (generation !== self.fileGeneration) return;
+            self.fileReading = false;
             self.showError(self.T('wireguard.file_unreadable', 'Could not read that file'));
-            input.value = '';
         };
-        reader.readAsText(file);
+        try {
+            reader.readAsText(file);
+        } catch (e) {
+            reader.onerror();
+        }
     },
 
     showError: function (message) {
@@ -223,6 +238,10 @@ var WG = {
     save: function () {
         var self = this;
         if (this.saving) return;
+        if (this.fileReading) {
+            this.showError(this.T('common.loading', 'Loading...'));
+            return;
+        }
         var text = document.getElementById('wgConfig').value;
         if (!text.trim()) {
             this.showError(this.T('wireguard.err_empty', 'Paste or upload a config first'));
