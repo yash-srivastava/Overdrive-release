@@ -77,6 +77,29 @@ function fixture() {
     assert.equal(page.config.recordingMode, 'NONE');
     assert.deepEqual(clone(page.savedConfig), baseline);
 
+    // The changing Follow estimate is only shown when Follow is selected.
+    const dvr = fixture();
+    const note = dvr.cards.oemFpsFollowNote = { style: {} };
+    for (const fps of [15, 30]) {
+        dvr.page._hydrateOemFps({ fpsMode: 'fixed', fps, followEncodeFps: 15 });
+        assert.equal(note.style.display, 'none');
+        dvr.page.savedConfig = clone(dvr.page.config);
+        dvr.page._hydrateOemFps({ fpsMode: 'fixed', fps, followEncodeFps: 25 });
+        assert.equal(dvr.page.config.oemFpsMode, 'fixed');
+        assert.equal(dvr.page.config.oemFps, fps);
+        assert.equal(note.style.display, 'none');
+    }
+    dvr.page._hydrateOemFps({ fpsMode: 'follow', fps: 30, followEncodeFps: 25 });
+    assert.equal(note.style.display, '');
+    assert.match(note.textContent, /25 fps/);
+    dvr.page._hydrateOemFps({ fpsMode: 'follow', fps: 30, followEncodeFps: 15, followEncodeFpsParked: 10 });
+    assert.match(note.textContent, /15 fps driving, 10 fps parked/);
+    dvr.page._hydrateOemFps({ fpsMode: 'follow', fps: 30 });
+    assert.equal(note.style.display, 'none');
+    dvr.page._hydrateOemFps({ fpsMode: 'fixed', fps: 15, followEncodeFps: 25 });
+    assert.equal(dvr.page.config.oemFpsMode, 'fixed');
+    assert.equal(note.style.display, 'none');
+
     const failed = fixture();
     failed.responses['/api/settings/quality'] = { success: false };
     failed.responses['/api/settings/unified'] = { success: false };

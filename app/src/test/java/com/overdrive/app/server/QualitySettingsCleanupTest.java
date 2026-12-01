@@ -31,6 +31,29 @@ public class QualitySettingsCleanupTest {
     }
 
     @Test
+    public void panoFpsDoesNotOverwriteOemFps() throws Exception {
+        for (int fps : new int[]{10, 15, 20, 25, 30}) {
+            JSONObject settings = new JSONObject().put("cameraFps", fps);
+            assertEquals(0, QualitySettingsApiHandler.buildOemQualityDelta(settings, null, null).length());
+            JSONObject delta = QualitySettingsApiHandler.buildOemQualityDelta(settings, "HIGH", "H265");
+            assertEquals("HIGH", delta.getString("recordingQuality"));
+            assertEquals("H265", delta.getString("codec"));
+            assertFalse(delta.has("fps"));
+            assertFalse(delta.has("fpsMode"));
+        }
+    }
+
+    @Test
+    public void explicitOemFpsOverrideRemainsSupported() throws Exception {
+        JSONObject settings = new JSONObject().put("cameraFps", 20)
+                .put("oemDashcam", new JSONObject().put("fps", 30));
+        JSONObject delta = QualitySettingsApiHandler.buildOemQualityDelta(settings, null, null);
+        assertEquals(30, delta.getInt("fps"));
+        settings.getJSONObject("oemDashcam").put("fps", 60);
+        assertFalse(QualitySettingsApiHandler.buildOemQualityDelta(settings, null, null).has("fps"));
+    }
+
+    @Test
     public void sentryInheritsUnlessExplicitlyConfigured() throws Exception {
         JSONObject recording = new JSONObject().put("recordingLayout", "dashcam")
                 .put("dashcamUseWindshield", true);
