@@ -5525,6 +5525,7 @@
     "reveal": "Show",
     "hide": "Hide",
     "copied": "Copied",
+    "copy_failed": "Could not copy",
     "tab_hotspot": "Hotspot",
     "tab_devices": "Devices",
     "tab_limits": "Limits",
