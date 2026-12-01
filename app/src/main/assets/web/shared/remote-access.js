@@ -192,6 +192,7 @@ var RemoteAccess = (function () {
     function api(path, body) { return requestJson(API + path, body); }
     function setBusy(busy) {
         state.saving = busy;
+        if (busy) stopBleProbe();
         el('raMasterToggle').disabled = !state.ready || busy;
         el('raSaveBtn').disabled = !state.ready || busy;
         el('raRefreshBtn').disabled = busy;
@@ -1503,7 +1504,6 @@ var RemoteAccess = (function () {
         state.status = data; state.config = copy(data.config); state.savedConfig = data.savedConfig || data.config; state.receivedAt = Date.now();
         if (Object.prototype.hasOwnProperty.call(data, 'bluetooth')) updateBluetoothStatus(data.bluetooth, false);
         state.sequence = data.sequence; state.enabled = !!data.config.enabled; state.ready = true;
-        if (state.enabled) stopBleProbe();
         // This preference saves independently of proximity-rule drafts and is
         // shared with Surveillance, Automations and key bindings.
         if (!state.bluetoothSaving) el('raKeepBluetoothOn').checked = data.config.keepBluetoothOn === true;
@@ -1521,6 +1521,7 @@ var RemoteAccess = (function () {
         }
         if (forceConfig || !state.dirty) applyConfig(data.config);
         el('raMasterToggle').checked = state.enabled;
+        if (!bleProbeAllowed()) stopBleProbe();
         el('raMasterToggle').disabled = state.saving;
         el('raSaveBtn').disabled = state.saving;
         fields.forEach(function (id) { el(id).disabled = state.saving; });
@@ -1918,7 +1919,13 @@ var RemoteAccess = (function () {
         updateBleProbeControls();
     }
     function bleProbeAllowed() {
-        return visible() && !state.enabled && el('raAdvancedMode').checked && !el('raMasterToggle').checked;
+        if (!visible() || state.saving || !el('raAdvancedMode').checked) return false;
+        if (!state.enabled) return !el('raMasterToggle').checked;
+        var config = state.config;
+        return el('raMasterToggle').checked && config && config.keyFobEnabled === true &&
+            Array.isArray(config.phones) && config.phones.every(function (phone) {
+                return phone && phone.enabled === false;
+            });
     }
     function completeBleProbe(session, message, repeatable) {
         bleProbePending = false;
@@ -1941,7 +1948,7 @@ var RemoteAccess = (function () {
         api('/ble-probe', { serviceUuid: session.uuid }).then(function (data) {
             var messages = {
                 invalid_uuid: tr('ble_probe_invalid_uuid', 'Enter a full 128-bit service UUID.'),
-                monitoring_on: tr('ble_probe_monitoring_on', 'Disable saved proximity monitoring and wait for the collector to stop. Service Mode must also allow proximity.'),
+                monitoring_on: tr('ble_probe_phone_collector_blocked', 'Disable proximity monitoring or save key-fob-only rules with every phone disabled. Wait for the phone collector to stop. Service Mode must allow proximity.'),
                 busy: tr('ble_probe_busy', 'A scan is running or cooling down. Retry in 10 seconds.'),
                 unavailable: tr('ble_probe_unavailable', 'BLE scanner unavailable. Check Bluetooth and permissions.'),
                 no_signal: tr('ble_probe_no_signal', 'No matching advertisements received. Phone presence is unknown.'),
@@ -1965,7 +1972,7 @@ var RemoteAccess = (function () {
             return;
         }
         if (!bleProbeAllowed()) {
-            text('raBleProbeResult', tr('ble_probe_monitoring_on', 'Disable saved proximity monitoring and wait for the collector to stop. Service Mode must also allow proximity.'));
+            text('raBleProbeResult', tr('ble_probe_phone_collector_blocked', 'Disable proximity monitoring or save key-fob-only rules with every phone disabled. Wait for the phone collector to stop. Service Mode must allow proximity.'));
             return;
         }
         bleProbeSession = { uuid: uuid, repeat: el('raBleProbeRepeat').checked, timer: null };

@@ -100,6 +100,33 @@ function fixture(repeat = true) {
         assert.equal(blocked.requests.length, 1);
         assert.match(blocked.result(), /stopped.*unknown/i);
     }
+    const fobOnly = fixture();
+    fobOnly.page.state.enabled = true;
+    fobOnly.page.state.config = { keyFobEnabled: true, phones: [{ enabled: false }] };
+    fobOnly.get('raMasterToggle').checked = true;
+    fobOnly.page.runBleProbe();
+    assert.equal(fobOnly.requests.length, 1);
+    await fobOnly.respond({ status: 'observed', rssi: -62, sampleCount: 3 });
+    assert.match(fobOnly.result(), /identity unverified/);
+    fobOnly.tick();
+    assert.equal(fobOnly.requests.length, 2);
+    // A phone becomes enabled during the scan: discard the result and stop.
+    fobOnly.page.state.config.phones[0].enabled = true;
+    await fobOnly.respond({ status: 'observed', rssi: -30, sampleCount: 7 });
+    assert.match(fobOnly.result(), /stopped.*unknown/i);
+    assert.equal(fobOnly.timers.size, 0);
+    fobOnly.page.runBleProbe();
+    assert.equal(fobOnly.requests.length, 2);
+
+    const paused = fixture();
+    paused.page.state.enabled = true;
+    paused.page.state.config = { keyFobEnabled: true, phones: [] };
+    paused.get('raMasterToggle').checked = true;
+    paused.page.runBleProbe();
+    await paused.respond({ status: 'monitoring_on' });
+    assert.match(paused.result(), /phone collector to stop/);
+    assert.equal(paused.timers.size, 0);
+
     const denied = fixture();
     denied.page.runBleProbe();
     await denied.respond({ success: false }, 403);

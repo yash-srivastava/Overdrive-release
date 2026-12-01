@@ -6603,7 +6603,7 @@
   },
   "remote_access": {
     "ble_probe_title": "Connectionless BLE signal (experimental)",
-    "ble_probe_hint": "Disable and save proximity monitoring first. On your phone, advertise a custom BLE service UUID without connecting. Enter the same UUID below. This diagnostic does not lock or unlock the car.",
+    "ble_probe_fob_only_hint": "Disable and save proximity monitoring, or use key-fob-only rules with every approved phone disabled. Keep the car Bluetooth radio on. On your phone, advertise a custom BLE service UUID without connecting and enter it below. These readings never lock or unlock the car; key-fob rules remain independent.",
     "ble_probe_uuid": "Advertised service UUID (128-bit)",
     "ble_probe_start": "Scan for 5 s",
     "ble_probe_repeat": "Repeat scans while this page is visible",
@@ -6613,7 +6613,7 @@
     "ble_probe_idle": "No scan requested.",
     "ble_probe_invalid_uuid": "Enter a full 128-bit service UUID.",
     "ble_probe_running": "Scanning for advertisements…",
-    "ble_probe_monitoring_on": "Disable saved proximity monitoring and wait for the collector to stop. Service Mode must also allow proximity.",
+    "ble_probe_phone_collector_blocked": "Disable proximity monitoring or save key-fob-only rules with every phone disabled. Wait for the phone collector to stop. Service Mode must allow proximity.",
     "ble_probe_busy": "A scan is running or cooling down. Retry in 10 seconds.",
     "ble_probe_unavailable": "BLE scanner unavailable. Check Bluetooth and permissions.",
     "ble_probe_no_signal": "No matching advertisements received. Phone presence is unknown.",

@@ -1,10 +1,36 @@
 package com.overdrive.app.remoteaccess;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.Test;
 
 import static org.junit.Assert.*;
 
 public class BleAdvertisementSamplesTest {
+    @Test public void diagnosticAllowsDisabledOrKeyFobOnlyMonitoring() throws Exception {
+        JSONObject settings = new JSONObject().put("enabled", false);
+        assertTrue(BleAdvertisementProbe.allowsDiagnostic(settings, false, false));
+        settings.put("enabled", true).put("keyFobEnabled", true)
+                .put("phones", new JSONArray());
+        assertTrue(BleAdvertisementProbe.allowsDiagnostic(settings, false, false));
+        settings.getJSONArray("phones").put(new JSONObject().put("enabled", false));
+        assertTrue(BleAdvertisementProbe.allowsDiagnostic(settings, false, false));
+        assertFalse(BleAdvertisementProbe.allowsDiagnostic(settings, true, false));
+        assertFalse(BleAdvertisementProbe.allowsDiagnostic(settings, false, true));
+        settings.getJSONArray("phones").put(new JSONObject().put("enabled", true));
+        settings.put("keepBluetoothOn", false);
+        assertFalse(BleAdvertisementProbe.allowsDiagnostic(settings, false, false));
+        settings.put("phones", new JSONArray()).put("keyFobEnabled", false);
+        assertFalse(BleAdvertisementProbe.allowsDiagnostic(settings, false, false));
+    }
+
+    @Test public void diagnosticRejectsUnknownRosterWhileMonitoring() throws Exception {
+        JSONObject settings = new JSONObject().put("enabled", true).put("keyFobEnabled", true);
+        assertFalse(BleAdvertisementProbe.allowsDiagnostic(settings, false, false));
+        settings.put("phones", new JSONArray().put(new JSONObject()));
+        assertFalse(BleAdvertisementProbe.allowsDiagnostic(settings, false, false));
+    }
+
     @Test public void ignoresOldFutureAndInvalidReadings() {
         BleAdvertisementSamples samples = new BleAdvertisementSamples(100, 200);
         samples.add(99, -40);

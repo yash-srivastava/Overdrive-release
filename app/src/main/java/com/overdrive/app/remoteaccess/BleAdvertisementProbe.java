@@ -13,6 +13,7 @@ import android.util.Log;
 
 import com.overdrive.app.config.ServiceModeFeatureGate;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.Collections;
@@ -40,7 +41,7 @@ public final class BleAdvertisementProbe {
         } catch (IllegalArgumentException invalid) {
             return result("invalid_uuid");
         }
-        if (!monitoringOff()) return result("monitoring_on");
+        if (!probeAllowed()) return result("monitoring_on");
         if (!BUSY.compareAndSet(false, true)) return result("busy");
         try {
             if (SystemClock.elapsedRealtime() < nextAllowedMs) return result("busy");
@@ -54,10 +55,24 @@ public final class BleAdvertisementProbe {
         }
     }
 
-    private static boolean monitoringOff() {
-        return !RemoteAccessSettings.read().optBoolean("enabled")
-                && !BluetoothAccessMonitor.hasCollector()
-                && !ServiceModeFeatureGate.isPausedInConfig("proximity");
+    private static boolean probeAllowed() {
+        return allowsDiagnostic(RemoteAccessSettings.read(), BluetoothAccessMonitor.hasCollector(),
+                ServiceModeFeatureGate.isPausedInConfig("proximity"));
+    }
+
+    // Key-fob-only access does not own the phone collector. Never scan alongside an
+    // enabled phone roster, even when the shared parked Bluetooth setting is off.
+    static boolean allowsDiagnostic(JSONObject settings, boolean hasCollector, boolean paused) {
+        if (settings == null || hasCollector || paused) return false;
+        if (!settings.optBoolean("enabled")) return true;
+        if (!settings.optBoolean("keyFobEnabled")) return false;
+        JSONArray phones = settings.optJSONArray("phones");
+        if (phones == null) return false;
+        for (int i = 0; i < phones.length(); i++) {
+            JSONObject phone = phones.optJSONObject(i);
+            if (phone == null || !Boolean.FALSE.equals(phone.opt("enabled"))) return false;
+        }
+        return true;
     }
 
     private static JSONObject scan(ParcelUuid uuid) throws Exception {
@@ -114,7 +129,7 @@ public final class BleAdvertisementProbe {
         }
         BleAdvertisementSamples.Result snapshot = samples.finish();
         if (snapshot.failed) return result("failed");
-        if (!monitoringOff()) return result("monitoring_on");
+        if (!probeAllowed()) return result("monitoring_on");
         try {
             if (!adapter.isEnabled()) return result("unavailable");
         } catch (RuntimeException unavailable) {
