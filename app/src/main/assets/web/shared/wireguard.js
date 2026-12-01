@@ -124,10 +124,30 @@ var WG = {
             lines.push(this.T('wireguard.detail_routes', 'Routes: {value}', { value: routes.join(', ') }));
         }
 
+        // The saved preference alone does not mean that a listener is live.
+        var urls = this.dashboardUrls(data, status);
+        if (urls.length) {
+            lines.push(this.T('wireguard.detail_dashboard', 'Dashboard: {value}', { value: urls.join(', ') }));
+        }
+
         dot.className = 'conn-dot ' + cls;
         state.textContent = text;
         // textContent with newlines + pre-line keeps user data out of innerHTML.
         detail.textContent = lines.join('\n');
+    },
+
+    dashboardUrls: function (data, status) {
+        if (!data.configured || data.expose_dashboard !== true || !status ||
+                !Array.isArray(status.expose) || !Array.isArray(status.addresses)) return [];
+        var port = status.expose[0];
+        if (!Number.isInteger(port) || port < 1 || port > 65535) return [];
+        return status.addresses.filter(function (address) {
+            return typeof address === 'string' && address.split('/')[0] !== '';
+        }).map(function (address) {
+            var ip = address.split('/')[0];
+            var host = ip.indexOf(':') >= 0 ? '[' + ip + ']' : ip;
+            return 'http://' + host + (port === 80 ? '' : ':' + port);
+        });
     },
 
     renderExpose: function (data) {
