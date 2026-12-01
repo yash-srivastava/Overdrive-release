@@ -1683,6 +1683,7 @@
     <string name="cloudflared_error_paid_token">La version payante nécessite un jeton</string>
     <string name="zrok_error_no_token">❌ Aucun jeton Zrok configuré. Appuyez pour configurer.</string>
     <string name="singbox_status_running">Proxy Sing-box actif sur le port 8119</string>
+    <string name="singbox_not_configured">Cette version n’a aucun serveur proxy configuré, le proxy sing-box est donc désactivé.</string>
     <string name="cloudflared_error_launch_timeout">Délai de lancement de Cloudflared dépassé</string>
     <string name="cloudflared_error_launch_failed">Échec du lancement de Cloudflared : %1$s</string>
     <string name="cloudflared_error_binary_missing">libcloudflared.so introuvable. Ajoutez-le à jniLibs/arm64-v8a/</string>
