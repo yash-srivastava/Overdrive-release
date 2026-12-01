@@ -20,6 +20,17 @@ public class PerformanceMonitorSysfsDiscoveryTest {
     @Rule public final TemporaryFolder temp = new TemporaryFolder();
 
     @Test
+    public void meminfoDistinguishesMissingOrMalformedValuesFromRealZero() {
+        assertEquals(12345L, PerformanceMonitor.parseMemInfoValueKb("MemTotal:  12345 kB"));
+        assertEquals(0L, PerformanceMonitor.parseMemInfoValueKb("MemAvailable: 0 kB"));
+        assertEquals(-1L, PerformanceMonitor.parseMemInfoValueKb("MemAvailable:"));
+        assertEquals(-1L, PerformanceMonitor.parseMemInfoValueKb("MemAvailable: -1 kB"));
+        assertEquals(-1L, PerformanceMonitor.parseMemInfoValueKb("MemAvailable: 12oops"));
+        assertEquals(-1L, PerformanceMonitor.parseMemInfoValueKb("MemAvailable: 9223372036854775808 kB"));
+        assertEquals(-1L, PerformanceMonitor.parseMemInfoValueKb("MemAvailable: 123"));
+    }
+
+    @Test
     public void discoversAllPresentZonesIncludingIdsAboveLegacyScanLimit() throws Exception {
         File zones = temp.newFolder("thermal");
         createZone(zones, 0);
