@@ -58,67 +58,57 @@ public final class NotificationApiHandler {
             return true;
         }
 
-        // Notification-log routes. These carry a query string (list filters) or a
-        // trailing id, so match on the query-stripped path and handle them before
-        // the exact-equals push routes below.
-        String logPath = path.contains("?") ? path.substring(0, path.indexOf('?')) : path;
-        if (logPath.equals("/api/notifications/log")) {
-            if (method.equals("GET")) return listLog(path, out);
-            if (method.equals("DELETE")) return clearLog(path, out);
-            HttpResponse.sendError(out, 405, "method not allowed");
-            return true;
-        }
-        if (logPath.equals("/api/notifications/log/clear")) {
-            if (method.equals("POST")) return clearLog(path, out);
-            HttpResponse.sendError(out, 405, "method not allowed");
-            return true;
-        }
-        if (logPath.equals("/api/notifications/log/bulk-delete")) {
-            if (method.equals("POST")) return bulkDeleteLog(body, out);
-            HttpResponse.sendError(out, 405, "method not allowed");
-            return true;
-        }
-        if (logPath.startsWith("/api/notifications/log/")) {
-            String rest = logPath.substring("/api/notifications/log/".length());
-            // POST /api/notifications/log/{id}/delete — DELETE fallback for the WebView.
-            if (rest.endsWith("/delete") && method.equals("POST")) {
-                return deleteLog(rest.substring(0, rest.length() - "/delete".length()), out);
-            }
-            if (method.equals("DELETE")) {
-                return deleteLog(rest, out);
-            }
-            HttpResponse.sendError(out, 405, "method not allowed");
+        // Only log routes accept query strings or trailing ids.
+        int query = path.indexOf('?');
+        String logPath = query < 0 ? path : path.substring(0, query);
+        if (logPath.equals("/api/notifications/log") || logPath.startsWith("/api/notifications/log/")) {
+            handleLog(method, path, logPath, body, out);
             return true;
         }
 
-        if (path.equals("/api/notifications/categories") && method.equals("GET")) {
-            return getCategories(out);
+        switch (method + " " + path) {
+            case "GET /api/notifications/categories": getCategories(out); break;
+            case "POST /api/push/subscribe": subscribe(body, out); break;
+            case "POST /api/push/unsubscribe": unsubscribe(body, out); break;
+            case "GET /api/push/subscriptions": listSubscriptions(out); break;
+            case "POST /api/push/preferences": updatePreferences(body, out); break;
+            case "POST /api/push/test": sendTest(body, out); break;
+            default: return false;
         }
-        if (path.equals("/api/push/subscribe") && method.equals("POST")) {
-            return subscribe(body, out);
+        return true;
+    }
+
+    private static void handleLog(String method, String path, String logPath, String body,
+                                  OutputStream out) throws Exception {
+        switch (logPath) {
+            case "/api/notifications/log":
+                if (method.equals("GET")) { listLog(path, out); return; }
+                if (method.equals("DELETE")) { clearLog(path, out); return; }
+                break;
+            case "/api/notifications/log/clear":
+                if (method.equals("POST")) { clearLog(path, out); return; }
+                break;
+            case "/api/notifications/log/bulk-delete":
+                if (method.equals("POST")) { bulkDeleteLog(body, out); return; }
+                break;
+            default:
+                String rest = logPath.substring("/api/notifications/log/".length());
+                // POST .../{id}/delete is the DELETE fallback for the WebView.
+                if (rest.endsWith("/delete") && method.equals("POST")) {
+                    deleteLog(rest.substring(0, rest.length() - "/delete".length()), out);
+                    return;
+                }
+                if (method.equals("DELETE")) { deleteLog(rest, out); return; }
         }
-        if (path.equals("/api/push/unsubscribe") && method.equals("POST")) {
-            return unsubscribe(body, out);
-        }
-        if (path.equals("/api/push/subscriptions") && method.equals("GET")) {
-            return listSubscriptions(out);
-        }
-        if (path.equals("/api/push/preferences") && method.equals("POST")) {
-            return updatePreferences(body, out);
-        }
-        if (path.equals("/api/push/test") && method.equals("POST")) {
-            return sendTest(body, out);
-        }
-        return false;
+        HttpResponse.sendError(out, 405, "method not allowed");
     }
 
     // ==================== HANDLERS ====================
 
-    private static boolean getCategories(OutputStream out) throws Exception {
+    private static void getCategories(OutputStream out) throws Exception {
         JSONObject root = new JSONObject(registry.rawJson());
         root.put("vapidPublicKey", keyStore.publicKeyB64Url());
         HttpResponse.sendJson(out, root.toString());
-        return true;
     }
 
     // ==================== NOTIFICATION LOG ====================
@@ -129,8 +119,8 @@ public final class NotificationApiHandler {
      *   e.g. "vehicle.charging"), severity (info/warn/critical),
      *   page (1-based) / pageSize.
      */
-    private static boolean listLog(String path, OutputStream out) throws Exception {
-        if (logStore == null) { HttpResponse.sendError(out, 503, "log unavailable"); return true; }
+    private static void listLog(String path, OutputStream out) throws Exception {
+        if (!hasLogStore(out)) return;
         Map<String, String> q = parseQuery(path);
 
         long now = System.currentTimeMillis();
@@ -173,64 +163,71 @@ public final class NotificationApiHandler {
         try { resp.put("categories", new JSONObject(registry.rawJson()).optJSONArray("categories")); }
         catch (Exception ignored) {}
         HttpResponse.sendJson(out, resp.toString());
-        return true;
     }
 
-    private static boolean deleteLog(String idStr, OutputStream out) throws Exception {
-        if (logStore == null) { HttpResponse.sendError(out, 503, "log unavailable"); return true; }
+    private static void deleteLog(String idStr, OutputStream out) throws Exception {
+        if (!hasLogStore(out)) return;
         long id;
         try { id = Long.parseLong(idStr.trim()); }
-        catch (Exception e) { HttpResponse.sendError(out, 400, "invalid id"); return true; }
-        boolean ok = logStore.deleteById(id);
-        JSONObject resp = new JSONObject();
-        resp.put("success", ok);
-        HttpResponse.sendJson(out, resp.toString());
-        return true;
+        catch (Exception e) { HttpResponse.sendError(out, 400, "invalid id"); return; }
+        sendSuccess(out, logStore.deleteById(id));
     }
 
-    private static boolean bulkDeleteLog(String body, OutputStream out) throws Exception {
-        if (logStore == null) { HttpResponse.sendError(out, 503, "log unavailable"); return true; }
-        if (body == null || body.isEmpty()) { HttpResponse.sendError(out, 400, "missing body"); return true; }
+    private static void bulkDeleteLog(String body, OutputStream out) throws Exception {
+        if (!hasLogStore(out)) return;
+        if (!hasBody(body, out)) return;
         try {
             JSONObject j = new JSONObject(body);
             JSONArray arr = j.getJSONArray("ids");
             // Hard cap so a hostile/oversized body can't drive a giant delete.
             if (arr.length() > MAX_BULK_IDS) {
                 HttpResponse.sendError(out, 400, "too many ids (max " + MAX_BULK_IDS + ")");
-                return true;
+                return;
             }
             // Robust per-element parse: skip non-integer elements rather than
             // failing the whole batch (one bad id shouldn't strand the good ones).
-            java.util.ArrayList<Long> parsed = new java.util.ArrayList<>();
+            long[] ids = new long[arr.length()];
+            int count = 0;
             for (int i = 0; i < arr.length(); i++) {
                 long v = arr.optLong(i, Long.MIN_VALUE);
-                if (v != Long.MIN_VALUE) parsed.add(v);
+                if (v != Long.MIN_VALUE) ids[count++] = v;
             }
-            long[] ids = new long[parsed.size()];
-            for (int i = 0; i < ids.length; i++) ids[i] = parsed.get(i);
-            int removed = logStore.deleteBulk(ids);
-            JSONObject resp = new JSONObject();
-            resp.put("success", true);
-            resp.put("removed", removed);
-            HttpResponse.sendJson(out, resp.toString());
+            int removed = logStore.deleteBulk(count == ids.length ? ids : java.util.Arrays.copyOf(ids, count));
+            sendRemoved(out, removed);
         } catch (Exception e) {
             HttpResponse.sendError(out, 400, "invalid ids: " + e.getMessage());
         }
-        return true;
     }
 
     /** DELETE /api/notifications/log[?from=&to=] (or POST .../log/clear) — clear all or a window. */
-    private static boolean clearLog(String path, OutputStream out) throws Exception {
-        if (logStore == null) { HttpResponse.sendError(out, 503, "log unavailable"); return true; }
+    private static void clearLog(String path, OutputStream out) throws Exception {
+        if (!hasLogStore(out)) return;
         Map<String, String> q = parseQuery(path);
         long fromMs = parseLong(q.get("from"), 0);
         long toMs = q.containsKey("to") ? parseLong(q.get("to"), Long.MAX_VALUE) : Long.MAX_VALUE;
         int removed = logStore.clear(fromMs, toMs);
-        JSONObject resp = new JSONObject();
-        resp.put("success", true);
-        resp.put("removed", removed);
-        HttpResponse.sendJson(out, resp.toString());
-        return true;
+        sendRemoved(out, removed);
+    }
+
+    private static boolean hasLogStore(OutputStream out) throws Exception {
+        if (logStore != null) return true;
+        HttpResponse.sendError(out, 503, "log unavailable");
+        return false;
+    }
+
+    private static boolean hasBody(String body, OutputStream out) throws Exception {
+        if (body != null && !body.isEmpty()) return true;
+        HttpResponse.sendError(out, 400, "missing body");
+        return false;
+    }
+
+    private static void sendSuccess(OutputStream out, boolean success) throws Exception {
+        HttpResponse.sendJson(out, new JSONObject().put("success", success).toString());
+    }
+
+    private static void sendRemoved(OutputStream out, int removed) throws Exception {
+        HttpResponse.sendJson(out, new JSONObject().put("success", true)
+                .put("removed", removed).toString());
     }
 
     // ---- tiny query helpers (org.json only; no external deps) ----
@@ -278,11 +275,8 @@ public final class NotificationApiHandler {
         return (s == null || s.isEmpty()) ? null : s;
     }
 
-    private static boolean subscribe(String body, OutputStream out) throws Exception {
-        if (body == null || body.isEmpty()) {
-            HttpResponse.sendError(out, 400, "missing body");
-            return true;
-        }
+    private static void subscribe(String body, OutputStream out) throws Exception {
+        if (!hasBody(body, out)) return;
         try {
             JSONObject j = new JSONObject(body);
             String endpoint = j.getString("endpoint");
@@ -312,7 +306,7 @@ public final class NotificationApiHandler {
                 err.put("error", "subscription was removed; pass force=true to re-enable");
                 err.put("tombstoned", true);
                 HttpResponse.sendJson(out, 410, err.toString());
-                return true;
+                return;
             }
             // Force path: clear the tombstone so the next /unsubscribe in this
             // session is the authoritative source of truth again.
@@ -344,21 +338,15 @@ public final class NotificationApiHandler {
             }
             subStore.put(sub);
 
-            JSONObject resp = new JSONObject();
-            resp.put("success", true);
-            resp.put("id", id);
-            HttpResponse.sendJson(out, resp.toString());
+            HttpResponse.sendJson(out, new JSONObject().put("success", true)
+                    .put("id", id).toString());
         } catch (Exception e) {
             HttpResponse.sendError(out, 400, "invalid subscription: " + e.getMessage());
         }
-        return true;
     }
 
-    private static boolean unsubscribe(String body, OutputStream out) throws Exception {
-        if (body == null || body.isEmpty()) {
-            HttpResponse.sendError(out, 400, "missing body");
-            return true;
-        }
+    private static void unsubscribe(String body, OutputStream out) throws Exception {
+        if (!hasBody(body, out)) return;
         JSONObject j = new JSONObject(body);
         String id = j.optString("id", null);
         if (id == null) {
@@ -367,89 +355,36 @@ public final class NotificationApiHandler {
         }
         if (id == null) {
             HttpResponse.sendError(out, 400, "id or endpoint required");
-            return true;
+            return;
         }
-        boolean removed = subStore.remove(id);
-        JSONObject resp = new JSONObject();
-        resp.put("success", removed);
-        HttpResponse.sendJson(out, resp.toString());
-        return true;
+        sendSuccess(out, subStore.remove(id));
     }
 
-    private static boolean listSubscriptions(OutputStream out) throws Exception {
+    private static void listSubscriptions(OutputStream out) throws Exception {
         JSONArray arr = new JSONArray();
-        for (PushSubscription s : subStore.all()) {
-            JSONObject j = new JSONObject();
-            j.put("id", s.id);
-            j.put("label", s.label == null ? "" : s.label);
-            j.put("createdAt", s.createdAt);
-            j.put("lastSeenAt", s.lastSeenAt);
-            j.put("minSeverity", s.minSeverity.name().toLowerCase(java.util.Locale.US));
-            JSONArray muted = new JSONArray();
-            for (String c : s.mutedCategories) muted.put(c);
-            j.put("mutedCategories", muted);
-            if (s.quietHours != null) {
-                JSONObject qh = new JSONObject();
-                qh.put("startMin", s.quietHours.startMin);
-                qh.put("endMin", s.quietHours.endMin);
-                qh.put("allowCritical", s.quietHours.allowCritical);
-                j.put("quietHours", qh);
-            }
-            arr.put(j);
-        }
-        JSONObject resp = new JSONObject();
-        resp.put("success", true);
-        resp.put("subscriptions", arr);
-        HttpResponse.sendJson(out, resp.toString());
-        return true;
+        for (PushSubscription s : subStore.all()) arr.put(s.toPublicJson());
+        HttpResponse.sendJson(out, new JSONObject().put("success", true)
+                .put("subscriptions", arr).toString());
     }
 
-    private static boolean updatePreferences(String body, OutputStream out) throws Exception {
-        if (body == null || body.isEmpty()) {
-            HttpResponse.sendError(out, 400, "missing body");
-            return true;
-        }
+    private static void updatePreferences(String body, OutputStream out) throws Exception {
+        if (!hasBody(body, out)) return;
         JSONObject j = new JSONObject(body);
         String id = j.getString("id");
         PushSubscription sub = subStore.get(id);
         if (sub == null) {
             HttpResponse.sendError(out, 404, "subscription not found");
-            return true;
+            return;
         }
 
-        if (j.has("mutedCategories")) {
-            JSONArray muted = j.getJSONArray("mutedCategories");
-            sub.mutedCategories.clear();
-            for (int i = 0; i < muted.length(); i++) {
-                sub.mutedCategories.add(muted.getString(i));
-            }
-        }
-        if (j.has("minSeverity")) {
-            try {
-                sub.minSeverity = NotificationEvent.Severity.valueOf(
-                        j.getString("minSeverity").toUpperCase(java.util.Locale.US));
-            } catch (Exception ignored) {}
-        }
-        if (j.has("quietHours")) {
-            Object qhRaw = j.get("quietHours");
-            if (qhRaw == JSONObject.NULL) {
-                sub.quietHours = null;
-            } else {
-                JSONObject qh = (JSONObject) qhRaw;
-                sub.quietHours = new PushSubscription.QuietHours(
-                        qh.getInt("startMin"),
-                        qh.getInt("endMin"),
-                        qh.optBoolean("allowCritical", true));
-            }
-        }
+        sub.applyPreferences(j);
 
         // re-persist — store mutates in place but file write is via put()
         subStore.put(sub);
         HttpResponse.sendJsonSuccess(out);
-        return true;
     }
 
-    private static boolean sendTest(String body, OutputStream out) throws Exception {
+    private static void sendTest(String body, OutputStream out) throws Exception {
         String category = "surveillance.motion";
         String severityStr = "info";
         String targetId = null;
@@ -492,7 +427,6 @@ public final class NotificationApiHandler {
         }
         NotificationBus.get().publish(event);
         HttpResponse.sendJsonSuccess(out);
-        return true;
     }
 
     /** Localized push text; falls back to English when the key is missing. */

@@ -426,11 +426,7 @@ public final class NotificationStore {
                 // they observe the same table snapshot.
                 try (PreparedStatement ps = connection.prepareStatement(
                         "SELECT COUNT(*) FROM " + TABLE + where)) {
-                    int i = 1;
-                    ps.setLong(i++, fromMs);
-                    ps.setLong(i++, toMs);
-                    if (hasPrefix) ps.setString(i++, likeArg);
-                    if (hasSev) ps.setString(i++, sevArg);
+                    bindLogFilters(ps, fromMs, toMs, likeArg, sevArg);
                     try (ResultSet rs = ps.executeQuery()) {
                         if (rs.next()) total = rs.getLong(1);
                     }
@@ -438,11 +434,7 @@ public final class NotificationStore {
                 try (PreparedStatement ps = connection.prepareStatement(
                         "SELECT " + COLS + " FROM " + TABLE + where
                                 + " ORDER BY ts DESC LIMIT ? OFFSET ?;")) {
-                    int i = 1;
-                    ps.setLong(i++, fromMs);
-                    ps.setLong(i++, toMs);
-                    if (hasPrefix) ps.setString(i++, likeArg);
-                    if (hasSev) ps.setString(i++, sevArg);
+                    int i = bindLogFilters(ps, fromMs, toMs, likeArg, sevArg);
                     ps.setInt(i++, limit);
                     ps.setInt(i++, offset);
                     try (ResultSet rs = ps.executeQuery()) {
@@ -460,6 +452,17 @@ public final class NotificationStore {
             }
         }
         return new Page(out, total);
+    }
+
+    /** Bind the shared WHERE parameters and return the first unused parameter index. */
+    private static int bindLogFilters(PreparedStatement ps, long fromMs, long toMs,
+                                      String likeArg, String sevArg) throws java.sql.SQLException {
+        ps.setLong(1, fromMs);
+        ps.setLong(2, toMs);
+        int i = 3;
+        if (likeArg != null) ps.setString(i++, likeArg);
+        if (sevArg != null) ps.setString(i++, sevArg);
+        return i;
     }
 
     private JSONObject rowToJson(ResultSet rs) throws Exception {
