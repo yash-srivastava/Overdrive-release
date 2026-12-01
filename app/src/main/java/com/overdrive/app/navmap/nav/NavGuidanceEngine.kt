@@ -2,9 +2,7 @@ package com.overdrive.app.navmap.nav
 
 import android.util.Log
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.cos
-import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -27,9 +25,6 @@ class NavGuidanceEngine {
 
     companion object {
         private const val TAG = "NavGuidanceEngine"
-
-        /** Earth mean radius in meters (for the haversine helper). */
-        private const val EARTH_RADIUS_M = 6_371_000.0
 
         /**
          * Lateral distance from the route (meters) beyond which a fix counts as
@@ -393,12 +388,12 @@ class NavGuidanceEngine {
             // Adaptive latch: lateral distance AND (when far enough) a heading that
             // diverges from the route tangent, confirmed over a speed-scaled time
             // budget. Wrong-way trips fast; highway is patient (ramps run parallel).
-            val routeBearing = bearingBetween(
+            val routeBearing = NavGeometry.bearing(
                 pts[bestSegStart].lat, pts[bestSegStart].lng,
                 pts[bestSegStart + 1].lat, pts[bestSegStart + 1].lng
             )
             val headingDiverged = bearingDeg != null && bestDist > HEADING_GATE_MIN_LATERAL_M &&
-                kotlin.math.abs(shortestArcDelta(routeBearing, bearingDeg)) > OFF_ROUTE_HEADING_DEG
+                kotlin.math.abs(NavGeometry.shortestArc(routeBearing, bearingDeg)) > OFF_ROUTE_HEADING_DEG
             val diverging = bestDist > OFF_ROUTE_LATERAL_M
             if (diverging || headingDiverged) {
                 if (offRouteSinceMs == 0L) offRouteSinceMs = nowMs
@@ -546,7 +541,7 @@ class NavGuidanceEngine {
         // window so it can't disagree with the latch.
         // Tangent bearing along the matched segment — smooth by construction
         // (it only changes at vertices), so the camera never chases GPS noise.
-        val tangent = bearingBetween(
+        val tangent = NavGeometry.bearing(
             pts[bestSeg].lat, pts[bestSeg].lng,
             pts[bestSeg + 1].lat, pts[bestSeg + 1].lng
         )
@@ -677,28 +672,8 @@ class NavGuidanceEngine {
      *
      * @return distance in meters
      */
-    fun haversineMeters(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
-        val dLat = Math.toRadians(lat2 - lat1)
-        val dLng = Math.toRadians(lng2 - lng1)
-        val rLat1 = Math.toRadians(lat1)
-        val rLat2 = Math.toRadians(lat2)
-        val a = sin(dLat / 2) * sin(dLat / 2) +
-            cos(rLat1) * cos(rLat2) * sin(dLng / 2) * sin(dLng / 2)
-        val c = 2 * atan2(sqrt(a), sqrt(1 - a))
-        return EARTH_RADIUS_M * c
-    }
-
-    /** Initial bearing (forward azimuth) from (lat1,lng1) to (lat2,lng2), 0..360°. */
-    private fun bearingBetween(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
-        val p1 = Math.toRadians(lat1); val p2 = Math.toRadians(lat2)
-        val dLng = Math.toRadians(lng2 - lng1)
-        val y = sin(dLng) * cos(p2)
-        val x = cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dLng)
-        return (Math.toDegrees(atan2(y, x)) + 360.0) % 360.0
-    }
-
-    /** Shortest signed angular delta from→to, in -180..180. */
-    private fun shortestArcDelta(from: Double, to: Double): Double = ((to - from + 540.0) % 360.0) - 180.0
+    fun haversineMeters(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double =
+        NavGeometry.haversineMeters(lat1, lng1, lat2, lng2)
 
     /**
      * Perpendicular distance (meters) from point P to segment A-B, clamped to
@@ -726,8 +701,8 @@ class NavGuidanceEngine {
     ): SnapResult {
         // Project to local meters: x = east, y = north, scaled by cos(lat).
         val latRad = Math.toRadians(aLat)
-        val mPerDegLat = 111_320.0
-        val mPerDegLng = 111_320.0 * cos(latRad)
+        val mPerDegLat = NavGeometry.GUIDANCE_METERS_PER_DEGREE
+        val mPerDegLng = mPerDegLat * cos(latRad)
 
         val ax = 0.0
         val ay = 0.0

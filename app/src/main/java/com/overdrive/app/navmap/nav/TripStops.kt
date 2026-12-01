@@ -421,7 +421,7 @@ class TripStops(private val guidance: NavGuidanceEngine) {
 
     // (lat2, lng2) in metres east and north of (lat1, lng1).
     private fun local(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Pair<Double, Double> {
-        val m = 6_371_000.0 * Math.PI / 180.0
+        val m = NavGeometry.METERS_PER_DEGREE
         return Pair((lng2 - lng1) * m * cos(Math.toRadians(lat1)), (lat2 - lat1) * m)
     }
 

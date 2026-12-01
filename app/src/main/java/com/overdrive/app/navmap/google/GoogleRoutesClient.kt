@@ -4,6 +4,7 @@ import android.util.Log
 import com.overdrive.app.navmap.nav.CongestionLevel
 import com.overdrive.app.navmap.nav.CongestionSpan
 import com.overdrive.app.navmap.nav.GeoPoint
+import com.overdrive.app.navmap.nav.NavGeometry
 import com.overdrive.app.navmap.nav.MapNetworking
 import com.overdrive.app.navmap.nav.NavRoute
 import com.overdrive.app.navmap.nav.PolylineCodec
@@ -17,11 +18,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.SocketTimeoutException
 import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.atan2
 import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 /** Google Routes API `computeRoutes` mapped onto [NavRoute]. Synchronous (never on the main thread); never throws. */
 object GoogleRoutesClient {
@@ -50,8 +47,7 @@ object GoogleRoutesClient {
     private val FIELD_MASK_PLAIN = FIELD_MASK.replace("$CONGESTION_FIELD,", "")
     private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
 
-    private const val EARTH_RADIUS_M = 6_371_000.0
-    private const val M_PER_DEG = EARTH_RADIUS_M * PI / 180.0
+    private const val M_PER_DEG = NavGeometry.METERS_PER_DEGREE
     // Step starts sit within ~1 m of their 1e-5-quantised overview vertex.
     private const val STEP_SNAP_M = 1.5
 
@@ -414,15 +410,7 @@ object GoogleRoutesClient {
 
     private fun polylineMeters(points: List<GeoPoint>): Double {
         var sum = 0.0
-        for (i in 1 until points.size) sum += haversine(points[i - 1], points[i])
+        for (i in 1 until points.size) sum += NavGeometry.haversineMeters(points[i - 1], points[i])
         return sum
-    }
-
-    private fun haversine(a: GeoPoint, b: GeoPoint): Double {
-        val dLat = Math.toRadians(b.lat - a.lat)
-        val dLng = Math.toRadians(b.lng - a.lng)
-        val h = sin(dLat / 2) * sin(dLat / 2) +
-            cos(Math.toRadians(a.lat)) * cos(Math.toRadians(b.lat)) * sin(dLng / 2) * sin(dLng / 2)
-        return EARTH_RADIUS_M * 2 * atan2(sqrt(h), sqrt(1 - h))
     }
 }
