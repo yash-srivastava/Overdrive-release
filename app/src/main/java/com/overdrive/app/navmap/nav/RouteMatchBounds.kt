@@ -3,7 +3,7 @@ package com.overdrive.app.navmap.nav
 import kotlin.math.abs
 import kotlin.math.cos
 
-/** Conservative block bounds for the guidance engine's existing local-meter projection. */
+/** Conservative block bounds shared by route matching and hazard corridor scans. */
 internal class RouteMatchBounds(points: List<GeoPoint>) {
     private val segmentCount = (points.size - 1).coerceAtLeast(0)
     private val bounds = if (segmentCount <= BLOCK_SEGMENTS) DoubleArray(0)
@@ -69,7 +69,7 @@ internal class RouteMatchBounds(points: List<GeoPoint>) {
         const val BLOCK_SEGMENTS = 32
         private const val FIELDS = 5
         // Match NavGuidanceEngine.pointToSegment's local-meter projection.
-        private const val METERS_PER_DEGREE = 111_320.0
+        private const val METERS_PER_DEGREE = NavGeometry.GUIDANCE_METERS_PER_DEGREE
 
         private fun validCoordinate(lat: Double, lng: Double): Boolean =
             lat in -90.0..90.0 && lng in -180.0..180.0

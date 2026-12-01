@@ -48,6 +48,7 @@ import org.maplibre.geojson.Feature
 import org.maplibre.geojson.Point
 import com.overdrive.app.navmap.nav.ForwardGeocoder
 import com.overdrive.app.navmap.nav.NavGuidanceEngine
+import com.overdrive.app.navmap.nav.NavGeometry
 import com.overdrive.app.navmap.nav.NavRoute
 import com.overdrive.app.navmap.nav.NavVoice
 import com.overdrive.app.navmap.nav.SearchResult
@@ -4687,7 +4688,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         // direction of travel even before the car moves (GPS bearing is noise at 0
         // speed). Fall back to the last camera bearing for a degenerate 1-pt route.
         val bearing = if (pts.size >= 2)
-            bearingBetween(pts[0].lat, pts[0].lng, pts[1].lat, pts[1].lng) else lastBearing
+            NavGeometry.bearing(pts[0].lat, pts[0].lng, pts[1].lat, pts[1].lng) else lastBearing
         lastBearing = bearing
         motionModel.seedBearing(bearing)
         cameraRig.reset()
@@ -4704,16 +4705,6 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             .bearing(bearing)
             .build()
         m.animateCamera(CameraUpdateFactory.newCameraPosition(pos), GUIDANCE_CAM_ANIM_MS)
-    }
-
-    /** Initial-bearing (forward azimuth) from (lat1,lng1) to (lat2,lng2), degrees 0..360. */
-    private fun bearingBetween(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
-        val p1 = Math.toRadians(lat1); val p2 = Math.toRadians(lat2)
-        val dLng = Math.toRadians(lng2 - lng1)
-        val y = kotlin.math.sin(dLng) * kotlin.math.cos(p2)
-        val x = kotlin.math.cos(p1) * kotlin.math.sin(p2) -
-            kotlin.math.sin(p1) * kotlin.math.cos(p2) * kotlin.math.cos(dLng)
-        return (Math.toDegrees(kotlin.math.atan2(y, x)) + 360.0) % 360.0
     }
 
     /**
@@ -5928,13 +5919,10 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             pathM += guidance.haversineMeters(prevLat, prevLng, trackLat[i], trackLng[i])
             prevLat = trackLat[i]
             prevLng = trackLng[i]
-            if (guidance.haversineMeters(trackLat[i], trackLng[i], f.lat, f.lng) >= TRACK_HEADING_M) {
-                val lineM = guidance.haversineMeters(trackLat[i], trackLng[i], f.lat, f.lng)
+            val lineM = guidance.haversineMeters(trackLat[i], trackLng[i], f.lat, f.lng)
+            if (lineM >= TRACK_HEADING_M) {
                 if (lineM < TRACK_STRAIGHT * pathM) return null
-                val y = Math.sin(Math.toRadians(f.lng - trackLng[i])) * Math.cos(Math.toRadians(f.lat))
-                val x = Math.cos(Math.toRadians(trackLat[i])) * Math.sin(Math.toRadians(f.lat)) -
-                    Math.sin(Math.toRadians(trackLat[i])) * Math.cos(Math.toRadians(f.lat)) * Math.cos(Math.toRadians(f.lng - trackLng[i]))
-                return (Math.toDegrees(Math.atan2(y, x)) + 360.0) % 360.0
+                return NavGeometry.bearing(trackLat[i], trackLng[i], f.lat, f.lng)
             }
         }
         return null
@@ -6966,7 +6954,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         // Degree padding for the per-route bbox pre-reject in loadHazardCountsForRoutes.
         // Existing coarse filter: fixed-degree longitude padding is not a full
         // metric corridor at high latitudes. Retained for count compatibility;
-        // RouteHazardCorridor uses latitude-aware padding for its own block tests.
+        // RouteHazardCorridor uses latitude-aware bounds for its own block tests.
         const val HAZARD_CORRIDOR_DEG = 0.0004
 
         // Max hazards parsed for the per-route corridor scan — caps the O(n×segments)

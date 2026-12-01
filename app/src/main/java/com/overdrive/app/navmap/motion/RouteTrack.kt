@@ -1,13 +1,10 @@
 package com.overdrive.app.navmap.motion
 
+import com.overdrive.app.navmap.nav.NavGeometry
 import com.overdrive.app.navmap.nav.NavRoute
-import kotlin.math.PI
-import kotlin.math.asin
-import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -139,8 +136,7 @@ class RouteTrack private constructor(val route: NavRoute) {
     private val pb = DoubleArray(2)
 
     companion object {
-        private const val EARTH_R = 6_371_000.0
-        private const val M_PER_DEG = EARTH_R * PI / 180.0
+        private const val M_PER_DEG = NavGeometry.METERS_PER_DEGREE
 
         /** Null for routes too short to follow. */
         fun of(route: NavRoute?): RouteTrack? =
@@ -152,22 +148,11 @@ class RouteTrack private constructor(val route: NavRoute) {
             else -> true
         }
 
-        fun haversine(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
-            val dLat = Math.toRadians(lat2 - lat1)
-            val dLng = Math.toRadians(lng2 - lng1)
-            val h = sin(dLat / 2) * sin(dLat / 2) +
-                cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLng / 2) * sin(dLng / 2)
-            return EARTH_R * 2 * atan2(sqrt(h), sqrt(1 - h))
-        }
+        fun haversine(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double =
+            NavGeometry.haversineMeters(lat1, lng1, lat2, lng2)
 
-        fun bearing(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
-            val p1 = Math.toRadians(lat1)
-            val p2 = Math.toRadians(lat2)
-            val dl = Math.toRadians(lng2 - lng1)
-            val y = sin(dl) * cos(p2)
-            val x = cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dl)
-            return (Math.toDegrees(atan2(y, x)) + 360.0) % 360.0
-        }
+        fun bearing(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double =
+            NavGeometry.bearing(lat1, lng1, lat2, lng2)
 
         /** Moves (lat, lng) by [east]/[north] metres; flat-earth, fine for offsets of a few hundred metres. */
         fun offset(lat: Double, lng: Double, east: Double, north: Double, out: DoubleArray) {
@@ -177,14 +162,10 @@ class RouteTrack private constructor(val route: NavRoute) {
 
         /** Point [dist] metres from (lat, lng) along [bearingDeg] (great circle). */
         fun destination(lat: Double, lng: Double, bearingDeg: Double, dist: Double, out: DoubleArray) {
-            val d = dist / EARTH_R
-            val br = Math.toRadians(bearingDeg)
-            val p1 = Math.toRadians(lat)
-            val l1 = Math.toRadians(lng)
-            val p2 = asin(sin(p1) * cos(d) + cos(p1) * sin(d) * cos(br))
-            val l2 = l1 + atan2(sin(br) * sin(d) * cos(p1), cos(d) - sin(p1) * sin(p2))
-            out[0] = Math.toDegrees(p2)
-            out[1] = Math.toDegrees(l2)
+            NavGeometry.destination(lat, lng, bearingDeg, dist) { destLat, destLng ->
+                out[0] = destLat
+                out[1] = destLng
+            }
         }
     }
 }
