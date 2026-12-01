@@ -6,9 +6,29 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 
 /** Aggregate {@code cpu } line parsing used by {@link PerformanceMonitor}'s system CPU sampler. */
 public class PerformanceMonitorCpuStatParseTest {
+
+    @Test
+    public void cpuSysfsSamplingIsNotInsideTheProcfsErrorBoundary() throws Exception {
+        Path source = Paths.get("src/main/java/com/overdrive/app/monitor/PerformanceMonitor.java");
+        if (!Files.exists(source)) source = Paths.get("app").resolve(source);
+        String text = new String(Files.readAllBytes(source), StandardCharsets.UTF_8);
+        int start = text.indexOf("private void collectCpuMetrics(");
+        int end = text.indexOf("static double appCpuUsageForDeltas(", start);
+        assertTrue(start >= 0 && end > start);
+        String body = text.substring(start, end);
+        int procfsError = body.indexOf("CPU metrics error:");
+        int sysfs = body.indexOf("snapshot.cpuFreqMhz = readCpuFrequency()");
+        int sysfsError = body.indexOf("CPU sysfs metrics error:");
+        assertTrue(procfsError >= 0 && sysfs > procfsError && sysfsError > sysfs);
+        assertTrue(body.indexOf("snapshot.cpuTempCelsius = readCpuTemperature()") > sysfs);
+    }
 
     @Test
     public void cpuUsageIsBoundedWhenIdleCountersRegressOrJump() {
