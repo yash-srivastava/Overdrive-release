@@ -54,17 +54,19 @@ public class GlobalProxyDaemon {
     /** pgrep -f sing-box */
     private static String PGREP_SINGBOX() { return Safe.s("9ipr8gAWZBFa60ui235T/rrplvZH34LqrU8QEESPJhQ="); }
 
-    // ==================== VLESS SERVER CREDENTIALS (encrypted) ====================
+    // ==================== VLESS SERVER CREDENTIALS ====================
+    // #1700: one source (Enc, filled from the official build's private properties); empty in
+    // open-source builds, where the proxy refuses to start.
     /** [VLESS server IP] */
-    private static String SERVER_IP() { return Safe.s("Z1e89edb4BHkcdq18ZwS4g=="); }
+    private static String SERVER_IP() { return com.overdrive.app.daemon.proxy.Enc.PROXY_SERVER_IP; }
     /** [VLESS UUID] */
-    private static String UUID() { return Safe.s("Y4LjDZ/o19unOrs5FoJBf5MjCDMSI/PGZXX9WqDp2Y4JJPBSUh2sYkt1ymAV0v2L"); }
+    private static String UUID() { return com.overdrive.app.daemon.proxy.Enc.PROXY_UUID; }
     /** [VLESS short_id] */
-    private static String SHORT_ID() { return Safe.s("o/bXp+lFk608hy8OWTfuELQgU4pZxSk/2VDwpg+KW/o="); }
+    private static String SHORT_ID() { return com.overdrive.app.daemon.proxy.Enc.PROXY_SHORT_ID; }
     /** [VLESS public_key] */
-    private static String PUBLIC_KEY() { return Safe.s("A37D/HxqBdi7vuJ5cyw8gh2VvwTgbS9cbhEaDv78GqpZznF3x5JiRMDj9WJpQ7Gm"); }
+    private static String PUBLIC_KEY() { return com.overdrive.app.daemon.proxy.Enc.PROXY_PUBLIC_KEY; }
     /** [VLESS SNI] */
-    private static String SNI() { return Safe.s("u7674GDA85JNqEffkyiqRg=="); }
+    private static String SNI() { return com.overdrive.app.daemon.proxy.Enc.PROXY_SNI; }
 
     public static void main(String[] args) {
         com.overdrive.app.util.ScratchRoot.bootstrapFromEnv();
@@ -72,6 +74,12 @@ public class GlobalProxyDaemon {
 
         try {
             // Acquire WakeLock to keep CPU running when screen is off
+            if (!com.overdrive.app.daemon.proxy.ProxyConfiguration.INSTANCE.isConfigured()) {
+                // #1700: no VLESS server in this build. Never route traffic anywhere by default.
+                log("No VLESS server configured in this build — sing-box proxy not started");
+                return;
+            }
+
             acquireWakeLock();
 
             enableProxy();

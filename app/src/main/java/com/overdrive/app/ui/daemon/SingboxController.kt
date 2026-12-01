@@ -18,6 +18,11 @@ class SingboxController(
     override val type = DaemonType.SINGBOX_PROXY
     
     override fun start(callback: DaemonCallback) {
+        // #1700: only the official build carries a VLESS server; never route traffic otherwise.
+        if (!com.overdrive.app.daemon.proxy.ProxyConfiguration.isConfigured()) {
+            callback.onError(AppLocaleContext.of(context).getString(R.string.singbox_not_configured))
+            return
+        }
         callback.onStatusChanged(DaemonStatus.STARTING, "Starting sing-box proxy...")
         
         adbLauncher.launchProxyDaemon(callback.startCallback(message = {

@@ -513,6 +513,13 @@ android {
         buildConfigField("boolean", "LOG_CAPTURE", "false")
         buildConfigField("String", "SOURCE_SHA", "\"$sourceSha\"")
         buildConfigField("String", "PRIVATE_SHA", "\"$privateSha\"")
+        // #1700: VLESS proxy credentials (Safe-encrypted) come only from the private overlay's
+        // official.properties; the open-source build has none and the proxy stays off.
+        for ((field, key) in listOf(
+            "VLESS_SERVER_ENC" to "vlessServerEnc", "VLESS_PORT_ENC" to "vlessPortEnc",
+            "VLESS_UUID_ENC" to "vlessUuidEnc", "VLESS_SHORT_ID_ENC" to "vlessShortIdEnc",
+            "VLESS_PUBLIC_KEY_ENC" to "vlessPublicKeyEnc", "VLESS_SNI_ENC" to "vlessSniEnc",
+        )) buildConfigField("String", field, "\"${officialProp(key)}\"")
         buildConfigField("boolean", "SOURCE_DIRTY", "$sourceDirty")
         buildConfigField("boolean", "PRIVATE_DIRTY", "$privateDirty")
         buildConfigField("String", "LOG_UPLOAD_URL", "\"\"")
