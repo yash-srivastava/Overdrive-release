@@ -73,19 +73,19 @@ async function main() {
     assert.strictEqual(requests.length, 2, 'delete must not race the save');
     config.value = 'new manual edit';
     config.edit();
-    requests[1].resolve({ json: async () => ({ success: true }) });
+    requests[1].resolve({ ok: true, json: async () => ({ success: true }) });
     await firstSave;
     assert.strictEqual(config.value, 'new manual edit');
 
     const secondSave = page.save();
     const nextFile = pick();
     nextFile.complete('new file');
-    requests[2].resolve({ json: async () => ({ success: true }) });
+    requests[2].resolve({ ok: true, json: async () => ({ success: true }) });
     await secondSave;
     assert.strictEqual(config.value, 'new file');
 
     const unchangedSave = page.save();
-    requests[3].resolve({ json: async () => ({ success: true }) });
+    requests[3].resolve({ ok: true, json: async () => ({ success: true }) });
     await unchangedSave;
     assert.strictEqual(config.value, '');
     assert.strictEqual(saveButton.disabled, false);
@@ -96,14 +96,28 @@ async function main() {
     page.save();
     page.remove();
     assert.strictEqual(requests.length, 5, 'no overlapping config writes');
-    requests[4].resolve({ json: async () => ({ success: false }) });
+    requests[4].resolve({ ok: true, json: async () => ({ success: false }) });
     await deletion;
     assert.strictEqual(saveButton.disabled, false);
     assert.strictEqual(deleteButton.disabled, false);
     const retry = page.save();
     assert.strictEqual(requests.length, 6);
-    requests[5].resolve({ json: async () => ({ success: true }) });
+    requests[5].resolve({ ok: true, json: async () => ({ success: true }) });
     await retry;
+    config.value = 'unsaved config';
+    const httpFailedSave = page.save();
+    requests[6].resolve({ ok: false, json: async () => ({ success: true, error: 'Rejected' }) });
+    await httpFailedSave;
+    assert.strictEqual(config.value, 'unsaved config');
+    assert.strictEqual(error.textContent, 'Rejected');
+    assert.strictEqual(saveButton.disabled, false);
+    const toasts = [];
+    page.toast = (message, type) => toasts.push(type);
+    const httpFailedDelete = page.remove();
+    requests[7].resolve({ ok: false, json: async () => ({ success: true }) });
+    await httpFailedDelete;
+    assert.deepStrictEqual(toasts, ['error']);
+    assert.strictEqual(deleteButton.disabled, false);
     console.log('WireGuard file ordering and save edits: all scenarios passed');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -283,10 +283,15 @@ var WG = {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ config: text })
         })
-            .then(function (resp) { return resp.json(); })
-            .then(function (result) {
+            .then(function (resp) {
+                return resp.json().then(function (result) {
+                    return { ok: resp.ok, result: result };
+                });
+            })
+            .then(function (reply) {
+                var result = reply.result;
                 self.setConfigBusy(false);
-                if (result && result.success) {
+                if (reply.ok && result && result.success) {
                     // A save must not erase an edit or file selected while it was in flight.
                     if (generation === self.fileGeneration) {
                         document.getElementById('wgConfig').value = '';
@@ -310,9 +315,14 @@ var WG = {
                 'Delete the WireGuard config? The private key is removed and the tunnel stops.'))) return;
         this.setConfigBusy(true);
         return fetch('/api/wireguard/config', { method: 'DELETE' })
-            .then(function (resp) { return resp.json(); })
-            .then(function (result) {
-                if (result && result.success) {
+            .then(function (resp) {
+                return resp.json().then(function (result) {
+                    return { ok: resp.ok, result: result };
+                });
+            })
+            .then(function (reply) {
+                var result = reply.result;
+                if (reply.ok && result && result.success) {
                     self.toast(self.T('wireguard.toast_deleted', 'WireGuard config deleted'), 'success');
                     self.refresh();
                 } else {
