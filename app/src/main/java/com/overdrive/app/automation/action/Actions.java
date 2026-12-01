@@ -83,6 +83,10 @@ public class Actions {
         addAction(new ApiAction(
                 new Label("powerOff", "automation.power_off"), "automation.power_off_description",
                 "POST", "/api/vehicle/power-off", ""));
+        // Seal D50F (#1252): driver monitoring off now, as a fallback to the ignition opt-in.
+        addAction(new ApiAction(
+                new Label("dmsOff", "automation.dms_off"), "automation.dms_off_description",
+                "POST", "/api/vehicle/dms-off", ""));
         addAction(new VehicleControlAction(
                 new Label("adas_slw", "automation.set_slw"), "automation.set_slw_description",
                 new EnumType(new Label("payload", "automation.action"), new Label("off", "automation.off"), new Label("on", "automation.on"))));
