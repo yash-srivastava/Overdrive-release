@@ -21,6 +21,10 @@ class DiLink5IgnitionPropertyProbeTest {
         val src = read("app/src/main/java/com/overdrive/app/monitor/DiLink5IgnitionPropertyProbe.kt")
         assertFalse(src.contains("setProperty") || src.contains("setIntProperty"))
         assertTrue(src.contains("done.compareAndSet(false, true)"))
+        // Visible on DiLink 5 builds that drop info lines, and the SDK power level is probed too.
+        assertTrue(src.contains("logger.warn(\"DI5 ignition property probe (#1522, read-only): \""))
+        assertFalse(src.contains("logger.info(\"DI5 ignition property probe"))
+        assertTrue(src.contains("callGetter(device, \"getPowerLevel\")"))
         val collector = read("app/src/main/java/com/overdrive/app/byd/BydDataCollector.java")
         assertTrue(collector.contains("DiLink5IgnitionPropertyProbe.runOnce(context);"))
     }

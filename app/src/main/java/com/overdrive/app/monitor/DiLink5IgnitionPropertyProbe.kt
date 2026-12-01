@@ -39,16 +39,30 @@ object DiLink5IgnitionPropertyProbe {
             car = Car.createCar(context)
             val manager = car?.getCarManager(Car.PROPERTY_SERVICE) as? CarPropertyManager
             if (manager == null) {
-                logger.info("DI5 ignition property probe: CarPropertyManager unavailable")
-                return
+                parts.add("carProperty=unavailable")
+            } else {
+                for ((name, id) in PROPERTIES) parts.add(name + "=" + readOne(manager, id))
             }
-            for ((name, id) in PROPERTIES) parts.add(name + "=" + readOne(manager, id))
-            logger.info("DI5 ignition property probe (#1522, read-only): " + parts.joinToString(", "))
         } catch (t: Throwable) {
-            logger.info("DI5 ignition property probe failed: " + describe(t))
+            parts.add("carProperty=" + describe(t))
         } finally {
             try { car?.disconnect() } catch (_: Throwable) {}
         }
+        // Second source: the BYD SDK's own power level (0 OFF, 1 ACC, 2 ON, 3 OK), which the
+        // DiLink 5 producer loads in this process.
+        parts.add("sdkPowerLevel=" + readSdkPowerLevel(context))
+        // warn: DiLink 5 builds drop info lines (persist.log.tag=W) unless a tag is set by hand.
+        logger.warn("DI5 ignition property probe (#1522, read-only): " + parts.joinToString(", "))
+    }
+
+    private fun readSdkPowerLevel(context: Context): String = try {
+        com.overdrive.app.byd.dilink5.Dilink5SdkInjector.ensure(context)
+        val device = com.overdrive.app.byd.BydDeviceHelper.getDevice(
+            "android.hardware.bydauto.bodywork.BYDAutoBodyworkDevice", context)
+        if (device == null) "no-device"
+        else com.overdrive.app.byd.BydDeviceHelper.callGetter(device, "getPowerLevel")?.toString() ?: "null"
+    } catch (t: Throwable) {
+        describe(t)
     }
 
     private fun readOne(manager: CarPropertyManager, id: Int): String = try {
