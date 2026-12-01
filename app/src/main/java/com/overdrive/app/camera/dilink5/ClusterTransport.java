@@ -30,8 +30,13 @@ import java.util.Locale;
  * mode and were driven with the DiLink 3/4 protocol, which their AutoContainer
  * never accepts — every cast failed and the legacy boot recovery wedged.
  *
- * <p>The Android 11 DX_BYD_AUTO uses its HDMI transport. For other products the
- * {@code dilink5} camera mode selects the DI5 transport. Remaining cases use:
+ * <p>The DX_BYD_AUTO (Sealion 7) on Android 11 to 13 uses its HDMI transport (#1677: firmware
+ * 2608/2609 moved from Android 11 to 12 and kept the HDMI cluster, so an Android 11-only gate sent
+ * it to the DI5 "fission" path, which that firmware no longer has). {@code
+ * projection.clusterTransport = "aaos_hdmi"} forces the HDMI transport on firmware not yet seen;
+ * every cast still checks for the HDMI panel ({@code local:3}, EXTERNAL, 1920x720) and refuses
+ * without it. For other products the {@code dilink5} camera mode selects the DI5 transport.
+ * Remaining cases use:
  * <ol>
  *   <li>{@code projection.clusterTransport} in the unified config:
  *       {@code "legacy"} or {@code "dilink5"} force that transport.</li>
@@ -64,6 +69,8 @@ public final class ClusterTransport {
 
     private static final Object LOCK = new Object();
     private static volatile Resolution resolvedForNonDiLink5Mode;
+    /** The {@code aaos_hdmi} override, read once per process like the rest of the decision. */
+    private static volatile Boolean forcedAaosHdmi;
 
     private ClusterTransport() {}
 
@@ -114,7 +121,7 @@ public final class ClusterTransport {
 
     public static Resolution current() {
         if (DiLink5Platform.isSelected() && !isAaosHdmiFirmware(
-                Build.PRODUCT, Build.VERSION.SDK_INT)) {
+                Build.PRODUCT, Build.VERSION.SDK_INT) && !isForcedAaosHdmi()) {
             // The dilink5 camera mode is the explicit opt-in for the whole DI5
             // runtime; it can never be re-routed onto the legacy opcode path.
             return new Resolution(DILINK5, SOURCE_MODE, "camera mode dilink5");
@@ -131,6 +138,15 @@ public final class ClusterTransport {
         }
     }
 
+    private static boolean isForcedAaosHdmi() {
+        Boolean forced = forcedAaosHdmi;
+        if (forced == null) {
+            forced = AAOS_HDMI.equals(normalizeConfigured(readConfiguredTransport()));
+            forcedAaosHdmi = forced;
+        }
+        return forced;
+    }
+
     /**
      * Re-read the config override and firmware identity. Called once by the
      * camera daemon after the vehicle mode has been committed so the boot log
@@ -138,6 +154,7 @@ public final class ClusterTransport {
      */
     public static Resolution refresh() {
         synchronized (LOCK) {
+            forcedAaosHdmi = null;
             Resolution fresh = resolveFromEnvironment();
             resolvedForNonDiLink5Mode = fresh;
         }
@@ -169,12 +186,16 @@ public final class ClusterTransport {
             String device,
             String fingerprint) {
         if (isAaosHdmiFirmware(product, sdk)) {
-            return new Resolution(AAOS_HDMI, SOURCE_FIRMWARE, "Android 11 DX_BYD_AUTO");
+            return new Resolution(AAOS_HDMI, SOURCE_FIRMWARE, "DX_BYD_AUTO Android " + androidRelease(sdk));
+        }
+        String normalized = normalizeConfigured(configured);
+        if (AAOS_HDMI.equals(normalized)) {
+            return new Resolution(AAOS_HDMI, SOURCE_CONFIG,
+                    CONFIG_SECTION + "." + CONFIG_KEY + "=aaos_hdmi");
         }
         if (diLink5ModeSelected) {
             return new Resolution(DILINK5, SOURCE_MODE, "camera mode dilink5");
         }
-        String normalized = normalizeConfigured(configured);
         if (LEGACY.equals(normalized)) {
             return new Resolution(LEGACY, SOURCE_CONFIG,
                     CONFIG_SECTION + "." + CONFIG_KEY + "=legacy");
@@ -194,7 +215,21 @@ public final class ClusterTransport {
 
     /** The display and factory navigation presentation are checked separately for every cast. */
     public static boolean isAaosHdmiFirmware(String product, int sdk) {
-        return sdk == Build.VERSION_CODES.R && "DX_BYD_AUTO".equalsIgnoreCase(product);
+        return sdk >= SDK_ANDROID_11 && sdk <= SDK_ANDROID_13 && "DX_BYD_AUTO".equalsIgnoreCase(product);
+    }
+
+    /** Android 11 (R) through 13 (Tiramisu), including 12L. */
+    static final int SDK_ANDROID_11 = 30;
+    static final int SDK_ANDROID_13 = 33;
+
+    private static String androidRelease(int sdk) {
+        switch (sdk) {
+            case 30: return "11";
+            case 31: return "12";
+            case 32: return "12L";
+            case 33: return "13";
+            default: return "SDK " + sdk;
+        }
     }
 
     /** True when the build identity belongs to the DiLink 5 firmware family. */
@@ -215,7 +250,7 @@ public final class ClusterTransport {
         return null;
     }
 
-    /** {@link #AUTO}, {@link #LEGACY}, {@link #DILINK5}, or null when unrecognized. */
+    /** {@link #AUTO}, {@link #LEGACY}, {@link #DILINK5}, {@link #AAOS_HDMI}, or null when unrecognized. */
     public static String normalizeConfigured(String raw) {
         if (raw == null) return null;
         String value = raw.trim().toLowerCase(Locale.US);
@@ -224,6 +259,7 @@ public final class ClusterTransport {
             case AUTO:
             case LEGACY:
             case DILINK5:
+            case AAOS_HDMI:
                 return value;
             default:
                 return null;
