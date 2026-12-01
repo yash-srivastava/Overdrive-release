@@ -116,6 +116,7 @@ public final class McuPowerHal {
     private static volatile android.content.Context appContext;
 
     private static volatile Object cachedPowerDevice;
+    private static volatile boolean powerDeviceClassMissing;
     private static volatile Object cachedSpecialDevice;
     /**
      * Special-device handle for the opt-in parked keep-alive lease ONLY. Kept
@@ -127,7 +128,18 @@ public final class McuPowerHal {
     private static volatile Object cachedLeaseSpecialDevice;
     private static volatile boolean leaseSpecialDeviceUnavailable;
 
+    @FunctionalInterface
+    interface ClassLoaderProbe {
+        Class<?> load(String className) throws ClassNotFoundException;
+    }
+
+    private static volatile ClassLoaderProbe powerClassProbe = Class::forName;
+
     private McuPowerHal() {}
+
+    static void setPowerClassProbeForTest(ClassLoaderProbe probe) {
+        powerClassProbe = probe != null ? probe : Class::forName;
+    }
 
     /**
      * Daemons set this to their own (PermissionBypass-wrapped) appContext.
@@ -139,6 +151,7 @@ public final class McuPowerHal {
         // Drop cached handles — they were resolved against the previous
         // (possibly null) context and may be unusable.
         cachedPowerDevice = null;
+        powerDeviceClassMissing = false;
         cachedSpecialDevice = null;
         cachedLeaseSpecialDevice = null;
         leaseSpecialDeviceUnavailable = false;
@@ -162,7 +175,11 @@ public final class McuPowerHal {
         if (isDilink5Mode()) return false;
         Object device = resolvePowerDevice();
         if (device == null) {
-            logger.info("requestMcuSleep: power device unresolved — no-op");
+            if (!powerDeviceClassMissing) {
+                logger.info("requestMcuSleep: power device unresolved — no-op");
+            } else {
+                logger.debug("requestMcuSleep: power device unresolved — no-op");
+            }
             return false;
         }
         boolean ok = writeConfirmed(device, EVENT_MCU_SLEEP_WAKE, 0, "mcuSleep -1442840502<-0");
@@ -175,7 +192,11 @@ public final class McuPowerHal {
         if (isDilink5Mode()) return false;
         Object device = resolvePowerDevice();
         if (device == null) {
-            logger.info("requestMcuWake: power device unresolved — no-op");
+            if (!powerDeviceClassMissing) {
+                logger.info("requestMcuWake: power device unresolved — no-op");
+            } else {
+                logger.debug("requestMcuWake: power device unresolved — no-op");
+            }
             return false;
         }
         boolean ok = writeConfirmed(device, EVENT_MCU_SLEEP_WAKE, 1, "mcuWake -1442840502<-1");
@@ -393,7 +414,11 @@ public final class McuPowerHal {
         }
         Object device = resolveLeaseSpecialDevice();
         if (device == null) {
-            logger.info("writeSentryFlagsForLease: BYDAutoSpecialDevice unavailable — no-op");
+            if (!leaseSpecialDeviceUnavailable) {
+                logger.info("writeSentryFlagsForLease: BYDAutoSpecialDevice unavailable — no-op");
+            } else {
+                logger.debug("writeSentryFlagsForLease: BYDAutoSpecialDevice unavailable — no-op");
+            }
             return unavailable;
         }
         int enter = assertFlags ? 1 : 0;
@@ -426,7 +451,11 @@ public final class McuPowerHal {
         }
         Object device = resolvePowerDevice();
         if (device == null) {
-            logger.info("writeMcuPowerHoldForLease: BYDAutoPowerDevice unavailable — no-op");
+            if (!powerDeviceClassMissing) {
+                logger.info("writeMcuPowerHoldForLease: BYDAutoPowerDevice unavailable — no-op");
+            } else {
+                logger.debug("writeMcuPowerHoldForLease: BYDAutoPowerDevice unavailable — no-op");
+            }
             return Integer.MIN_VALUE;
         }
         int value = hold ? 1 : 0;
@@ -503,17 +532,22 @@ public final class McuPowerHal {
 
     private static Object resolvePowerDevice() {
         if (cachedPowerDevice != null) return cachedPowerDevice;
+        if (powerDeviceClassMissing) return null;
         if (appContext == null) {
             logger.debug("resolvePowerDevice: no appContext — call setAppContext first");
             return null;
         }
         try {
-            Class<?> cls = Class.forName(POWER_CLASS);
+            Class<?> cls = powerClassProbe.load(POWER_CLASS);
             Method getInstance = cls.getMethod("getInstance", android.content.Context.class);
             cachedPowerDevice = getInstance.invoke(null, appContext);
             if (cachedPowerDevice != null) {
                 logger.info("resolvePowerDevice: " + cachedPowerDevice.getClass().getName());
             }
+        } catch (ClassNotFoundException e) {
+            powerDeviceClassMissing = true;
+            logger.info("resolvePowerDevice: " + POWER_CLASS
+                    + " not present — MCU power calls will no-op");
         } catch (Throwable t) {
             logger.debug("BYDAutoPowerDevice.getInstance failed: " + t.getMessage());
         }
