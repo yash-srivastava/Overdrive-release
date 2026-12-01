@@ -20,12 +20,12 @@ public class WebSettingsToggleReliabilityContractTest {
         assertPageLock("road-sense.html", "road-sense.js?v=bsux3");
         assertPageLock("trips.html", "trips.js?v=routebatch1-calendar1-ratesave2-metrics1-cdrstorage1");
         assertPageLock("abrp.html", "abrp.js?v=toggle3");
-        assertPageLock("surveillance.html", "surveillance.js?v=impactdeterrent1-cdrstorage1");
-        assertPageLock("byd-cloud.html", "surveillance.js?v=impactdeterrent1-cdrstorage1");
+        assertPageLock("surveillance.html", "surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1");
+        assertPageLock("byd-cloud.html", "surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1");
         assertTrue(read("app/src/main/assets/web/local/live-view.html").contains(
-                "surveillance.js?v=impactdeterrent1-cdrstorage1"));
+                "surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1"));
         assertTrue(read("app/src/main/assets/web/local/notifications.html").contains(
-                "surveillance.js?v=impactdeterrent1-cdrstorage1"));
+                "surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1"));
 
         String hydration = read("app/src/main/assets/web/shared/settings-hydration.js");
         assertTrue(hydration.contains("event.stopImmediatePropagation();"));
@@ -105,6 +105,19 @@ public class WebSettingsToggleReliabilityContractTest {
         assertTrue(!surveillance.contains("_cdrReady"));
         assertTrue(!surveillance.contains("loadCdrConfig"));
         assertTrue(!surveillance.contains("updateCdrCleanupVisibility"));
+        assertTrue(!surveillance.contains("surveillanceLimitMb"));
+        assertTrue(!surveillance.contains("survBudgetBanner"));
+        assertTrue(!surveillance.contains("survStorageTypeBtns"));
+        assertTrue(!surveillance.contains("survStorageFill"));
+        assertTrue(surveillance.contains("async loadStorageType()"));
+        assertTrue(surveillance.contains("surveillanceStorageType: 'INTERNAL'"));
+        assertTrue(surveillance.contains("self.config.surveillanceStorageType = prevStorageType;"));
+        assertTrue(surveillance.contains("async loadTodayCount()"));
+        assertTrue(surveillance.contains("data.sentryTodayCount"));
+        assertTrue(surveillance.contains("if (data.indexUnavailable)"));
+        String surveillanceHtml = read("app/src/main/assets/web/local/surveillance.html");
+        assertTrue(!surveillanceHtml.contains("storage-budget.js"));
+        assertTrue(surveillanceHtml.contains("id=\"eventsToday\""));
         for (String page : new String[]{"surveillance.html", "byd-cloud.html",
                 "live-view.html", "notifications.html"}) {
             String html = read("app/src/main/assets/web/local/" + page);

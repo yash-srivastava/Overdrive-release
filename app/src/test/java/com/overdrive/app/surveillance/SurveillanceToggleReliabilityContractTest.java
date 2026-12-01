@@ -27,7 +27,7 @@ public class SurveillanceToggleReliabilityContractTest {
         assertTrue(html.contains(
                 "<main class=\"main-content\" aria-busy=\"true\" inert style=\"pointer-events:none\">"));
         assertTrue(html.contains("settings-hydration.js?v=1"));
-        assertTrue(html.contains("surveillance.js?v=impactdeterrent1-cdrstorage1"));
+        assertTrue(html.contains("surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1"));
         assertTrue(script.contains(
                 "if (!this._hydrated || !this.savedConfig || this._surveillanceTogglePending)"));
         assertTrue(script.contains("this._surveillanceTogglePending = true;"));
