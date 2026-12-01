@@ -80,7 +80,7 @@ public class WifiAutoEnableSettingWiringTest {
         assertTrue(page.contains("id=\"wifiAutoEnable\""));
         assertTrue(page.contains("data-i18n=\"daemons.service_setup_note\""));
         assertTrue(page.contains("onchange=\"toggleWifiAutoEnable()\""));
-        assertTrue(page.contains("daemons.js?v=3"));
+        assertTrue(page.contains("daemons.js?v=4"));
         assertTrue(script.contains("function loadWifiAutoEnable()"));
         assertTrue(script.contains("function setWifiAutoEnable(enabled)"));
         assertTrue(english.contains("\"readonly_note\": \"This page only shows status."));

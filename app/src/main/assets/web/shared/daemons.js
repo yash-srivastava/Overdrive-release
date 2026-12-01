@@ -77,7 +77,34 @@
         return e;
     }
 
+    /** #1670: {success, isPaid, hasToken}; the token itself is never sent back. */
+    function loadCloudflared() {
+        return fetch('/api/daemons/cloudflared/config', { credentials: 'same-origin', cache: 'no-store' })
+            .then(function (r) {
+                if (r.status === 401) { window.location.href = '/login.html?redirect=' + encodeURIComponent(location.pathname); throw new Error('Unauthorized'); }
+                return r.json();
+            }).then(function (data) {
+                if (!data || data.success !== true) throw new Error('Unavailable');
+                return data;
+            });
+    }
+
+    /** token undefined keeps the stored one; clearToken removes it. */
+    function saveCloudflared(isPaid, token, clearToken) {
+        var body = { isPaid: !!isPaid };
+        if (clearToken) body.clearToken = true;
+        else if (typeof token === 'string' && token.replace(/\s/g, '') !== '') body.token = token;
+        return fetch('/api/daemons/cloudflared/config', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+        }).then(function (r) { return r.json(); });
+    }
+
     BYD.daemons = {
+        loadCloudflared: loadCloudflared,
+        saveCloudflared: saveCloudflared,
         t: t,
         load: load,
         loadWifiAutoEnable: loadWifiAutoEnable,

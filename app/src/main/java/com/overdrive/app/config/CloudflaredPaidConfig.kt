@@ -35,6 +35,43 @@ object CloudflaredPaidConfig {
      *  context (the real goal). Quotes/spaces/backticks/etc. are rejected. */
     private val TOKEN_CHARSET = Regex("^[A-Za-z0-9+/._=-]+$")
 
+    /** Generous bound for a connector token (they are a few hundred characters). */
+    const val MAX_TOKEN_LENGTH = 4096
+
+    /** Outcome of [save]; shared by the in-car dialog and the web API (#1670). */
+    enum class SaveResult { SAVED, TOKEN_REQUIRED, TOKEN_INVALID, ENCRYPT_FAILED, SAVE_FAILED }
+
+    /** Tokens copied from a terminal or wrapped text carry whitespace; it is never part of one. */
+    @JvmStatic
+    fun normalizeToken(raw: String?): String = raw?.replace("\\s".toRegex(), "") ?: ""
+
+    /** Null when [token] may be stored with [paid]; otherwise why not. */
+    @JvmStatic
+    fun validate(paid: Boolean, token: String): SaveResult? = when {
+        paid && token.isEmpty() -> SaveResult.TOKEN_REQUIRED
+        token.isNotEmpty() && (token.length > MAX_TOKEN_LENGTH || !TOKEN_CHARSET.matches(token)) ->
+            SaveResult.TOKEN_INVALID
+        else -> null
+    }
+
+    /**
+     * Validates, encrypts and persists the Cloudflared settings. [rawToken] null keeps the stored
+     * token (the web form is write-only and doesn't send it back); "" clears it. The token is never
+     * logged or returned. Blocking (config IPC from the app process): call off the main thread.
+     */
+    @JvmStatic
+    fun save(paid: Boolean, rawToken: String?): SaveResult {
+        val token = if (rawToken == null) getToken() else normalizeToken(rawToken)
+        validate(paid, token)?.let { return it }
+        // Encrypt before persisting; fail-open guard never writes plaintext.
+        val encrypted = CredentialCipher.encrypt(token)
+        if (token.isNotEmpty() && !CredentialCipher.isEncrypted(encrypted)) return SaveResult.ENCRYPT_FAILED
+        val newConfig = JSONObject()
+        newConfig.put("isPaid", paid)
+        newConfig.put("token", encrypted)
+        return if (UnifiedConfigManager.setCloudflared(newConfig)) SaveResult.SAVED else SaveResult.SAVE_FAILED
+    }
+
     @JvmStatic
     fun isPaidVersion(): Boolean {
         return UnifiedConfigManager.getCloudflared().optBoolean("isPaid", false)
@@ -158,37 +195,25 @@ object CloudflaredPaidConfig {
             .setView(dialogView)
             .setPositiveButton(context.getString(R.string.dialog_save)) { _, _ ->
                 val paid = swPaid.isChecked
-                // SOTA: Tokens often contain newlines if copied from a terminal or
-                // wrapped text. Strip ALL whitespace to prevent breaking the IPC
-                // protocol (which is newline-delimited JSON).
-                val token = etToken.text?.toString()?.replace("\\s".toRegex(), "") ?: ""
+                // Whitespace is stripped (it would break the newline-delimited IPC);
+                // quotes/shell metacharacters are refused so a token can never
+                // escape the single-quoted sh -c launch context.
+                val token = normalizeToken(etToken.text?.toString())
 
-                if (paid && token.isEmpty()) {
-                    Toast.makeText(context, context.getString(R.string.toast_cloudflared_token_cannot_be_empty), Toast.LENGTH_SHORT).show()
-                } else if (paid && !TOKEN_CHARSET.matches(token)) {
-                    // Reject any token carrying quotes/shell metacharacters so it
-                    // can never escape the single-quoted sh -c launch context.
-                    Toast.makeText(context, context.getString(R.string.toast_cloudflared_token_invalid), Toast.LENGTH_LONG).show()
-                } else {
-                    val newConfig = JSONObject()
-                    newConfig.put("isPaid", paid)
-                    // Encrypt before persisting; fail-open guard never writes plaintext.
-                    val encrypted = CredentialCipher.encrypt(token)
-                    if (token.isNotEmpty() && !CredentialCipher.isEncrypted(encrypted)) {
-                        Toast.makeText(context, context.getString(R.string.toast_cloudflared_encrypt_failed), Toast.LENGTH_LONG).show()
-                        return@setPositiveButton
-                    }
-                    newConfig.put("token", encrypted)
-
+                when (validate(paid, token)) {
+                    SaveResult.TOKEN_REQUIRED -> Toast.makeText(context, context.getString(R.string.toast_cloudflared_token_cannot_be_empty), Toast.LENGTH_SHORT).show()
+                    SaveResult.TOKEN_INVALID -> Toast.makeText(context, context.getString(R.string.toast_cloudflared_token_invalid), Toast.LENGTH_LONG).show()
+                    else -> {
                     // Save to unified config (atomic write via daemon IPC if called from app)
                     Thread {
-                        val success = UnifiedConfigManager.setCloudflared(newConfig)
+                        val result = save(paid, token)
+                        val success = result == SaveResult.SAVED
 
                         activity?.runOnUiThread {
-                            if (success) {
-                                Toast.makeText(context, context.getString(R.string.toast_cloudflared_saved_settings), Toast.LENGTH_SHORT).show()
-                            } else {
-                                Toast.makeText(context, context.getString(R.string.toast_cloudflared_save_failed), Toast.LENGTH_LONG).show()
+                            when (result) {
+                                SaveResult.SAVED -> Toast.makeText(context, context.getString(R.string.toast_cloudflared_saved_settings), Toast.LENGTH_SHORT).show()
+                                SaveResult.ENCRYPT_FAILED -> Toast.makeText(context, context.getString(R.string.toast_cloudflared_encrypt_failed), Toast.LENGTH_LONG).show()
+                                else -> Toast.makeText(context, context.getString(R.string.toast_cloudflared_save_failed), Toast.LENGTH_LONG).show()
                             }
                         }
 
@@ -212,6 +237,7 @@ object CloudflaredPaidConfig {
                             } ?: daemonsViewModel.refreshDaemonStatus(DaemonType.CLOUDFLARED_TUNNEL)
                         }
                     }.start()
+                    }
                 }
             }
             .setNegativeButton(context.getString(R.string.action_cancel), null)
