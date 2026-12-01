@@ -80,8 +80,11 @@ object Sealion7HdmiProjection {
         null
     }
 
+    // The opt-in full window and its ignition evidence stay pinned to the one Android 11 build measured
+    // on-car, even though the HDMI cast transport now also covers Android 12-13 (#1677).
     internal fun matchesFirmware(product: String?, sdk: Int, incremental: String?): Boolean =
-        ClusterTransport.isAaosHdmiFirmware(product, sdk) && incremental == SUPPORTED_FIRMWARE
+        sdk == Build.VERSION_CODES.R && ClusterTransport.isAaosHdmiFirmware(product, sdk) &&
+            incremental == SUPPORTED_FIRMWARE
 
     internal fun isUserSelected(modelId: Any?, modelSource: Any?): Boolean =
         modelId is String && modelSource is String &&
