@@ -162,4 +162,14 @@ public class DiLink5SeatPositionProbeTest {
                     g.methodName.startsWith("get"));
         }
     }
+
+    @Test
+    public void nonDiLink5UnavailableReportReturnsImmediatelyWithoutValues() throws Exception {
+        JSONObject report = BodyworkSeatProbe.diLink5ProbeUnavailableReport(2000);
+        assertTrue(report.getBoolean("readOnly"));
+        assertFalse(report.getBoolean("diLink5Selected"));
+        assertEquals(2000, report.getInt("uid"));
+        assertEquals("dilink5_not_selected", report.getString("error"));
+        assertEquals(0, report.getJSONArray("values").length());
+    }
 }

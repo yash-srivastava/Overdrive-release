@@ -544,6 +544,9 @@ public final class BodyworkSeatProbe {
      * ({@code "setting"}). Never invokes any setter or moves any motor.
      */
     public static JSONObject probeDiLink5Adapters(Context ctx) {
+        if (!com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+            return diLink5ProbeUnavailableReport(android.os.Process.myUid());
+        }
         if (useDiLink5AppProcessBridge()) {
             return VehicleActuatorBridge.probeDiLink5Position(ctx);
         }
@@ -561,8 +564,21 @@ public final class BodyworkSeatProbe {
         JSONObject report = probeDiLink5Adapters(bodyAdapter, settingAdapter);
         try {
             report.put("uid", android.os.Process.myUid());
-            report.put("diLink5Selected",
-                    com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected());
+            report.put("diLink5Selected", true);
+        } catch (Throwable ignored) {
+        }
+        return report;
+    }
+
+    /** Fast non-DiLink 5 response so other cars never pay the adapter bind wait. */
+    static JSONObject diLink5ProbeUnavailableReport(int uid) {
+        JSONObject report = new JSONObject();
+        try {
+            report.put("readOnly", true);
+            report.put("diLink5Selected", false);
+            report.put("uid", uid);
+            report.put("error", "dilink5_not_selected");
+            report.put("values", new JSONArray());
         } catch (Throwable ignored) {
         }
         return report;
