@@ -150,7 +150,51 @@ public final class D50fDmsOffApplier {
     }
 
     private static boolean optedInDms() {
-        return optedIn(DiLink5AssistOffProfile.KEY_DMS);
+        return MANUAL.get() == Boolean.TRUE || optedIn(DiLink5AssistOffProfile.KEY_DMS);
+    }
+
+    /** True on the thread of an explicit request (automation action): no opt-in needed. */
+    private static final ThreadLocal<Boolean> MANUAL = new ThreadLocal<>();
+    private static final java.util.concurrent.atomic.AtomicBoolean MANUAL_RUNNING =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    private static ExecutorService manualExecutor;
+
+    /**
+     * Automation action "Driver monitoring off" (#1252): one DMS-off pass now, on its own
+     * thread so it isn't queued behind the stationary watch. Same rules as the ignition pass
+     * (stationary only, readback, stops at ACC OFF), but without the global opt-in.
+     *
+     * @return false when this isn't a D50F head unit or a request is already running
+     */
+    public static boolean requestNow(Context context) {
+        if (context == null || !available()) return false;
+        if (!MANUAL_RUNNING.compareAndSet(false, true)) return false;
+        Context app = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        long cycle = cycleGeneration.get();
+        synchronized (LOCK) {
+            if (manualExecutor == null) {
+                manualExecutor = Executors.newSingleThreadExecutor(r -> {
+                    Thread t = new Thread(r, "D50fDmsOffNow");
+                    t.setDaemon(true);
+                    return t;
+                });
+            }
+            manualExecutor.submit(() -> {
+                MANUAL.set(Boolean.TRUE);
+                try {
+                    logger.info("D50F DMS off: requested now (automation), cycle " + cycle);
+                    runDms(app, cycle);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                } catch (Throwable failure) {
+                    logger.warn("D50F DMS off (requested): aborted: " + failure);
+                } finally {
+                    MANUAL.remove();
+                    MANUAL_RUNNING.set(false);
+                }
+            });
+        }
+        return true;
     }
 
     private static boolean optedInSlw() {

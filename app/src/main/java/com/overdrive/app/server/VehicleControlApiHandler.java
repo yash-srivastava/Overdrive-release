@@ -385,6 +385,24 @@ public class VehicleControlApiHandler {
             return true;
         }
 
+        // POST /api/vehicle/dms-off — Seal D50F: driver monitoring off now (#1252 automation
+        // action). Stationary only, read back; works without the "off at every ignition" opt-in.
+        if (cleanPath.equals("/api/vehicle/dms-off") && method.equals("POST")) {
+            org.json.JSONObject r = new org.json.JSONObject();
+            if (!com.overdrive.app.byd.assist.D50fDmsOffApplier.available()) {
+                r.put("success", false);
+                r.put("error", Messages.get("errors.dms_off_not_supported"));
+            } else {
+                boolean started = com.overdrive.app.byd.assist.D50fDmsOffApplier.requestNow(
+                        com.overdrive.app.daemon.CameraDaemon.getAppContext());
+                r.put("success", started);
+                if (started) r.put("message", Messages.get("messages.dms_off_requested"));
+                else r.put("error", Messages.get("errors.dms_off_busy"));
+            }
+            HttpResponse.sendJson(out, r.toString());
+            return true;
+        }
+
         // POST /api/vehicle/climate
         if (cleanPath.equals("/api/vehicle/climate") && method.equals("POST")) {
             handleClimate(out, body);

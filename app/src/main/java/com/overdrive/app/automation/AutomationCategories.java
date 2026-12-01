@@ -85,7 +85,7 @@ public final class AutomationCategories {
                 "lights", "autoLights", "turnSignal",
                 "welcomeLight", "readingLight", "ambientMusic", "headlightLevel");
         // ── ADAS / safety ──
-        put(ADAS_SAFETY, "adas_slw", "slw", "esp_control", "esp_state", "itac",
+        put(ADAS_SAFETY, "dmsOff", "adas_slw", "slw", "esp_control", "esp_state", "itac",
                 "lane_assist", "cpd", "adas_cpd", "tyrePressureWarn",
                 "tyreLeakWarn", "seatbelt", "occupant", "radarNearest", "blindSpot",
                 "rearCrossTraffic", "doorOpenWarning",
