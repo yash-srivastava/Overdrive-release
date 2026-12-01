@@ -82,10 +82,6 @@ public class RadarManager {
         return registered;
     }
     
-    public int[] getLastStates() {
-        return lastStates.clone();
-    }
-    
     public JSONObject getStateAsJson() {
         JSONObject radar = new JSONObject();
         try {

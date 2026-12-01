@@ -654,11 +654,6 @@ public final class VehicleActuatorBridge {
                 : 31;
     }
 
-    /** The car's ambient colour count, or {@link BydVehicleData#UNAVAILABLE} when not known yet. */
-    public static int readDiLink5AmbientColourCount(android.content.Context context) {
-        return readDiLink5AmbientColours(context).count;
-    }
-
     /** The car's ambient colour count and, when it reports one, its own palette. */
     public static final class DiLink5AmbientColours {
         public final int count;
@@ -725,10 +720,6 @@ public final class VehicleActuatorBridge {
         return new DiLink5AcChargeLimitSample(
                 result.getInt(DILINK5_AC_CHARGE_LIMIT_READ, BydVehicleData.UNAVAILABLE),
                 result.getInt(DILINK5_AC_CHARGE_LIMIT_CONFIG, BydVehicleData.UNAVAILABLE));
-    }
-
-    public static int readDiLink5AcChargeLimit(android.content.Context context) {
-        return readDiLink5AcChargeLimitSample(context).state;
     }
 
     private static android.content.Intent newDiLink5BridgeIntent(String operation) {
@@ -1707,13 +1698,6 @@ public final class VehicleActuatorBridge {
                 && !marker.pending
                 && marker.mode == mode
                 && marker.generation == generation;
-    }
-
-    /** Compatibility view for callers that only consume a valid marker. */
-    public static PublishedEnergyRequest readPublishedEnergyRequest(
-            android.content.Context context) {
-        PublishedEnergyRead read = readPublishedEnergyState(context);
-        return read.status == EnergyReadStatus.VALID ? read.request : null;
     }
 
     /** Fail-closed cross-process authority check used at every external invocation gate. */
@@ -4622,14 +4606,6 @@ public final class VehicleActuatorBridge {
 
         synchronized boolean isCancelled() {
             return cancelled;
-        }
-
-        synchronized boolean completeUnlessCancelled(Object value) {
-            if (cancelled || completed) return false;
-            completed = true;
-            result = value;
-            done.countDown();
-            return true;
         }
 
         synchronized boolean isCompleted() {

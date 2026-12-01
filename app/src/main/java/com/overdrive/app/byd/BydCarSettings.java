@@ -336,6 +336,4 @@ public final class BydCarSettings {
             }
         }
     }
-
-    public boolean isUnavailable() { return unavailable; }
 }

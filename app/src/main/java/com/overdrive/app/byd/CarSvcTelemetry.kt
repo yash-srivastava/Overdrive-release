@@ -62,7 +62,6 @@ object CarSvcTelemetry {
     private const val PROP_AC_PASSENGER_TEMP_SET = 0x2140104b
     private const val PROP_ACCEL_DEEPNESS = 0x21400d00
     private const val PROP_BRAKE_DEEPNESS = 0x21400d01
-    private const val PROP_BRAKE_PEDAL_STATE = 0x21403a05
     private const val PROP_TURN_LIGHT_STATE = 0x21404716
 
     private const val RAW_CHARGE_STATE_ACTIVE = 2
@@ -600,12 +599,6 @@ object CarSvcTelemetry {
             ?: -1
     }
 
-    fun gearValue(): Int {
-        val parsed = parseGearFromText(dumpsysText())
-        if (parsed in 1..6) lastGear = parsed
-        return lastGear
-    }
-
     fun currentGearValue(): Int = currentDynamics()?.gear ?: -1
 
     private fun batteryVoltage12v(text: String?): Float {
@@ -651,7 +644,6 @@ object CarSvcTelemetry {
             ?: -1
     }
 
-    fun speedValue(): Int = heldInt(dumpsysText(), PROP_SPEED_VALUE, 0, 300)
     fun vehicleSpeedKmh(): Int {
         val value = heldFloat(dumpsysText(), PROP_VEHICLE_SPEED, 0f, 300f)
         return if (value >= 0f) Math.round(value) else -1
@@ -659,7 +651,6 @@ object CarSvcTelemetry {
     fun resolvedSpeedKmh(): Int = resolvedSpeedKmh(dumpsysText())
     fun accelPercent(): Int = heldInt(dumpsysText(), PROP_ACCEL_DEEPNESS, 0, 100)
     fun brakePercent(): Int = heldInt(dumpsysText(), PROP_BRAKE_DEEPNESS, 0, 100)
-    fun brakePressed(): Int = heldInt(dumpsysText(), PROP_BRAKE_PEDAL_STATE, 0, 1)
     fun gunConnected(): Int = heldInt(dumpsysText(), PROP_CHARGING_GUN_STATE, 0, 1)
     fun turnLightState(): Int {
         val direct = DiLink5DirectTelemetry.turnLightState()
@@ -791,8 +782,6 @@ object CarSvcTelemetry {
     }
 
     fun climateAcOnRaw(): Int = climateAcOnRaw(dumpsysText())
-    fun climateFanLevelRaw(): Int =
-        heldInt(dumpsysText(), PROP_AC_FAN_LEVEL, 0, 20)
 
     private fun climateTempsRaw(text: String?): IntArray = intArrayOf(
         heldInt(text, PROP_AC_DRIVER_TEMP_SET, 10, 40),
