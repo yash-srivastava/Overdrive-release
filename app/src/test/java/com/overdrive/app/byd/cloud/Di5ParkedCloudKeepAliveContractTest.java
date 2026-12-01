@@ -273,7 +273,7 @@ public class Di5ParkedCloudKeepAliveContractTest {
                 "id=\"survDi5CloudKeepAlive\" disabled "
                         + "onchange=\"SurvSettings.toggleDi5CloudKeepAlive()\""));
         assertTrue(html.contains(
-                "surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1"));
+                "surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1"));
         assertTrue(script.contains(
                 "toggleDi5CloudKeepAlive()"));
         assertTrue(script.contains(
