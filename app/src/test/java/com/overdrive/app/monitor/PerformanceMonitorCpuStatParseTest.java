@@ -22,6 +22,17 @@ public class PerformanceMonitorCpuStatParseTest {
     }
 
     @Test
+    public void appCpuClampUsesTheWholeProcessSamplingInterval() {
+        // Two system intervals, but only one successful process sample at the end.
+        // The first interval was busy; the second was idle. A clamp against only
+        // the second interval would incorrectly report zero process CPU.
+        assertEquals(80.0, PerformanceMonitor.appCpuUsageForDeltas(40, 200, 100, 4), 0.001);
+        assertEquals(200.0, PerformanceMonitor.appCpuUsageForDeltas(180, 200, 100, 4), 0.001);
+        assertEquals(0.0, PerformanceMonitor.appCpuUsageForDeltas(-1, 200, 100, 4), 0.0);
+        assertEquals(0.0, PerformanceMonitor.appCpuUsageForDeltas(10, 0, 0, 4), 0.0);
+    }
+
+    @Test
     public void parsesTypicalAggregateLine() {
         long[] out = new long[2];
         // user nice system idle iowait irq softirq steal guest guest_nice
