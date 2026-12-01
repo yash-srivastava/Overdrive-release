@@ -17,8 +17,14 @@ package com.overdrive.app.daemon.proxy
 object ProxyConfiguration {
     
     // Server configuration - add these to secrets.json and regenerate Enc.java
-    // For now using placeholders - replace with Enc.PROXY_* after adding to secrets.json
+    // #1700: official builds supply these through BuildConfig from private/official.properties;
+    // open-source builds have none, and isConfigured() keeps the proxy off.
     val SERVER_IP: String get() = Enc.PROXY_SERVER_IP
+
+    /** True only when this build carries a VLESS server (the official build). */
+    @JvmStatic
+    fun isConfigured(): Boolean =
+        SERVER_IP.isNotBlank() && UUID.isNotBlank() && PUBLIC_KEY.isNotBlank()
     val SERVER_PORT: Int get() = Enc.PROXY_SERVER_PORT.toIntOrNull() ?: 443
     val UUID: String get() = Enc.PROXY_UUID
     val SHORT_ID: String get() = Enc.PROXY_SHORT_ID

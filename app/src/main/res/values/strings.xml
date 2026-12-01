@@ -895,6 +895,7 @@
     <string name="cloudflared_error_paid_token">Paid version requires a token</string>
     <string name="zrok_error_no_token">❌ No Zrok token configured. Tap to configure.</string>
     <string name="singbox_status_running">Sing-box proxy running on port 8119</string>
+    <string name="singbox_not_configured">This build has no proxy server configured, so the sing-box proxy is off.</string>
     <string name="cloudflared_error_launch_timeout">Cloudflared launch timed out</string>
     <string name="cloudflared_error_launch_failed">Cloudflared launch failed: %1$s</string>
     <string name="cloudflared_error_binary_missing">libcloudflared.so not found. Add it to jniLibs/arm64-v8a/</string>

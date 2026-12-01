@@ -7,6 +7,11 @@ package com.overdrive.app.daemon.proxy;
  * Source: secrets.json
  * Decryption: Safe.s() (AES-256-CBC, pure Java)
  */
+/*
+ * #1700: the VLESS server credentials are NOT in this public tree. Official builds take their
+ * (Safe-encrypted) values from private/official.properties through BuildConfig; open-source
+ * builds get empty values and the sing-box proxy refuses to start (ProxyConfiguration.isConfigured).
+ */
 public final class Enc {
     private Enc() {} // No instantiation
 
@@ -15,22 +20,22 @@ public final class Enc {
     public static final String _comment = Safe.s("+8pFEgfG6yvoKU3Gr2BHEXfHmQxvpmJ5oXAlnZN/PKMmjjw+9twIbfFF2kdfM4ECs6INr1rYQV5oC4FwQ0hI/d+dzScifJZKPdK5YTN6DJQ=");
 
     /** [VLESS server IP] */
-    public static final String PROXY_SERVER_IP = Safe.s("Z1e89edb4BHkcdq18ZwS4g==");
+    public static final String PROXY_SERVER_IP = Safe.s(com.overdrive.app.BuildConfig.VLESS_SERVER_ENC);
 
     /** 443 */
-    public static final String PROXY_SERVER_PORT = Safe.s("ZZD4D7Z+dJSdHTjoW8VW7Q==");
+    public static final String PROXY_SERVER_PORT = Safe.s(com.overdrive.app.BuildConfig.VLESS_PORT_ENC);
 
     /** [VLESS UUID] */
-    public static final String PROXY_UUID = Safe.s("Y4LjDZ/o19unOrs5FoJBf5MjCDMSI/PGZXX9WqDp2Y4JJPBSUh2sYkt1ymAV0v2L");
+    public static final String PROXY_UUID = Safe.s(com.overdrive.app.BuildConfig.VLESS_UUID_ENC);
 
     /** [VLESS short_id] */
-    public static final String PROXY_SHORT_ID = Safe.s("o/bXp+lFk608hy8OWTfuELQgU4pZxSk/2VDwpg+KW/o=");
+    public static final String PROXY_SHORT_ID = Safe.s(com.overdrive.app.BuildConfig.VLESS_SHORT_ID_ENC);
 
     /** [VLESS public_key] */
-    public static final String PROXY_PUBLIC_KEY = Safe.s("A37D/HxqBdi7vuJ5cyw8gh2VvwTgbS9cbhEaDv78GqpZznF3x5JiRMDj9WJpQ7Gm");
+    public static final String PROXY_PUBLIC_KEY = Safe.s(com.overdrive.app.BuildConfig.VLESS_PUBLIC_KEY_ENC);
 
     /** google.com */
-    public static final String PROXY_SNI = Safe.s("u7674GDA85JNqEffkyiqRg==");
+    public static final String PROXY_SNI = Safe.s(com.overdrive.app.BuildConfig.VLESS_SNI_ENC);
 
     // ==================== PATHS ====================
     /** /data/local/tmp/singbox_config.json */
