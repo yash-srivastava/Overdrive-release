@@ -78,6 +78,8 @@ jobs:
         run: node app/src/test/js/performance_chart_render_harness.js
       - name: WireGuard file import ordering
         run: node app/src/test/js/wireguard_file_order_harness.js
+      - name: Storage index polling and recovery
+        run: node app/src/test/js/storage_index_warming_harness.js
 
   build:
     name: OSS build

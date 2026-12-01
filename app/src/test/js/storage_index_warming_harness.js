@@ -90,4 +90,23 @@ const ready = { success: true };
     assert.strictEqual(page._indexDown, false);
 }
 
-console.log('storage_index_warming_harness: all 3 scenarios passed');
+// A generic failed response is not evidence that the index recovered.
+{
+    const { page, timers, reads } = setup();
+    page._applyStats(unavailable);
+    assert.strictEqual(page._applyStats({ success: false }), false);
+    assert.strictEqual(page._indexDown, true);
+    assert.strictEqual(page.stats, null);
+    assert.strictEqual(timers.size, 0);
+    page._tick();
+    page._tick();
+    assert.strictEqual(reads(), 0);
+    page._tick();
+    assert.strictEqual(reads(), 1);
+    page._applyStats(ready);
+    assert.strictEqual(page._indexDown, false);
+    page._tick();
+    assert.strictEqual(reads(), 2);
+}
+
+console.log('storage_index_warming_harness: all 4 scenarios passed');
