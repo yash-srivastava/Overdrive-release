@@ -68,6 +68,7 @@ public final class VehicleActuatorBridge {
             CarSvcTelemetry.DUMP_TTL_MS + 1_000L;
     public static final String DILINK5_VEHICLE_COMMAND = "vehicle_command";
     public static final String DILINK5_POSITION_READ = "position_read";
+    public static final String DILINK5_POSITION_PROBE = "position_probe";
     public static final String DILINK5_POSITION_APPLY = "position_apply";
     public static final String DILINK5_POSITION_WRITE = "position_write";
     public static final String DILINK5_POSITION_OVERRIDES = "position_overrides";
@@ -601,6 +602,11 @@ public final class VehicleActuatorBridge {
     public static org.json.JSONObject readDiLink5Position(android.content.Context context) {
         return dispatchDiLink5Json(
                 context, newDiLink5BridgeIntent(DILINK5_POSITION_READ), false);
+    }
+
+    public static org.json.JSONObject probeDiLink5Position(android.content.Context context) {
+        return dispatchDiLink5Json(
+                context, newDiLink5BridgeIntent(DILINK5_POSITION_PROBE), false, false);
     }
 
     public static org.json.JSONObject applyDiLink5Position(

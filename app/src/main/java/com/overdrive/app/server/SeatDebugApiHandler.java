@@ -99,12 +99,20 @@ public final class SeatDebugApiHandler {
             }
         } else {
             String group = q.getOrDefault("group", "seat").toLowerCase();
+            if ("dilink5".equals(group) || "di5".equals(group)) {
+                log("read group:" + group + " (DiLink 5 CarBodyManager + SettingAdapterManager)");
+                JSONObject result = BodyworkSeatProbe.probeDiLink5Adapters(ctx);
+                result.put("source", "group:" + group);
+                log("read group:" + group + " -> " + summarize(result));
+                HttpResponse.sendJson(out, result.toString());
+                return true;
+            }
             switch (group) {
                 case "keyfob": ids = BodyworkSeatProbe.keyfobIds(); break;
                 case "all":    ids = concat(BodyworkSeatProbe.seatIds(), BodyworkSeatProbe.keyfobIds()); break;
                 case "seat":   ids = BodyworkSeatProbe.seatIds(); break;
                 default:
-                    HttpResponse.sendJsonError(out, "Unknown group '" + group + "' (expected seat, keyfob, or all)");
+                    HttpResponse.sendJsonError(out, "Unknown group '" + group + "' (expected seat, keyfob, all, or dilink5)");
                     return true;
             }
             source = "group:" + group;
