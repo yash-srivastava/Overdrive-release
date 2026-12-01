@@ -1299,24 +1299,7 @@ public class SurveillanceIpcServer implements Runnable {
                         minSize = 0.08f;  // 8% - balanced
                         break;
                 }
-                float confidence = (float) config.optDouble("aiConfidence", sentryConfig.getAiConfidence());
-                boolean detectPerson = config.optBoolean("detectPerson", sentryConfig.isDetectPerson());
-                boolean detectCar = config.optBoolean("detectCar", sentryConfig.isDetectCar());
-                boolean detectBike = config.optBoolean("detectBike", sentryConfig.isDetectBike());
-                boolean detectAnimal = config.optBoolean("detectAnimal", sentryConfig.isDetectAnimal());
-
-                // Apply to running engine if available
-                if (sentry != null) {
-                    sentry.setObjectFilters(minSize, confidence, detectPerson, detectCar, detectBike, detectAnimal);
-                }
-
-                // Update config object for persistence
-                sentryConfig.setMinObjectSize(minSize);
-                sentryConfig.setAiConfidence(confidence);
-                sentryConfig.setDetectPerson(detectPerson);
-                sentryConfig.setDetectCar(detectCar);
-                sentryConfig.setDetectBike(detectBike);
-                sentryConfig.setDetectAnimal(detectAnimal);
+                applyObjectFilters(config, sentryConfig, sentry, minSize);
                 configChanged = true;
 
                 logger.info("Sensitivity set to " + sensitivity + " (minObjectSize=" + minSize + ")");
@@ -1328,24 +1311,7 @@ public class SurveillanceIpcServer implements Runnable {
                 config.has("detectAnimal")) {
 
                 float minSize = (float) config.optDouble("minObjectSize", sentryConfig.getMinObjectSize());
-                float confidence = (float) config.optDouble("aiConfidence", sentryConfig.getAiConfidence());
-                boolean detectPerson = config.optBoolean("detectPerson", sentryConfig.isDetectPerson());
-                boolean detectCar = config.optBoolean("detectCar", sentryConfig.isDetectCar());
-                boolean detectBike = config.optBoolean("detectBike", sentryConfig.isDetectBike());
-                boolean detectAnimal = config.optBoolean("detectAnimal", sentryConfig.isDetectAnimal());
-
-                // Apply to running engine if available
-                if (sentry != null) {
-                    sentry.setObjectFilters(minSize, confidence, detectPerson, detectCar, detectBike, detectAnimal);
-                }
-
-                // Update config object for persistence
-                sentryConfig.setMinObjectSize(minSize);
-                sentryConfig.setAiConfidence(confidence);
-                sentryConfig.setDetectPerson(detectPerson);
-                sentryConfig.setDetectCar(detectCar);
-                sentryConfig.setDetectBike(detectBike);
-                sentryConfig.setDetectAnimal(detectAnimal);
+                applyObjectFilters(config, sentryConfig, sentry, minSize);
                 configChanged = true;
 
                 logger.info("Object filters applied (sentry " + (sentry != null ? "running" : "not running") + ")");
@@ -1439,20 +1405,9 @@ public class SurveillanceIpcServer implements Runnable {
             if (config.has("distance")) {
                 int distance = config.optInt("distance", 3);
                 
-                // Map slider value to minObjectSize for AI detection
-                // 1 = Close (~3m, 25%), 2 = Near (~5m, 18%), 3 = Medium (~8m, 12%), 
-                // 4 = Far (~10m, 8%), 5 = Very Far (~15m, 5%)
-                float minObjectSize;
-                String distanceLabel;
-                switch (distance) {
-                    case 1: minObjectSize = 0.25f; distanceLabel = "CLOSE (~3m)"; break;
-                    case 2: minObjectSize = 0.18f; distanceLabel = "NEAR (~5m)"; break;
-                    case 3: minObjectSize = 0.12f; distanceLabel = "MEDIUM (~8m)"; break;
-                    case 4: minObjectSize = 0.08f; distanceLabel = "FAR (~10m)"; break;
-                    case 5: minObjectSize = 0.05f; distanceLabel = "VERY_FAR (~15m)"; break;
-                    default: minObjectSize = 0.12f; distanceLabel = "MEDIUM (~8m)"; break;
-                }
-                
+                SurveillanceConfigSliders.Distance preset = SurveillanceConfigSliders.Distance.forSlider(distance);
+                float minObjectSize = preset.minObjectSize;
+
                 // Only update minObjectSize - don't touch motion sensitivity settings
                 sentryConfig.setMinObjectSize(minObjectSize);
                 configChanged = true;
@@ -1468,7 +1423,7 @@ public class SurveillanceIpcServer implements Runnable {
                 }
                 
                 logger.info(String.format("Distance set via IPC: %s (minObjectSize=%.0f%%)",
-                    distanceLabel, minObjectSize * 100));
+                    preset.label, minObjectSize * 100));
             }
             
             // SOTA: Handle motion sensitivity slider (1-5) - SEPARATE from distance
@@ -1477,33 +1432,8 @@ public class SurveillanceIpcServer implements Runnable {
             if (config.has("sensitivity") && config.optInt("sensitivity", -1) >= 1 && config.optInt("sensitivity", -1) <= 5) {
                 int sensitivityLevel = config.optInt("sensitivity", 3);
                 
-                // Map slider value to motion detection thresholds
-                // Production table with block size locked at 32:
-                // 1=Strict (req=4, density=48), 2=Conservative (req=3, density=40), 
-                // 3=Default (req=2, density=32), 4=Sensitive (req=2, density=16), 5=Aggressive (req=1, density=12)
-                int requiredBlocks;
-                
-                switch (sensitivityLevel) {
-                    case 1:  // Strict - large objects only
-                        requiredBlocks = 4;
-                        break;
-                    case 2:  // Conservative - solid objects
-                        requiredBlocks = 3;
-                        break;
-                    case 3:  // Default - balanced
-                        requiredBlocks = 2;
-                        break;
-                    case 4:  // Sensitive - catches motion quickly
-                        requiredBlocks = 2;
-                        break;
-                    case 5:  // Aggressive - any motion
-                        requiredBlocks = 1;
-                        break;
-                    default:
-                        requiredBlocks = 2;
-                        break;
-                }
-                
+                int requiredBlocks = SurveillanceConfigSliders.requiredBlocks(sensitivityLevel);
+
                 // Convert slider 1-5 to percentage 20-100 for unified sensitivity
                 int sensitivityPercent = sensitivityLevel * 20;
                 
@@ -1583,7 +1513,6 @@ public class SurveillanceIpcServer implements Runnable {
                 if (sentry != null) {
                     sentry.applyV2EnvironmentPreset(preset);
                 }
-                configChanged = true;
                 logger.info("V2 environment preset: " + preset);
             }
             
@@ -1594,7 +1523,6 @@ public class SurveillanceIpcServer implements Runnable {
                 if (sentry != null) {
                     sentry.applyV2Sensitivity(level);
                 }
-                configChanged = true;
                 logger.info("V2 sensitivity level: " + level);
             }
             
@@ -1602,7 +1530,6 @@ public class SurveillanceIpcServer implements Runnable {
             if (config.has("detectionZone")) {
                 String zone = config.optString("detectionZone", "normal").toLowerCase();
                 sentryConfig.setDetectionZone(zone);
-                configChanged = true;
                 logger.info("V2 detection zone: " + zone);
             }
             
@@ -1613,7 +1540,6 @@ public class SurveillanceIpcServer implements Runnable {
                 if (sentry != null) {
                     sentry.setV2LoiteringTime(seconds);
                 }
-                configChanged = true;
                 logger.info("V2 loitering time: " + seconds + "s");
             }
             
@@ -1624,7 +1550,6 @@ public class SurveillanceIpcServer implements Runnable {
                 if (sentry != null) {
                     sentry.setV2ShadowFilterMode(mode);
                 }
-                configChanged = true;
                 String[] modeNames = {"OFF", "LIGHT", "NORMAL", "AGGRESSIVE"};
                 logger.info("V2 shadow filter: " + (mode >= 0 && mode <= 3 ? modeNames[mode] : "invalid"));
             }
@@ -1635,31 +1560,26 @@ public class SurveillanceIpcServer implements Runnable {
                 boolean enabled = config.optBoolean("cameraFront", true);
                 sentryConfig.setCameraEnabled(0, enabled);
                 if (sentry != null) sentry.setV2QuadrantEnabled(0, enabled);
-                configChanged = true;
             }
             if (config.has("cameraRight")) {
                 boolean enabled = config.optBoolean("cameraRight", true);
                 sentryConfig.setCameraEnabled(1, enabled);
                 if (sentry != null) sentry.setV2QuadrantEnabled(1, enabled);
-                configChanged = true;
             }
             if (config.has("cameraRear")) {
                 boolean enabled = config.optBoolean("cameraRear", true);
                 sentryConfig.setCameraEnabled(2, enabled);
                 if (sentry != null) sentry.setV2QuadrantEnabled(2, enabled);
-                configChanged = true;
             }
             if (config.has("cameraLeft")) {
                 boolean enabled = config.optBoolean("cameraLeft", true);
                 sentryConfig.setCameraEnabled(3, enabled);
                 if (sentry != null) sentry.setV2QuadrantEnabled(3, enabled);
-                configChanged = true;
             }
             
             // Developer toggles
             if (config.has("motionHeatmap")) {
                 sentryConfig.setMotionHeatmapEnabled(config.optBoolean("motionHeatmap", false));
-                configChanged = true;
             }
             if (config.has("filterDebugLog")) {
                 boolean debugEnabled = config.optBoolean("filterDebugLog", false);
@@ -1667,16 +1587,14 @@ public class SurveillanceIpcServer implements Runnable {
                 if (sentry != null) {
                     sentry.setFilterDebugEnabled(debugEnabled);
                 }
-                configChanged = true;
             }
             if (config.has("telegramSendStartPing")) {
                 sentryConfig.setTelegramSendStartPing(
                         config.optBoolean("telegramSendStartPing", false));
-                configChanged = true;
             }
             // Per-tier filter is persisted on the telegram section now — see
-            // UnifiedTelegramConfig.K_TIER_*. Don't flip configChanged: the
-            // surveillance config is unaffected, and writing through
+            // UnifiedTelegramConfig.K_TIER_*. The surveillance config is
+            // unaffected, and writing through
             // setBoolean already triggers an updateSection write that the
             // gate's forceReload() will pick up on the next event.
             if (config.has("telegramNotices")) {
@@ -1699,6 +1617,29 @@ public class SurveillanceIpcServer implements Runnable {
             logger.error("Failed to apply config", e);
         }
         return null;
+    }
+
+    private static void applyObjectFilters(JSONObject config,
+            com.overdrive.app.surveillance.SurveillanceConfig sentryConfig,
+            com.overdrive.app.surveillance.SurveillanceEngineGpu sentry, float minSize) {
+        float confidence = (float) config.optDouble("aiConfidence", sentryConfig.getAiConfidence());
+        boolean detectPerson = config.optBoolean("detectPerson", sentryConfig.isDetectPerson());
+        boolean detectCar = config.optBoolean("detectCar", sentryConfig.isDetectCar());
+        boolean detectBike = config.optBoolean("detectBike", sentryConfig.isDetectBike());
+        boolean detectAnimal = config.optBoolean("detectAnimal", sentryConfig.isDetectAnimal());
+
+        // Apply to running engine if available
+        if (sentry != null) {
+            sentry.setObjectFilters(minSize, confidence, detectPerson, detectCar, detectBike, detectAnimal);
+        }
+
+        // Update config object for persistence
+        sentryConfig.setMinObjectSize(minSize);
+        sentryConfig.setAiConfidence(confidence);
+        sentryConfig.setDetectPerson(detectPerson);
+        sentryConfig.setDetectCar(detectCar);
+        sentryConfig.setDetectBike(detectBike);
+        sentryConfig.setDetectAnimal(detectAnimal);
     }
 
     /**
@@ -1808,36 +1749,8 @@ public class SurveillanceIpcServer implements Runnable {
             config.put("blockSensitivity", sentryConfig.getSensitivity());
             config.put("requiredActiveBlocks", sentryConfig.getRequiredBlocks());
             
-            // SOTA: Return sensitivity as slider value (1-5) based on requiredBlocks
-            // Maps: 1=Strict(req=4), 2=Conservative(req=3), 3=Default(req=2), 4=Sensitive(req=2,density=16), 5=Aggressive(req=1)
-            int reqBlocks = sentryConfig.getRequiredBlocks();
-            int sensitivityLevel;
-            if (reqBlocks >= 4) {
-                sensitivityLevel = 1;  // Strict
-            } else if (reqBlocks == 3) {
-                sensitivityLevel = 2;  // Conservative
-            } else if (reqBlocks == 2) {
-                sensitivityLevel = 3;  // Default (could be 3 or 4, default to 3)
-            } else {
-                sensitivityLevel = 5;  // Aggressive
-            }
-            config.put("sensitivity", sensitivityLevel);
-            
-            // SOTA: Return distance as slider value (1-5) based on minObjectSize
-            float minSize = sentryConfig.getMinObjectSize();
-            int distanceLevel;
-            if (minSize >= 0.22f) {
-                distanceLevel = 1;  // ~3m (near)
-            } else if (minSize >= 0.15f) {
-                distanceLevel = 2;  // ~5m
-            } else if (minSize >= 0.10f) {
-                distanceLevel = 3;  // ~8m
-            } else if (minSize >= 0.06f) {
-                distanceLevel = 4;  // ~10m
-            } else {
-                distanceLevel = 5;  // ~15m (far)
-            }
-            config.put("distance", distanceLevel);
+            config.put("sensitivity", SurveillanceConfigSliders.sensitivityLevel(sentryConfig.getRequiredBlocks()));
+            config.put("distance", SurveillanceConfigSliders.distanceLevel(sentryConfig.getMinObjectSize()));
         } else {
             // Defaults when no config available
             config.put("sensitivity", 3);  // Default (slider value 1-5)

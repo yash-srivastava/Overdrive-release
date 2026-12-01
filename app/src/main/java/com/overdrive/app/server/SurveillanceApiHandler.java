@@ -613,35 +613,8 @@ public class SurveillanceApiHandler {
             config.put("densityThreshold", sentryConfig.getDensityThreshold());
             config.put("alarmBlockThreshold", sentryConfig.getAlarmBlockThreshold());
             
-            // SOTA: Return sensitivity as slider value (1-5) based on requiredBlocks
-            int reqBlocks = sentryConfig.getRequiredBlocks();
-            int sensitivityLevel;
-            if (reqBlocks >= 4) {
-                sensitivityLevel = 1;  // Strict
-            } else if (reqBlocks == 3) {
-                sensitivityLevel = 2;  // Conservative
-            } else if (reqBlocks == 2) {
-                sensitivityLevel = 3;  // Default
-            } else {
-                sensitivityLevel = 5;  // Aggressive
-            }
-            config.put("sensitivity", sensitivityLevel);
-            
-            // SOTA: Return distance as slider value (1-5) based on minObjectSize
-            float minSize = sentryConfig.getMinObjectSize();
-            int distanceLevel;
-            if (minSize >= 0.22f) {
-                distanceLevel = 1;  // ~3m (near)
-            } else if (minSize >= 0.15f) {
-                distanceLevel = 2;  // ~5m
-            } else if (minSize >= 0.10f) {
-                distanceLevel = 3;  // ~8m
-            } else if (minSize >= 0.06f) {
-                distanceLevel = 4;  // ~10m
-            } else {
-                distanceLevel = 5;  // ~15m (far)
-            }
-            config.put("distance", distanceLevel);
+            config.put("sensitivity", SurveillanceConfigSliders.sensitivityLevel(sentryConfig.getRequiredBlocks()));
+            config.put("distance", SurveillanceConfigSliders.distanceLevel(sentryConfig.getMinObjectSize()));
         } else {
             config.put("sadThreshold", 0.05f);
             config.put("sensitivity", 3);  // Default slider value
@@ -1270,18 +1243,7 @@ public class SurveillanceApiHandler {
                 if (sensVal instanceof Number) {
                     int sensitivityLevel = ((Number) sensVal).intValue();
                     if (sensitivityLevel >= 1 && sensitivityLevel <= 5) {
-                        // Map slider value to motion detection thresholds
-                        // 1=Strict (req=4), 2=Conservative (req=3), 3=Default (req=2), 4=Sensitive (req=2), 5=Aggressive (req=1)
-                        int requiredBlocks;
-                        switch (sensitivityLevel) {
-                            case 1: requiredBlocks = 4; break;
-                            case 2: requiredBlocks = 3; break;
-                            case 3: requiredBlocks = 2; break;
-                            case 4: requiredBlocks = 2; break;
-                            case 5: requiredBlocks = 1; break;
-                            default: requiredBlocks = 2; break;
-                        }
-                        
+                        int requiredBlocks = SurveillanceConfigSliders.requiredBlocks(sensitivityLevel);
                         int sensitivityPercent = sensitivityLevel * 20;
                         sentryConfig.setUnifiedSensitivity(sensitivityPercent);
                         sentryConfig.setRequiredBlocks(requiredBlocks);
@@ -1956,53 +1918,22 @@ public class SurveillanceApiHandler {
                 
                 CameraDaemon.log("Distance field received: " + distanceStr);
                 
-                // Map distance to minObjectSize for AI detection
-                float minObjSize;
-                String distanceLabel;
-                
+                SurveillanceConfigSliders.Distance distance;
                 try {
                     int distanceValue = Integer.parseInt(distanceStr);
-                    
                     if (distanceValue <= 5) {
-                        // Slider index mapping (1-5):
-                        // 1 = Close (~3m, 25%), 2 = Near (~5m, 18%), 3 = Medium (~8m, 12%), 
-                        // 4 = Far (~10m, 8%), 5 = Very Far (~15m, 5%)
-                        switch (distanceValue) {
-                            case 1: minObjSize = 0.25f; distanceLabel = "CLOSE (~3m)"; break;
-                            case 2: minObjSize = 0.18f; distanceLabel = "NEAR (~5m)"; break;
-                            case 3: minObjSize = 0.12f; distanceLabel = "MEDIUM (~8m)"; break;
-                            case 4: minObjSize = 0.08f; distanceLabel = "FAR (~10m)"; break;
-                            case 5: minObjSize = 0.05f; distanceLabel = "VERY_FAR (~15m)"; break;
-                            default: minObjSize = 0.12f; distanceLabel = "MEDIUM (~8m)"; break;
-                        }
-                        CameraDaemon.log("Distance slider index " + distanceValue + " mapped to: " + distanceLabel);
+                        distance = SurveillanceConfigSliders.Distance.forSlider(distanceValue);
+                        CameraDaemon.log("Distance slider index " + distanceValue + " mapped to: " + distance.label);
                     } else {
-                        // Treat as actual distance in meters (6m+)
-                        if (distanceValue <= 5) {
-                            minObjSize = 0.18f; distanceLabel = "NEAR (~5m)";
-                        } else if (distanceValue <= 8) {
-                            minObjSize = 0.12f; distanceLabel = "MEDIUM (~8m)";
-                        } else if (distanceValue <= 12) {
-                            minObjSize = 0.08f; distanceLabel = "FAR (~10m)";
-                        } else {
-                            minObjSize = 0.05f; distanceLabel = "VERY_FAR (~15m)";
-                        }
-                        CameraDaemon.log("Distance " + distanceValue + "m mapped to: " + distanceLabel);
+                        distance = SurveillanceConfigSliders.Distance.forMetres(distanceValue);
+                        CameraDaemon.log("Distance " + distanceValue + "m mapped to: " + distance.label);
                     }
                 } catch (NumberFormatException e) {
-                    // Handle preset names (CLOSE, MEDIUM, FAR, VERY_FAR)
-                    String presetName = distanceStr.toUpperCase();
-                    switch (presetName) {
-                        case "CLOSE": minObjSize = 0.25f; distanceLabel = "CLOSE (~3m)"; break;
-                        case "NEAR": minObjSize = 0.18f; distanceLabel = "NEAR (~5m)"; break;
-                        case "FAR": minObjSize = 0.08f; distanceLabel = "FAR (~10m)"; break;
-                        case "VERY_FAR": minObjSize = 0.05f; distanceLabel = "VERY_FAR (~15m)"; break;
-                        case "MEDIUM":
-                        default: minObjSize = 0.12f; distanceLabel = "MEDIUM (~8m)"; break;
-                    }
-                    CameraDaemon.log("Distance preset name: " + distanceLabel);
+                    distance = SurveillanceConfigSliders.Distance.forName(distanceStr);
+                    CameraDaemon.log("Distance preset name: " + distance.label);
                 }
-                
+                float minObjSize = distance.minObjectSize;
+
                 // Only update minObjectSize - don't touch motion sensitivity settings
                 sentryConfig.setMinObjectSize(minObjSize);
                 configChanged = true;
@@ -2018,7 +1949,7 @@ public class SurveillanceApiHandler {
                 }
                 
                 CameraDaemon.log(String.format("Distance set: %s (minObjectSize=%.0f%%)",
-                    distanceLabel, minObjSize * 100));
+                    distance.label, minObjSize * 100));
             } else {
                 CameraDaemon.log("No distance field in request - using existing config");
             }
