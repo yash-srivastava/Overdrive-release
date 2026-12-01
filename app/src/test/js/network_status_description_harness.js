@@ -16,7 +16,9 @@ async function main() {
     const toggle = { checked: false };
     const warning = { style: { display: 'none' } };
     const cap = { value: '', addEventListener: (name, handler) => { cap.edit = handler; } };
-    const elements = { hsStateDesc: desc, hsStateBadge: badge, hsEnabled: toggle, hsWarn: warning, hsCap: cap };
+    const proxyDesc = { textContent: '' };
+    const elements = { hsStateDesc: desc, hsStateBadge: badge, hsEnabled: toggle, hsWarn: warning, hsCap: cap,
+        hsProxyClientsDesc: proxyDesc };
     const context = vm.createContext({
         BYD: { i18n: { t: key => key === 'network.enable_desc' && translated ? translated : key } },
         performance: { now: () => 1000 },
@@ -66,6 +68,14 @@ async function main() {
     translated = '';
     await check({ enabled: true }, 'On', fallback, 'missing translation uses English fallback');
 
+    await check({ enabled: true, gateway: '192.168.43.1', relayPort: 8123 }, 'On', fallback, 'gateway available');
+    assert.match(proxyDesc.textContent, /192\.168\.43\.1/);
+    assert.match(proxyDesc.textContent, /8123/);
+    await check({ enabled: false }, 'Off', fallback, 'gateway gone');
+    assert.doesNotMatch(proxyDesc.textContent, /192\.168\.43\.1|8123/);
+    assert.match(proxyDesc.textContent, /hostname and port/);
+    await check({ enabled: true, gateway: '192.168.50.1' }, 'On', fallback, 'gateway changed');
+    assert.match(proxyDesc.textContent, /192\.168\.50\.1/);
     const actions = [];
     page.post = path => actions.push(path);
     page.saveSettings = body => actions.push(body.warnAck);

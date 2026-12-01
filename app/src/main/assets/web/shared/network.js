@@ -132,12 +132,14 @@ const NetworkPage = {
             }
 
             const pcd = document.getElementById('hsProxyClientsDesc');
-            if (pcd && s.gateway) {
+            if (pcd) {
                 // Advertise the cellular-bound relay port, not the outbound tunnel
                 // proxy: the relay is the only endpoint that reaches the internet.
-                pcd.textContent = this.t('network.proxy_clients_desc_fmt',
+                pcd.textContent = s.gateway ? this.t('network.proxy_clients_desc_fmt',
                     'This vehicle can\'t route connected devices to the internet on its own, so set a proxy on each device instead: in its Wi-Fi settings choose Manual proxy, host {gw}, port {port}. Browsers then work over the car\'s mobile data. The device will still show "no internet" and keep its own data icon, because that check ignores proxies.')
-                    .replace('{gw}', s.gateway).replace('{port}', s.relayPort || 8121);
+                    .replace('{gw}', s.gateway).replace('{port}', s.relayPort || 8121)
+                    : this.t('network.proxy_clients_desc_static',
+                        `Connecting to the hotspot is not enough — this vehicle can\'t route devices to the internet on its own, so each device must be pointed at the car\'s proxy. On the device, after joining this hotspot: 1) open its Wi-Fi settings and edit this network, 2) set Proxy to Manual, 3) enter the hostname and port shown here, 4) save, then browse. The device keeps showing "no internet" and its own mobile-data icon even when this is working — that check ignores proxies.`);
             }
 
             this.text('hsRx', this.fmtBytes(s.rxBytes || 0));
