@@ -1066,6 +1066,12 @@ public class AuthManager {
                 return JwtValidation.failure("Invalid signature");
             }
 
+            // Only browser/app session tokens are sessions. The same secret also signs thumb
+            // tokens (typ THM) and Shortcut tokens (typ SCT, #1483); neither may act as a session.
+            if (!isSessionTokenType(ShortcutTokenCodec.typOf(jwt))) {
+                return JwtValidation.failure("Invalid token type");
+            }
+
             String payloadJson = new String(base64UrlDecode(parts[1]), StandardCharsets.UTF_8);
             JSONObject payload = new JSONObject(payloadJson);
 
@@ -1090,6 +1096,51 @@ public class AuthManager {
         } catch (Exception e) {
             return JwtValidation.failure("Token validation error: " + e.getMessage());
         }
+    }
+
+    /** Session tokens carry {@code typ "JWT"} (jwtFor); every other type is refused as a session. */
+    static boolean isSessionTokenType(String typ) {
+        return "JWT".equals(typ);
+    }
+
+    /**
+     * A new Shortcut token (#1483) for remote climate, valid for a year until revoked, or null when
+     * it can't be tracked (daemon side only; the store is full or can't be saved): fail closed.
+     */
+    public static String generateShortcutToken(String label) {
+        AuthState state = getState();
+        if (state == null || !daemonSide()) return null;
+        long now = System.currentTimeMillis() / 1000;
+        long exp = now + ShortcutTokenCodec.LIFETIME_SEC;
+        try {
+            String jti = ShortcutTokens.register(label, ShortcutTokenCodec.SCOPE_CLIMATE, now, exp,
+                    state.deviceSecret);
+            if (jti == null) return null;
+            return ShortcutTokenCodec.mint(state.deviceId, state.deviceSecret, jti,
+                    ShortcutTokenCodec.SCOPE_CLIMATE, now, exp);
+        } catch (Throwable t) {
+            log("Shortcut token unavailable: " + t.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    /** Whether {@code token} is a live, unrevoked Shortcut token for {@code scope}. Never logs it. */
+    public static boolean validateShortcutToken(String token, String scope) {
+        if (token == null || scope == null || !daemonSide()) return false;
+        AuthState state = getState();
+        if (state == null) return false;
+        long now = System.currentTimeMillis() / 1000;
+        ShortcutTokenCodec.Claims claims =
+                ShortcutTokenCodec.verify(token, state.deviceId, state.deviceSecret, now);
+        return claims != null && scope.equals(claims.scope)
+                && ShortcutTokens.isActive(claims.jti, scope, state.deviceSecret, now);
+    }
+
+    /** Live Shortcut tokens (never the token values). */
+    public static org.json.JSONArray listShortcutTokens() {
+        AuthState state = getState();
+        return state == null ? new org.json.JSONArray()
+                : ShortcutTokens.list(state.deviceSecret, System.currentTimeMillis() / 1000);
     }
 
     /** The sign-in id of a valid token, or null (untracked token, or not valid). */

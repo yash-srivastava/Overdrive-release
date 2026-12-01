@@ -8170,5 +8170,31 @@
     "too_many_phones": "You've added the most phones allowed. Remove one first.",
     "unknown_phone": "That phone isn't added anymore.",
     "link_checking": "Checking the secure link. Try again in a few seconds."
+  },
+  "shortcuts": {
+    "title": "Shortcut tokens",
+    "subtitle": "A token lets an iPhone Shortcut start your car's climate in one tap, without signing in. It works only for starting and stopping the climate.",
+    "warning": "Anyone with this token can start your car's climate. Revoke it if your phone is lost. If the Face ID / fingerprint lock is on for switching the car on, a Shortcut can't answer it, so climate start from a Shortcut is refused while that lock is on.",
+    "create": "Create token",
+    "shown_once": "Copy it now: the token is shown only once.",
+    "copy": "Copy token",
+    "done": "Done",
+    "recipe_title": "Set up the iPhone Shortcut",
+    "step1": "In Shortcuts, create a new shortcut and add the action \"Get Contents of URL\".",
+    "step2": "URL:",
+    "step3": "Tap Show More. Method: POST. Add a header with the line below (Key: Authorization, Value: Bearer + token).",
+    "step4": "Request Body: JSON, with these fields (temp 17-31 °C, durationMinutes 10/15/20/25/30, driverHeat keep/off/low/high):",
+    "step5": "Optionally add \"Show Result\", then add the shortcut to your Home Screen.",
+    "empty": "No Shortcut tokens.",
+    "load_failed": "Couldn't load the tokens.",
+    "default_label": "iPhone Shortcut",
+    "last_used": "Last used {date}",
+    "expires": "Expires {date}",
+    "never": "never",
+    "revoke": "Revoke",
+    "revoked": "Token revoked",
+    "revoke_failed": "Couldn't revoke the token.",
+    "create_failed": "Couldn't create the token.",
+    "copied": "Copied"
   }
 }
