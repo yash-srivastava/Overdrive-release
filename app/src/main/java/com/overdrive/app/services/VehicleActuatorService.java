@@ -554,6 +554,14 @@ public class VehicleActuatorService extends Service {
             return result;
         }
 
+        if (VehicleActuatorBridge.DILINK5_POSITION_PROBE.equals(operation)) {
+            requireDiLink5ModeCurrent(request);
+            result.putBoolean("success", true);
+            result.putString("json",
+                    BodyworkSeatProbe.probeDiLink5Adapters(getApplicationContext()).toString());
+            return result;
+        }
+
         if (VehicleActuatorBridge.DILINK5_POSITION_APPLY.equals(operation)) {
             Object value = request.getSerializableExtra(
                     VehicleActuatorBridge.DILINK5_POSITION_OVERRIDES);
