@@ -16,7 +16,7 @@ public class WebSettingsToggleReliabilityContractTest {
 
     @Test
     public void immediateSavePagesLockUntilHydratedAndSerializeWrites() throws IOException {
-        assertPageLock("recording.html", "recording.js?v=codecavailability5");
+        assertPageLock("recording.html", "recording.js?v=codecavailability5-cdrstorage1");
         assertPageLock("road-sense.html", "road-sense.js?v=bsux3");
         assertPageLock("trips.html", "trips.js?v=routebatch1-calendar1-ratesave2");
         assertPageLock("abrp.html", "abrp.js?v=toggle3");
@@ -33,39 +33,13 @@ public class WebSettingsToggleReliabilityContractTest {
 
         String recording = read("app/src/main/assets/web/shared/recording.js");
         assertOrdered(recording);
-        assertTrue(recording.contains("_cdrWritesPending"));
-        assertTrue(recording.contains("_cdrDirty"));
-        assertTrue(recording.contains("writeVersion !== this._cdrWriteVersion"));
         assertTrue(recording.contains("_enqueueWrite(() => this._saveSettingsNow())"));
         assertTrue(recording.contains("_postTelemetry(body)"));
         assertTrue(recording.contains("_layoutWritePending"));
         assertTrue(recording.contains("_layoutWriteVersion"));
         assertTrue(recording.contains("_audioWriteVersion"));
         assertTrue(recording.contains("_geocodingWriteVersion"));
-        assertTrue(recording.contains("_cdrReady"));
-        assertTrue(recording.contains("_cdrCleanupPending"));
-        assertTrue(recording.contains("Object.keys(this._cdrDirty).length > 0"));
-        assertTrue(recording.contains("if (!saved) this._cdrReady = false;"));
-        assertTrue(recording.contains("if (data.cleanupEnabled != null)"));
-        assertTrue(recording.contains("!this._hydrated || !this._cdrReady"));
-        assertTrue(recording.contains(
-                "!this._cdrReady || !this.cdrConfig.enabled"));
-        assertTrue(recording.contains(
-                "typeof data.protectedHours === 'number'"));
-        assertTrue(recording.contains(
-                "typeof data.minFilesKeep === 'number'"));
-        assertTrue(!recording.contains("data.protectedHours || 24"));
-        assertTrue(!recording.contains("data.minFilesKeep || 10"));
         assertTrue(recording.contains("data.success !== true"));
-        // The OEM dashcam (DVR) reserve controls live on the Storage page.
-        String storageHtml = read("app/src/main/assets/web/local/storage.html");
-        assertTrue(storageHtml.contains("id=\"cdrCleanupEnabled\" disabled"));
-        assertTrue(storageHtml.contains("id=\"cdrReservedSlider\" disabled"));
-        assertTrue(storageHtml.contains("id=\"cdrProtectedSlider\" disabled"));
-        assertTrue(storageHtml.contains("id=\"cdrMinKeepSlider\" disabled"));
-        assertTrue(storageHtml.contains(
-                "id=\"cdrMinKeepSlider\" disabled min=\"0\" max=\"100\""));
-        assertTrue(storageHtml.contains("id=\"cdrCleanupNow\" disabled"));
 
         String roadSense = read("app/src/main/assets/web/shared/road-sense.js");
         assertOrdered(roadSense);
@@ -129,11 +103,55 @@ public class WebSettingsToggleReliabilityContractTest {
     }
 
     @Test
-    public void slowCdrStatusDoesNotHoldRecordingOrTripsHydration() throws IOException {
-        assertCdrLoadsAfterHydration(
-                read("app/src/main/assets/web/shared/recording.js"),
-                "async reloadConfig()",
-                "this.updateCdrCleanupVisibility();");
+    public void factoryDashcamCleanupBelongsToStorageNotRecording() throws IOException {
+        String recordingHtml = read("app/src/main/assets/web/local/recording.html");
+        String recording = read("app/src/main/assets/web/shared/recording.js");
+        assertTrue(!recordingHtml.contains("id=\"cdrCleanupCard\""));
+        assertTrue(!recording.contains("/api/storage/external"));
+        assertTrue(!recording.contains("_cdrReady"));
+        assertTrue(!recording.contains("loadCdrConfig"));
+
+        String storageHtml = read("app/src/main/assets/web/local/storage.html");
+        String storage = read("app/src/main/assets/web/shared/storage.js");
+        assertTrue(storageHtml.contains("id=\"cdrCleanupCard\""));
+        assertTrue(storageHtml.contains("id=\"cdrCleanupEnabled\" disabled onchange=\"StoragePage.toggleCdrCleanup()\""));
+        assertTrue(storageHtml.contains("id=\"cdrReservedSlider\" disabled"));
+        assertTrue(storageHtml.contains("id=\"cdrProtectedSlider\" disabled"));
+        assertTrue(storageHtml.contains("id=\"cdrMinKeepSlider\" disabled min=\"0\" max=\"100\""));
+        assertTrue(storageHtml.contains("id=\"cdrCleanupNow\" disabled"));
+        assertTrue(storageHtml.contains("onclick=\"StoragePage.triggerCdrCleanup()\""));
+        assertOrdered(storage);
+        assertTrue(storage.contains("_cdrWritesPending"));
+        assertTrue(storage.contains("_cdrDirty"));
+        assertTrue(storage.contains("writeVersion !== this._cdrWriteVersion"));
+        assertTrue(storage.contains("writeVersion === this._cdrWriteVersion"));
+        assertTrue(storage.contains("_cdrReady"));
+        assertTrue(storage.contains("_cdrCleanupPending"));
+        assertTrue(storage.contains("Object.keys(this._cdrDirty).length > 0"));
+        assertTrue(storage.contains("if (!saved) this._cdrReady = false;"));
+        assertTrue(storage.contains("if (data.cleanupEnabled != null)"));
+        assertTrue(storage.contains("!this._hydrated || !this._cdrReady"));
+        assertTrue(storage.contains("!this._cdrReady || !this.cdrConfig.enabled"));
+        assertTrue(storage.contains("typeof data.protectedHours === 'number'"));
+        assertTrue(storage.contains("typeof data.minFilesKeep === 'number'"));
+        assertTrue(!storage.contains("data.protectedHours || 24"));
+        assertTrue(!storage.contains("data.minFilesKeep || 10"));
+        assertTrue(storage.contains("data.success !== true"));
+        assertTrue(storage.contains("if (!await this._confirmCdrCleanup()) return;"));
+        assertTrue(storage.contains("if (this._hydrated) return this.loadCdrConfig();"));
+    }
+
+    @Test
+    public void slowCdrStatusDoesNotHoldStorageOrTripsHydration() throws IOException {
+        String storage = read("app/src/main/assets/web/shared/storage.js");
+        int start = storage.indexOf("async init() {");
+        int end = storage.indexOf("_startPolling() {", start);
+        assertTrue(start >= 0 && end > start);
+        String init = storage.substring(start, end);
+        int hydrated = init.indexOf("this._hydrated = true;");
+        int cdrLoad = init.indexOf("if (this._cdrVisible()) this.loadCdrConfig();");
+        assertTrue(hydrated >= 0 && cdrLoad > hydrated);
+        assertTrue(!init.contains("await this.loadCdrConfig("));
         assertCdrLoadsAfterHydration(
                 read("app/src/main/assets/web/shared/trips.js"),
                 "_startStorageRefresh()",
