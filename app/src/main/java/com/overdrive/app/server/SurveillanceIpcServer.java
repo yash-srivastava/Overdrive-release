@@ -135,6 +135,85 @@ public class SurveillanceIpcServer implements Runnable {
         }
     }
 
+    private static final java.util.concurrent.atomic.AtomicReference<Boolean> pendingDi5AccSync =
+            new java.util.concurrent.atomic.AtomicReference<>();
+    private static final java.util.concurrent.atomic.AtomicBoolean di5AccSyncScheduled =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    private static final java.util.concurrent.ExecutorService di5AccSyncExecutor =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "DiLink5AccSync");
+                t.setDaemon(true);
+                return t;
+            });
+
+    /**
+     * Push the daemon's authoritative ACC state to the app-process DiLink 5 producer.
+     *
+     * <p>Some DiLink 5 firmwares do not deliver {@code com.byd.action.ACC_ON/ACC_OFF} broadcasts
+     * to the app process, and the app UID cannot run {@code dumpsys car_service} to probe ACC on
+     * its own — leaving {@code appAcc} permanently stuck at its cold {@code true} default. Coalesces
+     * rapid flips so only the latest state is dispatched, and skips waking the app on {@code ACC
+     * OFF} in Vehicle-ON-only parked-shutdown mode.
+     */
+    public static void notifyDiLink5ProducerAccState(boolean accOn) {
+        if (!com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+            return;
+        }
+        if (!accOn && com.overdrive.app.config.UnifiedConfigManager
+                .isParkedSentryHoldSuppressedSnapshot()) {
+            return;
+        }
+        pendingDi5AccSync.set(accOn);
+        if (di5AccSyncScheduled.compareAndSet(false, true)) {
+            di5AccSyncExecutor.execute(SurveillanceIpcServer::drainDiLink5AccSync);
+        }
+    }
+
+    private static void drainDiLink5AccSync() {
+        try {
+            Boolean target;
+            while ((target = pendingDi5AccSync.getAndSet(null)) != null) {
+                if (!com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+                    return;
+                }
+                if (!target && com.overdrive.app.config.UnifiedConfigManager
+                        .isParkedSentryHoldSuppressedSnapshot()) {
+                    continue;
+                }
+                Process proc = null;
+                try {
+                    proc = new ProcessBuilder(
+                            "am",
+                            "start-foreground-service",
+                            "-a",
+                            com.overdrive.app.services.DaemonKeepaliveService
+                                    .ACTION_DI5_ACC_SYNC,
+                            "-n",
+                            "com.overdrive.app/.services.DaemonKeepaliveService",
+                            "--ez",
+                            com.overdrive.app.services.DaemonKeepaliveService
+                                    .EXTRA_ACC_ON,
+                            Boolean.toString(target))
+                            .start();
+                    proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (Exception e) {
+                    logger.warn("Could not notify app DI5 ACC state (" + target + "): "
+                            + e.getMessage());
+                } finally {
+                    if (proc != null && proc.isAlive()) {
+                        proc.destroyForcibly();
+                    }
+                }
+            }
+        } finally {
+            di5AccSyncScheduled.set(false);
+            if (pendingDi5AccSync.get() != null
+                    && di5AccSyncScheduled.compareAndSet(false, true)) {
+                di5AccSyncExecutor.execute(SurveillanceIpcServer::drainDiLink5AccSync);
+            }
+        }
+    }
+
     private static boolean isDiLink5Mode(String mode) {
         return "dilink5".equalsIgnoreCase(mode);
     }
@@ -391,6 +470,12 @@ public class SurveillanceIpcServer implements Runnable {
                     if (!diLink5Authenticated) return null;
                     response.put("success", true);
                     response.put("session", DILINK5_INGRESS_SESSION);
+                    boolean accAuthoritative =
+                            com.overdrive.app.monitor.AccMonitor.isAccStateAuthoritative();
+                    response.put("accAuthoritative", accAuthoritative);
+                    if (accAuthoritative) {
+                        response.put("accOn", com.overdrive.app.monitor.AccMonitor.isAccOn());
+                    }
                     return response;
 
                 case "DILINK5_TELEMETRY": {

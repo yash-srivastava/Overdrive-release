@@ -8469,6 +8469,8 @@ public class CameraDaemon {
             // protected by a monitor held across external IPC; a newer generation
             // can run immediately, and the post-call currency check re-drives it.
             com.overdrive.app.monitor.AccMonitor.setAccState(!accIsOff);
+            com.overdrive.app.server.SurveillanceIpcServer
+                    .notifyDiLink5ProducerAccState(!accIsOff);
             if (!accIsOff) {
                 try {
                     com.overdrive.app.launcher.ClusterAppDensity.recoverWhenAccOn();

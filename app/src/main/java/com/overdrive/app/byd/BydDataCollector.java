@@ -615,6 +615,9 @@ public class BydDataCollector {
                     && com.overdrive.app.byd.dilink5.Dilink5SdkInjector.ensure(appContext)) {
                 Boolean accOn =
                         com.overdrive.app.monitor.AccMonitor.probeDiLink5AccOn(appContext);
+                if (accOn == null) {
+                    accOn = lastAuthoritativeDiLink5AccOn;
+                }
                 collector.setAccState(accOn == null || accOn);
                 collector.init(appContext);
                 boolean retryStartup = collector.availableDevices.isEmpty()
@@ -643,13 +646,45 @@ public class BydDataCollector {
         logger.warn("DI5 telemetry SDK unavailable in app process");
     }
 
+    private static volatile Boolean lastAuthoritativeDiLink5AccOn;
+
     public static void updateDiLink5ProducerAccState(boolean accOn) {
         if (isDiLink5ProducerProcess() && instance != null) {
             instance.setAccState(accOn);
         }
     }
 
+    /**
+     * Apply an authoritative ACC state pushed by the daemon (via {@code DILINK5_HELLO} or
+     * {@code DaemonKeepaliveService.ACTION_DI5_ACC_SYNC}). Also caches the state so a producer
+     * still starting up can use it when the app-process ACC probe returns {@code null}.
+     */
+    public static void syncDiLink5ProducerAuthoritativeAccState(boolean accOn) {
+        lastAuthoritativeDiLink5AccOn = accOn;
+        if (isDiLink5ProducerProcess() && instance != null) {
+            instance.applyAuthoritativeDiLink5ProducerAccState(accOn);
+        }
+    }
+
+    private synchronized void applyAuthoritativeDiLink5ProducerAccState(boolean accOn) {
+        if (!isDiLink5ProducerActive()) return;
+        boolean wasOn = this.accIsOn;
+        setAccState(accOn);
+        if (accOn && wasOn && context != null) {
+            // Producer started while the app-process ACC probe was unknown (defaulted accIsOn=true
+            // without triggering onProducerStarted). Offer the idempotent per-cycle startup pass
+            // now that the daemon has confirmed ACC ON.
+            com.overdrive.app.byd.assist.DiLink5AssistOffApplier
+                    .onProducerStarted(context);
+            if (com.overdrive.app.byd.assist.D50fDmsOffApplier.isD50fPlatform()) {
+                com.overdrive.app.byd.assist.D50fDmsOffApplier
+                        .onProducerStarted(context);
+            }
+        }
+    }
+
     public static void stopDiLink5Producer() {
+        lastAuthoritativeDiLink5AccOn = null;
         if (instance != null && instance.diLink5ProducerActive
                 && isMainAppProcess()) {
             instance.stop();

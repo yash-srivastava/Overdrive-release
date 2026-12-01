@@ -61,6 +61,13 @@ class DaemonKeepaliveService : Service() {
         const val ACTION_VEHICLE_MODE_SYNC =
             "com.overdrive.app.action.VEHICLE_MODE_SYNC"
         const val EXTRA_ACTIVE_MODE = "active_mode"
+        const val ACTION_DI5_ACC_SYNC =
+            "com.overdrive.app.action.DI5_ACC_SYNC"
+        const val EXTRA_ACC_ON = "acc_on"
+        private val di5AccSyncExecutor =
+            java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+                Thread(runnable, "Di5KeepaliveAccSync").apply { isDaemon = true }
+            }
         private const val SUMMARY_NOTIFICATION_ID = 19875
         private const val SUMMARY_CHANNEL_ID = "overdrive_status_summary"
         private const val VEHICLE_MODE_SYNC_MAX_ATTEMPTS = 3
@@ -299,6 +306,16 @@ class DaemonKeepaliveService : Service() {
                     )
                 Log.w(TAG, "Ignoring DiLink 5 AVM request while platform is disabled")
             }
+            return START_STICKY
+        }
+
+        if (intent?.action == ACTION_DI5_ACC_SYNC && intent.hasExtra(EXTRA_ACC_ON)) {
+            val accOn = intent.getBooleanExtra(EXTRA_ACC_ON, false)
+            di5AccSyncExecutor.execute {
+                com.overdrive.app.byd.BydDataCollector
+                    .syncDiLink5ProducerAuthoritativeAccState(accOn)
+            }
+            syncVehicleTelemetry()
             return START_STICKY
         }
 
