@@ -3564,182 +3564,103 @@ BYD.automations = {
         return d.innerHTML;
     },
 
-    // Installed-app dropdown, populated live from GET /api/apps/list. The value
-    // stored is the package name; the label shown is the app's display name.
-    // Unlike enum, options are NOT in the schema (apps differ per device).
+    // All live pickers share the same placeholder, missing-value preservation and
+    // validation lifecycle. Loaders keep their own caching and endpoint policies.
+    createAsyncPicker(data, defaultValue, eventListener, config) {
+        const selector = document.createElement('select');
+        selector.classList.add('input', 'enum', config.cssClass);
+        const appendOption = (parent, value, label) => {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = label;
+            parent.append(option);
+        };
+        const placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = data.label;
+        placeholder.disabled = true;
+        placeholder.selected = true;
+        placeholder.hidden = true;
+        selector.append(placeholder);
+
+        const changeEvent = () => {
+            const ok = !!selector.value;
+            selector.classList.toggle('invalid', !ok);
+            if (ok && eventListener) eventListener(selector, selector.value);
+        };
+        const sync = () => {
+            changeEvent();
+            // The form may have checked validity before the async options arrived.
+            this._syncSaveDisabled();
+        };
+        selector.addEventListener('change', changeEvent);
+
+        config.load().then(items => {
+            while (selector.options.length > 1) selector.remove(1);
+            const add = (parent, item) => appendOption(parent, config.value(item), config.label(item));
+            if (config.render) {
+                config.render(selector, items, add);
+            } else {
+                items.forEach(item => add(selector, item));
+            }
+            // Retain deleted/uninstalled targets instead of silently losing the binding.
+            if (defaultValue && !items.some(item => config.value(item) === defaultValue)) {
+                const label = config.missingLabel ? config.missingLabel(defaultValue) : defaultValue + ' (missing)';
+                appendOption(selector, defaultValue, label);
+            }
+            if (defaultValue) selector.value = defaultValue;
+            sync();
+        }).catch(sync);
+        changeEvent();
+        return selector;
+    },
+
+    // Installed apps store the package name, not the display label.
     createAppInput(data, defaultValue, eventListener) {
-        const selector = document.createElement('select');
-        selector.classList.add('input', 'enum', 'app');
-        const placeholder = document.createElement('option');
-        placeholder.value = '';
-        placeholder.textContent = data.label;
-        placeholder.disabled = true;
-        placeholder.selected = true;
-        placeholder.hidden = true;
-        selector.append(placeholder);
-
-        const fill = (apps) => {
-            // Drop any previously-added app options (keep the placeholder at index 0).
-            while (selector.options.length > 1) selector.remove(1);
-            for (const app of apps) {
-                const opt = document.createElement('option');
-                opt.value = app.package;
-                opt.textContent = app.label || app.package;
-                selector.append(opt);
-            }
-            // If the stored package isn't in the list (uninstalled since), add it so
-            // the binding still shows what it points at rather than silently blanking.
-            if (defaultValue && !apps.some(a => a.package === defaultValue)) {
-                const opt = document.createElement('option');
-                opt.value = defaultValue;
-                opt.textContent = defaultValue;
-                selector.append(opt);
-            }
-            if (defaultValue) selector.value = defaultValue;
-            changeEvent();
-            // The list resolves asynchronously — AFTER showForm() already ran
-            // _syncSaveDisabled() while this field was still the placeholder-only
-            // (invalid) state. Re-sync now that a valid default may have cleared
-            // .invalid, or Save stays stuck disabled (pointer-events:none) until
-            // the user touches another field.
-            this._syncSaveDisabled();
-        };
-
-        const changeEvent = () => {
-            const ok = !!selector.value;
-            selector.classList.toggle('invalid', !ok);
-            if (ok && eventListener) eventListener(selector, selector.value);
-        };
-        selector.addEventListener('change', changeEvent);
-
-        // Async-load the app list once; reuse the cache on subsequent renders.
-        this.loadAppList().then(fill).catch(() => { changeEvent(); this._syncSaveDisabled(); });
-        changeEvent();
-        return selector;
+        return this.createAsyncPicker(data, defaultValue, eventListener, {
+            cssClass: 'app', load: () => this.loadAppList(),
+            value: app => app.package, label: app => app.label || app.package,
+            missingLabel: value => value
+        });
     },
 
-    // Saved seat/mirror position dropdown, populated live from GET /api/positions. The
-    // value stored is the position ID, never its name: a captured position's name is
-    // rebuilt from the car on every capture, so a name-keyed binding would silently stop
-    // matching after a rename in the car. Options are NOT in the schema (positions are
-    // created and deleted at runtime, and captured ones differ per signed-in DiLink
-    // profile). Mirrors createAppInput, with optgroups because the list mixes the user's
-    // own positions with the car's slots for one or more profiles.
+    // Seat/mirror positions store the stable id, grouped by ownership/profile.
     createSeatPositionInput(data, defaultValue, eventListener) {
-        const selector = document.createElement('select');
-        selector.classList.add('input', 'enum', 'seat-position');
-        const placeholder = document.createElement('option');
-        placeholder.value = '';
-        placeholder.textContent = data.label;
-        placeholder.disabled = true;
-        placeholder.selected = true;
-        placeholder.hidden = true;
-        selector.append(placeholder);
-
-        const fill = (positions) => {
-            while (selector.options.length > 1) selector.remove(1);
-
-            const add = (parent, p) => {
-                const opt = document.createElement('option');
-                opt.value = p.id;
-                opt.textContent = p.name || p.id;
-                parent.append(opt);
-            };
-            const group = (label) => {
-                const g = document.createElement('optgroup');
-                g.label = label;
-                selector.append(g);
-                return g;
-            };
-
-            const mine = positions.filter(p => p.source === 'user');
-            if (mine.length) {
-                const g = group(BYD.i18n.t('automation.positions_mine'));
-                mine.forEach(p => add(g, p));
+        return this.createAsyncPicker(data, defaultValue, eventListener, {
+            cssClass: 'seat-position', load: () => this.loadPositionList(),
+            value: p => p.id, label: p => p.name || p.id,
+            missingLabel: value => value + ' (' + BYD.i18n.t('automation.position_missing') + ')',
+            render: (selector, positions, add) => {
+                const group = label => {
+                    const g = document.createElement('optgroup');
+                    g.label = label;
+                    selector.append(g);
+                    return g;
+                };
+                const mine = positions.filter(p => p.source === 'user');
+                if (mine.length) {
+                    const g = group(BYD.i18n.t('automation.positions_mine'));
+                    mine.forEach(p => add(g, p));
+                }
+                // Preserve profile order and keep captured slots separate from user positions.
+                const profiles = [];
+                positions.forEach(p => {
+                    if (p.source === 'captured' && profiles.indexOf(p.profile) === -1) profiles.push(p.profile);
+                });
+                profiles.forEach(prof => {
+                    const g = group(BYD.i18n.t('automation.positions_from_car') + ' — ' + prof);
+                    positions.filter(p => p.source === 'captured' && p.profile === prof).forEach(p => add(g, p));
+                });
             }
-            // Captured positions are per-profile, so group by profile — the same slot
-            // number means different geometry for a different signed-in account.
-            const profiles = [];
-            positions.forEach(p => {
-                if (p.source === 'captured' && profiles.indexOf(p.profile) === -1) profiles.push(p.profile);
-            });
-            profiles.forEach(prof => {
-                const g = group(BYD.i18n.t('automation.positions_from_car') + ' — ' + prof);
-                positions.filter(p => p.source === 'captured' && p.profile === prof).forEach(p => add(g, p));
-            });
-
-            // If the stored id isn't in the list (deleted since), add it so the binding
-            // shows what it points at rather than silently blanking — same as apps.
-            if (defaultValue && !positions.some(p => p.id === defaultValue)) {
-                const opt = document.createElement('option');
-                opt.value = defaultValue;
-                opt.textContent = defaultValue + ' (' + BYD.i18n.t('automation.position_missing') + ')';
-                selector.append(opt);
-            }
-            if (defaultValue) selector.value = defaultValue;
-            changeEvent();
-            // Same reason as createAppInput: the list resolves after showForm() already
-            // ran _syncSaveDisabled() against the placeholder-only state.
-            this._syncSaveDisabled();
-        };
-
-        const changeEvent = () => {
-            const ok = !!selector.value;
-            selector.classList.toggle('invalid', !ok);
-            if (ok && eventListener) eventListener(selector, selector.value);
-        };
-        selector.addEventListener('change', changeEvent);
-
-        this.loadPositionList().then(fill).catch(() => { changeEvent(); this._syncSaveDisabled(); });
-        changeEvent();
-        return selector;
+        });
     },
 
-    // Uploaded-sound dropdown, populated live from GET /api/audio/library. The value
-    // stored is the sound's filename; options are NOT in the schema (they differ per
-    // device and change as the user uploads/deletes). Mirrors createAppInput.
+    // Uploaded sounds store the filename.
     createAudioInput(data, defaultValue, eventListener) {
-        const selector = document.createElement('select');
-        selector.classList.add('input', 'enum', 'audio');
-        const placeholder = document.createElement('option');
-        placeholder.value = '';
-        placeholder.textContent = data.label;
-        placeholder.disabled = true;
-        placeholder.selected = true;
-        placeholder.hidden = true;
-        selector.append(placeholder);
-
-        const fill = (sounds) => {
-            while (selector.options.length > 1) selector.remove(1);
-            for (const s of sounds) {
-                const opt = document.createElement('option');
-                opt.value = s.name;
-                opt.textContent = s.name;
-                selector.append(opt);
-            }
-            // If the stored sound was deleted since, keep showing it so the binding
-            // reveals what it points at rather than silently blanking.
-            if (defaultValue && !sounds.some(s => s.name === defaultValue)) {
-                const opt = document.createElement('option');
-                opt.value = defaultValue;
-                opt.textContent = defaultValue + ' (missing)';
-                selector.append(opt);
-            }
-            if (defaultValue) selector.value = defaultValue;
-            changeEvent();
-            this._syncSaveDisabled();
-        };
-
-        const changeEvent = () => {
-            const ok = !!selector.value;
-            selector.classList.toggle('invalid', !ok);
-            if (ok && eventListener) eventListener(selector, selector.value);
-        };
-        selector.addEventListener('change', changeEvent);
-
-        this.loadAudioList().then(fill).catch(() => { changeEvent(); this._syncSaveDisabled(); });
-        changeEvent();
-        return selector;
+        return this.createAsyncPicker(data, defaultValue, eventListener, {
+            cssClass: 'audio', load: () => this.loadAudioList(),
+            value: s => s.name, label: s => s.name
+        });
     },
 
     // Fetch (fresh each render — no cache, since the user may have just uploaded a
@@ -3751,48 +3672,12 @@ BYD.automations = {
             .catch(() => []);
     },
 
-    // Live-populated action-group dropdown (mirrors createAudioInput): the stored value
-    // is the group id; the label shows the group name. Fetched fresh each render since
-    // the user may have just created a group. A stored id that no longer resolves is
-    // still shown (marked missing) so the binding reveals what it points at.
+    // Action groups store the group id, not its name.
     createActionGroupInput(data, defaultValue, eventListener) {
-        const selector = document.createElement('select');
-        selector.classList.add('input', 'enum', 'action-group');
-        const placeholder = document.createElement('option');
-        placeholder.value = '';
-        placeholder.textContent = data.label;
-        placeholder.disabled = true;
-        placeholder.selected = true;
-        placeholder.hidden = true;
-        selector.append(placeholder);
-
-        const fill = (groups) => {
-            while (selector.options.length > 1) selector.remove(1);
-            for (const g of groups) {
-                const opt = document.createElement('option');
-                opt.value = g.id;
-                opt.textContent = g.name;
-                selector.append(opt);
-            }
-            if (defaultValue && !groups.some(g => g.id === defaultValue)) {
-                const opt = document.createElement('option');
-                opt.value = defaultValue;
-                opt.textContent = defaultValue + ' (missing)';
-                selector.append(opt);
-            }
-            if (defaultValue) selector.value = defaultValue;
-            changeEvent();
-            this._syncSaveDisabled();
-        };
-        const changeEvent = () => {
-            const ok = !!selector.value;
-            selector.classList.toggle('invalid', !ok);
-            if (ok && eventListener) eventListener(selector, selector.value);
-        };
-        selector.addEventListener('change', changeEvent);
-        this.loadActionGroups().then(fill).catch(() => { changeEvent(); this._syncSaveDisabled(); });
-        changeEvent();
-        return selector;
+        return this.createAsyncPicker(data, defaultValue, eventListener, {
+            cssClass: 'action-group', load: () => this.loadActionGroups(),
+            value: g => g.id, label: g => g.name
+        });
     },
 
     // Fetch the saved action groups. Resolves to [{id, name}]. Fresh each render.
@@ -3803,47 +3688,12 @@ BYD.automations = {
             .catch(() => []);
     },
 
-    // Live-populated OTHER-automation picker for the "Control Automation" action. Value
-    // is the target automation's id; label is its name (or generated fallback). Excludes
-    // the automation currently being edited so a rule can't target itself in the picker.
+    // Control Automation stores the target id; the loader excludes the edited rule.
     createAutomationRefInput(data, defaultValue, eventListener) {
-        const selector = document.createElement('select');
-        selector.classList.add('input', 'enum', 'automation-ref');
-        const placeholder = document.createElement('option');
-        placeholder.value = '';
-        placeholder.textContent = data.label;
-        placeholder.disabled = true;
-        placeholder.selected = true;
-        placeholder.hidden = true;
-        selector.append(placeholder);
-
-        const fill = (autos) => {
-            while (selector.options.length > 1) selector.remove(1);
-            for (const a of autos) {
-                const opt = document.createElement('option');
-                opt.value = a.id;
-                opt.textContent = a.name;
-                selector.append(opt);
-            }
-            if (defaultValue && !autos.some(a => a.id === defaultValue)) {
-                const opt = document.createElement('option');
-                opt.value = defaultValue;
-                opt.textContent = defaultValue + ' (missing)';
-                selector.append(opt);
-            }
-            if (defaultValue) selector.value = defaultValue;
-            changeEvent();
-            this._syncSaveDisabled();
-        };
-        const changeEvent = () => {
-            const ok = !!selector.value;
-            selector.classList.toggle('invalid', !ok);
-            if (ok && eventListener) eventListener(selector, selector.value);
-        };
-        selector.addEventListener('change', changeEvent);
-        this.loadAutomationRefs().then(fill).catch(() => { changeEvent(); this._syncSaveDisabled(); });
-        changeEvent();
-        return selector;
+        return this.createAsyncPicker(data, defaultValue, eventListener, {
+            cssClass: 'automation-ref', load: () => this.loadAutomationRefs(),
+            value: a => a.id, label: a => a.name
+        });
     },
 
     // Fetch the [{id,name}] picker list, excluding the automation being edited.
