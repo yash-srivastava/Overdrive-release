@@ -1883,6 +1883,7 @@
     "voice_connect_timeout_attempts": "AI voice could not connect (no answer from the network route within {0} s, {1} attempts)",
     "voice_setup_timeout": "Realtime provider setup timed out",
     "voice_resume_failed": "Realtime provider could not resume",
+    "voice_provider_error_code": "Realtime provider returned an error (code {0})",
     "voice_setup_rejected": "Realtime provider rejected setup",
     "voice_setup_failed": "Could not configure realtime provider",
     "voice_provider_closed": "Realtime provider closed the session",
