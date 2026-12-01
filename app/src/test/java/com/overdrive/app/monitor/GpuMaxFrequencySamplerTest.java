@@ -40,4 +40,19 @@ public class GpuMaxFrequencySamplerTest {
         Files.delete(policy.toPath());
         assertEquals(-1L, sampler.readMaxRaw());
     }
+    @Test public void missingTableIsRetriedAfterBoundedMonotonicInterval() throws Exception {
+        File policy = new File(temp.getRoot(), "max_freq");
+        File table = new File(temp.getRoot(), "available_frequencies");
+        java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong();
+        GpuMaxFrequencySampler sampler = new GpuMaxFrequencySampler(
+                new File[]{policy}, new File[]{table}, now::get);
+        assertEquals(-1L, sampler.readMaxRaw());
+        write(table, "200000000 650000000\n");
+        now.set(java.util.concurrent.TimeUnit.SECONDS.toNanos(29));
+        assertEquals(-1L, sampler.readMaxRaw());
+        now.set(java.util.concurrent.TimeUnit.SECONDS.toNanos(30));
+        assertEquals(650000000L, sampler.readMaxRaw());
+        write(policy, "400000000\n");
+        assertEquals(400000000L, sampler.readMaxRaw());
+    }
 }

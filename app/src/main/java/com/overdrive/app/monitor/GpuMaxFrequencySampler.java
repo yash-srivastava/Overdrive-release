@@ -3,13 +3,18 @@ package com.overdrive.app.monitor;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 /** Live GPU limits first, cached static frequency table only as a fallback. */
 final class GpuMaxFrequencySampler {
     private final File[] policyPaths;
     private final File[] tablePaths;
-    // 0 = unresolved, -1 = unavailable, positive = table maximum (raw sysfs units).
+    private static final long TABLE_RETRY_NANOS = TimeUnit.SECONDS.toNanos(30);
+    private final LongSupplier nanoTime;
+    // 0 = unresolved, -1 = temporarily unavailable, positive = table maximum.
     private long cachedTableMax;
+    private long lastTableAttemptNanos;
 
     GpuMaxFrequencySampler() {
         this(new File[]{
@@ -25,8 +30,13 @@ final class GpuMaxFrequencySampler {
     }
 
     GpuMaxFrequencySampler(File[] policyPaths, File[] tablePaths) {
+        this(policyPaths, tablePaths, System::nanoTime);
+    }
+
+    GpuMaxFrequencySampler(File[] policyPaths, File[] tablePaths, LongSupplier nanoTime) {
         this.policyPaths = policyPaths;
         this.tablePaths = tablePaths;
+        this.nanoTime = nanoTime;
     }
 
     long readMaxRaw() {
@@ -39,7 +49,10 @@ final class GpuMaxFrequencySampler {
                 if (value > 0) return value;
             } catch (Exception ignored) {}
         }
-        if (cachedTableMax != 0) return cachedTableMax;
+        if (cachedTableMax > 0) return cachedTableMax;
+        long now = nanoTime.getAsLong();
+        if (cachedTableMax < 0 && now - lastTableAttemptNanos < TABLE_RETRY_NANOS) return -1;
+        lastTableAttemptNanos = now;
         for (File path : tablePaths) {
             try (BufferedReader reader = new BufferedReader(new FileReader(path))) {
                 String line = reader.readLine();
