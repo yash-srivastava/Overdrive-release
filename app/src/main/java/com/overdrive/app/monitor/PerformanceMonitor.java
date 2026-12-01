@@ -581,6 +581,7 @@ public class PerformanceMonitor {
     
     /** Parse the numeric kB value after a /proc/meminfo field label. */
     static long parseMemInfoValueKb(String line) {
+        if (line == null) return -1;
         int colon = line.indexOf(':');
         if (colon < 0) return -1;
         int index = colon + 1;
@@ -591,7 +592,9 @@ public class PerformanceMonitor {
         while (index < line.length() && line.charAt(index) >= '0' && line.charAt(index) <= '9') {
             index++;
         }
-        if (valueStart == index || !"kB".equals(line.substring(index).trim())) return -1;
+        if (valueStart == index || index == line.length()
+                || !Character.isWhitespace(line.charAt(index))
+                || !"kB".equals(line.substring(index).trim())) return -1;
         try {
             return Long.parseLong(line.substring(valueStart, index));
         } catch (NumberFormatException ignored) {

@@ -30,6 +30,9 @@ public class PerformanceMonitorSysfsDiscoveryTest {
         assertEquals(-1L, PerformanceMonitor.parseMemInfoValueKb("MemAvailable: 12oops"));
         assertEquals(-1L, PerformanceMonitor.parseMemInfoValueKb("MemAvailable: 9223372036854775808 kB"));
         assertEquals(-1L, PerformanceMonitor.parseMemInfoValueKb("MemAvailable: 123"));
+        assertEquals(-1L, PerformanceMonitor.parseMemInfoValueKb("MemAvailable: 123kB"));
+        assertEquals(-1L, PerformanceMonitor.parseMemInfoValueKb(null));
+        assertEquals(123L, PerformanceMonitor.parseMemInfoValueKb("MemAvailable: 123\tkB"));
     }
 
     @Test
