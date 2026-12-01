@@ -27,16 +27,7 @@ public class SurveillanceToggleReliabilityContractTest {
         assertTrue(html.contains(
                 "<main class=\"main-content\" aria-busy=\"true\" inert style=\"pointer-events:none\">"));
         assertTrue(html.contains("settings-hydration.js?v=1"));
-        assertTrue(html.contains("surveillance.js?v=impactdeterrent1"));
-        // The OEM dashcam (DVR) reserve controls moved to the Storage page.
-        String storageHtml = readRepositoryFile("app/src/main/assets/web/local/storage.html");
-        assertTrue(storageHtml.contains("id=\"cdrCleanupEnabled\" disabled"));
-        assertTrue(storageHtml.contains("id=\"cdrReservedSlider\""));
-        assertTrue(storageHtml.contains("id=\"cdrProtectedSlider\""));
-        assertTrue(storageHtml.contains(
-                "id=\"cdrMinKeepSlider\" disabled min=\"0\" max=\"100\""));
-        assertTrue(storageHtml.contains(
-                "id=\"cdrCleanupNow\" disabled"));
+        assertTrue(html.contains("surveillance.js?v=impactdeterrent1-cdrstorage1"));
         assertTrue(script.contains(
                 "if (!this._hydrated || !this.savedConfig || this._surveillanceTogglePending)"));
         assertTrue(script.contains("this._surveillanceTogglePending = true;"));
@@ -49,13 +40,6 @@ public class SurveillanceToggleReliabilityContractTest {
         assertTrue(script.contains("_writeQueue: Promise.resolve()"));
         assertTrue(script.contains("_writeJson(url, body)"));
         assertTrue(script.contains("_nextImmediateWrite(key)"));
-        assertTrue(script.contains("_cdrWritesPending"));
-        assertTrue(script.contains("_cdrCleanupPending"));
-        assertTrue(script.contains("Object.keys(this._cdrDirty).length > 0"));
-        assertTrue(script.contains("if (!saved) this._cdrReady = false;"));
-        assertTrue(script.contains("if (data.cleanupEnabled != null)"));
-        assertTrue(script.contains(
-                "!this._cdrReady || !this.cdrConfig.enabled"));
         assertTrue(script.contains("_geocodingWriteVersion"));
         assertTrue(script.contains("_layoutWriteVersion"));
         assertTrue(script.contains("_telemetryWriteVersion"));
@@ -68,7 +52,7 @@ public class SurveillanceToggleReliabilityContractTest {
     }
 
     @Test
-    public void coreHydrationDoesNotWaitForCdrStatus() throws IOException {
+    public void coreHydrationWaitsForConfig() throws IOException {
         String html = readRepositoryFile(
                 "app/src/main/assets/web/local/surveillance.html");
         String script = readRepositoryFile(
@@ -80,14 +64,12 @@ public class SurveillanceToggleReliabilityContractTest {
         assertTrue(reloadStart > initStart);
         String init = script.substring(initStart, reloadStart);
 
-        assertTrue(init.contains("const configLoaded = await this.loadConfig();"));
-        assertTrue(init.contains("if (!configLoaded)"));
-        assertTrue(!init.contains("await this.updateCdrCleanupVisibility();"));
-
+        int configLoad = init.indexOf("const configLoaded = await this.loadConfig();");
+        int configGuard = init.indexOf("if (!configLoaded)");
         int hydrated = init.indexOf("this._hydrated = true;");
-        int cdrLoad = init.indexOf("this.updateCdrCleanupVisibility();");
-        assertTrue(hydrated >= 0);
-        assertTrue(cdrLoad > hydrated);
+        assertTrue(configLoad >= 0);
+        assertTrue(configGuard > configLoad);
+        assertTrue(hydrated > configGuard);
 
         assertTrue(html.contains("}).then(unlockSettings, failSettings);"));
         assertTrue(html.contains("BYD.i18n.t('errors.load_failed')"));
