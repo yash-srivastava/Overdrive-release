@@ -13,6 +13,8 @@ import org.junit.rules.TemporaryFolder;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 
 /** Regression coverage for Qualcomm/BYD kernels with more than 30 thermal zones. */
 public class PerformanceMonitorSysfsDiscoveryTest {
@@ -28,6 +30,25 @@ public class PerformanceMonitorSysfsDiscoveryTest {
         assertEquals(-1L, PerformanceMonitor.parseMemInfoValueKb("MemAvailable: 12oops"));
         assertEquals(-1L, PerformanceMonitor.parseMemInfoValueKb("MemAvailable: 9223372036854775808 kB"));
         assertEquals(-1L, PerformanceMonitor.parseMemInfoValueKb("MemAvailable: 123"));
+    }
+
+    @Test
+    public void appMemorySamplingSurvivesSystemMeminfoOrPssFailure() throws Exception {
+        Path source = Paths.get("src/main/java/com/overdrive/app/monitor/PerformanceMonitor.java");
+        if (!Files.exists(source)) source = Paths.get("app").resolve(source);
+        String text = new String(Files.readAllBytes(source), StandardCharsets.UTF_8);
+        int start = text.indexOf("private void collectMemoryMetrics(");
+        int end = text.indexOf("static long parseMemInfoValueKb(", start);
+        assertTrue(start >= 0 && end > start);
+        String body = text.substring(start, end);
+        int systemError = body.indexOf("Memory metrics error:");
+        int pss = body.indexOf("Debug.getMemoryInfo(memInfo)");
+        int pssError = body.indexOf("App PSS metrics error:");
+        int nativeHeap = body.indexOf("Debug.getNativeHeapAllocatedSize()");
+        int nativeError = body.indexOf("Native heap metrics error:");
+        int javaHeap = body.indexOf("snapshot.appJavaHeapMb =");
+        assertTrue(systemError >= 0 && pss > systemError && pssError > pss);
+        assertTrue(nativeHeap > pssError && nativeError > nativeHeap && javaHeap > nativeError);
     }
 
     @Test
