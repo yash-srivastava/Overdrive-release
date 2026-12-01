@@ -167,7 +167,16 @@ public class HardwareEventRecorderGpu {
     // falls back to buffer input for the rest of the process (writerInputBlock).
     private static final int WRITER_IMAGES = 4;
     private static final long WRITER_STALL_NS = 3_000_000_000L;
+    // The only encoder measured with this input: another one (Codec2, another gralloc) could
+    // range-convert graphic-buffer pixels, and the BT.601-limited retag would then be wrong.
+    private static final String WRITER_ENCODER = "OMX.qcom.video.encoder.hevc";
+    // Parameter sets precede the first slice within a few hundred bytes.
+    private static final int RETAG_WINDOW = 4096;
+    // Test hook, read every 5 s: `setprop debug.overdrive.writer_fail 1` makes the next
+    // image write throw, so the fallback can be checked on a car mid-recording.
+    private static final String WRITER_FAIL_PROPERTY = "debug.overdrive.writer_fail";
     private static volatile String writerInputBlock;
+    private long writerFaultCheckNs;
     private ImageWriter imageWriter;
     private Surface writerSurface;
     private android.os.HandlerThread writerReleaseThread;
@@ -2239,6 +2248,13 @@ public class HardwareEventRecorderGpu {
         } catch (Exception ignored) {
             logger.info("MediaCodec encoder created");
         }
+        if (writer && !WRITER_ENCODER.equals(activeEncoderName)) {
+            logger.info("ImageWriter input is only used with " + WRITER_ENCODER
+                    + "; buffer input for " + activeEncoderName);
+            writer = false;
+            format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
+                    MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
+        }
         if (cpuFrames && !writer && !acceptsFlexibleYuv(encoder, finalCodecMimeType)) {
             logger.warn("Encoder lists no flexible YUV input — using the GPU recording engine");
             cpuFrames = false;
@@ -3788,6 +3804,7 @@ public class HardwareEventRecorderGpu {
         try {
             image = iw.dequeueInputImage();
             writerInFlight.incrementAndGet();
+            if (writerFaultRequested()) throw new IllegalStateException("forced by " + WRITER_FAIL_PROPERTY);
             if (!writerPlanesLogged) {
                 writerPlanesLogged = true;
                 android.media.Image.Plane[] p = image.getPlanes();
@@ -3823,6 +3840,20 @@ public class HardwareEventRecorderGpu {
             }
             failWriterInput("ImageWriter: " + e);
             return CPU_FRAME_INPUT_FALLBACK;
+        }
+    }
+
+    /** Whether {@link #WRITER_FAIL_PROPERTY} is "1"; read at most every 5 s. */
+    private boolean writerFaultRequested() {
+        long now = System.nanoTime();
+        if (writerFaultCheckNs != 0 && now - writerFaultCheckNs < 5_000_000_000L) return false;
+        writerFaultCheckNs = now;
+        try {
+            return "1".equals(Class.forName("android.os.SystemProperties")
+                    .getMethod("get", String.class, String.class)
+                    .invoke(null, WRITER_FAIL_PROPERTY, ""));
+        } catch (Exception e) {
+            return false;
         }
     }
 
@@ -3922,22 +3953,33 @@ public class HardwareEventRecorderGpu {
      */
     private ByteBuffer retagWriterKeyFrame(ByteBuffer src, MediaCodec.BufferInfo info) {
         int len = info.size;
-        if (retagScratch == null || retagScratch.length < len) retagScratch = new byte[len];
+        // Only the bytes before the first slice are copied and rewritten; the slices follow as is.
+        int window = Math.min(len, RETAG_WINDOW);
+        if (retagScratch == null || retagScratch.length < window) retagScratch = new byte[window];
         ByteBuffer view = src.duplicate();
         view.limit(info.offset + len).position(info.offset);
-        view.get(retagScratch, 0, len);
-        byte[] out = vuiRewriter.rewriteAnnexB(retagScratch, len);
+        view.get(retagScratch, 0, window);
+        int prefix = HevcVuiRewriter.firstSliceOffset(retagScratch, window);
+        if (prefix < 0) {  // no slice header within the window: rewrite the whole access unit
+            if (retagScratch.length < len) retagScratch = java.util.Arrays.copyOf(retagScratch, len);
+            view.get(retagScratch, window, len - window);
+            prefix = len;
+        }
+        byte[] out = vuiRewriter.rewriteAnnexB(retagScratch, prefix);
         if (out == null) {
             failWriterInput("unexpected in-band SPS");
             return null;
         }
         if (out == retagScratch) return src;
-        if (retagBuffer == null || retagBuffer.capacity() < out.length) {
-            retagBuffer = ByteBuffer.allocateDirect(out.length + 4096);
+        int size = out.length + len - prefix;
+        if (retagBuffer == null || retagBuffer.capacity() < size) {
+            retagBuffer = ByteBuffer.allocateDirect(size + 4096);
         }
         retagBuffer.clear();
-        retagBuffer.put(out).flip();
-        info.set(0, out.length, info.presentationTimeUs, info.flags);
+        retagBuffer.put(out);
+        view.limit(info.offset + len).position(info.offset + prefix);
+        retagBuffer.put(view).flip();
+        info.set(0, size, info.presentationTimeUs, info.flags);
         return retagBuffer;
     }
 

@@ -1,6 +1,7 @@
 package com.overdrive.app.surveillance;
 
 import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
@@ -86,6 +87,29 @@ public class HevcVuiRewriterTest {
                 hex(OMX_WRITER_SPS));
         assertArrayEquals(expected, out);
         assertTrue(r.sawSps());
+    }
+
+    @Test
+    public void rewritingOnlyThePrefixBeforeTheFirstSliceGivesTheSameBytes() {
+        byte[] slice = hex("2601af1234");
+        byte[] keyframe = annexB(hex(OMX_VPS), hex(OMX_WRITER_SPS), hex(OMX_PPS), slice,
+                hex(OMX_WRITER_SPS));
+        int prefix = HevcVuiRewriter.firstSliceOffset(keyframe, keyframe.length);
+        assertEquals(4 + hex(OMX_VPS).length + 3 + hex(OMX_WRITER_SPS).length + 3
+                + hex(OMX_PPS).length, prefix);
+        HevcVuiRewriter r = HevcVuiRewriter.bt601Limited();
+        ByteArrayOutputStream joined = new ByteArrayOutputStream();
+        byte[] head = r.rewriteAnnexB(keyframe, prefix);
+        joined.write(head, 0, head.length);
+        joined.write(keyframe, prefix, keyframe.length - prefix);
+        assertArrayEquals(r.rewriteAnnexB(keyframe, keyframe.length), joined.toByteArray());
+        // A window that ends on the slice's start code, before its header, finds no slice.
+        assertEquals(-1, HevcVuiRewriter.firstSliceOffset(keyframe, prefix + 3));
+        byte[] csd = annexB(hex(OMX_VPS), hex(OMX_BUFFER_SPS), hex(OMX_PPS));
+        assertEquals(-1, HevcVuiRewriter.firstSliceOffset(csd, csd.length));
+        // TRAIL_N has NAL type 0, so its header byte is 0x00.
+        byte[] trailN = annexB(hex("0001d0"));
+        assertEquals(1, HevcVuiRewriter.firstSliceOffset(trailN, trailN.length));
     }
 
     @Test

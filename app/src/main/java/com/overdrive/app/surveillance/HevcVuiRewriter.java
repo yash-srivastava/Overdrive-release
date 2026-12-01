@@ -65,6 +65,20 @@ final class HevcVuiRewriter {
         return out.toByteArray();
     }
 
+    /**
+     * Offset of the start code of the first slice NAL unit in Annex-B data, or -1 when no
+     * slice header starts within {@code len}. Every parameter set lies before it, so
+     * {@link #rewriteAnnexB} of that prefix followed by the rest equals a rewrite of the whole.
+     */
+    static int firstSliceOffset(byte[] d, int len) {
+        int nal = afterStartCode(d, 0, len);
+        while (nal >= 0 && nal < len) {
+            if (((d[nal] >> 1) & 0x3F) < 32) return nal - 3;
+            nal = afterStartCode(d, nal, len);
+        }
+        return -1;
+    }
+
     /** Whether the last {@link #rewriteAnnexB} call met an SPS. */
     boolean sawSps() {
         return sawSps;
