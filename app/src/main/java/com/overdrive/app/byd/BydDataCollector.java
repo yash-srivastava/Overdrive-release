@@ -600,6 +600,10 @@ public class BydDataCollector {
      */
     public static synchronized void syncDiLink5Producer(Context context) {
         if (!isMainAppProcess()) return;
+        // #1522: one read-only direct read of the power/READY properties per app process.
+        if (isDiLink5Vehicle()) {
+            com.overdrive.app.monitor.DiLink5IgnitionPropertyProbe.runOnce(context);
+        }
         com.overdrive.app.config.UnifiedConfigManager.forceReload();
         BydDataCollector collector = getInstance();
         Context appContext = context != null && context.getApplicationContext() != null
