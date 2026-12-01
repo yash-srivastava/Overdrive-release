@@ -66,6 +66,8 @@ jobs:
         run: node tools/tests/climate-preset-edit/run.cjs
       - name: Automation async picker lifecycle
         run: node app/src/test/js/automation_async_picker_harness.js
+      - name: Connectionless BLE monitoring lifecycle
+        run: node app/src/test/js/proximity_ble_monitor_harness.js
       - name: Recording settings hydration and refresh
         run: node app/src/test/js/recording_config_reload_harness.js
       - name: Trips metrics rendering and request ordering
