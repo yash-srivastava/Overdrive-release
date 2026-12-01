@@ -2,9 +2,12 @@ package com.overdrive.app.byd.can
 
 import android.content.Context
 import android.os.SystemClock
+import com.overdrive.app.BuildConfig
 import com.overdrive.app.config.UnifiedConfigManager
 import com.overdrive.app.logging.DaemonLogger
+import com.overdrive.app.util.ScratchRoot
 import org.json.JSONObject
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -18,7 +21,8 @@ import java.util.function.LongSupplier
  * The blind-spot report is on whenever active; other groups follow [demand]. `adas.canReports = false` or
  * `setprop debug.od.adascan 0` keeps it off: no table entry, listener or thread. All table and listener work
  * runs on one worker thread, never on the caller's. While on, a 1 s tick re-adds stalled entries, checks the
- * cruise report against the ACC lamp and logs a diagnostics line every 60 s.
+ * cruise report against the ACC lamp and logs a diagnostics line every 60 s. A raw capture
+ * ([AdasCanCaptureControl]) costs the frame path one volatile read while it is off.
  */
 class AdasCanMonitor internal constructor(
     private val reports: Reports,
@@ -28,6 +32,7 @@ class AdasCanMonitor internal constructor(
     private val clock: LongSupplier,
     private val worker: Worker,
     private val log: (String) -> Unit,
+    captureFor: ((AdasCanCaptureControl.Host) -> AdasCanCaptureControl)? = null,
 ) {
     internal fun interface Reports {
         @Throws(Exception::class)
@@ -69,11 +74,18 @@ class AdasCanMonitor internal constructor(
     private var bsdEpisodeFromMs = -1L
     private var bsdEventReAddAtMs = Long.MIN_VALUE
 
+    // The running capture, read once per frame.
+    @Volatile private var recorder: CaptureSession? = null
+
     private val client = object : OtaFrameBus.Client {
         override fun onFrame(frame: ByteArray) {
             val now = clock.asLong
+            val id = CanKey.idOf(frame)
+            val sel = frame[4].toInt() and 0xff
             // Another client's entries reach the shared listener too; they only count for the rate.
-            if (table.onFrame(CanKey(CanKey.idOf(frame), frame[4].toInt() and 0xff), now)) state.accept(frame, now)
+            val owned = table.onFrame(CanKey(id, sel), now)
+            if (owned) state.accept(frame, now)
+            recorder?.offer(frame, id, sel, owned)
         }
 
         override fun onError() {
@@ -81,6 +93,26 @@ class AdasCanMonitor internal constructor(
             post()
         }
     }
+
+    private val captureHost = object : AdasCanCaptureControl.Host {
+        override fun record(session: CaptureSession?) {
+            recorder = session
+        }
+
+        override fun demand(groups: Set<AdasCanGroup>?) =
+            if (groups == null) release(CAPTURE_OWNER) else demand(CAPTURE_OWNER, groups)
+
+        override fun route(keys: Collection<CanKey>): AutoCloseable = reports.attach(context, keys, client)
+
+        override fun heard(key: CanKey) = table.heard(key)
+
+        override fun reconcile() {
+            this@AdasCanMonitor.reconcile()
+        }
+    }
+
+    /** The raw capture's switch and status, or null when this monitor was built without one. */
+    internal val captureControl: AdasCanCaptureControl? = captureFor?.invoke(captureHost)
 
     /** Binds the vehicle context. Entries a previous run left are removed even while the reports stay off. */
     fun open(context: Context?) {
@@ -209,7 +241,9 @@ class AdasCanMonitor internal constructor(
                 return@synchronized
             }
         }
-        table.own(groups.flatMapTo(LinkedHashSet()) { it.keys }, now)
+        val keys = groups.flatMapTo(LinkedHashSet()) { it.keys }
+        captureControl?.let { keys += it.ownedExtras }
+        table.own(keys, now)
         if (groups != subscribed) {
             subscribed = groups
             log("Reports on for ${groups.sorted().joinToString(",")}")
@@ -239,6 +273,7 @@ class AdasCanMonitor internal constructor(
             diagnosticsAtMs = now
             logDiagnostics(now)
         }
+        captureControl?.tick(now)
     }
 
     // An on-change 0x418 has no timer watchdog. An occupied state that brings no frame
@@ -296,6 +331,8 @@ class AdasCanMonitor internal constructor(
         val wasLive = synchronized(lock) { live.also { live = false } }
         // Entries go first, as the drive-mode monitor removes its entry before its listener.
         var clean = table.releaseAll()
+        // Then the capture, whose extra entries went with the rest, closes its routes and its session.
+        captureControl?.end(clock.asLong)
         // The bus forgets the client even when close() throws; only the SDK listener removal is retried.
         val current = attachment ?: retained
         attachment = null
@@ -363,10 +400,16 @@ class AdasCanMonitor internal constructor(
         private const val EVENT_READD_MS = 60_000L
         private val BSD_KEY = CanKey(0x418, 0)
         private val ALL_KEYS: List<CanKey> = AdasCanGroup.values().flatMap { it.keys }
+        /** The demand owner of a raw capture. */
+        const val CAPTURE_OWNER = "adas.canCapture"
 
-        /** The daemon's monitor. [accLamp] reads the cluster ACC lamp: 1 lit, 0 off, anything else unknown. */
+        /**
+         * The daemon's monitor. [accLamp] reads the cluster ACC lamp: 1 lit, 0 off, anything else unknown. [ego] feeds
+         * a raw capture's speed, gear and steering; the capture's flag and folder live in the scratch root.
+         */
         @JvmStatic
-        fun create(accLamp: IntSupplier): AdasCanMonitor {
+        @JvmOverloads
+        fun create(accLamp: IntSupplier, ego: CaptureEgo? = null): AdasCanMonitor {
             val logger = DaemonLogger.getInstance(TAG)
             val log: (String) -> Unit = { logger.info(it) }
             return AdasCanMonitor(
@@ -377,6 +420,19 @@ class AdasCanMonitor internal constructor(
                 clock = SystemClock::elapsedRealtime,
                 worker = ThreadWorker(TAG),
                 log = log,
+                captureFor = { host ->
+                    AdasCanCaptureControl(
+                        flag = File(ScratchRoot.path(AdasCanCaptureControl.FLAG_NAME)),
+                        dir = File(ScratchRoot.path(AdasCanCaptureControl.DIR_NAME)),
+                        debugBuild = BuildConfig.DEBUG,
+                        ego = ego,
+                        nanos = SystemClock::elapsedRealtimeNanos,
+                        wallMs = System::currentTimeMillis,
+                        pump = ThreadPump(),
+                        log = log,
+                        host = host,
+                    )
+                },
             )
         }
 

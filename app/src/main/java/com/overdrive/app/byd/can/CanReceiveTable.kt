@@ -57,6 +57,8 @@ class CanReceiveTable internal constructor(
         var runStartMs = -1L
         var runFrames = 0
         var restarts = 0
+        // Every frame since the flows were last cleared, owned or not.
+        var heard = 0L
     }
 
     private val owned = LinkedHashMap<CanKey, Entry>()
@@ -146,6 +148,7 @@ class CanReceiveTable internal constructor(
             val flow = flows.getOrPut(key) { Flow() }
             if (windowStartMs < 0) windowStartMs = nowMs
             flow.window++
+            flow.heard++
             if (key !in ownedView) return@synchronized false
             if (flow.firstMs < 0) flow.firstMs = nowMs
             val gap = if (flow.lastMs >= 0) nowMs - flow.lastMs else -1L
@@ -166,6 +169,9 @@ class CanReceiveTable internal constructor(
     }
 
     fun delivery(key: CanKey): Delivery = synchronized(flows) { flows[key]?.delivery ?: Delivery.UNKNOWN }
+
+    /** Frames heard for [key] since the flows were last cleared, whether or not this process owns its entry. */
+    fun heard(key: CanKey): Long = synchronized(flows) { flows[key]?.heard ?: 0L }
 
     /** The time of [key]'s latest owned frame, or -1. */
     fun lastFrameMs(key: CanKey): Long = synchronized(flows) { flows[key]?.lastMs ?: -1L }
