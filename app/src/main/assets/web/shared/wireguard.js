@@ -235,6 +235,14 @@ var WG = {
 
     // ==================== ACTIONS ====================
 
+    setConfigBusy: function (busy) {
+        this.saving = busy;
+        var save = document.getElementById('wgSaveBtn');
+        var remove = document.getElementById('wgDeleteBtn');
+        if (save) save.disabled = busy;
+        if (remove) remove.disabled = busy;
+    },
+
     save: function () {
         var self = this;
         if (this.saving) return;
@@ -247,7 +255,7 @@ var WG = {
             this.showError(this.T('wireguard.err_empty', 'Paste or upload a config first'));
             return;
         }
-        this.saving = true;
+        this.setConfigBusy(true);
         var generation = this.fileGeneration;
         this.showError('');
         return fetch('/api/wireguard/config', {
@@ -257,7 +265,7 @@ var WG = {
         })
             .then(function (resp) { return resp.json(); })
             .then(function (result) {
-                self.saving = false;
+                self.setConfigBusy(false);
                 if (result && result.success) {
                     // A save must not erase an edit or file selected while it was in flight.
                     if (generation === self.fileGeneration) {
@@ -270,16 +278,18 @@ var WG = {
                 }
             })
             .catch(function (e) {
-                self.saving = false;
+                self.setConfigBusy(false);
                 self.showError(self.T('wireguard.network_error', 'Network error: {message}', { message: e.message }));
             });
     },
 
     remove: function () {
         var self = this;
+        if (this.saving) return;
         if (!window.confirm(this.T('wireguard.confirm_delete',
                 'Delete the WireGuard config? The private key is removed and the tunnel stops.'))) return;
-        fetch('/api/wireguard/config', { method: 'DELETE' })
+        this.setConfigBusy(true);
+        return fetch('/api/wireguard/config', { method: 'DELETE' })
             .then(function (resp) { return resp.json(); })
             .then(function (result) {
                 if (result && result.success) {
@@ -291,6 +301,6 @@ var WG = {
             })
             .catch(function (e) {
                 self.toast(self.T('wireguard.network_error', 'Network error: {message}', { message: e.message }), 'error');
-            });
+            }).then(function () { self.setConfigBusy(false); });
     }
 };
