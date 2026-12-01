@@ -30,8 +30,9 @@ public final class SeekableFileReader implements Closeable {
 
     /** Like RandomAccessFile.read: up to {@code len} bytes, or -1 at end of file. */
     public int read(byte[] b, int off, int len) throws IOException {
-        if (len == 0) return 0;
-        int n = channel.read(ByteBuffer.wrap(b, off, len), pos);
+        ByteBuffer dst = ByteBuffer.wrap(b, off, len);
+        if (!dst.hasRemaining()) return 0;
+        int n = channel.read(dst, pos);
         if (n > 0) pos += n;
         return n < 0 ? -1 : n;
     }
