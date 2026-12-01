@@ -5896,6 +5896,7 @@
     "handshake_hours": "Last handshake {n}h ago",
     "detail_address": "Tunnel address: {value}",
     "detail_routes": "Routes: {value}",
+    "detail_dashboard": "Dashboard: {value}",
     "expose_label": "Dashboard reachable over WireGuard",
     "expose_warning": "Every peer that can reach the car's tunnel address can open the login page. Restrict access on the WireGuard server.",
     "expose_restart": "This is the saved preference, not live reachability. Restart WireGuard on the car to apply changes.",

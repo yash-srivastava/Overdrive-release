@@ -7,16 +7,31 @@ const source = fs.readFileSync(path.join(__dirname, '../../main/assets/web/share
 const readers = [], requests = [];
 const config = { value: '', addEventListener: (name, handler) => { config.edit = handler; } };
 const error = { textContent: '', style: {} };
-const saveButton = {}, deleteButton = {};
+const saveButton = {}, deleteButton = { style: {} };
+const dot = {}, state = {}, detail = {};
 class FileReader {
     readAsText(file) { readers.push(this); }
     complete(text) { this.result = text; this.onload(); }
 }
 const page = vm.runInNewContext(source + '\nWG;', {
     FileReader, window: { confirm: () => true }, setInterval: () => 1,
-    document: { getElementById: id => ({ wgConfig: config, wgError: error, wgSaveBtn: saveButton, wgDeleteBtn: deleteButton })[id] },
+    document: { getElementById: id => ({ wgConfig: config, wgError: error, wgSaveBtn: saveButton, wgDeleteBtn: deleteButton, wgDot: dot, wgState: state, wgDetail: detail })[id] },
     fetch: (url, options) => new Promise(resolve => requests.push({ url, options, resolve }))
 });
+const live = { configured: true, running: true, expose_dashboard: true,
+    status: { addresses: ['10.8.0.2/32', 'fd00::2/128'], expose: [8080] } };
+page.render(live);
+assert.match(detail.textContent, /Dashboard: http:\/\/10\.8\.0\.2:8080, http:\/\/\[fd00::2\]:8080/);
+page.render({ ...live, status: { ...live.status, expose: [80] } });
+assert.match(detail.textContent, /Dashboard: http:\/\/10\.8\.0\.2, http:\/\/\[fd00::2\]$/);
+for (const unavailable of [null, { ...live, running: false },
+    { ...live, expose_dashboard: false }, { ...live, configured: false },
+    { ...live, status: { ...live.status, expose: [] } },
+    { ...live, status: { ...live.status, expose: [0] } },
+    { ...live, status: { ...live.status, addresses: [] } }]) {
+    page.render(unavailable);
+    assert.doesNotMatch(detail.textContent, /Dashboard:/);
+}
 page.init();
 function pick(size = 20) {
     const input = { files: [{ size }], value: 'selected.conf' };
