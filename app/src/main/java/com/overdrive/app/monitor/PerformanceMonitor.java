@@ -559,17 +559,25 @@ public class PerformanceMonitor {
                 }
             }
             
-            // App memory via Debug API
-            Debug.MemoryInfo memInfo = new Debug.MemoryInfo();
-            Debug.getMemoryInfo(memInfo);
-            
-            snapshot.appMemoryMb = memInfo.getTotalPss() / 1024.0;  // PSS in KB -> MB
-            snapshot.appNativeHeapMb = Debug.getNativeHeapAllocatedSize() / (1024.0 * 1024.0);
-            snapshot.appJavaHeapMb = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / (1024.0 * 1024.0);
-            
         } catch (Exception e) {
             logger.debug("Memory metrics error: " + e.getMessage());
         }
+
+        // App memory does not depend on the system meminfo file being readable.
+        try {
+            Debug.MemoryInfo memInfo = new Debug.MemoryInfo();
+            Debug.getMemoryInfo(memInfo);
+            snapshot.appMemoryMb = memInfo.getTotalPss() / 1024.0;  // PSS in KB -> MB
+        } catch (Exception e) {
+            logger.debug("App PSS metrics error: " + e.getMessage());
+        }
+        try {
+            snapshot.appNativeHeapMb = Debug.getNativeHeapAllocatedSize() / (1024.0 * 1024.0);
+        } catch (Exception e) {
+            logger.debug("Native heap metrics error: " + e.getMessage());
+        }
+        Runtime runtime = Runtime.getRuntime();
+        snapshot.appJavaHeapMb = (runtime.totalMemory() - runtime.freeMemory()) / (1024.0 * 1024.0);
     }
     
     /** Parse the numeric kB value after a /proc/meminfo field label. */
