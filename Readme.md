@@ -492,32 +492,38 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 The latest release in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
 
-### v66.2: Parked Impact Recording, Editable Climate Presets, Lighter Sentry & 50+ Improvements
+### v66.3: Smarter Custom Layouts Traffic, Sealion 7 Fixes, Lighter DiLink 3 Recording & 80+ Improvements
 
 #### ✨ New
 
-- **Parked impact recording** — Optional, in Sentry: a confirmed bump while parked starts or extends an event recording, with an optional deterrent.
-- **Climate presets** — Choose the fan speed, and edit a saved preset in Key Mapping without deleting its dashboard button. With proximity unlock on, presets prefer BYD cloud preconditioning so the parked car can stay off.
-- **Translations** — The AI assistant, evidence packs, the screen deterrent, event snapshots and more are now fully translatable, and French is updated.
-- **Proximity** — An experimental Bluetooth signal reading that doesn't need a paired phone, on the local Proximity page.
+- **Custom Layouts traffic** — Surrounding cars are tracked more smoothly and placed in the right lane, and trucks, riders and pedestrians now have their own models.
+- **Sealion 7** — Custom Layouts shows the car's own speedometer reading and updates about ten times faster, and the HDMI cluster works on the 2608/2609 firmware and gives way to CarPlay's map.
+- **One-tap iPhone pre-heat** — A revocable Shortcut token that can only start climate, without putting your access code in the Shortcut.
+- **Recordings** — "Show in timeline" in the List's menu in portrait.
+- **Remote access** — Set the Cloudflared tunnel token from the web Daemons page, see the WireGuard tunnel addresses on the web page, and a keyfob-only proximity setup.
+- **Automations** — A "Turn Driver Monitoring Off" action for the Seal D50F.
+- **Currency** — The Kazakhstani tenge (₸ KZT).
 
 #### ⚡ Optimizations
 
-- **Lighter Sentry motion detection** — Quiet frames skip most of the work, each camera's picture is packed once per frame, and the motion search starts from the centre. Detections stay the same.
-- **Lighter recording** — The DiLink 3 four-camera grid takes 2–3× less CPU without lens correction and about 20% less with it. The overlay's glowing icons are drawn once and reused, and cabin audio wakes far less often.
-- **Cleaner code** — Dozens of changes remove duplicated code, with no change in behaviour.
+- **Lighter recording on DiLink 3** — Grid recording hands frames straight to the encoder, saving about 8 points of a core in the encoder while recording, with the same picture.
+- **Faster Custom Layouts start** — The cluster comes up about 1–2 s sooner on each start.
+- **Lighter Sentry** — Motion detection skips work on confirmed blocks and copies less per AI detection.
+- **Cleaner code** — Dozens of changes remove duplicated and unused code, with no change in behaviour.
 
 #### 🛠️ Fixes
 
-- **Sealion 7** — Full HDMI projection now wakes the cluster when Instrument navigation is already saved as Full, including after a reboot.
-- **DiLink 5** — Recordings show the real turn arrows and seatbelts, Sentry without parked keep-alive lets the head unit sleep, and the dashboard shows USB-stick storage correctly.
-- **Navigator and Custom Layouts** — A connected CarPlay shows as running even after its screen closes, opening it never fights the driver, the cruise chip stays while BYD's ADAS overlay is hidden, and the map-source controls follow the screen's grid.
-- **BYD cloud** — Pauses with a clear message when the BYD app signs in elsewhere, instead of "Couldn't reach the car".
-- **Glass widgets** — They no longer cover launcher panels at startup, and the drive trace keeps its samples while hidden.
-- **And more** — "Wi‑Fi" and "Loading…" no longer show escape codes in seven languages, range filter tabs show their focus ring in full, and remote access keeps the right status after a parked-position pause.
+- **Custom Layouts** — The EV/HEV mode matches the car's cluster on plug-in hybrids, the music player stays on screen when an alert takes its slot, the cruise chip and speed-limit sign are clear at every cluster size, and Navigator opens CarPlay on the cluster instead of the head unit.
+- **Blind spot** — A located side no longer shows "blind spot unknown" next to it.
+- **D50F** — Driver monitoring and the speed-limit warning stay off after a remote pre-heat wakes the car.
+- **Performance page** — CPU, GPU and memory readings stay correct when a system counter can't be read.
+- **Network and WireGuard** — Hotspot and WireGuard settings no longer lose your edits during saves and refreshes, and the zrok link stays on the dashboard while the tunnel runs.
+- **Security** — The proxy server credentials are no longer in the public code.
+- **And more** — Recordings on removable storage refresh when their info file is removed, the factory dashcam keeps its fixed frame rate, and Hebrew is filled in.
 
 ### Earlier releases
 
+- **v66.2** — Parked Impact Recording, Editable Climate Presets, Lighter Sentry & 50+ Improvements
 - **v66.1** — CarPlay & Android Auto on the Cluster, Live ADAS on Custom Layouts, Blind Spot per Side & 130+ Improvements
 - **v66.0** — Rebuilt Voice Assistant, Sealion 7 HDMI Projection, Dashcam View on the Timeline, Lower CPU Use & 160+ Improvements
 - **v65.5** — Continuous Playback, Smoother DiLink 5 Layouts & 120+ Improvements
