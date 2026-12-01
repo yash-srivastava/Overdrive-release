@@ -333,7 +333,7 @@
 
                 <section class="card ra-phone-card ra-advanced" aria-labelledby="raBleProbeTitle">
                     <div class="ra-panel-heading"><div><h2 id="raBleProbeTitle" data-i18n="remote_access.ble_probe_title">Connectionless BLE signal (experimental)</h2></div></div>
-                    <p class="ra-radio-note" data-i18n="remote_access.ble_probe_hint">Disable and save proximity monitoring first. On your phone, advertise a custom BLE service UUID without connecting. Enter the same UUID below. This diagnostic does not lock or unlock the car.</p>
+                    <p class="ra-radio-note" data-i18n="remote_access.ble_probe_fob_only_hint">Disable and save proximity monitoring, or use key-fob-only rules with every approved phone disabled. Keep the car Bluetooth radio on. On your phone, advertise a custom BLE service UUID without connecting and enter it below. These readings never lock or unlock the car; key-fob rules remain independent.</p>
                     <div class="ra-add-phone">
                         <label class="ra-field"><span data-i18n="remote_access.ble_probe_uuid">Advertised service UUID (128-bit)</span><input id="raBleProbeUuid" type="text" maxlength="36" autocomplete="off" spellcheck="false"></label>
                         <button type="button" class="btn btn-secondary" id="raBleProbeBtn" data-i18n="remote_access.ble_probe_start">Scan for 5 s</button>
@@ -355,7 +355,7 @@
     <script src="../shared/auth.js?v=18"></script>
     <script src="../shared/core.js?v=31"></script>
     <script src="../shared/update-flow.js?v=7"></script>
-    <script src="../shared/remote-access.js?v=36"></script>
+    <script src="../shared/remote-access.js?v=37"></script>
     <script>
         function toggleSidebar() {
             var sidebar = document.getElementById('sidebar');
