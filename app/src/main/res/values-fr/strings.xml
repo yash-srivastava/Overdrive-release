@@ -37,7 +37,7 @@
     <string name="cd_show_hide_token">Afficher/Masquer le jeton</string>
     <string name="cd_copy_token">Copier le jeton</string>
     <string name="cd_copy_url">Copier l\'URL</string>
-    <string name="cd_clear_logs">Effacer les logs</string>
+    <string name="cd_clear_logs">Effacer les journaux</string>
     <string name="cd_expand_collapse">Développer/Réduire</string>
     <string name="cd_recording_status">Statut de l\'enregistrement</string>
     <string name="cd_trip_tracking_status">Statut du suivi de trajets</string>
@@ -118,8 +118,8 @@
     <string name="camera_dilink4_tweaks_subtitle">Réglages spécifiques au véhicule pour le chemin DiLink 4. Valable uniquement lorsque le mode DiLink 4 est sélectionné ci-dessus.</string>
     <string name="camera_dilink4_save">Appliquer</string>
     <string name="camera_dilink4_hint">N\'activez que les options de compatibilité nécessaires à ce véhicule. Le redémarrage du service applique la modification.</string>
-    <string name="camera_dilink4_red_mask_label">Supprimer la couche de calibration rouge (GL)</string>
-    <string name="camera_dilink4_red_mask_subtitle">Applique un traitement graphique qui détecte la surcouche rouge HAL \"calibration failed\" et masque ses pixels en les remplaçant par les pixels environnants (ou par une image en niveaux de gris lorsque la zone à masquer est trop importante). Cette modification est uniquement visuelle et n\'affecte pas le problème de calibration sous-jacent.</string>
+    <string name="camera_dilink4_red_mask_label">Supprimer la couche de calibrage rouge (GL)</string>
+    <string name="camera_dilink4_red_mask_subtitle">Applique un traitement graphique qui détecte la surcouche rouge HAL \"calibration failed\" et masque ses pixels en les remplaçant par les pixels environnants (ou par une image en niveaux de gris lorsque la zone à masquer est trop importante). Cette modification est uniquement visuelle et n\'affecte pas le problème de calibrage sous-jacent.</string>
     <!-- dialog_camera_selection -->
     <string name="camera_selection_title">Sélection de caméra</string>
     <string name="camera_selection_subtitle">Sélectionnez la source de la caméra panoramique</string>
@@ -139,7 +139,7 @@
     <string name="camera_oem_dashcam_auto_unavailable">Auto — l\'ID panoramique est %1$d, impossible de déduire la dashcam</string>
     <string name="camera_oem_dashcam_save">Enregistrer</string>
     <string name="camera_concurrent_probe_label">Tester la prise en charge de la double caméra au prochain démarrage</string>
-    <string name="camera_concurrent_probe_subtitle">Vérification unique qui ouvre les deux caméras à la fois pour confirmer que ce véhicule peut faire fonctionner pano + dashcam simultanément. S\'exécute une fois au prochain redémarrage, à l\'arrêt. Nécessaire pour vérifier Tout + DVR dans la vue en direct, mais pas pour les vues caméra séparées ni l\'enregistrement normal. Laissez DÉSACTIVÉ sauf si vous devez vérifier la prise en charge de la double caméra. La vérification peut interrompre brièvement l\'enregistrement.</string>
+    <string name="camera_concurrent_probe_subtitle">Vérification unique qui ouvre les deux caméras à la fois pour confirmer que ce véhicule peut faire fonctionner pano + dashcam simultanément. S\'exécute une fois au prochain redémarrage, à l\'arrêt. Nécessaire pour vérifier Toutes + DVR dans la vue en direct, mais pas pour les vues caméra séparées ni l\'enregistrement normal. Laissez DÉSACTIVÉ sauf si vous devez vérifier la prise en charge de la double caméra. La vérification peut interrompre brièvement l\'enregistrement.</string>
     <!-- Dashcam-side camera labels — REVERSE of the pano labels above. The
          OEM dashcam id is the opposite of the pano id, so the helpful
          "this is what your trim should pick" hint flips between the two
@@ -154,9 +154,9 @@
     <string name="camera_candidate_previous">Précédent</string>
     <string name="camera_candidate_next">Suivant</string>
     <string name="camera_preview_unavailable">L\'aperçu n\'est pas encore disponible. Essayez un autre candidat ou rafraîchissez en rouvrant la boîte de dialogue après le redémarrage du service.</string>
-    <string name="camera_mapping_save">Sauvegarder</string>
+    <string name="camera_mapping_save">Enregistrer</string>
     <string name="camera_mapping_clear">Effacer le rôle</string>
-    <string name="camera_mapping_saved">L\'association de la caméra est sauvegardée.</string>
+    <string name="camera_mapping_saved">L\'association de la caméra est enregistrée.</string>
     <string name="camera_mapping_cleared">L\'association du rôle de la caméra a été effacée.</string>
     <string name="camera_mapping_summary_format">Flux panoramique : caméra %1$d · %2$dx%3$d</string>
     <string name="camera_mapping_summary_probing">Flux panoramique : ancienne détection automatique / sondage</string>
@@ -207,9 +207,9 @@
     <string name="onboarding_authorize_retry_body">L\'assistant n\'est pas encore lancé. L\'autorisation Android a peut-être été ignorée. Réessayez et n\'oubliez pas de cocher <b>Toujours autoriser</b>.</string>
     <string name="onboarding_authorize_retry_button">Réessayer</string>
     <string name="onboarding_mode_title">Quand Overdrive doit-il fonctionner ?</string>
-    <string name="onboarding_mode_body">Choisissez le comportement d\'Overdrive après l\'arrêt de la voiture.\n\n<b>Marche et veille</b> continue la surveillance à l\'arrêt — la surveillance et le suivi en arrière-plan restent actifs, la voiture consomme donc un peu d\'énergie pendant la nuit.\n\n<b>Marche uniquement</b> arrête complètement Overdrive dès que vous partez. La dashcam, les trajets et la recharge fonctionnent toujours pendant la conduite, et tout redémarre automatiquement quand vous allumez la voiture. Vous pouvez changer cela à tout moment dans les Paramètres.</string>
-    <string name="onboarding_mode_on_off_button">Marche et veille</string>
-    <string name="onboarding_mode_on_only_button">Marche uniquement</string>
+    <string name="onboarding_mode_body">Choisissez le comportement d\'Overdrive après l\'arrêt de la voiture.\n\n<b>Allumé + éteint</b> continue la surveillance à l\'arrêt — la surveillance et le suivi en arrière-plan restent actifs, la voiture consomme donc un peu d\'énergie pendant la nuit.\n\n<b>Allumé uniquement</b> arrête complètement Overdrive dès que vous partez. La dashcam, les trajets et la recharge fonctionnent toujours pendant la conduite, et tout redémarre automatiquement quand vous allumez la voiture. Vous pouvez changer cela à tout moment dans les Paramètres.</string>
+    <string name="onboarding_mode_on_off_button">Allumé + éteint</string>
+    <string name="onboarding_mode_on_only_button">Allumé uniquement</string>
     <!-- Camera mapping chapter -->
     <string name="onboarding_camera_step_label">Caméra · étape %1$d sur %2$d</string>
     <string name="onboarding_camera_intro_title">Configurez vos caméras</string>
@@ -230,9 +230,9 @@
     <string name="onboarding_camera_applying_title">Application — redémarrage des caméras</string>
     <string name="onboarding_camera_applying_body">Le flux va devenir noir et clignoter pendant environ 10 secondes. C\'est normal — patientez.</string>
     <string name="onboarding_camera_verify_title">Contrôle rapide</string>
-    <string name="onboarding_camera_verify_body">La vue 360 affiche-t-elle l\'image assemblée et la dashcam la route devant ? Si un flux semble incorrect, appuyez sur Ré-sélectionner — rien n\'est cassé.</string>
+    <string name="onboarding_camera_verify_body">La vue 360 affiche-t-elle l\'image assemblée et la dashcam la route devant ? Si un flux semble incorrect, appuyez sur Resélectionner — rien n\'est cassé.</string>
     <string name="onboarding_camera_verify_ok">Ça semble correct</string>
-    <string name="onboarding_camera_verify_repick">Ré-sélectionner</string>
+    <string name="onboarding_camera_verify_repick">Resélectionner</string>
     <string name="onboarding_camera_windshield_title">Bandeau de la route sur les enregistrements ? (facultatif)</string>
     <string name="onboarding_camera_windshield_body">Pour la disposition dashcam d\'origine — la caméra de pare-brise en bandeau en haut de l\'enregistrement — choisissez Windshield dans le menu des rôles, sélectionnez la caméra avant, puis Enregistrer. La plupart des propriétaires peuvent ignorer cette étape.</string>
     <string name="onboarding_camera_windshield_primary">Montrez-moi</string>
@@ -249,7 +249,7 @@
     <string name="onboarding_dash_chips_body_land">Votre statut en direct — enregistrement, services et lien distant — apparaît ici. Il se met à jour seul.</string>
     <!-- Completion -->
     <string name="onboarding_done_title">Cockpit prêt</string>
-    <string name="onboarding_done_body">Caméras associées et batterie définie. Appuyez sur Live pour voir vos flux — ou explorez les paramètres avancés à tout moment.</string>
+    <string name="onboarding_done_body">Caméras associées et batterie définie. Appuyez sur Vue en direct pour voir vos flux — ou explorez les paramètres avancés à tout moment.</string>
     <string name="onboarding_done_primary">Terminé</string>
     <string name="onboarding_done_secondary">Explorer la configuration</string>
     <!-- Expert track (chaptered walkthrough of deeper config; footguns warned, never fired) -->
@@ -265,13 +265,13 @@
     <string name="onboarding_expert_recordings_title">Vos enregistrements</string>
     <string name="onboarding_expert_recordings_body">Basculez entre Dashcam (continu + clips de proximité) et Surveillance (événements en stationnement) avec ce sélecteur — chacun a sa propre bibliothèque. Appuyez sur un clip pour le lire.</string>
     <string name="onboarding_expert_live_title">Caméras en direct</string>
-    <string name="onboarding_expert_live_body">Ouvrez Live ici pour voir toutes les caméras en temps réel. Pratique pour vérifier la vue avant de partir ou quand vous êtes garé à proximité.</string>
+    <string name="onboarding_expert_live_body">Ouvrez En direct depuis ici pour voir toutes les caméras en temps réel. Pratique pour vérifier la vue avant de partir ou quand vous êtes garé à proximité.</string>
     <string name="onboarding_expert_trips_title">Historique des trajets</string>
     <string name="onboarding_expert_trips_body">Trajets enregistre chaque déplacement — itinéraire, distance, durée et consommation d\'énergie — pour que vous puissiez revoir où la voiture est allée.</string>
     <string name="onboarding_expert_roadsense_title">RoadSense</string>
     <string name="onboarding_expert_roadsense_body">RoadSense utilise les capteurs de mouvement et le GPS de la voiture pour détecter les dangers de la route — bosses, nids-de-poule, ralentisseurs — et vous avertit avant ceux déjà connus. Ses onglets couvrent la détection, la carte des dangers, les sons d\'alerte et l\'angle mort. Activez l\'interrupteur principal pour utiliser ces fonctions.</string>
     <string name="onboarding_expert_blindspot_title">Angle mort</string>
-    <string name="onboarding_expert_blindspot_body">Activez l\'angle mort dans cet onglet : quand vous mettez le clignotant, la vue de la caméra latérale s\'affiche automatiquement — à gauche pour le clignotant gauche, à droite pour le droit — puis se masque peu après. Elle ne fonctionne que lorsqu\'un clignotant est actif.</string>
+    <string name="onboarding_expert_blindspot_body">Activez la vue d\'angle mort dans cet onglet : quand vous mettez le clignotant, la vue de la caméra latérale s\'affiche automatiquement — caméra gauche pour le clignotant gauche, caméra droite pour le droit — puis se masque peu après. Elle ne fonctionne que lorsqu\'un clignotant est actif.</string>
     <string name="onboarding_expert_maps_title">Navigation</string>
     <string name="onboarding_expert_maps_body">Ouvrez la carte pour une navigation guidée complète — recherchez une destination, obtenez l\'itinéraire et le guidage en direct, ainsi que les points d\'intérêt à proximité et les dangers routiers enregistrés par RoadSense sur le trajet. Vous pouvez aussi la projeter automatiquement sur le combiné d\'instruments au démarrage — cette option se trouve dans l\'onglet Carte de RoadSense.</string>
     <string name="onboarding_expert_integrations_title">Intégrations</string>
@@ -285,7 +285,7 @@
     <string name="onboarding_expert_traffic_title">Traffic Monitor — requis pour l\'accès à distance</string>
     <string name="onboarding_expert_traffic_body">Le Traffic Monitor intégré de BYD empêche les autres applications d\'utiliser la carte SIM intégrée de la voiture. Si vous souhaitez accéder à distance à votre voiture via la carte SIM BYD, vous devez le désactiver ici. L\'écran multimédia redémarre pour appliquer la modification.</string>
     <string name="onboarding_expert_daemons_title">Services — manipuler avec soin</string>
-    <string name="onboarding_expert_daemons_body">Ces interrupteurs démarrent et arrêtent les services en arrière-plan. Désactiver Caméra, Surveillance ou ACC Sentry arrête l\'enregistrement et les laisse désactivés jusqu\'à ce que vous les réactiviez — même après un redémarrage.</string>
+    <string name="onboarding_expert_daemons_body">Ces interrupteurs démarrent et arrêtent les services en arrière-plan. Désactiver Caméra, Surveillance ou Surveillance ACC arrête l\'enregistrement et les laisse désactivés jusqu\'à ce que vous les réactiviez — même après un redémarrage.</string>
     <string name="onboarding_expert_security_title">Verrouiller avec un code PIN</string>
     <string name="onboarding_expert_security_body">Définissez un code PIN pour protéger l\'application sur les véhicules partagés. La surveillance et l\'enregistrement continuent pendant que l\'application est verrouillée. Un code PIN oublié ne peut être effacé que depuis un ordinateur via USB.</string>
     <string name="onboarding_expert_reset_title">Réinitialiser les données — permanent</string>
@@ -333,15 +333,15 @@
     <string name="reset_cat_soc_history">Historique SoC &amp; 12V</string>
     <string name="reset_cat_soc_history_desc">Échantillons de SoC, sessions de recharge, journaux de tension</string>
     <string name="reset_cat_soh">Calibration du SoH</string>
-    <string name="reset_cat_soh_desc">Re-détecte la capacité nominale de la batterie et réinitialise l\'estimation du SoH à partir des données du BMS.</string>
+    <string name="reset_cat_soh_desc">Redétecte la capacité nominale et réinitialise l\'estimation du SoH à partir du BMS</string>
     <string name="reset_cat_abrp_token">Jeton ABRP</string>
-    <string name="reset_cat_abrp_token_desc">Désactive la télémétrie ABRP jusqu\'au ré-appairage</string>
+    <string name="reset_cat_abrp_token_desc">Désactive la télémétrie ABRP jusqu\'au réappairage</string>
     <string name="reset_cat_byd_cloud">Identifiants BYD Cloud</string>
     <string name="reset_cat_byd_cloud_desc">Nom d\'utilisateur, clé de connexion, VIN — reconnexion nécessaire</string>
     <string name="reset_cat_recordings">Enregistrements (vidéos)</string>
     <string name="reset_cat_recordings_desc">Tous les MP4 du dossier des enregistrements</string>
     <string name="reset_cat_sentry_events">Événements de surveillance</string>
-    <string name="reset_cat_sentry_events_desc">Clips d\'événements de surveillance et données JSON associées</string>
+    <string name="reset_cat_sentry_events_desc">Clips d\'événements de surveillance et fichiers JSON annexes</string>
     <string name="reset_cat_proximity">Enregistrements de proximité</string>
     <string name="reset_cat_proximity_desc">MP4 d\'événements déclenchés par radar</string>
     <string name="reset_cat_trip_files">Fichiers de télémétrie de trajets</string>
@@ -446,7 +446,7 @@
     <string name="battery_health_samples">Échantillons</string>
     <string name="battery_health_last_updated">Dernière mise à jour</string>
     <string name="battery_health_reset">Réinitialiser l\'estimation SOH</string>
-    <string name="battery_health_reset_desc">Efface toutes les données et réestime à partir de zéro. Utilisez si la batterie a été remplacée ou si la lecture semble incorrecte.</string>
+    <string name="battery_health_reset_desc">Efface toutes les données et réestime à partir de zéro. À utiliser si la batterie a été remplacée ou si la valeur affichée semble incorrecte.</string>
     <string name="soh_dialog_model_label">Modèle</string>
     <string name="soh_dialog_pack_capacity_label">Capacité du pack</string>
     <string name="soh_dialog_estimated_capacity_label">Capacité effective</string>
@@ -455,7 +455,7 @@
     <string name="soh_dialog_source_auto">détecté automatiquement</string>
     <string name="soh_dialog_model_not_selected">Pas sélectionné</string>
     <string name="soh_dialog_capacity_not_detected">Non détecté</string>
-    <string name="soh_dialog_calibration_format">%1$.1f%% sur %2$s</string>
+    <string name="soh_dialog_calibration_format">%1$.1f%% le %2$s</string>
     <string name="soh_dialog_frame_anchor_label">Pleine charge observée</string>
     <string name="soh_dialog_frame_anchor_format">%1$.2f kWh observés à pleine charge (échantillons %2$d/%3$d)</string>
     <string name="soh_dialog_frame_anchor_pending_format">%1$.2f kWh observés à pleine charge (collecte d\'échantillons %2$d/%3$d)</string>
@@ -490,7 +490,7 @@
          Step 2 (continued): MainActivity, fragments, dialogs
          ============================================================ -->
     <!-- MainActivity -->
-    <string name="toast_updated_to">Mis à jour à %1$s</string>
+    <string name="toast_updated_to">Mis à jour vers %1$s</string>
     <string name="toast_update_install_failed">Échec de l\'installation de la mise à jour : %1$s</string>
     <string name="toast_checking_for_updates">Recherche de mises à jour...</string>
     <string name="toast_app_up_to_date">L\'application est à jour (%1$s)</string>
@@ -541,7 +541,7 @@
     <string name="toast_camera_id_set">Caméra %1$d configurée — prochain cycle ACC</string>
     <string name="toast_clearing_camera_config">Effacement de la configuration de la caméra...</string>
     <string name="toast_restarting_camera_daemon">Redémarrage du service Caméra...</string>
-    <string name="toast_camera_daemon_restarting">Redémarrage du service Caméra avec re-détection complète</string>
+    <string name="toast_camera_daemon_restarting">Redémarrage du service Caméra avec redétection complète</string>
     <string name="toast_camera_restart_failed">La configuration a été effacée, mais le redémarrage du service Caméra a échoué. Veuillez redémarrer le service manuellement.</string>
     <string name="toast_camera_settings_saved_restarting">Paramètres de la caméra enregistrés — redémarrage du service Caméra...</string>
     <string name="toast_camera_settings_restart_failed">Les paramètres de la caméra ont été enregistrés, mais le redémarrage du service Caméra a échoué. Veuillez le redémarrer manuellement.</string>
@@ -569,7 +569,7 @@
     <string name="dialog_reset_following_message">Cette opération ne peut pas être annulée.\n\n%1$s</string>
     <string name="dialog_reset_complete_title">Réinitialisation terminée</string>
     <string name="dialog_traffic_cannot_check_title">Impossible de vérifier le statut</string>
-    <string name="dialog_traffic_cannot_check_message">La connexion ADB n\'est pas encore prête.\n\nL\'application a besoin d\'un accès ADB pour gérer les paquets système. Veuillez vous assurer que :\n\n• Le débogage USB est activé dans les Options développeur\n• L\'invite d\'autorisation ADB a été acceptée\n\nLe statut sera mis à jour automatiquement une fois connecté.</string>
+    <string name="dialog_traffic_cannot_check_message">La connexion ADB n\'est pas encore prête.\n\nL\'application a besoin d\'un accès ADB pour gérer les paquets système. Veuillez vous assurer que :\n\n• Le débogage USB est activé dans les Options pour les développeurs\n• L\'invite d\'autorisation ADB a été acceptée\n\nLe statut sera mis à jour automatiquement une fois connecté.</string>
     <string name="dialog_traffic_disable_title">Désactiver BYD Traffic Monitor ?</string>
     <string name="dialog_traffic_disable_message">Le Traffic Monitor de BYD (com.byd.trafficmonitor) est une application système intégrée qui contrôle les applications autorisées à utiliser les données mobiles. Il empêche les applications tierces, y compris OverDrive, d\'utiliser la carte SIM intégrée de la voiture.\n\nPourquoi le désactiver ?\n\n• Permet à OverDrive et aux autres applications que vous installez d\'utiliser Internet via la carte SIM BYD\n• Nécessaire pour accéder à distance à votre voiture via la carte SIM BYD\n\nLa navigation, le Bluetooth et toutes les autres fonctions de la voiture ne sont pas affectés.\n\nUn redémarrage forcé est nécessaire après la désactivation (maintenez le bouton de la console centrale enfoncé pendant 5 secondes).</string>
     <string name="dialog_traffic_enable_title">Réactiver BYD Traffic Monitor ?</string>
@@ -631,7 +631,7 @@
     <string name="tailscale_failed_login_url">Impossible de générer l\'URL de connexion</string>
     <string name="tailscale_logged_in_relogin">Connecté. Appuyez pour vous connecter avec un autre compte.</string>
     <string name="dialog_tailscale_proxy_enable_title">Activer le proxy Tailscale ?</string>
-    <string name="dialog_tailscale_proxy_enable_message">Activer le proxy Tailscale permet d\'envoyer les requêtes MQTT à travers votre réseau privé \"tailnet\" directement sur votre broker privé sans redirection de port sur Internet.\n\nLorsque cette option est activée :\n• Vous pouvez joindre un broker MQTT privé sur votre tailnet (Mosquitto par exemple)\n• Vous ne pouvez pas joindre un broker MQTT public (HiveMQ, AWS IoT, etc...)\n• Le trafic des autres applications et du système n\'est pas affecté\n• Le service Tailscale redémarrera pour appliquer les changements\n\nVous pouvez désactiver cette option à tout moment.</string>
+    <string name="dialog_tailscale_proxy_enable_message">Cette option fait passer le trafic MQTT par Tailscale pour que vous puissiez joindre un broker privé sur votre tailnet sans redirection de port.\n\nLorsque cette option est activée :\n• MQTT vers un broker de votre tailnet fonctionne (p. ex. Mosquitto sur un appareil de votre tailnet)\n• MQTT vers des brokers publics (HiveMQ, AWS IoT, etc.) échouera — Tailscale ne route que vers votre tailnet\n• Le service Tailscale redémarrera pour appliquer la modification\n• Le trafic des autres applications et le reste de l\'appareil ne sont pas affectés\n\nVous pouvez désactiver cette option à tout moment.</string>
     <string name="dialog_zrok_reset_title">Réinitialiser l\'environnement Zrok</string>
     <string name="dialog_zrok_reset_message">Cette action va :\n• Arrêter le tunnel zrok s\'il est actif\n• Supprimer l\'environnement zrok de cet appareil\n• Supprimer le jeton enregistré\n\nVous devrez saisir à nouveau votre jeton et le réactiver. Cela utilise l\'un de vos 5 emplacements d\'appareil sur zrok.io.\n\nÊtes-vous sûr ?</string>
     <string name="dialog_tunnel_conflict_title">Un autre tunnel est actif</string>
@@ -651,16 +651,16 @@
     <string name="toast_tailscale_proxy_enabled">Proxy Tailscale activé</string>
     <string name="toast_tailscale_proxy_disabled">Proxy Tailscale désactivé</string>
     <string name="toast_tailscale_proxy_save_failed">Échec de l\'enregistrement des paramètres du proxy</string>
-    <string name="toast_zrok_token_saved">Jeton sauvegardé</string>
+    <string name="toast_zrok_token_saved">Jeton enregistré</string>
     <string name="toast_zrok_token_save_failed">Échec de l\'enregistrement du jeton</string>
     <string name="toast_zrok_token_deleted">Jeton supprimé</string>
     <string name="toast_zrok_token_delete_failed">Échec de la suppression du jeton</string>
-    <string name="toast_fetching_log">Récupération du log %1$s…</string>
-    <string name="toast_log_empty_or_missing">Le fichier log est vide ou introuvable</string>
-    <string name="toast_log_empty">Le fichier log est vide</string>
+    <string name="toast_fetching_log">Récupération du journal %1$s…</string>
+    <string name="toast_log_empty_or_missing">Le fichier journal est vide ou introuvable</string>
+    <string name="toast_log_empty">Le fichier journal est vide</string>
     <string name="toast_daemon_manager_unavailable">Le gestionnaire de services n\'est pas prêt, réessayez dans un instant</string>
     <string name="toast_log_save_failed">Échec de l\'enregistrement du journal : %1$s</string>
-    <string name="toast_log_not_found">Fichier log introuvable ou illisible</string>
+    <string name="toast_log_not_found">Fichier journal introuvable ou illisible</string>
     <string name="log_share_title">Journal %1$s - %2$s</string>
     <string name="log_share_chooser">Partager le journal %1$s</string>
     <string name="log_header_title">=== Journal %1$s ===</string>
@@ -672,9 +672,9 @@
     <string name="logs_send_title_plain">Envoyer le journal du service</string>
     <string name="logs_send_subtitle">%1$s · choisissez comment nous l\'envoyer</string>
     <string name="logs_send_upload">Envoyer et obtenir un code</string>
-    <string name="logs_send_upload_desc">Envoie le log et vous donne un code court. Plus facile pour l\'assistance.</string>
+    <string name="logs_send_upload_desc">Nous envoie le journal et vous donne un code court. Le plus simple pour l\'assistance.</string>
     <string name="logs_send_share">Partager le fichier…</string>
-    <string name="logs_send_share_desc">Enregistrez ou envoyez vous-même le log via la feuille de partage.</string>
+    <string name="logs_send_share_desc">Enregistrez ou envoyez vous-même le journal via la feuille de partage.</string>
     <string name="logs_uploading_title">Envoi du journal…</string>
     <string name="logs_uploading_subtitle">Masquage des secrets et envoi sécurisé</string>
     <string name="logs_uploaded_title">Journal envoyé</string>
@@ -747,7 +747,7 @@
     <string name="rail_parking">Stationnement</string>
     <string name="rail_charging">Recharge</string>
     <string name="rail_automations">Automatisations</string>
-    <string name="rail_key_mapping">Assignation des touches</string>
+    <string name="rail_key_mapping">Mappage des touches</string>
     <string name="rail_integrations">Intégrations</string>
     <string name="rail_diagnostics">Diagnostics</string>
     <string name="rail_settings">Paramètres</string>
@@ -763,7 +763,7 @@
     <string name="settings_overlay_camera_title">Indicateur de caméra</string>
     <string name="settings_overlay_camera_subtitle">Afficher le badge REC / PROX pendant que l\'enregistrement est actif.</string>
     <string name="settings_overlay_trip_title">Indicateur de trajet</string>
-    <string name="settings_overlay_trip_subtitle">Afficher le badge TRIP pendant la détection de trajets.</string>
+    <string name="settings_overlay_trip_subtitle">Afficher le badge TRAJET pendant la détection de trajets.</string>
     <!-- Was "About & updates" — Check for Updates row was removed from
          the About page, so the menu / rail label is now just "About". -->
     <string name="settings_section_about">À propos</string>
@@ -855,7 +855,7 @@
     <!-- Diagnostics page -->
     <string name="diagnostics_section_adb_console">Console ADB</string>
     <string name="diagnostics_section_traffic">Moniteur de trafic</string>
-    <string name="diagnostics_section_camera_probe">Détection de la caméra</string>
+    <string name="diagnostics_section_camera_probe">Sonde caméra</string>
     <string name="diagnostics_section_battery">Santé de la batterie</string>
     <!-- Sub-label used on diagnostics utility cards in landscape (hint to tap). -->
     <!-- SOTA Diagnostics dashboard -->
@@ -882,7 +882,7 @@
     <!-- Storage tile lines. %1$d clip count, %2$s human-readable used size. -->
     <string name="diagnostics_storage_used_line">%1$d clips · %2$s utilisés</string>
     <!-- Storage tile bottom line. %1$s human-readable free size. -->
-    <string name="diagnostics_storage_free_line">%1$s libre</string>
+    <string name="diagnostics_storage_free_line">%1$s libres</string>
     <string name="diagnostics_logs_card_title">Journal des événements en direct</string>
     <string name="diagnostics_logs_card_subtitle">Retour en continu des services en cours d\'exécution.</string>
     <string name="diagnostics_tools_section">Outils</string>
@@ -940,10 +940,10 @@
     <string name="vehicle_dialog_reset">Réinitialiser à la détection automatique</string>
     <string name="vehicle_dialog_invalid_capacity">La capacité doit être comprise entre 5 et 120 kWh</string>
     <string name="vehicle_dialog_summary_effective">Effective : %1$.1f kWh</string>
-    <string name="vehicle_dialog_summary_calibration">Dernier étalonnage : %1$.1f%% le %2$s</string>
+    <string name="vehicle_dialog_summary_calibration">Dernière calibration : %1$.1f%% le %2$s</string>
     <string name="vehicle_dialog_soh_unavailable">non disponible</string>
     <!-- Combined Recordings+Storage chip: e.g. "8.4 GB used · 12 GB free" -->
-    <string name="dashboard_metric_storage_chip">%1$s utilisé · %2$s libre</string>
+    <string name="dashboard_metric_storage_chip">%1$s utilisés · %2$s libres</string>
     <string name="dashboard_metric_storage_chip_pending">Stockage —</string>
     <string name="dashboard_tunnel_offline">Hors ligne</string>
     <string name="dashboard_tunnel_online">En ligne</string>
@@ -1148,7 +1148,7 @@
     <!-- VEHICLE calibration (suspension-learning) — the green/orange/red dot. Worded
          about the car, not the route, since that's what maturity actually measures. -->
     <string name="roadsense_cal_learning">Apprentissage de votre véhicule</string>
-    <string name="roadsense_cal_ready">Véhicule calibré</string>
+    <string name="roadsense_cal_ready">Véhicule étalonné</string>
     <string name="roadsense_cal_partial">Amélioration de l\'étalonnage</string>
     <!-- Idle caption — ROUTE coverage (distinct from vehicle calibration). "Clear
          ahead" only when we've actually mapped this stretch; "New road" when we
@@ -1265,9 +1265,9 @@
     <!-- Roundabout exit ordinal in the maneuver banner (%1$d = exit number) -->
     <string name="roadsense_map_exit_n">sortie %1$d</string>
     <!-- Hazards-along-route pills (%1$d = count) -->
-    <string name="roadsense_map_pill_severe">%1$d sévère</string>
-    <string name="roadsense_map_pill_moderate">%1$d modéré</string>
-    <string name="roadsense_map_pill_minor">%1$d mineur</string>
+    <string name="roadsense_map_pill_severe">Sévère : %1$d</string>
+    <string name="roadsense_map_pill_moderate">Modéré : %1$d</string>
+    <string name="roadsense_map_pill_minor">Mineur : %1$d</string>
     <!-- Shown briefly if the basemap can\'t be reached. -->
     <string name="roadsense_map_offline">Données cartographiques indisponibles hors ligne</string>
     <!-- Navigation: autocomplete + route options -->
@@ -1371,12 +1371,12 @@
     <string name="projection_status_mirror_unavailable">Miroir indisponible</string>
     <string name="projection_fullscreen_enter">Plein écran</string>
     <string name="projection_fullscreen_exit">Quitter le plein écran</string>
-    <string name="cd_replay_status">Statut de relecture instantanée</string>
+    <string name="cd_replay_status">Statut du replay instantané</string>
     <string name="recording_lib_type_replay">REPLAY</string>
-    <string name="settings_overlay_replay_title">Indicateur de relecture instantanée</string>
-    <string name="settings_overlay_replay_subtitle">Afficher le badge CLIP : vert pendant l\'enregistrement d\'une relecture, bleu pendant 5 s une fois enregistrée, rouge en cas d\'échec. N\'apparaît que si un raccourci ou une automatisation de relecture existe.</string>
-    <string name="recordings_segment_replays">Rediffusions</string>
-    <string name="recordings_segment_replays_count">Rediffusions · %d</string>
+    <string name="settings_overlay_replay_title">Indicateur de replay instantané</string>
+    <string name="settings_overlay_replay_subtitle">Afficher le badge CLIP : vert pendant l\'enregistrement d\'un replay, bleu pendant 5 s une fois enregistré, rouge en cas d\'échec. N\'apparaît que si une association de touche ou une automatisation de replay existe.</string>
+    <string name="recordings_segment_replays">Replays</string>
+    <string name="recordings_segment_replays_count">Replays · %d</string>
     <string name="vehicle_model_seagull">BYD Seagull</string>
     <string name="projection_window_title">Fenêtre du combiné</string>
     <string name="projection_window_desc">Positionnez l\'application diffusée sur le combiné. Les préréglages l\'alignent sur des dispositions courantes ; Redimensionner la fenêtre permet de la déplacer librement.</string>
@@ -1566,9 +1566,9 @@
     <string name="camera_mode_current_surfacetexture">Actuel : SurfaceTexture</string>
     <string name="camera_dilink5_mapping_title">Ordre des caméras DiLink 5</string>
     <string name="camera_dilink5_mapping_subtitle">Les ID de caméras physiques sont listés dans l’ordre avant, droite, arrière, gauche. Gardez Auto sauf si les aperçus bruts prouvent que ce véhicule utilise un autre ordre.</string>
-    <string name="camera_dilink5_mapping_current_auto">Actuel : Auto / défaut du modèle</string>
+    <string name="camera_dilink5_mapping_current_auto">Actuel : Auto / selon le modèle</string>
     <string name="camera_dilink5_mapping_current_format">Actuel : %1$s</string>
-    <string name="camera_dilink5_mapping_auto">Auto — défaut du modèle</string>
+    <string name="camera_dilink5_mapping_auto">Auto — selon le modèle</string>
     <string name="camera_dilink5_mapping_standard">Standard — 0,1,2,3</string>
     <string name="camera_dilink5_mapping_opposite">Inverser avant/arrière + gauche/droite — 2,3,0,1</string>
     <string name="camera_dilink5_mapping_shark">Shark / DMO — 8,9,5,4</string>
@@ -1576,9 +1576,9 @@
     <string name="camera_dilink5_mapping_unchanged">Cet ordre de caméras est déjà sélectionné.</string>
     <string name="camera2_order_title">Ordre des caméras 360</string>
     <string name="camera2_order_subtitle">Ordre des quatre vues dans l’image de la caméra 360. Gardez Auto sauf si les vues avant, arrière, gauche et droite apparaissent au mauvais endroit.</string>
-    <string name="camera2_order_current_auto">Actuel : Auto / défaut de la caméra</string>
+    <string name="camera2_order_current_auto">Actuel : Auto / selon la caméra</string>
     <string name="camera2_order_current_format">Actuel : %1$s</string>
-    <string name="camera2_order_auto">Auto — défaut de la caméra</string>
+    <string name="camera2_order_auto">Auto — selon la caméra</string>
     <string name="camera2_order_standard">Standard — avant, droite, gauche, arrière</string>
     <string name="camera2_order_opposite">Inverser avant/arrière + gauche/droite — arrière, gauche, droite, avant</string>
     <string name="camera2_order_hint">S’applique aux enregistrements, à la vue en direct, à la détection et aux alertes. L’enregistrement du réglage redémarre le service caméra.</string>
@@ -1598,14 +1598,14 @@
     <string name="camera_recording_engine_in_use_gpu">Utilisé : GPU</string>
     <string name="camera_recording_engine_in_use_gpu_reason">Utilisé : GPU (%1$s)</string>
     <string name="camera_recording_engine_in_use_unknown">Utilisé : inconnu (caméra arrêtée)</string>
-    <string name="camera_recording_engine_why_camera_mode">ce mode caméra ne fournit aucune image au CPU ; utilisez le mode Défaut ou Camera2</string>
+    <string name="camera_recording_engine_why_camera_mode">ce mode caméra ne fournit aucune image au CPU ; utilisez le mode Par défaut ou Camera2</string>
     <string name="camera_recording_engine_why_native_missing">non inclus dans cette version</string>
     <string name="camera_recording_engine_why_codec_rejected">l’encodeur vidéo n’a pas accepté les images CPU</string>
     <string name="camera_recording_engine_why_frames_unreadable">la caméra n’a pas fourni d’images lisibles par le CPU</string>
     <string name="camera_recording_engine_why_acc_off">voiture éteinte, la surveillance enregistre sur le GPU</string>
     <string name="camera_recording_engine_why_restart_pending">passe sur le CPU au prochain démarrage de la caméra</string>
     <string name="camera_pair_title">Quelle caméra est laquelle ?</string>
-    <string name="camera_pair_pano_label">Surround 360</string>
+    <string name="camera_pair_pano_label">Vue 360</string>
     <string name="camera_pair_dashcam_label">Dashcam avant</string>
     <string name="camera_pair_swap">Inverser</string>
     <string name="camera_pair_value_manual">Caméra %1$d · Manuel</string>
@@ -1618,7 +1618,7 @@
     <string name="onboarding_camera_pair_primary">C’est correct — enregistrer et redémarrer</string>
     <string name="onboarding_camera_pair_secondary">Choisir les ID manuellement</string>
     <string name="camera_section_slice_calibration">Rôles et calibrage des tranches 360 — avancé</string>
-    <string name="camera_ids_pano_title">Source Surround 360</string>
+    <string name="camera_ids_pano_title">Source de la vue 360</string>
     <string name="camera_ids_pano_caption">La caméra ouverte par le pipeline 360 — elle alimente la mosaïque 2×2 utilisée par l’enregistrement (cam_*.mp4), la surveillance et la vue en direct. Reflétée par la carte d’association ci-dessus.</string>
     <string name="camera_ids_oem_title">Source de la dashcam avant</string>
     <string name="camera_ids_oem_caption">La caméra ouverte par l’enregistreur Dashcam d’origine pour les clips dvr_*.mp4. Elle est indépendante du rôle Pare-brise ci-dessous, qui ne concerne que la vue du haut de la disposition d’enregistrement Dashcam.</string>
@@ -1654,7 +1654,7 @@
     <string name="toast_safekeep_action_failed">SafeKeep n’a pas pu effectuer l’action : %1$s</string>
     <string name="toast_safekeep_open_failed">Aucune application ne peut ouvrir ce lien</string>
     <string name="daemons_wifi_auto_enable_title">Wi&#8209;Fi</string>
-    <string name="daemons_wifi_auto_enable_subtitle">Active ou désactive le Wi&#8209;Fi maintenant. Désactivé, les services de surveillance d’OverDrive ne le réactiveront pas.</string>
+    <string name="daemons_wifi_auto_enable_subtitle">Active ou désactive le Wi&#8209;Fi maintenant. S’il est désactivé, les services de surveillance d’OverDrive ne le réactiveront pas.</string>
     <string name="daemons_wifi_auto_enable_save_failed">Impossible de modifier l’état du Wi&#8209;Fi.</string>
     <string name="settings_auto_update_title">Installer les mises à jour automatiquement</string>
     <string name="settings_auto_update_desc">Désactivé par défaut ; Braveheart uniquement. Vérifie au démarrage, puis environ toutes les 6 heures (30 minutes si une mise à jour est en attente) tant que le service tourne. Nécessite un Wi-Fi confirmé non limité par Android (y compris votre réglage réseau Limité ; refus si ce réglage est illisible), ACC coupé depuis 30 minutes, surveillance désactivée et aucun enregistrement. Le mode véhicule allumé uniquement ne peut pas installer automatiquement, car son service s’arrête à la coupure de l’ACC. Nécessite un libellé de version et un versionCode plus récents, avec la même clé de signature APK ; les builds personnalisés aux libellés plus anciens peuvent quand même être remplacés. OverDrive redémarre après l’installation.</string>
@@ -1714,8 +1714,8 @@
     <string name="logs_desc_cloudflared_send_when">le tunnel Cloudflare ne démarre pas, son URL est indisponible ou l’accès à distance via Cloudflare échoue.</string>
     <string name="logs_desc_zrok_component">Tunnel de partage à distance zrok — partage réservé/public et démarrage du proxy.</string>
     <string name="logs_desc_zrok_send_when">un partage ou une URL zrok ne démarre pas, est injoignable ou se déconnecte.</string>
-    <string name="logs_desc_tailscale_component">Service VPN/tailnet Tailscale — connectivité de l’appareil, tunnel et points d’accès proxy/ADB facultatifs.</string>
-    <string name="logs_desc_tailscale_send_when">le véhicule disparaît de votre tailnet, la connectivité Tailscale échoue, ou son point d’accès/proxy configuré est injoignable.</string>
+    <string name="logs_desc_tailscale_component">Service VPN/tailnet Tailscale — connectivité de l’appareil, tunnel et points de terminaison proxy/ADB facultatifs.</string>
+    <string name="logs_desc_tailscale_send_when">le véhicule disparaît de votre tailnet, la connectivité Tailscale échoue, ou son point de terminaison/proxy configuré est injoignable.</string>
     <string name="logs_desc_wireguard_component">Tunnel WireGuard (wgproxy) — interface WireGuard et trafic du tunnel.</string>
     <string name="logs_desc_wireguard_send_when">le tunnel WireGuard ne démarre pas, la négociation/connectivité échoue, ou le trafic n’y passe pas.</string>
     <string name="logs_desc_singbox_component">Service proxy sing-box — processus proxy local et routage sortant configuré.</string>
@@ -1735,7 +1735,7 @@
     <string name="rail_notifications">Notifications</string>
     <string name="rail_expand">Afficher les libellés de navigation</string>
     <string name="rail_collapse">Masquer les libellés de navigation</string>
-    <string name="settings_section_service_mode">Mode service</string>
+    <string name="settings_section_service_mode">Mode atelier</string>
     <string name="settings_overlay_roadsense_title">Superposition RoadSense</string>
     <string name="settings_overlay_roadsense_subtitle">Afficher la pastille flottante RoadSense et la carte des dangers lorsque RoadSense est activé.</string>
     <string name="settings_overlay_chip_opacity">Transparence de l’indicateur</string>
@@ -1840,7 +1840,7 @@
     <string name="recording_headline_motion">Mouvement détecté</string>
     <string name="recording_headline_dashcam">Enregistrement dashcam</string>
     <string name="recording_headline_forward_camera">Enregistrement caméra avant</string>
-    <string name="recording_headline_replay">Relecture instantanée</string>
+    <string name="recording_headline_replay">Replay instantané</string>
     <string name="recording_distance_very_close">Très proche</string>
     <string name="recording_distance_close">Proche</string>
     <string name="recording_distance_mid">Distance moyenne</string>
@@ -1873,7 +1873,7 @@
     <string name="vehicle_setup_details_title">Détails de la configuration du véhicule</string>
     <string name="vehicle_setup_copy">Copier</string>
     <string name="vehicle_setup_copied">Copié</string>
-    <string name="vehicle_setup_mode_default">Défaut</string>
+    <string name="vehicle_setup_mode_default">Par défaut</string>
     <string name="vehicle_setup_run">Lancer la configuration</string>
     <string name="vehicle_setup_pick_title">Choisissez votre voiture</string>
     <string name="vehicle_setup_pick_checking">Vérification de cet écran multimédia…</string>
@@ -1916,7 +1916,7 @@
     <string name="vehicle_setup_storage_switched">Passage au stockage alternatif effectué</string>
     <string name="vehicle_setup_storage_busy">un autre changement de stockage est encore en cours</string>
     <string name="vehicle_setup_row_camera_current">Votre choix actuel</string>
-    <string name="vehicle_setup_row_camera_default">Défaut pour les voitures non listées</string>
+    <string name="vehicle_setup_row_camera_default">Par défaut pour les voitures non listées</string>
     <string name="vehicle_setup_fail_storage_check">Impossible de vérifier le stockage du service via ADB.</string>
     <string name="vehicle_setup_camera_choice_title">Système de caméras</string>
     <string name="vehicle_setup_apply_title">Configuration de votre voiture</string>
@@ -1974,7 +1974,7 @@
     <string name="settings_screenshot_privacy_body">Ajoute un flou sur les adresses IP, URL, coordonnées, lieux, QR codes, miniatures d’enregistrements et aperçus caméra dans les interfaces native et web. C’est une aide visuelle ; vérifiez toujours vos captures avant de les partager.</string>
     <string name="settings_screenshot_privacy_save_failed">Impossible d’enregistrer le mode confidentialité des captures d’écran.</string>
     <string name="unit_minute">min</string>
-    <string name="unit_minute_compact">m</string>
+    <string name="unit_minute_compact">min</string>
     <string name="unit_hour_compact">h</string>
     <string name="unit_second_compact">s</string>
     <string name="rail_widgets">Widgets</string>
@@ -1995,7 +1995,7 @@
     <string name="projection_resize_not_applied">Le combiné d’instruments n’a pas accepté cette taille de fenêtre.</string>
     <string name="projection_dilink5_mode_required">Réglez le mode véhicule sur DiLink 5 dans Diagnostics, puis redémarrez le service caméra.</string>
     <string name="projection_speed_overlay_title">Afficher la vitesse sur le combiné</string>
-    <string name="projection_speed_overlay_desc">Superpose votre vitesse actuelle sur tout ce qui est projeté sur le combiné d’instruments : applications, carte ou caméra d’angle mort. Même réglage que dans RoadSense. (Masquée tant que la recopie de cet écran est ouverte.)</string>
+    <string name="projection_speed_overlay_desc">Superpose votre vitesse actuelle sur tout ce qui est projeté sur le combiné d’instruments : applications, carte ou caméra d’angle mort. Même réglage que dans RoadSense. (Masquée tant que le miroir de cet écran est ouvert.)</string>
     <string name="projection_adas_hide_title">Masquer le cadre ADAS pendant la projection</string>
     <string name="projection_adas_hide_desc">Masque le cadre d’aide à la conduite (ADAS) sur le combiné d’instruments pendant une projection, sur les voitures compatibles. Même réglage que dans RoadSense. Si vous le désactivez pendant une projection, le cadre réapparaît à la fin de celle-ci.</string>
     <string name="projection_setting_save_failed">Impossible d’enregistrer ce réglage.</string>
@@ -2096,7 +2096,7 @@
     <string name="aaos_map_area_gauges">Le rectangle entier ne recouvrait aucune jauge ni aucun voyant. Les zones de vitesse et d’alerte sont restées visibles.</string>
     <string name="aaos_map_area_unconfirmed">Laisser non confirmée</string>
     <string name="aaos_map_area_confirm">Confirmer la disposition</string>
-    <string name="projection_path_factory_mini_hint">Sélectionnez d’abord la mini-carte d’origine sur le combiné. Après le lancement de la projection, utilisez Redimensionner pour ajuster l’application à la fenêtre de la carte.</string>
+    <string name="projection_path_factory_mini_hint">Sélectionnez d’abord la mini-carte d’origine sur le combiné. Après le lancement de la projection, utilisez Ajuster la zone pour faire tenir l’application dans la fenêtre de la carte.</string>
     <string name="projection_hosted_geometry_title">Géométrie du panneau hébergé</string>
     <string name="projection_hosted_width">Largeur hébergée</string>
     <string name="projection_hosted_height">Hauteur hébergée</string>
@@ -2185,7 +2185,7 @@
     <string name="projection_app_live_description">%1$s, sur le combiné</string>
     <string name="projection_app_actions">Fenêtre et outils</string>
     <string name="projection_actions_window_saved">Fenêtre enregistrée pour cette appli</string>
-    <string name="projection_actions_resize_hint">Sur la recopie</string>
+    <string name="projection_actions_resize_hint">Sur le miroir</string>
     <string name="projection_actions_tools">Outils de l\'appli</string>
     <string name="projection_actions_tools_hint">DPI de l\'appli, clavier</string>
     <string name="projection_favorite_add">Ajouter aux favoris</string>

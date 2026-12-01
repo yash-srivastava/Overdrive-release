@@ -37,7 +37,7 @@
     <string name="glass_full">Pleine</string>
     <string name="glass_full_in">Pleine dans</string>
     <string name="glass_estimating">Estimation</string>
-    <string name="glass_dc_fast">Recharge rapide DC</string>
+    <string name="glass_dc_fast">DC rapide</string>
     <string name="glass_unit_min">min</string>
     <string name="glass_unit_h">h</string>
     <string name="glass_dur_min">%1$d min</string>
@@ -67,7 +67,7 @@
     <string name="glass_power">Puissance</string>
     <string name="glass_regen">Régén.</string>
     <string name="glass_speed">Vitesse</string>
-    <string name="glass_now">maint.</string>
+    <string name="glass_now">Maintenant</string>
     <string name="glass_dyn_regen">RÉGÉN.</string>
     <string name="glass_dyn_drive">TRACTION</string>
     <string name="glass_dyn_accelerator">ACCÉLÉRATEUR</string>

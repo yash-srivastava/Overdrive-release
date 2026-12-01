@@ -35,7 +35,7 @@
     <string name="cluster_layouts_di5_unavailable">Les dispositions ne sont pas disponibles en mode DI5. La méthode de superposition de ce firmware n’a pas été vérifiée.</string>
     <string name="cluster_layouts_no_apps">Aucune application installée trouvée. RoadSense reste disponible.</string>
     <string name="cluster_layouts_intro">Organisez votre combiné autour des applications que vous utilisez.</string>
-    <string name="cluster_layouts_touch_help">Touchez un volet dans la recopie du combiné pour le sélectionner pour les commandes Retour, Accueil et volume.</string>
+    <string name="cluster_layouts_touch_help">Touchez un volet dans le miroir du combiné pour le sélectionner pour les commandes Retour, Accueil et volume.</string>
     <string name="cluster_layouts_saved_presets">Dispositions enregistrées</string>
     <string name="cluster_layouts_empty_title">Votre combiné, votre disposition</string>
     <string name="cluster_layouts_running">En cours</string>

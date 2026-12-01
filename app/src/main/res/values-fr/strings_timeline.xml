@@ -23,7 +23,7 @@
     <string name="timeline_kind_and">%1$s et %2$s</string>
     <string name="timeline_kind_event">Événement</string>
     <string name="timeline_moment_close_pass">Dépassement serré</string>
-    <string name="timeline_moment_replay">Relecture enregistrée</string>
+    <string name="timeline_moment_replay">Replay enregistré</string>
     <string name="timeline_moment_subtitle">%1$s · %2$s · %3$s</string>
     <string name="timeline_drive">Conduite</string>
     <string name="timeline_road_pothole">Nid-de-poule</string>
@@ -55,10 +55,10 @@
     <string name="timeline_sentry_pipeline_down">caméras indisponibles</string>
     <string name="timeline_sentry_lock_wait">en attente du verrouillage de la voiture</string>
     <string name="timeline_armed_hint">Surveillance armée · rien à signaler</string>
-    <string name="timeline_unavailable_volume">Sur %1$s (non inséré)</string>
-    <string name="timeline_storage_sd">Carte SD</string>
-    <string name="timeline_storage_usb">Clé USB</string>
-    <string name="timeline_storage_internal">stockage interne</string>
+    <string name="timeline_unavailable_volume">Sur %1$s (support absent)</string>
+    <string name="timeline_storage_sd">la carte SD</string>
+    <string name="timeline_storage_usb">la clé USB</string>
+    <string name="timeline_storage_internal">le stockage interne</string>
     <string name="timeline_live">En direct</string>
     <string name="timeline_speed_title">Vitesse de lecture</string>
     <string name="timeline_speed_note">4× et 8× sont lus sans son</string>
