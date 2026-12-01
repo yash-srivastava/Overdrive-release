@@ -8,6 +8,8 @@ import java.io.StringReader;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 public class NetstatsCountersTest {
@@ -39,6 +41,15 @@ public class NetstatsCountersTest {
         assertArrayEquals(new long[]{0, 100, 15, 0, 115}, read(report, -1));
         assertArrayEquals(new long[]{45, 100, 15, 45, 115},
                 read(report.replace("\n", "\r\n"), APP_UID));
+    }
+
+    @Test public void onlyZeroDigitsAreUntagged() {
+        for (String tag : new String[]{"0", "0x0", "0X0000", "0x000000000000000000000000000000000"}) {
+            assertTrue(tag, NetstatsCounters.isUntagged(tag));
+        }
+        for (String tag : new String[]{null, "", "0x", "0x+0", "0x-0", "+0", "-0", "0x1", "0x０"}) {
+            assertFalse(tag, NetstatsCounters.isUntagged(tag));
+        }
     }
 
     @Test public void rejectsMissingSectionButAcceptsEmptyUidSection() throws Exception {

@@ -86,19 +86,17 @@ final class NetstatsCounters {
     }
 
     /** True when the acct_tag_hex column is the untagged/grand-total tag (0x0),
-     *  in either the short "0x0" or zero-padded "0x00...0" form. Parse the hex and
-     *  compare to 0 so any width is handled; a malformed tag is treated as tagged
-     *  (skip) so we never accidentally sum a subset row into the total. */
+     *  in either the short "0x0" or zero-padded "0x00...0" form. Only zero digits
+     *  are valid for an untagged row; signs and other malformed tags are skipped. */
     static boolean isUntagged(String acctTagHex) {
         if (acctTagHex == null) return false;
         String s = acctTagHex.startsWith("0x") || acctTagHex.startsWith("0X")
                 ? acctTagHex.substring(2) : acctTagHex;
         if (s.isEmpty()) return false;
-        try {
-            return Long.parseLong(s, 16) == 0L;
-        } catch (NumberFormatException e) {
-            return false;
+        for (int i = 0; i < s.length(); i++) {
+            if (s.charAt(i) != '0') return false;
         }
+        return true;
     }
 
 }
