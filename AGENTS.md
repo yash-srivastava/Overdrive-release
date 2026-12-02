@@ -2,6 +2,17 @@
 
 Read CONTRIBUTING.md first; this file only adds what coding agents get wrong.
 
+## Choosing work from the TODO list
+- Read the [Contributor TODO list](CONTRIBUTING.md#contributor-todo-list) when asked to help improve the repo
+  without a specific task. Choose one suitable unchecked item, scope it to one area and investigate it.
+  Start with the next actionable item if no priority is specified; skip blocked or already claimed work.
+- For issue-based work, read the linked issue and check existing PRs before changing code. If issue context
+  or necessary validation is unavailable, report the blocker rather than guessing or claiming completion.
+- Follow explicit user requests and the existing contribution rules first. The list is a source of work,
+  not permission to expand scope, bypass review or publish changes without authorization.
+- Report the selected task, evidence, changes and verification in the PR. Leave the item unchecked until
+  its acceptance criteria are met and its PR is merged, then record the PR link in the checklist.
+
 ## Build and test
 - `./gradlew assembleDebug` builds the public app. `./gradlew test` runs the unit tests.
 - Clone with `core.autocrlf=false` and `core.symlinks=true`: many tests assert on source/web text, and

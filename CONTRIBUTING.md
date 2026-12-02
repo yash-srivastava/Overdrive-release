@@ -9,6 +9,7 @@ Thanks for your interest in contributing to OverDrive! This guide will help you 
 - [Development Setup](#development-setup)
 - [Project Structure](#project-structure)
 - [How to Contribute](#how-to-contribute)
+  - [Contributor TODO list](#contributor-todo-list)
 - [Pull Request Process](#pull-request-process)
 - [Coding Standards](#coding-standards)
 - [Reporting Bugs](#reporting-bugs)
@@ -175,6 +176,35 @@ Look for issues labeled `good first issue` or `help wanted`. These are a great s
 - Test coverage
 - Performance optimizations
 - Translations / localization
+
+### Contributor TODO list
+
+Use this checklist to find small, useful contributions. Maintainers can add,
+reorder, scope or remove tasks as priorities change. These starter tasks are
+suggestions to investigate, not confirmed defects or approved changes.
+
+- [ ] Refactor one focused area with unnecessarily complex code; preserve its
+  existing behavior and interfaces.
+- [ ] Consolidate a verified duplication in one area where the implementations
+  have the same contract; preserve intentional platform-specific differences.
+- [ ] Remove verified dead or no-op code in one area after checking callers,
+  lifecycle hooks, reflection, native bindings and public/OSS contracts as applicable.
+- [ ] Resolve one suitable [open issue](https://github.com/yash-srivastava/Overdrive-release/issues?q=is%3Aissue+is%3Aopen)
+  after checking its discussion, reproduction steps and any existing work.
+
+For recurring work, add a new, scoped checklist item for each follow-up rather
+than treating a checked item as proof that the whole repository is finished.
+When adding a task, describe the area, desired outcome and acceptance criteria;
+link the corresponding issue if one exists. Use GitHub issues for discussion,
+coordination and detailed tracking, and check existing issues and PRs before
+starting to avoid duplicate work.
+
+Keep each contribution to one area and one kind of change, following the
+[Pull Request Process](#pull-request-process) below. Preserve existing behavior
+and safety-sensitive contracts during cleanup; do not assume that an unfamiliar
+path is unused. Mark a scoped item complete only when its acceptance criteria
+are met and the corresponding PR is merged; include the PR link. Maintainers
+can also defer or close tasks that are no longer relevant.
 
 ## Pull Request Process
 

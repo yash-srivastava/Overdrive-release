@@ -479,6 +479,7 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 
 - [Discord Server](https://discord.gg/PZutk9fg4h)
 - [Report Issues](https://github.com/yash-srivastava/Overdrive-release/issues)
+- [Contributor TODO list](CONTRIBUTING.md#contributor-todo-list) — find tasks and track contribution progress
 - [Help translate](#translations)
 
 ## Acknowledgments
