@@ -170,6 +170,32 @@ public class WifiStatusParserTest {
     }
 
     @Test
+    public void redactedConnectedSummaryDoesNotMaskCompleteWifiInfo() {
+        String info = INFO_PREFIX + "\"HomeNetwork\"" + INFO_MIDDLE + "true, score: 60";
+        for (String redacted : new String[]{"<unknown ssid>", "<none>", "\"\"", "unknown"}) {
+            String summary = "Wifi is connected to " + redacted;
+            for (String output : new String[]{summary + "\n" + info, info + "\n" + summary}) {
+                WifiStatusParser.Parsed p = WifiStatusParser.parse(output);
+                assertTrue(p.connected);
+                assertEquals("HomeNetwork", p.ssid);
+                assertEquals(Boolean.TRUE, p.meteredHint);
+            }
+        }
+    }
+
+    @Test
+    public void usableConnectedSummaryRetainsPriorityOverWifiInfo() {
+        String summary = "Wifi is connected to \"SummaryNet\"";
+        String info = INFO_PREFIX + "\"DetailNet\"" + INFO_MIDDLE + "false, score: 60";
+        for (String output : new String[]{summary + "\n" + info, info + "\n" + summary}) {
+            WifiStatusParser.Parsed p = WifiStatusParser.parse(output);
+            assertTrue(p.connected);
+            assertEquals("SummaryNet", p.ssid);
+            assertEquals(Boolean.FALSE, p.meteredHint);
+        }
+    }
+
+    @Test
     public void exactUnknownMarkersAreRedactedButLegitimateNamesArePreserved() {
         assertNull(WifiStatusParser.normalizeSsid("<unknown ssid>"));
         assertNull(WifiStatusParser.normalizeSsid("\"<UNKNOWN SSID>\""));
