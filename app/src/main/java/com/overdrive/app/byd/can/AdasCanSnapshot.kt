@@ -35,7 +35,9 @@ data class Fresh<out T>(val value: T, val atMs: Long, val ageMs: Long, val sourc
 
 /**
  * An immutable view of the fresh ADAS CAN fields at [atMs] (SystemClock.elapsedRealtime). A field is null when its
- * report is absent, stale or distrusted: targets and blind spot expire after 1 s, lanes 1.5 s, states 3 s.
+ * report is absent, stale or distrusted: targets and blind spot expire after 1 s, lanes 1.5 s, states 3 s. A sign
+ * report that arrives only on change keeps its last frame until the next one, for at most 10 min
+ * ([AdasCanState.SIGN_HOLD_MS]); [Fresh.ageMs] then grows past 3 s.
  */
 data class AdasCanSnapshot(
     val atMs: Long,

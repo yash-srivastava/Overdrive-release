@@ -8,7 +8,10 @@ import java.util.EnumSet
  * The latest ADAS readings with their frame times. Frames arrive on the SDK callback thread and readers take
  * snapshots on any thread. A distrusted group reads as absent until [endIgnitionCycle].
  */
-class AdasCanState internal constructor(private val log: (String) -> Unit) {
+class AdasCanState internal constructor(
+    private val lampProof: CruiseLampProof = CruiseLampProof.inMemory(),
+    private val log: (String) -> Unit,
+) {
     private class Stamped<out T>(val value: T, val atMs: Long)
 
     private val lock = Any()
@@ -28,6 +31,15 @@ class AdasCanState internal constructor(private val log: (String) -> Unit) {
     // The cruise check runs on the 1 s tick; blind-spot readers sample several times a second.
     private val accLamp = Disagreement(HOLD_MS, 2_500L)
     private val bsdAggregate = Disagreement(HOLD_MS, 1_000L)
+    // Cruise checks in a row that read a lamp lit with CAN cruise (noteAccLamp), and whether this cycle logged a report
+    // of cruise against lamps that are not proven.
+    private var litChecks = 0
+    private var unlitLampLogged = false
+    // The CAN report's current cruise episode, trusted or not: when it began (-1 while none), and whether a lamp read
+    // lit or off in it (noteAccLamp).
+    private var episodeFromMs = -1L
+    private var episodeLit = false
+    private var episodeOff = false
 
     /** Decodes and stores one whole report. */
     fun accept(frame: ByteArray, nowMs: Long) {
@@ -64,11 +76,19 @@ class AdasCanState internal constructor(private val log: (String) -> Unit) {
         }
     }
 
-    fun snapshot(nowMs: Long): AdasCanSnapshot = synchronized(lock) {
+    /**
+     * The fields at [nowMs]. [tsrOnChange] and [limitOnChange] say that the camera's sign report (0x2B4) or the limit
+     * report (0x237) arrives only on change, from an entry the caller owns. Such a report sends a value when it changes
+     * and then stays silent, so its last frame stays the reading until the next frame, for at most [SIGN_HOLD_MS]. The
+     * cap bounds a sign whose frames stopped: that silence looks like a road that kept its limit, for example after
+     * another client removed the shared table entry, which the table's watchdog notices only for periodic reports.
+     */
+    fun snapshot(nowMs: Long, tsrOnChange: Boolean = false, limitOnChange: Boolean = false): AdasCanSnapshot = synchronized(lock) {
         val states = AdasCanGroup.LANES !in demoted
+        val tsrMs = if (tsrOnChange) SIGN_HOLD_MS else STATE_MS
         AdasCanSnapshot(
             atMs = nowMs,
-            sign = speedSign(nowMs),
+            sign = speedSign(nowMs, tsrMs, if (limitOnChange) SIGN_HOLD_MS else STATE_MS),
             acc = if (AdasCanGroup.ACC in demoted) null else acc?.fresh(nowMs, STATE_MS, AdasCanSource.ACC) { it },
             ldw = if (!states) null else laneState?.fresh(nowMs, STATE_MS, AdasCanSource.LANE_STATE) { it.departure },
             iccEngaged = if (!states) null else laneState?.fresh(nowMs, STATE_MS, AdasCanSource.LANE_STATE) { it.iccEngaged },
@@ -81,7 +101,7 @@ class AdasCanState internal constructor(private val log: (String) -> Unit) {
                     stamped.fresh(nowMs, TARGET_MS, targetSource(stamped.value)) { target }
                 }),
             demoted = Collections.unmodifiableSet(EnumSet.noneOf(AdasCanGroup::class.java).apply { addAll(demoted.keys) }),
-            signState = if (AdasCanGroup.SIGN in demoted) null else sign?.fresh(nowMs, STATE_MS, AdasCanSource.TSR) { it.state },
+            signState = if (AdasCanGroup.SIGN in demoted) null else sign?.fresh(nowMs, tsrMs, AdasCanSource.TSR) { it.state },
         )
     }
 
@@ -128,11 +148,65 @@ class AdasCanState internal constructor(private val log: (String) -> Unit) {
         if (AdasCanGroup.ACC in demoted) null else acc?.takeIf { fresh(it, nowMs, STATE_MS) }?.value
     }
 
-    /** One cluster ACC lamp reading (1 lit, 0 off, other unknown) while CAN cruise is [canActive]. */
+    /** Fresh cruise state, trusted or not: the lamp check goes on after a demotion (noteAccLamp). */
+    internal fun reportedAccState(nowMs: Long): AccState? = synchronized(lock) { acc?.takeIf { fresh(it, nowMs, STATE_MS) }?.value }
+
+    /**
+     * One reading of the cluster's cruise lamps (1 the ACC or cruise-control lamp lit, 0 neither, other unknown) while
+     * the CAN report, trusted or not, says cruise is [canActive]. Lamps that stay off contradict the report only while
+     * they are proven on this car ([CruiseLampProof]: lit on two checks in a row with CAN cruise, kept across
+     * ignitions). On a DiLink 3 every cruise register stayed at 0 through a drive on cruise (field log 2026-12-02), and
+     * a lamp that never lights says nothing about cruise. Plain cruise control lights only its own lamp.
+     *
+     * The proof is withdrawn after [DISARM_MS] of CAN cruise in which the lamps read off and never lit. Lamps that
+     * stopped working on the same build (a car-side update) would otherwise distrust the report 3 s into every drive,
+     * for good. A report stuck on after real cruise began with a lamp lit, so its episode never withdraws the proof.
+     * This cycle's demotion stays; the next ignition starts unproven, and CAN decides.
+     */
     fun noteAccLamp(canActive: Boolean, lamp: Int, nowMs: Long) {
-        val contradicted = synchronized(lock) { accLamp.note(canActive && lamp == 0, nowMs) }
-        if (contradicted) demote(AdasCanGroup.ACC, "cruise reported active while the ACC lamp stayed off for over 3 s")
+        // The proof's file is read and written outside the lock, which the frame path takes for every report.
+        var proven = lampProof.proven()
+        var lit = false
+        var dead = false
+        synchronized(lock) {
+            litChecks = if (canActive && lamp == 1) litChecks + 1 else 0
+            lit = litChecks >= PROOF_CHECKS
+            if (!canActive) {
+                episodeFromMs = -1L
+            } else {
+                if (episodeFromMs < 0) {
+                    episodeFromMs = nowMs
+                    episodeLit = false
+                    episodeOff = false
+                }
+                if (lamp == 1) episodeLit = true
+                if (lamp == 0) episodeOff = true
+                dead = episodeOff && !episodeLit && nowMs - episodeFromMs >= DISARM_MS
+            }
+        }
+        if (lit && !proven) {
+            proven = true
+            if (lampProof.confirm()) log("Cruise lamps proven: lit with CAN cruise, so the cruise report is checked against them from now on")
+        }
+        if (dead && proven) {
+            proven = false
+            if (lampProof.disarm()) log("Cruise lamps no longer proven: CAN reported cruise for 30 s with the lamps off and never lit")
+        }
+        var unproven = false
+        val contradicted = synchronized(lock) {
+            val held = accLamp.note(canActive && lamp == 0, nowMs)
+            if (held && !proven && !unlitLampLogged) {
+                unlitLampLogged = true
+                unproven = true
+            }
+            held && proven
+        }
+        if (unproven) log("CAN cruise active for over 3 s with cruise lamps not proven on this car: the lamps are not checked")
+        if (contradicted) demote(AdasCanGroup.ACC, "cruise reported active while the proven cruise lamps stayed off for over 3 s")
     }
+
+    /** Whether this car's cruise lamps have proven themselves ([CruiseLampProof]), so that a 0 from them says off. */
+    fun cruiseLampsProven(): Boolean = lampProof.proven()
 
     /** One SDK blind-spot state reading (0 off, 1 idle, 2 occupied) taken while CAN filled a side. */
     fun noteBlindSpotAggregate(canWarns: Boolean, aggregate: Int, nowMs: Long) {
@@ -151,7 +225,28 @@ class AdasCanState internal constructor(private val log: (String) -> Unit) {
     /** Raw class codes seen in empty slots since the previous call, one bit per code. */
     fun drainUnknownClasses(): Int = synchronized(lock) { unknownClasses.also { unknownClasses = 0 } }
 
-    /** Drops every reading. Demotions stay for the ignition cycle. */
+    /**
+     * Drops the sign readings. A sign report about to be subscribed again, or a listener that failed, may have missed
+     * a change frame, and an on-change reading from before would then be served as current.
+     */
+    fun clearSigns() = synchronized(lock) {
+        limit = null
+        sign = null
+    }
+
+    /**
+     * Drops the sign readings from frames before [ms]; true when one went. A frame stored while the caller decided
+     * stays, since it is newer than anything the caller saw missing.
+     */
+    internal fun clearSignsBefore(ms: Long): Boolean = synchronized(lock) {
+        val oldLimit = limit?.takeIf { it.atMs < ms }
+        val oldSign = sign?.takeIf { it.atMs < ms }
+        if (oldLimit != null) limit = null
+        if (oldSign != null) sign = null
+        oldLimit != null || oldSign != null
+    }
+
+    /** Drops every reading. Demotions stay for the ignition cycle, and the lamps' proof for good. */
     fun clearReadings() = synchronized(lock) {
         blindSpot = null
         acc = null
@@ -165,27 +260,32 @@ class AdasCanState internal constructor(private val log: (String) -> Unit) {
         bsdUnknownReads = 0
         accLamp.reset()
         bsdAggregate.reset()
+        litChecks = 0
+        episodeFromMs = -1L
     }
 
-    /** Starts a new ignition cycle: readings, contradictions and demotions are cleared. */
+    /** Starts a new ignition cycle: readings, contradictions and demotions are cleared. The lamps' proof stays. */
     fun endIgnitionCycle() {
         clearReadings()
-        val restored = synchronized(lock) { demoted.keys.toList().also { demoted.clear() } }
+        val restored = synchronized(lock) {
+            unlitLampLogged = false
+            demoted.keys.toList().also { demoted.clear() }
+        }
         if (restored.isNotEmpty()) log("Trust restored for CAN ${restored.joinToString()} on a new ignition cycle")
     }
 
     private fun withoutWarnings(levels: BlindSpotLevels) =
         BlindSpotLevels(if (levels.left > 0) -1 else levels.left, if (levels.right > 0) -1 else levels.right)
 
-    private fun speedSign(nowMs: Long): Fresh<Int>? {
+    private fun speedSign(nowMs: Long, tsrMs: Long, limitMs: Long): Fresh<Int>? {
         if (AdasCanGroup.SIGN in demoted) return null
         sign?.let { s ->
             val kmh = s.value.kmh
-            if (s.value.shown && kmh != null && fresh(s, nowMs, STATE_MS)) return Fresh(kmh, s.atMs, nowMs - s.atMs, AdasCanSource.TSR)
+            if (s.value.shown && kmh != null && fresh(s, nowMs, tsrMs)) return Fresh(kmh, s.atMs, nowMs - s.atMs, AdasCanSource.TSR)
         }
         limit?.let { l ->
             val kmh = l.value
-            if (kmh != null && kmh > 0 && fresh(l, nowMs, STATE_MS)) return Fresh(kmh, l.atMs, nowMs - l.atMs, AdasCanSource.LIMIT)
+            if (kmh != null && kmh > 0 && fresh(l, nowMs, limitMs)) return Fresh(kmh, l.atMs, nowMs - l.atMs, AdasCanSource.LIMIT)
         }
         return null
     }
@@ -209,8 +309,14 @@ class AdasCanState internal constructor(private val log: (String) -> Unit) {
         const val STATE_MS = 3_000L
         const val BSD_MS = 1_000L
         const val BSD_HOLD_MS = 10_000L
+        /** The longest an on-change sign report's last frame stays its reading ([snapshot]). */
+        const val SIGN_HOLD_MS = 10 * 60_000L
         private const val EPISODE_MARGIN_MS = 50L
         private const val HOLD_MS = 3_000L
+        // Lit cruise checks in a row that prove the lamps (CruiseLampProof).
+        private const val PROOF_CHECKS = 2
+        /** CAN cruise with the lamps off and never lit, after which their proof is withdrawn (noteAccLamp). */
+        const val DISARM_MS = 30_000L
 
         private fun fresh(stamped: Stamped<*>, nowMs: Long, windowMs: Long) = nowMs - stamped.atMs in 0..windowMs
     }
