@@ -2307,6 +2307,20 @@ public class StorageManager {
      *
      * @return true if a card is physically present in the SD slot
      */
+    /**
+     * Whether the SD watchdog should try a remount this tick (#842). A card that is still present
+     * is always retried; one that has left the bus is retried for the first few ticks, then only
+     * every {@link #SD_WATCHDOG_QUIET_LOG_INTERVAL} ticks (~5 min at the 15 s tick).
+     */
+    static boolean shouldAttemptSdRemount(int consecutiveFailures, boolean physicallyPresent) {
+        if (physicallyPresent) return true;
+        if (consecutiveFailures <= SD_REMOUNT_EAGER_ATTEMPTS) return true;
+        return consecutiveFailures % SD_WATCHDOG_QUIET_LOG_INTERVAL == 0;
+    }
+
+    /** Remount attempts made at the normal tick before an absent card is retried only rarely. */
+    static final int SD_REMOUNT_EAGER_ATTEMPTS = 4;
+
     private boolean isSdCardPhysicallyPresent() {
         // Signal 1 (vendor prop, EXPECTED bus-agnostic + SD-specific): the BYD
         // firmware's own SD-slot occupancy flag. Intended to cover SCSI/USB-
@@ -13038,7 +13052,17 @@ public class StorageManager {
                             sdWatchdogConsecutiveFailures + ")");
                     }
 
-                    if (ensureSdCardMounted(true)) {
+                    // #842: once the card has left the bus (reader dropped off USB / mmc), a remount
+                    // can't bring it back; retry every ~5 min instead of every tick, and at once
+                    // when it shows up again.
+                    boolean sdPhysicallyPresent = isSdCardPhysicallyPresent();
+                    if (!shouldAttemptSdRemount(sdWatchdogConsecutiveFailures, sdPhysicallyPresent)) {
+                        if (shouldLog) {
+                            logWarn("SD card watchdog: card is not on the bus (attempt #"
+                                + sdWatchdogConsecutiveFailures + ") — remounting every ~5 min until it"
+                                + " reappears; restarting the head unit usually brings it back");
+                        }
+                    } else if (ensureSdCardMounted(true)) {
                         logInfo("SD card watchdog: remounted successfully after " +
                             sdWatchdogConsecutiveFailures + " attempts");
                         publishSdMountedLease();
