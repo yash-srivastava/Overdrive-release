@@ -76,13 +76,14 @@ class AdasCanMonitor internal constructor(
     private var bsdEpisodeFromMs = -1L
     private var bsdEventReAddAtMs = Long.MIN_VALUE
     // The sign hold check (checkSignHold), worker thread only: whether a stall was on at the last tick; the open check's
-    // first and latest add, and whether no answer to it drops the held sign; the latest add of any kind; adds and
-    // answered checks for the diagnostics line.
+    // first and latest add, and whether no answer to it drops the held sign; the latest add of any kind, and the one
+    // still to be counted; adds, and adds a sign frame answered within 1.5 s, for the diagnostics line.
     private var stallWas = false
     private var signCheckFromMs = -1L
     private var signCheckAddMs = -1L
     private var signCheckDrops = false
     private var signAddAtMs = Long.MIN_VALUE
+    private var signAddUncountedMs = -1L
     private var signAdds = 0
     private var signAnswers = 0
     // Listener errors since the monitor was made; the first of each period with the reports on is logged.
@@ -336,11 +337,14 @@ class AdasCanMonitor internal constructor(
      * periodic entry silent at once for 3-7 s with no listener error (the Seal at 10:43:26, the DiLink 3 at 18:29:30), and
      * a sign's change frame lost in such a stall is never sent again; the watchdog re-adds only periodic entries. So when
      * a stall starts or ends, the owned on-change sign entries are added again, and a sign frame by the first tick 1.5 s
-     * after the latest add confirms the reading; with none since a stall started, the held sign goes. A sign report
-     * silent for a minute is added again too, and that add only ever renews the hold: in those logs an add brought a
-     * 0x2B4 frame within 2 s five times out of six (the sixth, 8 s into an ignition, none for 69 s), and no log shows a
-     * second add of an entry that was still there, so silence after one is no evidence. The diagnostics line counts
-     * the adds and how many brought a frame.
+     * after the latest add confirms the reading; with none since a stall started, the held sign goes. One stalled entry
+     * is enough, which fails safe: the sign goes missing rather than stale. A pause shorter than the watchdog's 2 s goes
+     * unseen.
+     *
+     * A sign report silent for a minute is added again too, and that add only ever renews the hold: in those logs an add
+     * brought a 0x2B4 frame within 2 s five times out of six (the sixth, 8 s into an ignition, none for 69 s), and no log
+     * shows a second add of an entry that was still there, so silence after one is no evidence. The diagnostics line
+     * counts the adds and those a sign frame answered within 1.5 s.
      */
     private fun checkSignHold(now: Long) {
         val stalled = table.stalled()
@@ -350,13 +354,13 @@ class AdasCanMonitor internal constructor(
         val keys = SIGN_KEYS.filter { holdsSign(it) && table.lastFrameMs(it) >= 0 }
         if (keys.isEmpty()) {
             signCheckFromMs = -1L
+            signAddUncountedMs = -1L
             return
         }
+        if (signAddUncountedMs >= 0 && now - signAddUncountedMs > EVENT_WAIT_MS) countSignAdd(keys)
         if (signCheckFromMs >= 0 && now - signCheckAddMs > EVENT_WAIT_MS) {
-            val answered = keys.any { table.lastFrameMs(it) >= signCheckFromMs }
-            if (answered) signAnswers++
-            if (!answered && signCheckDrops) {
-                state.clearSigns()
+            // Only readings from before the check's first add go: a frame stored meanwhile answered it.
+            if (signCheckDrops && state.clearSignsBefore(signCheckFromMs)) {
                 log("No ${keys.joinToString(",")} frame after a report stall and a re-add: the held sign is dropped")
             }
             signCheckFromMs = -1L
@@ -370,10 +374,20 @@ class AdasCanMonitor internal constructor(
         }
         // A stall that starts makes the open check one that drops; its end or a refresh leaves it as it is.
         if (edge && stalled) signCheckDrops = true
+        // An add before the last one was counted cuts that one's window short.
+        if (signAddUncountedMs >= 0) countSignAdd(keys)
         signCheckAddMs = now
         signAddAtMs = now
+        signAddUncountedMs = now
         signAdds++
         for (key in keys) table.refresh(key)
+    }
+
+    // Answered: a sign frame came within 1.5 s of the add, and before any later add.
+    private fun countSignAdd(keys: List<CanKey>) {
+        val from = signAddUncountedMs
+        signAddUncountedMs = -1L
+        if (keys.any { table.lastFrameMs(it) in from..from + EVENT_WAIT_MS }) signAnswers++
     }
 
     private fun attach(boundContext: Context?, now: Long): Boolean {
@@ -442,6 +456,7 @@ class AdasCanMonitor internal constructor(
         stallWas = false
         signCheckFromMs = -1L
         signAddAtMs = Long.MIN_VALUE
+        signAddUncountedMs = -1L
         listenerErrorLogged = false
         synchronized(lock) {
             bsdStateWas = Int.MIN_VALUE
@@ -454,9 +469,10 @@ class AdasCanMonitor internal constructor(
         if (wasLive) log("Reports off")
     }
 
-    // The SDK lamps are read only while ACC is demanded and its report says cruise is active.
+    // The SDK lamps are read only while ACC is demanded and its report says cruise is active, distrusted or not: a
+    // demoted report can still show the lamps no longer work (AdasCanState.noteAccLamp).
     private fun crossCheckCruise(now: Long) {
-        val acc = if (AdasCanGroup.ACC in subscribed) state.accState(now) else null
+        val acc = if (AdasCanGroup.ACC in subscribed) state.reportedAccState(now) else null
         if (acc == null || !acc.active) {
             state.noteAccLamp(false, 0, now)
             return
@@ -483,7 +499,7 @@ class AdasCanMonitor internal constructor(
             "fresh ${fresh.joinToString(",").ifEmpty { "none" }}; stalls ${table.stalls}; re-adds ${table.reAdds}; " +
             "demoted ${state.demotions().keys.joinToString(",").ifEmpty { "none" }}" +
             (if (unknown != 0) "; unknown classes 0x${Integer.toHexString(unknown)}" else "") +
-            (if (signAdds > 0) "; sign adds $signAdds, $signAnswers answered" else "") +
+            (if (signAdds > 0) "; sign adds $signAdds, $signAnswers answered within 1.5 s" else "") +
             (if (errors > 0) "; listener errors $errors" else ""))
     }
 

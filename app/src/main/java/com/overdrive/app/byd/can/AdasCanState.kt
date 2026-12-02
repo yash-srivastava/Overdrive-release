@@ -32,9 +32,14 @@ class AdasCanState internal constructor(
     private val accLamp = Disagreement(HOLD_MS, 2_500L)
     private val bsdAggregate = Disagreement(HOLD_MS, 1_000L)
     // Cruise checks in a row that read a lamp lit with CAN cruise (noteAccLamp), and whether this cycle logged a report
-    // of cruise against lamps that have never proven themselves.
+    // of cruise against lamps that are not proven.
     private var litChecks = 0
     private var unlitLampLogged = false
+    // The CAN report's current cruise episode, trusted or not: when it began (-1 while none), and whether a lamp read
+    // lit or off in it (noteAccLamp).
+    private var episodeFromMs = -1L
+    private var episodeLit = false
+    private var episodeOff = false
 
     /** Decodes and stores one whole report. */
     fun accept(frame: ByteArray, nowMs: Long) {
@@ -143,23 +148,49 @@ class AdasCanState internal constructor(
         if (AdasCanGroup.ACC in demoted) null else acc?.takeIf { fresh(it, nowMs, STATE_MS) }?.value
     }
 
+    /** Fresh cruise state, trusted or not: the lamp check goes on after a demotion (noteAccLamp). */
+    internal fun reportedAccState(nowMs: Long): AccState? = synchronized(lock) { acc?.takeIf { fresh(it, nowMs, STATE_MS) }?.value }
+
     /**
      * One reading of the cluster's cruise lamps (1 the ACC or cruise-control lamp lit, 0 neither, other unknown) while
-     * CAN cruise is [canActive]. Lamps that stay off contradict the report only once they have proven themselves on
-     * this car ([CruiseLampProof]: lit on two checks in a row with CAN cruise, kept across ignitions). On a DiLink 3
-     * every cruise register stayed at 0 through a drive on cruise (field log 2026-12-02), and a lamp that never lights
-     * says nothing about cruise. Plain cruise control lights only its own lamp.
+     * the CAN report, trusted or not, says cruise is [canActive]. Lamps that stay off contradict the report only while
+     * they are proven on this car ([CruiseLampProof]: lit on two checks in a row with CAN cruise, kept across
+     * ignitions). On a DiLink 3 every cruise register stayed at 0 through a drive on cruise (field log 2026-12-02), and
+     * a lamp that never lights says nothing about cruise. Plain cruise control lights only its own lamp.
+     *
+     * The proof is withdrawn after [DISARM_MS] of CAN cruise in which the lamps read off and never lit. Lamps that
+     * stopped working on the same build (a car-side update) would otherwise distrust the report 3 s into every drive,
+     * for good. A report stuck on after real cruise began with a lamp lit, so its episode never withdraws the proof.
+     * This cycle's demotion stays; the next ignition starts unproven, and CAN decides.
      */
     fun noteAccLamp(canActive: Boolean, lamp: Int, nowMs: Long) {
         // The proof's file is read and written outside the lock, which the frame path takes for every report.
         var proven = lampProof.proven()
-        val lit = synchronized(lock) {
+        var lit = false
+        var dead = false
+        synchronized(lock) {
             litChecks = if (canActive && lamp == 1) litChecks + 1 else 0
-            litChecks >= PROOF_CHECKS
+            lit = litChecks >= PROOF_CHECKS
+            if (!canActive) {
+                episodeFromMs = -1L
+            } else {
+                if (episodeFromMs < 0) {
+                    episodeFromMs = nowMs
+                    episodeLit = false
+                    episodeOff = false
+                }
+                if (lamp == 1) episodeLit = true
+                if (lamp == 0) episodeOff = true
+                dead = episodeOff && !episodeLit && nowMs - episodeFromMs >= DISARM_MS
+            }
         }
         if (lit && !proven) {
             proven = true
             if (lampProof.confirm()) log("Cruise lamps proven: lit with CAN cruise, so the cruise report is checked against them from now on")
+        }
+        if (dead && proven) {
+            proven = false
+            if (lampProof.disarm()) log("Cruise lamps no longer proven: CAN reported cruise for 30 s with the lamps off and never lit")
         }
         var unproven = false
         val contradicted = synchronized(lock) {
@@ -170,7 +201,7 @@ class AdasCanState internal constructor(
             }
             held && proven
         }
-        if (unproven) log("CAN cruise active for over 3 s with cruise lamps that have never lit on this car: the lamps are not checked")
+        if (unproven) log("CAN cruise active for over 3 s with cruise lamps not proven on this car: the lamps are not checked")
         if (contradicted) demote(AdasCanGroup.ACC, "cruise reported active while the proven cruise lamps stayed off for over 3 s")
     }
 
@@ -203,6 +234,18 @@ class AdasCanState internal constructor(
         sign = null
     }
 
+    /**
+     * Drops the sign readings from frames before [ms]; true when one went. A frame stored while the caller decided
+     * stays, since it is newer than anything the caller saw missing.
+     */
+    internal fun clearSignsBefore(ms: Long): Boolean = synchronized(lock) {
+        val oldLimit = limit?.takeIf { it.atMs < ms }
+        val oldSign = sign?.takeIf { it.atMs < ms }
+        if (oldLimit != null) limit = null
+        if (oldSign != null) sign = null
+        oldLimit != null || oldSign != null
+    }
+
     /** Drops every reading. Demotions stay for the ignition cycle, and the lamps' proof for good. */
     fun clearReadings() = synchronized(lock) {
         blindSpot = null
@@ -218,6 +261,7 @@ class AdasCanState internal constructor(
         accLamp.reset()
         bsdAggregate.reset()
         litChecks = 0
+        episodeFromMs = -1L
     }
 
     /** Starts a new ignition cycle: readings, contradictions and demotions are cleared. The lamps' proof stays. */
@@ -271,6 +315,8 @@ class AdasCanState internal constructor(
         private const val HOLD_MS = 3_000L
         // Lit cruise checks in a row that prove the lamps (CruiseLampProof).
         private const val PROOF_CHECKS = 2
+        /** CAN cruise with the lamps off and never lit, after which their proof is withdrawn (noteAccLamp). */
+        const val DISARM_MS = 30_000L
 
         private fun fresh(stamped: Stamped<*>, nowMs: Long, windowMs: Long) = nowMs - stamped.atMs in 0..windowMs
     }

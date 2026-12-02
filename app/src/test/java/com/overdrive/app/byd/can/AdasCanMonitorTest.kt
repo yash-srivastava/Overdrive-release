@@ -186,7 +186,7 @@ class AdasCanMonitorTest {
         assertEquals(600, lampReads)
         assertTrue(monitor.snapshot().demoted.isEmpty())
         assertEquals(100f, monitor.snapshot().acc!!.value.setKmh)
-        assertEquals(1, logs.count { it.startsWith("CAN cruise active for over 3 s with cruise lamps that have never lit") })
+        assertEquals(1, logs.count { it.startsWith("CAN cruise active for over 3 s with cruise lamps not proven") })
         assertFalse(monitor.cruiseLampsProven())
         assertTrue(logs.none { it.startsWith("Distrusting") })
     }
@@ -630,7 +630,7 @@ class AdasCanMonitorTest {
         now = 60_300
         deliver(frame(0x2b4, 0, 0x20, 0, 0, 19))
         for (t in 61_000L..120_000L step 1_000) tickAt(t)
-        assertTrue(logs.last { it.startsWith("Diagnostics:") }.endsWith("; sign adds 1, 1 answered"))
+        assertTrue(logs.last { it.startsWith("Diagnostics:") }.endsWith("; sign adds 1, 1 answered within 1.5 s"))
         tickAt(121_000)
         assertEquals(++adds, events.count { it == "+2b4/0" })
         // An unanswered ask never drops the sign; only the cap does, 10 min after the latest frame.
@@ -659,9 +659,56 @@ class AdasCanMonitorTest {
     }
 
     @Test
+    fun aDemotedReportStillShowsLampsThatStoppedWorking() {
+        monitor.open(null)
+        monitor.setAccOn(true)
+        monitor.demand("cluster", setOf(AdasCanGroup.ACC))
+        // Proven on an earlier drive: lit on two checks with the report.
+        lamp = 1
+        for (t in 1_000L..2_000L step 1_000L) {
+            now = t
+            deliver(frame(0x32d, 0, 200, 0, 0, 0, 0, 0x40))
+            tickAt(t)
+        }
+        assertTrue(monitor.cruiseLampsProven())
+        now = 3_000
+        deliver(frame(0x32d, 0, 200))
+        tickAt(3_000)
+        // Now the lamps read off whatever cruise does: distrusted after 3 s, and still read while the report says cruise.
+        lamp = 0
+        for (t in 4_000L..40_000L step 1_000L) {
+            now = t
+            deliver(frame(0x32d, 0, 200, 0, 0, 0, 0, 0x40))
+            tickAt(t)
+        }
+        assertEquals(setOf(AdasCanGroup.ACC), monitor.snapshot().demoted)
+        assertEquals(2 + 37, lampReads)
+        assertFalse(monitor.cruiseLampsProven())
+        assertEquals(1, logs.count { it.startsWith("Cruise lamps no longer proven") })
+    }
+
+    @Test
+    fun theDiagnosticsCountOnlyAddsAFrameAnswersWithinOneAndAHalfSeconds() {
+        monitor.open(null)
+        monitor.setAccOn(true)
+        monitor.demand("cluster", setOf(AdasCanGroup.SIGN))
+        deliver(frame(0x2b4, 0, 0x20, 0, 0, 19))
+        for (t in 1_000L..60_000L step 1_000L) tickAt(t)
+        // The minute's add is answered at 1.8 s: the hold takes the frame, the count does not.
+        now = 61_800
+        deliver(frame(0x2b4, 0, 0x20, 0, 0, 19))
+        for (t in 62_000L..122_000L step 1_000L) tickAt(t)
+        assertEquals(61_800L, monitor.snapshot().sign!!.atMs)
+        now = 122_400
+        deliver(frame(0x2b4, 0, 0x20, 0, 0, 19))
+        for (t in 123_000L..180_000L step 1_000L) tickAt(t)
+        assertTrue(logs.last { it.startsWith("Diagnostics:") }.endsWith("; sign adds 2, 1 answered within 1.5 s"))
+    }
+
+    @Test
     fun aMonitorChecksCruiseWithTheLampsProofItIsGiven() {
         val file = File(temp.root, CruiseLampProof.FILE_NAME)
-        file.writeText("build-1\n")
+        file.writeText(CruiseLampProof.stamp("build-1") + "\n")
         val proven = AdasCanMonitor(
             reports = { _, _, _ -> AutoCloseable {} }, tableFor = { _ -> CanReceiveTable({ true }, Markers(), logs::add) },
             enabled = BooleanSupplier { true }, accLamp = IntSupplier { 0 }, clock = LongSupplier { now },

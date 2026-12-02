@@ -170,7 +170,7 @@ class AdasCanStateTest {
         assertTrue(state.demotions().isEmpty())
         assertFalse(state.cruiseLampsProven())
         assertEquals(100f, state.snapshot(60_000).acc!!.value.setKmh)
-        assertEquals(1, logs.count { it.startsWith("CAN cruise active for over 3 s with cruise lamps that have never lit") })
+        assertEquals(1, logs.count { it.startsWith("CAN cruise active for over 3 s with cruise lamps not proven") })
         assertTrue(logs.none { it.startsWith("Distrusting") })
 
         // A single lit reading is no proof: it could be a stray value from a register that is otherwise dead.
@@ -207,7 +207,7 @@ class AdasCanStateTest {
         first.noteAccLamp(true, 1, 1_000)
         assertTrue(first.cruiseLampsProven())
         assertEquals(1, firstLogs.count { it.startsWith("Cruise lamps proven") })
-        assertEquals("byd/di3/1.0", file.readText().trim())
+        assertEquals(CruiseLampProof.stamp("byd/di3/1.0"), file.readText().trim())
 
         // A new daemon life on the same firmware starts proven: off for over 3 s demotes at once.
         val second = AdasCanState(CruiseLampProof(file) { build }) {}
@@ -227,10 +227,92 @@ class AdasCanStateTest {
         assertTrue(unkeyed.confirm())
         assertTrue(unkeyed.proven())
         assertFalse(unkeyed.confirm())
-        assertEquals("byd/di3/1.0", file.readText().trim())
+        assertEquals(CruiseLampProof.stamp("byd/di3/1.0"), file.readText().trim())
         val unwritable = CruiseLampProof(File(File(temp.root, "missing"), CruiseLampProof.FILE_NAME)) { build }
         assertTrue(unwritable.confirm())
         assertTrue(unwritable.proven())
+    }
+
+    @Test
+    fun lampsThatStopWorkingOnTheSameBuildLoseTheirProof() {
+        val file = File(temp.root, CruiseLampProof.FILE_NAME)
+        file.writeText(CruiseLampProof.stamp("b1") + "\n")
+        val car = AdasCanState(CruiseLampProof(file) { "b1" }) { logs += it }
+        assertTrue(car.cruiseLampsProven())
+        // CAN cruise with the lamps off is distrusted after 3 s, as before, and the lamp check carries on.
+        var t = 0L
+        while (t < AdasCanState.DISARM_MS) {
+            car.noteAccLamp(true, 0, t)
+            t += 1_000L
+        }
+        assertEquals(setOf(AdasCanGroup.ACC), car.demotions().keys)
+        assertTrue(car.cruiseLampsProven())
+        // 30 s with no lamp lit: they no longer work, so their proof goes, from disk too. This cycle keeps its demotion.
+        car.noteAccLamp(true, 0, AdasCanState.DISARM_MS)
+        assertFalse(car.cruiseLampsProven())
+        assertFalse(file.exists())
+        car.noteAccLamp(true, 0, AdasCanState.DISARM_MS + 1_000L)
+        assertEquals(1, logs.count { it.startsWith("Cruise lamps no longer proven") })
+        assertEquals(setOf(AdasCanGroup.ACC), car.demotions().keys)
+        // The next ignition starts unproven, and so does the next daemon life: CAN decides.
+        car.endIgnitionCycle()
+        for (at in 100_000L..110_000L step 1_000L) car.noteAccLamp(true, 0, at)
+        assertTrue(car.demotions().isEmpty())
+        assertFalse(CruiseLampProof(file) { "b1" }.proven())
+    }
+
+    @Test
+    fun aReportStuckOnAfterRealCruiseOrUnknownLampsKeepTheProof() {
+        state.noteAccLamp(true, 1, 0)
+        state.noteAccLamp(true, 1, 1_000)
+        assertTrue(state.cruiseLampsProven())
+        // The driver cancels, but the report stays on: the episode began with a lamp lit, so it is the report that is wrong.
+        for (at in 2_000L..62_000L step 1_000L) state.noteAccLamp(true, 0, at)
+        assertTrue(state.cruiseLampsProven())
+        assertEquals(setOf(AdasCanGroup.ACC), state.demotions().keys)
+        // Lamps that do not answer say nothing either way.
+        state.noteAccLamp(false, 0, 63_000)
+        for (at in 64_000L..100_000L step 1_000L) state.noteAccLamp(true, Int.MIN_VALUE, at)
+        assertTrue(state.cruiseLampsProven())
+        assertTrue(logs.none { it.startsWith("Cruise lamps no longer proven") })
+    }
+
+    @Test
+    fun aProofFromAnotherLampReaderStartsOver() {
+        val file = File(temp.root, CruiseLampProof.FILE_NAME)
+        file.writeText(CruiseLampProof.stamp("b1", reader = CruiseLampProof.READER_VERSION - 1) + "\n")
+        assertFalse(CruiseLampProof(file) { "b1" }.proven())
+        file.writeText(CruiseLampProof.stamp("b1") + "\n")
+        assertTrue(CruiseLampProof(file) { "b1" }.proven())
+        assertEquals("reader ${CruiseLampProof.READER_VERSION}, build b1", CruiseLampProof.stamp(" b1\n"))
+        // Withdrawn once; where the folder refuses the delete, the record is overwritten, so it never loads again.
+        val dir = temp.newFolder("locked")
+        val locked = File(dir, CruiseLampProof.FILE_NAME)
+        locked.writeText(CruiseLampProof.stamp("b1") + "\n")
+        dir.setWritable(false)
+        try {
+            val stuck = CruiseLampProof(locked) { "b1" }
+            assertTrue(stuck.proven())
+            assertTrue(stuck.disarm())
+            assertFalse(stuck.disarm())
+            assertFalse(CruiseLampProof(locked) { "b1" }.proven())
+        } finally {
+            dir.setWritable(true)
+        }
+    }
+
+    @Test
+    fun aDroppedHoldKeepsAFrameStoredWhileTheDropWasDecided() {
+        state.accept(frame(0x2b4, 0, Bits().put(24, 8, 17).put(5, 3, 1)), 1_000)
+        state.accept(frame(0x237, 0, Bits().put(38, 5, 13)), 1_000)
+        // A check whose first add was at 5 s drops the readings from before it...
+        assertTrue(state.clearSignsBefore(5_000))
+        assertNull(state.snapshot(6_000, tsrOnChange = true, limitOnChange = true).sign)
+        assertFalse(state.clearSignsBefore(5_000))
+        // ...but not a frame stored from then on, which answered it while the drop was being decided.
+        state.accept(frame(0x2b4, 0, Bits().put(24, 8, 21).put(5, 3, 1)), 5_000)
+        assertFalse(state.clearSignsBefore(5_000))
+        assertEquals(100, state.snapshot(6_000, tsrOnChange = true).sign!!.value)
     }
 
     @Test

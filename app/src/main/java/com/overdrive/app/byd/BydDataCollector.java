@@ -5222,7 +5222,8 @@ public class BydDataCollector {
 
     /**
      * Either cruise lamp, for the ADAS report's cruise check: 1 while the ACC lamp or the plain cruise-control lamp is
-     * lit, 0 while neither is and one of them reads off, else UNAVAILABLE. Plain cruise lights only its own lamp.
+     * lit, 0 while neither is and one of them reads off, else UNAVAILABLE. Plain cruise lights only its own lamp. A
+     * change to what this reports must raise CruiseLampProof.READER_VERSION, so every car proves its lamps again.
      */
     public int readCruiseLampsNow() {
         return eitherLamp(readAccLampNow(), this::readCruiseLampNow);
