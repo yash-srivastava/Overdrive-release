@@ -98,8 +98,6 @@ public final class DaemonLogConfig {
     /** AdaptiveBitrate - bitrate controller */
     public static final boolean ADAPTIVE_BITRATE = false;
     
-    /** H264CircularBuffer - legacy pre-record slot pool (replaced by byte ring). */
-    public static final boolean H264_CIRCULAR_BUFFER = false;
     /** H264ByteRing - SOTA pre-record byte-ring buffer */
     public static final boolean H264_BYTE_RING = false;
     
@@ -240,7 +238,7 @@ public final class DaemonLogConfig {
         || TELEGRAM_BOT_DAEMON || BYD_EVENT_DAEMON || BYD_TELEMETRY || GLOBAL_PROXY_DAEMON
         || GPU_PIPELINE || PANORAMIC_CAMERA || EGL_CORE || GL_UTIL
         || GPU_MOSAIC_RECORDER || GPU_DOWNSCALER || GPU_STREAM_SCALER
-        || HW_ENCODER || ADAPTIVE_BITRATE || H264_CIRCULAR_BUFFER
+        || HW_ENCODER || ADAPTIVE_BITRATE
         || GPU_PIPELINE_FACTORY || SURVEILLANCE_ENGINE || EVENT_TIMELINE
         || SAFE_LOCATION || SURVEILLANCE_CONFIG
         || RECORDING_MODE_MANAGER || PROXIMITY_GUARD_CONTROLLER
@@ -281,7 +279,6 @@ public final class DaemonLogConfig {
             if (GPU_STREAM_SCALER)          ENABLED_TAGS.add("GpuStreamScaler");
             if (HW_ENCODER)                 ENABLED_TAGS.add("HWEncoderGpu");
             if (ADAPTIVE_BITRATE)           ENABLED_TAGS.add("AdaptiveBitrate");
-            if (H264_CIRCULAR_BUFFER)       ENABLED_TAGS.add("H264CircularBuffer");
             if (H264_BYTE_RING)             ENABLED_TAGS.add("H264ByteRing");
             if (GPU_PIPELINE_FACTORY)       ENABLED_TAGS.add("GpuPipelineFactory");
             if (SURVEILLANCE_ENGINE)        ENABLED_TAGS.add("SurveillanceEngineGpu");

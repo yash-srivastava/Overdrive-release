@@ -441,7 +441,7 @@ public class HardwareEventRecorderGpu {
 
     // Pre-record ring buffer.
     // SOTA: byte-ring (single contiguous direct ByteBuffer) shared across encoder
-    // instances. Replaces the per-packet slot-pool (H264CircularBuffer) which
+    // instances. Replaces the former per-packet slot pool, which
     // padded every slot to 1 MB regardless of frame size — 80% memory waste +
     // OOM at MAX/30fps. Byte ring packs bytes tightly; same 64 MB budget that
     // held 5s of MAX H.265 in the slot pool now holds ~50s.
@@ -1129,8 +1129,7 @@ public class HardwareEventRecorderGpu {
         }
     }
 
-    // Pooled packets for the muxer write path. Per-packet buffer ceiling
-    // mirrors the H264CircularBuffer's per-bitrate sizing — 1 MB hard cap
+    // Pooled packets for the muxer write path. The 1 MB sizing ceiling
     // covers worst-case 10 Mbps H.265 IDRs at 2560×1920.
     //
     // Pool size is bounded. The previous version had no upper bound, so a
