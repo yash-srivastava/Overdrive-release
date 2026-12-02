@@ -250,6 +250,7 @@ window.SK = (function () {
             live_view: t('safekeep.r_live_view', 'Paused while live view is open'),
             interactive: t('safekeep.r_interactive', 'Paused for blind spot / voice / remote view'),
             mobile_cap: t('safekeep.r_mobile_cap', 'Monthly mobile data allowance used'),
+            waiting_lan: t('safekeep.r_waiting_lan', 'Waiting for home Wi-Fi (local network destination)'),
             paused_by_user: t('safekeep.r_paused', 'Paused by you'),
             backoff: t('safekeep.r_backoff', 'Retrying shortly'),
             rate_limited: t('safekeep.r_rate_limited', 'Storage asked us to slow down; retrying'),
