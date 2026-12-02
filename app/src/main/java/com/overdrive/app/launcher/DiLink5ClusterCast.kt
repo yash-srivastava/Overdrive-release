@@ -13,6 +13,7 @@ import com.overdrive.app.customlayouts.model.Panel
 import com.overdrive.app.daemon.CameraDaemon
 import com.overdrive.app.logging.DaemonLogger
 import com.overdrive.app.launcher.dilink5.cluster.AaosNavigationPresentation
+import com.overdrive.app.launcher.dilink5.cluster.CarPlayClusterArbiter
 import com.overdrive.app.launcher.dilink5.cluster.DiLink5HostedProjectionBridge
 import com.overdrive.app.launcher.dilink5.cluster.DiLink5ProjectionConfig
 import com.overdrive.app.launcher.dilink5.cluster.DiLink5ProjectionOwnership
@@ -2701,23 +2702,25 @@ object DiLink5ClusterCast {
                     publishActive()
                 }
             }
+            // #1687: yield to CarPlay's cluster map (focus_map=2) and reclaim when it leaves.
+            if (live.sealion7Hdmi) {
+                CarPlayClusterArbiter.start(
+                    expectedGeneration,
+                    isLive = { phase == SessionPhase.ACTIVE && isCurrent(expectedGeneration, pkg) },
+                    reclaim = {
+                        synchronized(taskMutationLock.lock) {
+                            phase == SessionPhase.ACTIVE && isCurrent(expectedGeneration, pkg) &&
+                                DiLink5InstrumentFullSession.reassert(context, expectedGeneration)
+                        }
+                    },
+                )
+            }
             completeStart(expectedGeneration, success = true, reason = "")
             logger.info(
                 "DI5 cluster cast: $pkg remained foreground on OEM display " +
                         "${live.targetDisplayId} via ${activeTarget.name}"
             )
             startTaskGuardian(live, target)
-            // #1687: yield to CarPlay's cluster map (focus_map=2) and reclaim when it leaves.
-            if (live.sealion7Hdmi) {
-                com.overdrive.app.launcher.dilink5.cluster.CarPlayClusterArbiter.start(
-                    context, expectedGeneration,
-                    isLive = { isCurrent(expectedGeneration, pkg) },
-                    reclaim = {
-                        com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession
-                            .reassert(context, expectedGeneration)
-                    },
-                )
-            }
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
             if (isCurrent(expectedGeneration, pkg)) {
@@ -3392,7 +3395,9 @@ object DiLink5ClusterCast {
                 Sealion7HdmiProjection.findDisplay(context)?.displayId != live.physicalDisplayId
             ) return false
             return if (phase == SessionPhase.ACTIVE) {
-                DiLink5InstrumentFullSession.isSelectionCurrent(context, live.generation)
+                DiLink5InstrumentFullSession.isSelectionCurrent(context, live.generation) { mode ->
+                    CarPlayClusterArbiter.observeSavedMode(live.generation, mode)
+                }
             } else {
                 DiLink5InstrumentFullSession.isSupportedSelection()
             }
@@ -5562,21 +5567,43 @@ object DiLink5ClusterCast {
     private fun isCurrent(expectedGeneration: Long, pkg: String): Boolean =
         !stopping && generation == expectedGeneration && activePackage == pkg
 
-    /**
-     * The user takes the Sealion 7 HDMI cluster back from CarPlay's map (#1687): re-sends the live
-     * session's open. False when no Sealion 7 hosted cast is active.
-     */
+    /** Re-sends only the live Sealion 7 HDMI session's open (#1687). */
     @JvmStatic
-    fun reclaimFromCarPlay(): Boolean {
-        val context = CameraDaemon.getAppContext() ?: return false
-        return com.overdrive.app.launcher.dilink5.cluster.CarPlayClusterArbiter.reclaimNow { generation ->
-            com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.reassert(context, generation)
+    fun reclaimFromCarPlay(): JSONObject {
+        val result = liveSealion7CarPlaySession()?.let { CarPlayClusterArbiter.reclaimNow(it.generation) }
+        val sent = result?.sent == true
+        val response = JSONObject().put("success", sent).put("sent", sent)
+        if (!sent) {
+            response.put("error", Messages.get(
+                if (result == null) "errors.cluster_reclaim_unavailable" else "errors.cluster_reclaim_failed",
+            ))
         }
+        if (result?.observation?.savedFull == true) {
+            response.put("message", Messages.get("errors.cluster_reclaim_carplay_full"))
+        }
+        return response
+    }
+
+    @JvmStatic
+    fun currentCarPlayClusterStatus(): JSONObject? {
+        val live = liveSealion7CarPlaySession() ?: return null
+        val status = CarPlayClusterArbiter.status(live.generation) ?: return null
+        val response = JSONObject()
+            .put("focusMap", status.observation.focus ?: JSONObject.NULL)
+            .put("yielded", status.yielded)
+        if (status.observation.savedFull) {
+            response.put("message", Messages.get("errors.cluster_reclaim_carplay_full"))
+        }
+        return response
+    }
+
+    private fun liveSealion7CarPlaySession(): Session? = session?.takeIf {
+        it.sealion7Hdmi && phase == SessionPhase.ACTIVE && isCurrent(it.generation, it.pkg)
     }
 
     private fun releaseInstrumentMode(live: Session?): Boolean {
-        if (live != null) com.overdrive.app.launcher.dilink5.cluster.CarPlayClusterArbiter.stop(live.generation)
         if (live?.sealion7Hdmi != true) return true
+        CarPlayClusterArbiter.stop(live.generation)
         val context = CameraDaemon.getAppContext() ?: return false
         return DiLink5InstrumentFullSession.release(context, live.generation, readCurrentBootId())
     }

@@ -28,6 +28,8 @@
     "dms_off_not_supported": "Driver monitoring off is only available on Seal D50F head units.",
     "dms_off_busy": "Driver monitoring off is already running.",
     "cluster_reclaim_unavailable": "No Sealion 7 cluster cast is active to take back.",
+    "cluster_reclaim_failed": "The cluster reclaim request could not be sent.",
+    "cluster_reclaim_carplay_full": "If CarPlay holds the cluster in Full mode, OverDrive can return when CarPlay disconnects.",
     "cloudflared_invalid_request": "Invalid request.",
     "cloudflared_is_paid_required": "isPaid must be true or false.",
     "cloudflared_token_required": "Enter the tunnel token to use a named (paid) tunnel.",
