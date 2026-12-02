@@ -499,7 +499,11 @@
                              disabled (hydration lock) and are enabled by applyAssistOffUI(). Turning
                              any of them ON asks for confirmation (driver-assistance change). The
                              rows are NOT part of the onOnly dimming: they act at ignition ON. -->
-                        <div class="setting-hint" id="survAssistOffSection" data-i18n="surveillance.assist_off_section">DiLink 5 (Sealion 7): turn driver-assistance features off at every ignition</div>
+                        <!-- Wrapped so app-shell's inlineHints() doesn't take this section label
+                             (a .setting-hint right after a .setting-row) as the keep-alive row's subtitle. -->
+                        <div class="assist-off-section">
+                            <div class="setting-hint" id="survAssistOffSection" data-i18n="surveillance.assist_off_section">DiLink 5 (Sealion 7): turn driver-assistance features off at every ignition</div>
+                        </div>
                         <div class="setting-row" id="survAssistOffCpdRow">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.assist_off_cpd">Child presence detection off at every ignition</div>
