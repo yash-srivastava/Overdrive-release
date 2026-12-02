@@ -25,6 +25,8 @@ import java.util.concurrent.TimeUnit;
  */
 public final class KeyFobDaemonReceiver {
     static final long LEASE_MS = 8_000L;
+    /** Wait after a failed start or a callback error, so a failing receiver is not restarted on every renewal. */
+    static final long RETRY_MS = 10_000L;
     static final int HISTORY = 8;
     private static final int VEHICLE_DATA = 1048, TABLE_FEATURE = 0xaa000020;
     private static final byte[] ADD = {0, 0, 1, (byte) 0x80, 0, 0, 1, 1};
@@ -64,6 +66,7 @@ public final class KeyFobDaemonReceiver {
 
     private static long generation;
     private static long leaseUntilMs = -1L;
+    private static long retryAtMs = -1L;
     private static boolean registered, tableRegistered;
     private static String reason = "idle";
     private static Frames frames = new Frames(0);
@@ -79,9 +82,14 @@ public final class KeyFobDaemonReceiver {
         if (!wanted) {
             stopLocked("idle");
         } else {
-            leaseUntilMs = SystemClock.elapsedRealtime() + LEASE_MS;
+            long now = SystemClock.elapsedRealtime();
+            if (registered && frames.failed()) {
+                stopLocked("native_callback_error");
+                retryAtMs = now + RETRY_MS;
+            }
             // A new generation tells the app its previous baseline is gone.
-            if (!registered || !tableRegistered || frames.failed()) startLocked(context);
+            if (!registered && now >= retryAtMs) startLocked(context);
+            if (registered) leaseUntilMs = SystemClock.elapsedRealtime() + LEASE_MS;
         }
         boolean active = registered && tableRegistered && !frames.failed();
         JSONObject state = frames.since(knownGeneration == frames.generation ? afterSequence : Long.MAX_VALUE);
@@ -144,6 +152,7 @@ public final class KeyFobDaemonReceiver {
             String failure = unavailable.getMessage();
             stopLocked("registration_failed".equals(failure) || "table_unavailable".equals(failure)
                     ? failure : "receiver_unavailable");
+            retryAtMs = SystemClock.elapsedRealtime() + RETRY_MS;
         }
     }
 
@@ -161,12 +170,17 @@ public final class KeyFobDaemonReceiver {
             try {
                 Object result = manager.getClass().getMethod("setBuffer", int.class, int.class, byte[].class)
                         .invoke(manager, VEHICLE_DATA, TABLE_FEATURE, (Object) REMOVE);
-                if (Integer.valueOf(0).equals(result) && !marker.delete()) nextReason = "cleanup_failed";
+                if (!Integer.valueOf(0).equals(result)) {
+                    if (tableRegistered) nextReason = "cleanup_failed";
+                } else {
+                    tableRegistered = false;
+                    if (!marker.delete()) nextReason = "cleanup_failed";
+                }
             } catch (Throwable unavailable) {
                 nextReason = "cleanup_failed";
             }
         }
-        tableRegistered = false;
+        // A failed removal stays recorded, so the next start or stop tries it again.
         if (listener != null && otaDevice != null && unregister != null) {
             try {
                 unregister.invoke(otaDevice, listener);

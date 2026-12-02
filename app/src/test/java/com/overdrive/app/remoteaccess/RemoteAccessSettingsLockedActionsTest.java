@@ -32,6 +32,14 @@ public class RemoteAccessSettingsLockedActionsTest {
     }
 
     @Test
+    public void presenceIsNeverPublishedWithLockedActions() throws Exception {
+        JSONObject settings = allOn().put("keepBluetoothOn", true);
+        assertTrue(RemoteAccessSettings.publishesPresence(settings, false));
+        assertFalse(RemoteAccessSettings.publishesPresence(settings, true));
+        assertFalse(RemoteAccessSettings.publishesPresence(settings.put("keepBluetoothOn", false), false));
+    }
+
+    @Test
     public void saveRequestsCannotTurnActionsOn() throws Exception {
         JSONObject patch = new JSONObject().put("dryRun", false).put("cloudFallback", false)
                 .put("keyFobEnabled", true);
