@@ -310,6 +310,22 @@ public class Actions {
                         new Label("focus", "automation.vent_mode_focus"),
                         new Label("avoid", "automation.vent_mode_avoid"),
                         new Label("off", "automation.vent_mode_off"))));
+        // One front vent's direction (#1482 follow-up): degrees from straight ahead, + right/up,
+        // clamped to that vent's real range by the same vent_direction command as the API.
+        // The car applies it in Free mode, so pair it with Set Front Vent Mode → Free.
+        addAction(new ApiAction(
+                new Label("ventDirection", "automation.set_vent_direction"),
+                "automation.set_vent_direction_description",
+                "POST",
+                "/api/vehicle/climate",
+                "{\"action\":\"vent_direction\",\"vent\":\"${vent}\",\"h\":${h},\"v\":${v}}",
+                new EnumType(new Label("vent", "automation.vent"),
+                        new Label("driver_left", "automation.vent_driver_left"),
+                        new Label("driver_right", "automation.vent_driver_right"),
+                        new Label("passenger_left", "automation.vent_passenger_left"),
+                        new Label("passenger_right", "automation.vent_passenger_right")),
+                new IntType(new Label("h", "automation.vent_horizontal"), -40, 40),
+                new IntType(new Label("v", "automation.vent_vertical"), -40, 40)));
         // ── Lighting breadth: welcome / reading / ambient-music (on/off), headlight level ──
         // Lights use target + enable(bool); the enum value maps to true/false in the body.
         addAction(new ApiAction(
