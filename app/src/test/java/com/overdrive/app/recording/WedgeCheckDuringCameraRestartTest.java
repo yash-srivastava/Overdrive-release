@@ -34,7 +34,7 @@ public class WedgeCheckDuringCameraRestartTest {
     @Test
     public void wedgeDetectionHonoursTheSkip() throws Exception {
         String rmm = read("app/src/main/java/com/overdrive/app/recording/RecordingModeManager.java");
-        int wedge = rmm.indexOf("boolean wedgeDetected = modeActive");
+        int wedge = rmm.indexOf("boolean wedgeSymptoms = modeActive");
         assertTrue(wedge > 0);
         int skip = rmm.indexOf("&& !skipWedgeForCameraRestart", wedge);
         assertTrue(skip > wedge && skip < rmm.indexOf(';', wedge));
@@ -58,5 +58,12 @@ public class WedgeCheckDuringCameraRestartTest {
         java.nio.file.Path p = java.nio.file.Paths.get(path);
         if (!java.nio.file.Files.exists(p)) p = java.nio.file.Paths.get("..").resolve(path);
         return new String(java.nio.file.Files.readAllBytes(p), "UTF-8");
+    }
+
+    @Test
+    public void wedgeRecoveryWaitsOutTheCarViewHold() {
+        // #1001: BYD100F car-view hold keeps our camera off on purpose.
+        org.junit.Assert.assertTrue(RecordingModeManager.deferWedgeForCarView(true));
+        org.junit.Assert.assertFalse(RecordingModeManager.deferWedgeForCarView(false));
     }
 }

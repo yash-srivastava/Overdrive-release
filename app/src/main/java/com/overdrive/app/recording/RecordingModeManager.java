@@ -592,6 +592,15 @@ public class RecordingModeManager {
             } catch (Throwable ignored) {
                 // Older/partially initialized pipeline: keep normal watchdog behavior.
             }
+            // BYD100F (#1001): while the car's own camera view holds the stream, our frames are
+            // missing on purpose. A wedge recovery then (DRIVE_MODE reactivation, recording
+            // stop/start) fights the car's view; the camera's own watchdog recovers after the hold.
+            boolean carViewHold = false;
+            try {
+                carViewHold = pipeline.isCarViewHoldActive();
+            } catch (Throwable ignored) {
+                // Older/partially initialized pipeline: keep normal watchdog behavior.
+            }
             // A camera restart finalizes recording and resumes it when the camera is back.
             // Reactivating the mode in that window starts a second recording on top of the
             // restart (#1001), so the periodic tick skips one wedge check per restart episode;
@@ -711,12 +720,17 @@ public class RecordingModeManager {
                     + "isRecording()==true; treating as wedged (likely SD unmount / "
                     + "ENOSPC / write failures — recording is NOT being saved)");
             }
-            boolean wedgeDetected = modeActive
+            boolean wedgeSymptoms = modeActive
                     && (!recordingHealthy || pendingPrefixStuck || encoderStalled || diskStalled)
                     && !sourcePausedForSystemAvm
                     && !inRotationGrace
                     && !skipWedgeForCameraRestart
                     && currentMode != Mode.PROXIMITY_GUARD;
+            boolean wedgeDetected = wedgeSymptoms && !deferWedgeForCarView(carViewHold);
+            if (wedgeSymptoms && !wedgeDetected) {
+                logger.info("Wedge recovery deferred (" + reason + ") — the car's own camera view "
+                    + "has the stream (BYD100F car-view hold); the camera recovers after it");
+            }
             // Publish the wedge truth for status surfaces (overlay pill / web
             // card). This is the SAME signal that drives the wedge-retry below,
             // so the dashcam indicator can never show a false "recording" while
@@ -1232,6 +1246,11 @@ public class RecordingModeManager {
      *
      * @param episode running restart's episode, or 0 when none is in progress
      */
+    /** BYD100F (#1001): no wedge recovery while the car-view hold keeps our camera off. */
+    static boolean deferWedgeForCarView(boolean carViewHoldActive) {
+        return carViewHoldActive;
+    }
+
     static boolean skipWedgeCheckForCameraRestart(boolean periodic, long episode,
                                                   long lastSkippedEpisode) {
         return periodic && episode != 0L && episode != lastSkippedEpisode;

@@ -10421,6 +10421,12 @@ public class GpuSurveillancePipeline {
                 current.isDiLink5SourcePausedForSystemAvm();
     }
 
+    /** BYD100F (#1001): a car-view hold (event 1008 / factory camera view) may be keeping our camera off. */
+    public boolean isCarViewHoldActive() {
+        PanoramicCameraGpu current = camera;
+        return current != null && current.isCarViewHoldActive();
+    }
+
     /** True while the camera is being closed and reopened after an error or frame stall. */
     public boolean isCameraRestartInProgress() {
         PanoramicCameraGpu current = camera;

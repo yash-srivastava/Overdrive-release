@@ -161,7 +161,26 @@ public final class GlassWidgetsApiHandler {
         return enabled;
     }
 
-    private static JSONObject foreground() throws Exception {
+    /** The main display's top activity: {@code {pkg, cls, base}} (any may be null) plus homeTask. */
+    public static final class Top {
+        public final String pkg;
+        public final String cls;
+        public final String base;
+        public final Boolean homeTask;
+
+        Top(String pkg, String cls, String base, Boolean homeTask) {
+            this.pkg = pkg;
+            this.cls = cls;
+            this.base = base;
+            this.homeTask = homeTask;
+        }
+    }
+
+    /**
+     * The activity on top of the main display, read live (one task query). Also used by the
+     * camera's BYD100F factory-view check (#1001). An unreadable task list reports nulls.
+     */
+    public static Top mainDisplayTopActivity() {
         String pkg = null;
         String cls = null;
         String base = null;
@@ -197,6 +216,15 @@ public final class GlassWidgetsApiHandler {
         } catch (Throwable ignored) {
             // A firmware that denies the task query reports "unknown", never "home".
         }
+        return new Top(pkg, cls, base, homeTask);
+    }
+
+    private static JSONObject foreground() throws Exception {
+        Top top = mainDisplayTopActivity();
+        String pkg = top.pkg;
+        String cls = top.cls;
+        String base = top.base;
+        Boolean homeTask = top.homeTask;
         JSONObject o = new JSONObject();
         o.put("pkg", pkg == null ? JSONObject.NULL : pkg);
         // The class matters inside a launcher: its app list is another activity of the same package,
