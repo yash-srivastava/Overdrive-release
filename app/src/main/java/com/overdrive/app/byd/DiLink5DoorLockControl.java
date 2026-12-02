@@ -73,7 +73,7 @@ final class DiLink5DoorLockControl {
 
     static final class ReadBackoff {
         static final int FAILURE_THRESHOLD = 5;
-        static final long[] STEP_MS = { 10_000L, 30_000L, 60_000L, 300_000L };
+        static final long[] STEP_MS = { 10_000L, 30_000L, 60_000L };
 
         private Object lastDevice;
         private String lastModeGeneration;
@@ -86,6 +86,13 @@ final class DiLink5DoorLockControl {
             return "driver-door lock readback unavailable".equals(result.reason)
                     || result.reason.startsWith("typed door-lock read failed")
                     || result.reason.startsWith("typed door-lock rail unavailable");
+        }
+
+        private static boolean sameFailure(ReadResult previous, ReadResult current) {
+            return previous != null
+                    && current != null
+                    && previous.nativeState == current.nativeState
+                    && Objects.equals(previous.reason, current.reason);
         }
 
         synchronized ReadResult cachedResultIfBackingOff(
@@ -114,7 +121,11 @@ final class DiLink5DoorLockControl {
                 return;
             }
             if (isUnsupportedReadback(result)) {
-                consecutiveFailures++;
+                if (sameFailure(lastResult, result)) {
+                    consecutiveFailures++;
+                } else {
+                    consecutiveFailures = 1;
+                }
                 lastResult = result;
                 if (consecutiveFailures >= FAILURE_THRESHOLD) {
                     int step = Math.min(consecutiveFailures - FAILURE_THRESHOLD, STEP_MS.length - 1);

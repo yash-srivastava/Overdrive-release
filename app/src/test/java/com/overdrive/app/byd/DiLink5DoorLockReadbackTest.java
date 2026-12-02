@@ -189,7 +189,8 @@ public class DiLink5DoorLockReadbackTest {
         }
 
         long[] expectedSteps = DiLink5DoorLockControl.ReadBackoff.STEP_MS;
-        for (int step = 0; step <= expectedSteps.length; step++) {
+        assertEquals(60_000L, expectedSteps[expectedSteps.length - 1]);
+        for (int step = 0; step <= expectedSteps.length + 2; step++) {
             long expectedDelay = expectedSteps[Math.min(step, expectedSteps.length - 1)];
             assertNull(backoff.cachedResultIfBackingOff(device, "gen1", clock.now));
             DiLink5DoorLockControl.ReadResult r =
@@ -206,6 +207,85 @@ public class DiLink5DoorLockReadbackTest {
 
             clock.now += expectedDelay;
         }
+    }
+
+    @Test public void readBackoffRequiresSameFailureToEscalate() {
+        DiLink5DoorLockControl.ReadBackoff backoff = new DiLink5DoorLockControl.ReadBackoff();
+        Object device = new Object();
+        FakeClock clock = new FakeClock();
+        Port port = new Port();
+
+        port.state = 0;
+        for (int i = 0; i < DiLink5DoorLockControl.ReadBackoff.FAILURE_THRESHOLD - 1; i++) {
+            DiLink5DoorLockControl.ReadResult r =
+                    DiLink5DoorLockControl.readDriverLock(port, () -> true, clock);
+            backoff.record(device, "gen1", r, clock.now);
+            clock.now += 1_200L;
+        }
+        assertEquals(DiLink5DoorLockControl.ReadBackoff.FAILURE_THRESHOLD - 1,
+                backoff.consecutiveFailures());
+
+        port.state = -1;
+        DiLink5DoorLockControl.ReadResult differentRaw =
+                DiLink5DoorLockControl.readDriverLock(port, () -> true, clock);
+        backoff.record(device, "gen1", differentRaw, clock.now);
+        assertEquals(1, backoff.consecutiveFailures());
+        assertEquals(0L, backoff.nextProbeAtElapsedMs());
+        assertNull(backoff.cachedResultIfBackingOff(device, "gen1", clock.now));
+
+        port.failure = new IllegalStateException("transient 1");
+        DiLink5DoorLockControl.ReadResult exc1 =
+                DiLink5DoorLockControl.readDriverLock(port, () -> true, clock);
+        backoff.record(device, "gen1", exc1, clock.now);
+        assertEquals(1, backoff.consecutiveFailures());
+        assertEquals(0L, backoff.nextProbeAtElapsedMs());
+
+        port.failure = new ClassCastException("String cannot be cast to Integer");
+        for (int i = 1; i <= DiLink5DoorLockControl.ReadBackoff.FAILURE_THRESHOLD; i++) {
+            DiLink5DoorLockControl.ReadResult r =
+                    DiLink5DoorLockControl.readDriverLock(port, () -> true, clock);
+            backoff.record(device, "gen1", r, clock.now);
+            assertEquals(i, backoff.consecutiveFailures());
+            clock.now += 1_200L;
+        }
+        assertNotNull(backoff.cachedResultIfBackingOff(device, "gen1", clock.now));
+    }
+
+    @Test public void workingTypedReadNeverDelaysLockUnlockTransitions() {
+        DiLink5DoorLockControl.ReadBackoff backoff = new DiLink5DoorLockControl.ReadBackoff();
+        Object device = new Object();
+        FakeClock clock = new FakeClock();
+        Port port = new Port();
+
+        port.state = DiLink5DoorLockControl.LOCK;
+        DiLink5DoorLockControl.ReadResult r1 =
+                DiLink5DoorLockControl.readDriverLock(port, () -> true, clock);
+        backoff.record(device, "gen1", r1, clock.now);
+        assertEquals(2, r1.state);
+        assertEquals(0, backoff.consecutiveFailures());
+        assertNull(backoff.cachedResultIfBackingOff(device, "gen1", clock.now));
+
+        port.failure = new IllegalStateException("passing binder hiccup");
+        for (int i = 0; i < DiLink5DoorLockControl.ReadBackoff.FAILURE_THRESHOLD - 1; i++) {
+            clock.now += 1_200L;
+            assertNull(backoff.cachedResultIfBackingOff(device, "gen1", clock.now));
+            DiLink5DoorLockControl.ReadResult failed =
+                    DiLink5DoorLockControl.readDriverLock(port, () -> true, clock);
+            backoff.record(device, "gen1", failed, clock.now);
+            assertEquals(0, failed.state);
+            assertEquals(0L, backoff.nextProbeAtElapsedMs());
+        }
+
+        port.failure = null;
+        port.state = DiLink5DoorLockControl.UNLOCK;
+        clock.now += 1_200L;
+        assertNull(backoff.cachedResultIfBackingOff(device, "gen1", clock.now));
+        DiLink5DoorLockControl.ReadResult r2 =
+                DiLink5DoorLockControl.readDriverLock(port, () -> true, clock);
+        backoff.record(device, "gen1", r2, clock.now);
+        assertEquals(1, r2.state);
+        assertEquals(0, backoff.consecutiveFailures());
+        assertEquals(0L, backoff.nextProbeAtElapsedMs());
     }
 
     @Test public void readBackoffResetsOnValidReadDeviceChangeOrModeChange() {
