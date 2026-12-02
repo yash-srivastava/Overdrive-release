@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="daemon_name_wireguard">Đường hầm WireGuard</string>
+    <string name="daemon_config_no_wireguard">Chưa có cấu hình WireGuard</string>
+    <string name="daemon_status_wireguard_connected">Đã kết nối · %1$s</string>
+    <string name="daemon_status_wireguard_connecting">Đang kết nối đến %1$s…</string>
+    <string name="daemon_status_wireguard_error">Lỗi: %1$s</string>
+</resources>
