@@ -31,12 +31,24 @@ public final class PowerNotice {
      * @return true when the camera daemon acknowledged the notice
      */
     public static boolean send(String kind, String detail) {
+        return send(kind, detail, -1, -1);
+    }
+
+    /**
+     * Same, with the numbers behind {@code detail} (percent, -1 when unknown) so the camera
+     * daemon can word the detail in the owner's language; {@code detail} stays the English.
+     */
+    public static boolean send(String kind, String detail, long soc, long cutoff) {
         Socket socket = null;
         try {
             JSONObject cmd = new JSONObject();
             cmd.put("command", "POWER_NOTICE");
             cmd.put("kind", kind);
             cmd.put("detail", detail != null ? detail : "");
+            if (soc >= 0 && cutoff >= 0) {
+                cmd.put("soc", soc);
+                cmd.put("cutoff", cutoff);
+            }
             socket = new Socket();
             socket.connect(new InetSocketAddress("127.0.0.1", IPC_PORT), 1500);
             socket.setSoTimeout(2500);

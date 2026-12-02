@@ -60,7 +60,8 @@ public class WhereCommandHandler implements TelegramCommandHandler {
 
         JSONObject signage = s.optJSONObject("signage");
         if (signage != null && signage.optBoolean("found", false)) {
-            String label = signage.optString("label", "");
+            String label = com.overdrive.app.parking.ParkingNotifier.signageLabel(
+                    signage, signage.optString("label", ""));
             if (!label.isEmpty()) b.append("🅿️ ").append(esc(label)).append("\n");
         }
 

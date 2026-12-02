@@ -66,6 +66,10 @@ public class RemoteAccessMessageCodesTest {
         assertEquals("phrase_settings_changed", code.argKeys.get("skipped"));
         assertFalse(code.argKeys.containsKey("failure"));
 
+        code = RemoteAccessMessageCodes.classify("Local command failed (timeout); cloud command not sent: no network");
+        assertNotNull(code);
+        assertEquals("phrase_no_network", code.argKeys.get("skipped"));
+
         code = RemoteAccessMessageCodes.classify("Local command unconfirmed; cloud command failed: "
                 + DiLink5GateActuationPolicy.CLOUD_LEG_SKIP_LOCAL_AT_TARGET);
         assertNotNull(code);

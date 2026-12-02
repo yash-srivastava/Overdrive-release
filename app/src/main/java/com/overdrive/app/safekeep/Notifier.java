@@ -2,6 +2,7 @@ package com.overdrive.app.safekeep;
 
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.safekeep.net.HttpFactory;
+import com.overdrive.app.server.Messages;
 import com.overdrive.app.telegram.TelegramNotifier;
 
 import org.json.JSONObject;
@@ -46,16 +47,18 @@ final class Notifier {
         if (c == null || !c.notify.needsAuth || !due("auth:" + destId, SIX_HOURS)) return;
         SafeKeepConfig.Destination d = c.destination(destId);
         String name = d == null ? destId : d.name;
-        send("SafeKeep: sign-in to " + name + " expired. Open SafeKeep on the car to reconnect — "
-                + "clips stay queued until then.", "CRITICAL");
+        send(text("notifications.safekeep_needs_auth", "SafeKeep: sign-in to " + name
+                + " expired. Open SafeKeep on the car to reconnect — clips stay queued until then.", name),
+                "CRITICAL");
     }
 
     void quota(String destId, int pct) {
         SafeKeepConfig c = engine.cfg;
         if (c == null || !c.notify.quota || !due("quota:" + destId, 24 * 3600_000L)) return;
         SafeKeepConfig.Destination d = c.destination(destId);
-        send("SafeKeep: " + (d == null ? destId : d.name) + " is " + pct + "% full. Oldest backups are pruned "
-                + "per your retention settings.", "CRITICAL");
+        String name = d == null ? destId : d.name;
+        send(text("notifications.safekeep_quota", "SafeKeep: " + name + " is " + pct + "% full. Oldest backups "
+                + "are pruned per your retention settings.", name, String.valueOf(pct)), "CRITICAL");
     }
 
     void mobileCap() {
@@ -63,14 +66,22 @@ final class Notifier {
         if (c == null || !c.notify.mobileCap) return;
         String period = Budgets.periodKey(c.limits.mobileResetDay, System.currentTimeMillis());
         if (!due("mobilecap:" + period, 31L * 24 * 3600_000L)) return;
-        send("SafeKeep: this month's mobile-data allowance (" + c.limits.mobileCapMb
-                + " MB) is used up. Uploads continue on Wi-Fi.", "CONNECTIVITY");
+        send(text("notifications.safekeep_mobile_cap", "SafeKeep: this month's mobile-data allowance ("
+                + c.limits.mobileCapMb + " MB) is used up. Uploads continue on Wi-Fi.",
+                String.valueOf(c.limits.mobileCapMb)), "CONNECTIVITY");
     }
 
     void clipSaved(String fileName, String destName, String link) {
         SafeKeepConfig c = engine.cfg;
         if (c == null || !c.notify.evidenceSaved) return;
-        send("SafeKeep: " + fileName + " saved to " + destName + (link != null ? "\n" + link : ""), "VIDEO");
+        send(text("notifications.safekeep_clip_saved", "SafeKeep: " + fileName + " saved to " + destName,
+                fileName, destName) + (link != null ? "\n" + link : ""), "VIDEO");
+    }
+
+    /** Catalog text in the owner's language; {@code english} when the catalog has no entry. */
+    private static String text(String key, String english, Object... args) {
+        String value = Messages.get(key, args);
+        return value == null || value.isEmpty() || value.equals(key) ? english : value;
     }
 
     private void send(String text, String category) {

@@ -91,13 +91,15 @@ public final class ParkingNotifier {
                     : msg("parking.notify.sentry_off", "Sentry not armed ({0})", sentryLabel(s.sentryState));
         } else if (events >= 0 && s.clockTrusted()) {
             String away = formatDuration(s.durationMs(env.nowMs()));
-            body = msg("parking.notify.ended_body",
-                    "Away {0} · {1} events · {2} vehicles came or went", away, events, neighboursMoved);
+            body = ownKey("parking.notify.ended_body_counts")
+                    ? msg("parking.notify.ended_body_counts", "Away {0} · {1} · {2}",
+                            away, eventsPart(events), vehiclesPart(neighboursMoved))
+                    : msg("parking.notify.ended_body",
+                            "Away {0} · {1} events · {2} vehicles came or went", away, events, neighboursMoved);
         } else {
-            body = msg("parking.notify.ended_body_short",
-                    "{0} vehicles came or went", neighboursMoved);
+            body = vehiclesPart(neighboursMoved);
             if (events >= 0) {
-                body = msg("parking.notify.ended_events", "{0} events", events) + " · " + body;
+                body = eventsPart(events) + " · " + body;
             }
         }
         if (watched && !anyCritical && events >= 0) {
@@ -122,6 +124,29 @@ public final class ParkingNotifier {
             data.put("telegramBody", body.replace(" · ", "\n"));
         } catch (Exception ignored) {}
         publish(CATEGORY_ENDED, title, body, s, data);
+    }
+
+    /** "1 event" / "5 events": the singular only for exactly one, as the motion push counts do. */
+    private static String eventsPart(int n) {
+        return n == 1 && ownKey("parking.notify.ended_events_one")
+                ? msg("parking.notify.ended_events_one", "{0} event", n)
+                : msg("parking.notify.ended_events", "{0} events", n);
+    }
+
+    /** "1 vehicle came or went" / "3 vehicles came or went". */
+    private static String vehiclesPart(int n) {
+        return n == 1 && ownKey("parking.notify.ended_body_short_one")
+                ? msg("parking.notify.ended_body_short_one", "{0} vehicle came or went", n)
+                : msg("parking.notify.ended_body_short", "{0} vehicles came or went", n);
+    }
+
+    /** Newer keys only where the locale has them, so older catalogs keep their own wording. */
+    private static boolean ownKey(String key) {
+        try {
+            return Messages.hasOwnTranslation(key);
+        } catch (Throwable t) {
+            return true;
+        }
     }
 
     /**
@@ -181,7 +206,11 @@ public final class ParkingNotifier {
             b.append(msg("parking.notify.no_place", "Location unavailable"));
         }
         if (levelLabel != null && !levelLabel.isEmpty()) {
-            b.append(" · ").append(levelLabel);
+            JSONObject signage = null;
+            try {
+                if (s.signageJson != null) signage = new JSONObject(s.signageJson);
+            } catch (Exception ignored) {}
+            b.append(" · ").append(signageLabel(signage, levelLabel));
         }
         b.append(" · ").append(gpsLabel(s.gpsQuality));
         if (s.hasFix() && s.accuracyM >= COARSE_FIX_M) {
@@ -196,6 +225,37 @@ public final class ParkingNotifier {
                     "Sentry not armed ({0})", sentryLabel(s.sentryState)));
         }
         return b.toString();
+    }
+
+    /**
+     * The signage label in the owner's language ("Level 2 · Zone C · Bay 142"), built from the
+     * read's level / zone / bay. Stored values stay English ("Level 2", "Roof", "B2"); level codes
+     * show as read. {@code fallback} when nothing was read.
+     */
+    public static String signageLabel(JSONObject signage, String fallback) {
+        if (signage == null) return fallback;
+        StringBuilder b = new StringBuilder();
+        String level = signage.optString("level", "");
+        if (!level.isEmpty()) {
+            if (level.matches("Level \\d+")) {
+                b.append(msg("parking.notify.signage_level", "Level {0}", level.substring(6)));
+            } else if ("Roof".equals(level)) {
+                b.append(msg("parking.notify.signage_roof", "Roof"));
+            } else {
+                b.append(level);
+            }
+        }
+        String zone = signage.optString("zone", "");
+        if (!zone.isEmpty()) {
+            if (b.length() > 0) b.append(" · ");
+            b.append(msg("parking.notify.signage_zone", "Zone {0}", zone));
+        }
+        String bay = signage.optString("bay", "");
+        if (!bay.isEmpty()) {
+            if (b.length() > 0) b.append(" · ");
+            b.append(msg("parking.notify.signage_bay", "Bay {0}", bay));
+        }
+        return b.length() > 0 ? b.toString() : fallback;
     }
 
     String gpsLabel(String quality) {

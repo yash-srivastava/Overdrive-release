@@ -828,6 +828,15 @@ public class ParkingControllerLifecycleTest {
     }
 
     @Test
+    public void signageLabelIsRebuiltFromTheStoredFieldsAndReadsAsBeforeInEnglish() throws Exception {
+        assertEquals("Level 2 · Zone C · Bay 142", ParkingNotifier.signageLabel(new JSONObject()
+                .put("level", "Level 2").put("zone", "C").put("bay", "142"), null));
+        assertEquals("Roof", ParkingNotifier.signageLabel(new JSONObject().put("level", "Roof"), null));
+        assertEquals("B2 · Bay 7", ParkingNotifier.signageLabel(new JSONObject().put("level", "B2").put("bay", "7"), null));
+        assertEquals("B2", ParkingNotifier.signageLabel(null, "B2"));
+    }
+
+    @Test
     public void withoutModelsTheSessionIsMarkedUnavailableOnce() throws Exception {
         env.ocrText = null;
         startEnabled();
@@ -914,7 +923,7 @@ public class ParkingControllerLifecycleTest {
         ParkingSession closed = controller.store().getSession(s.sessionId);
         assertEquals(1, closed.neighbourCount);
         NotificationEvent ended = env.published.get(1);
-        assertTrue(ended.body, ended.body.contains("1 vehicles came or went"));
+        assertTrue(ended.body, ended.body.contains("1 vehicle came or went"));
         assertEquals(1, ended.data.getInt("neighboursMoved"));
     }
 
