@@ -91,6 +91,7 @@ internal object GlassWidgetsFeed {
                 // null: a hybrid whose engine use this trip wasn't captured
                 engine = if (!t.has("engine")) false else if (t.isNull("engine")) null else t.optBoolean("engine", false),
                 fuelL = num(t, "fuelL"),
+                baselineWhPerKm = num(t, "baselineWhPerKm")?.roundToInt()?.takeIf { it > 0 },
                 cost = num(t, "cost"), currency = t.optString("currency").takeIf { !t.isNull("currency") && it.isNotEmpty() },
                 // the 30-day average stands in for an unscored trip; only the trip's own score is shown
                 score = t.optJSONObject("dna")?.takeIf { t.has("dnaAvg") && !t.optBoolean("dnaAvg", true) }

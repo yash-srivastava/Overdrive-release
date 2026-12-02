@@ -29,6 +29,8 @@ class GlassTripView(context: Context, env: GlassEnv, ticker: GlassTicker) : Glas
         val cost: Float? = null, val currency: String? = null, val score: Int? = null,
         /** A hybrid's engine ran (null: not known), burning [fuelL] litres: the kWh figures then cover only part of the way. */
         val engine: Boolean? = false, val fuelL: Float? = null,
+        /** The car's usual Wh/km the word and meter are relative to (#1605); null: the fixed scale. */
+        val baselineWhPerKm: Int? = null,
     )
 
     private var state = State(0f, 0f, null, true)
@@ -42,6 +44,7 @@ class GlassTripView(context: Context, env: GlassEnv, ticker: GlassTicker) : Glas
     private val effNum = GlassFonts.paint(context, 700, 28f, 0)
     private val effUnit = GlassFonts.paint(context, 500, 13f, 0)
     private val effWord = GlassFonts.paint(context, 600, 13f, 0).apply { textAlign = Paint.Align.RIGHT }
+    private val usualPaint = GlassFonts.paint(context, 500, 10.5f, 0)
     private val cellNum = GlassFonts.paint(context, 600, 19f, 0)
     private val cellUnit = GlassFonts.paint(context, 500, 12f, 0)
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -58,6 +61,8 @@ class GlassTripView(context: Context, env: GlassEnv, ticker: GlassTicker) : Glas
     private var meterColor = 0
     private var knobShader: RadialGradient? = null
     private var dotX = 0f
+    private var bounds = GlassEffBands.bounds(null)
+    private var usualText = ""
     private val cellNums = Array(4) { DASH }
     private val cellUnits = Array(4) { "" }
     private val cellUnitX = FloatArray(4)
@@ -84,24 +89,32 @@ class GlassTripView(context: Context, env: GlassEnv, ticker: GlassTicker) : Glas
 
         val wh = st.whPerKm?.takeIf { it > 0 }
         hasEff = wh != null
+        val nb = GlassEffBands.bounds(st.baselineWhPerKm)
+        // relative to the car's usual figure, so say so; a hybrid's mixed figure isn't judged
+        val nu = st.baselineWhPerKm?.takeIf { it > 0 && st.engine == false }?.let {
+            gs(R.string.glass_eff_vs_usual, String.format(Locale.US, "%.1f", GlassUnits.consumptionValue(it, miles)) + " " + GlassUnits.consumptionUnit(miles))
+        } ?: ""
+        if (!nb.contentEquals(bounds) || nu != usualText) { bounds = nb; usualText = nu; meterColor = 0; layersChanged() }
         if (wh != null) {
             effText = String.format(Locale.US, "%.1f", GlassUnits.consumptionValue(wh, miles))
             val (w, wc) = when {
                 // petrol covered part of the way (or may have), so the electric figure alone can't be judged
                 st.engine == true -> gs(R.string.glass_eff_engine) to t.text2
                 st.engine == null -> gs(R.string.glass_eff_hybrid) to t.text2
-                wh <= 130 -> gs(R.string.glass_eff_efficient) to t.good
-                wh <= 170 -> gs(R.string.glass_eff_normal) to t.accent
-                wh <= 220 -> gs(R.string.glass_eff_heavy) to t.warn
-                else -> gs(R.string.glass_eff_very_heavy) to t.danger
+                else -> when (GlassEffBands.band(wh.toFloat(), bounds)) {
+                    0 -> gs(R.string.glass_eff_efficient) to t.good
+                    1 -> gs(R.string.glass_eff_normal) to t.accent
+                    2 -> gs(R.string.glass_eff_heavy) to t.warn
+                    else -> gs(R.string.glass_eff_very_heavy) to t.danger
+                }
             }
             wordText = w; wordColor = wc
-            val c = if (st.engine != false) t.text2 else effColor(t, wh.toFloat())
+            val c = if (st.engine != false) t.text2 else effColor(t, wh.toFloat(), bounds)
             if (c != meterColor || knobShader == null) {
                 meterColor = c
                 knobShader = RadialGradient(0f, 0f, 1f, intArrayOf(GlassColor.alpha(c, 0.6f), GlassColor.alpha(c, 0.2f), GlassColor.clear(c)), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
             }
-            meter.set((wh / MAX_WH).coerceIn(0f, 1f), instant)
+            meter.set((wh / bounds[3]).coerceIn(0f, 1f), instant)
         } else {
             effText = DASH
             wordText = if (st.live) gs(R.string.glass_measuring) else ""
@@ -183,14 +196,15 @@ class GlassTripView(context: Context, env: GlassEnv, ticker: GlassTicker) : Glas
         for (i in 0 until 4) c.drawText(CAPTIONS[i], cellX(i), CAPTION_Y, caption)
         c.drawText(gs(R.string.glass_cap_efficiency), RX0, EFF_CAPTION_Y, caption)
         bands(c, t, if (t.night) 0.22f else 0.2f)
+        if (usualText.isNotEmpty()) { usualPaint.color = t.text3; c.drawText(usualText, RX0, USUAL_Y, usualPaint) }
     }
 
     // the meter's four bands, on the efficiency words' boundaries
     private fun bands(c: Canvas, t: GlassTheme, alpha: Float) {
         var from = 0f
-        for (i in BANDS.indices) {
-            val to = BANDS[i]
-            r.set(meterX(from) + if (i > 0) BAND_GAP / 2f else 0f, METER_Y, meterX(to) - if (i < BANDS.size - 1) BAND_GAP / 2f else 0f, METER_Y + METER_H)
+        for (i in bounds.indices) {
+            val to = bounds[i]
+            r.set(meterX(from) + if (i > 0) BAND_GAP / 2f else 0f, METER_Y, meterX(to) - if (i < bounds.size - 1) BAND_GAP / 2f else 0f, METER_Y + METER_H)
             p.shader = null
             p.color = GlassColor.alpha(when (i) { 0 -> t.glowGood; 1 -> t.glowAccent; 2 -> t.glowWarn; else -> t.glowDanger }, alpha)
             c.drawRoundRect(r, METER_H / 2f, METER_H / 2f, p)
@@ -215,7 +229,7 @@ class GlassTripView(context: Context, env: GlassEnv, ticker: GlassTicker) : Glas
         if (wordText.isNotEmpty()) { effWord.color = wordColor; c.drawText(wordText, RX1, EFF_CAPTION_Y, effWord) }
         val f = meter.value
         if (hasEff && f > 0.001f) {
-            val x = meterX(f * MAX_WH)
+            val x = meterX(f * bounds[3])
             val cy = METER_Y + METER_H / 2f
             // with the engine in the mix only the knob shows, in no band's colour
             if (state.engine == false) {
@@ -245,7 +259,7 @@ class GlassTripView(context: Context, env: GlassEnv, ticker: GlassTicker) : Glas
     override fun drawFront(c: Canvas) {}
 
     private fun cellX(i: Int) = X0 + (X1 - X0) / 4f * i + if (i == 0) 0f else CELL_PAD
-    private fun meterX(wh: Float) = RX0 + (RX1 - RX0) * (wh / MAX_WH).coerceIn(0f, 1f)
+    private fun meterX(wh: Float) = RX0 + (RX1 - RX0) * (wh / bounds[3]).coerceIn(0f, 1f)
 
     companion object {
         private const val X0 = 22f
@@ -258,8 +272,8 @@ class GlassTripView(context: Context, env: GlassEnv, ticker: GlassTicker) : Glas
         private const val METER_Y = 91f
         private const val METER_H = 7f
         private const val BAND_GAP = 2.5f
-        private const val MAX_WH = 300f
-        private val BANDS = floatArrayOf(130f, 170f, 220f, 300f)
+        // the "vs usual" line under the meter, above the rule
+        private const val USUAL_Y = 109f
         // the rule and the cells under it
         private const val RULE_Y = 114f
         private const val CELL_TOP = 126f
@@ -272,10 +286,9 @@ class GlassTripView(context: Context, env: GlassEnv, ticker: GlassTicker) : Glas
         private val LABEL_MID_Y = (RULE_Y - (GlassText.LABEL_H + GlassText.GAP * 2 + 38f + GlassText.STATUS_H)) / 2f + GlassText.LABEL_H / 2f
         private const val DASH = "—"
         private const val SEP = " · "
-        private val EFF_X = floatArrayOf(0f, 127f, 133f, 167f, 173f, 217f, 223f)
 
         /** Colour steps sit on the same boundaries as the efficiency words. */
-        fun effColor(t: GlassTheme, wh: Float) = GlassColor.rampHue(EFF_X,
+        fun effColor(t: GlassTheme, wh: Float, bounds: FloatArray) = GlassColor.rampHue(GlassEffBands.rampStops(bounds),
             intArrayOf(t.glowGood, t.glowGood, t.glowAccent, t.glowAccent, t.glowWarn, t.glowWarn, t.glowDanger), wh)
     }
 }

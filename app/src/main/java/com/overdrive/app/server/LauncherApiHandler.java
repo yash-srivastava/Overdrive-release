@@ -671,6 +671,13 @@ public final class LauncherApiHandler {
             o.put("fuelL", trip.litresUsed > 0.05 ? round1(trip.litresUsed) : (Object) JSONObject.NULL);
             // whPerKm from kWh/km × 1000; null when no energy figure exists.
             o.put("whPerKm", trip.energyPerKm > 0 ? (int) Math.round(trip.energyPerKm * 1000.0) : (Object) JSONObject.NULL);
+            // the car's usual Wh/km the efficiency word is relative to (#1605); null: too few trips yet
+            Integer usual = null;
+            try {
+                com.overdrive.app.trips.RangeEstimator re = tam.getRangeEstimator();
+                if (re != null) usual = re.efficiencyBaselineWhPerKm(live ? 0L : trip.endTime);
+            } catch (Throwable ignored) {}
+            o.put("baselineWhPerKm", usual != null ? (Object) usual : JSONObject.NULL);
             o.put("cost", trip.tripCost > 0 && Double.isFinite(trip.tripCost) ? round2(trip.tripCost) : (Object) JSONObject.NULL);
             o.put("currency", (trip.currency != null && !trip.currency.isEmpty()) ? trip.currency : (Object) JSONObject.NULL);
             // route: no start/end place-name fields on TripRecord → null (honest).
