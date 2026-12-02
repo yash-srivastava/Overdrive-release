@@ -21,6 +21,7 @@
 .ra-body p { line-height: 1.6; }
 .ra-error { background: var(--error-container); color: var(--on-error-container); padding: 14px 18px; border-radius: var(--radius-md); margin-bottom: 16px; font-size: 13px; }
 .ra-error[hidden] { display: none; }
+.ra-rules-card > .ra-error { margin: 0 24px 20px; }
 .ra-master { padding: 22px 24px; display: flex; --ra-space: 18px; align-items: center; background: var(--surface-container-low); }
 .ra-master-icon { width: 48px; height: 48px; border-radius: 14px; background: var(--surface-container-highest); color: var(--on-surface-variant); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .ra-master-icon svg { width: 25px; height: 25px; }

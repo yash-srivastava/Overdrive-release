@@ -827,6 +827,25 @@ var RemoteAccess = (function () {
         text('raUnlockTriggerHint', fob && !phones ? fobHint :
             (fob ? tr('phone_trigger_prefix', 'Phones:') + ' ' : '') + hint + (fob ? ' ' + fobHint : ''));
         text('raLockRuleDetail', lockRuleDetail(phones, fobLock, fob));
+        applyActionsLock();
+    }
+    function actionsLocked() {
+        return !!(state.status && state.status.capabilities && state.status.capabilities.actionsLocked === true);
+    }
+    // BYD100F: detection only. The server holds the switches off too.
+    function applyActionsLock() {
+        var locked = actionsLocked();
+        el('raActionsLocked').hidden = !locked;
+        if (!locked) return;
+        ['raUnlockOnArrival', 'raLockOnDeparture', 'raCloudFallback', 'raKeyFobLockEnabled', 'raPhonePriority',
+            'raLockWithKeyInside', 'raRestrictUnlockSafeZones', 'raRestrictLockSafeZones',
+            'raParkedBluetoothSafeZones', 'raNotifyPush', 'raNotifyTelegram'].forEach(function (id) {
+            el(id).checked = false;
+            el(id).disabled = true;
+        });
+        ['raUnlockTrigger', 'raConfirmWithVehicle', 'raKeyFobUnlockNear', 'raLockWaitsForKeyAbsence',
+            'raKeyFobLockSeconds', 'raKeyFobLockSamples', 'raCooldownSeconds', 'raRelockGraceSeconds',
+            'raPostLockQuietSeconds', 'raFastUnlockDefaults'].forEach(function (id) { el(id).disabled = true; });
     }
     function lockRuleDetail(phones, fobLock, fob) {
         // 20 Oct: phone locking waits for confirmed keyfob absence only with the Advanced switch on.
