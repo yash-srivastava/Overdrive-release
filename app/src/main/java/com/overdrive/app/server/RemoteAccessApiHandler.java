@@ -489,6 +489,14 @@ public final class RemoteAccessApiHandler {
             relayPower(authenticated, out);
             return;
         }
+        if ("remoteAccessKeyFobReceiverRequest".equals(sample.optString("command"))) {
+            relayKeyFobReceiver(authenticated, out);
+            return;
+        }
+        if ("remoteAccessKeyFobSearchRequest".equals(sample.optString("command"))) {
+            relayKeyFobSearch(authenticated, out);
+            return;
+        }
         if ("remoteAccessKeyFobObservation".equals(sample.optString("command"))) {
             if (com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity")) {
                 synchronized (STATE) { rememberNonce(authenticated.nonce, authenticated.timestampMs); }
@@ -823,11 +831,97 @@ public final class RemoteAccessApiHandler {
                     && config.optLong("revision") == revision;
         }
         if (!valid) power = BydVehicleData.UNAVAILABLE;
+        int driverLock = valid && bodywork && com.overdrive.app.camera.DiLink100Platform.isByd100f()
+                ? readDriverLockNow() : -1;
         JSONObject response = new JSONObject().put("success", valid)
                 .put("command", bodywork ? "remoteAccessBodyworkPowerResponse"
                         : "remoteAccessPowerResponse").put("requestId", requestId)
                 .put("modeGeneration", generation).put("revision", revision)
                 .put("power", power).put("observedAtElapsedMs", observed);
+        if (driverLock != -1) response.put("driverLock", driverLock);
+        HttpResponse.sendJson(out, RemoteDevViewBridgeAuth.sign(response));
+    }
+
+    /** Driver door lock (1 unlocked, 2 locked) for app processes the BYD service refuses. */
+    private static int readDriverLockNow() {
+        try {
+            Object manager = com.overdrive.app.daemon.CameraDaemon.getAppContext().getSystemService("auto");
+            int feature = Class.forName("android.hardware.bydauto.BYDAutoFeatureIds")
+                    .getField("OTA_LF_DOOR_LOCK").getInt(null);
+            Object value = manager.getClass().getMethod("getInt", int.class, int.class)
+                    .invoke(manager, 1032, feature);
+            return value instanceof Integer && ((Integer) value == 1 || (Integer) value == 2)
+                    ? (Integer) value : -1;
+        } catch (Throwable unavailable) {
+            return -1;
+        }
+    }
+
+    /**
+     * BYD100F delivers CAN 384 only to the shell daemon, so the app's fob worker
+     * leases this daemon receiver. Releasing is always allowed; renewing needs live consent.
+     */
+    private static void relayKeyFobReceiver(RemoteDevViewBridgeAuth.AuthenticatedRequest authenticated,
+                                            OutputStream out) throws Exception {
+        JSONObject request = authenticated.request;
+        String requestId = request.getString("requestId");
+        long revision = request.getLong("revision");
+        boolean wanted = request.getBoolean("wanted");
+        if (requestId.isEmpty() || requestId.length() > 128)
+            throw new IllegalArgumentException("Invalid key fob receiver request");
+        boolean allowed;
+        synchronized (STATE) {
+            rememberNonce(authenticated.nonce, authenticated.timestampMs);
+            refreshSettings();
+            allowed = effectiveConfig.optBoolean("enabled") && effectiveConfig.optBoolean("keyFobEnabled")
+                    && effectiveConfig.optLong("revision") == revision
+                    && !com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity")
+                    && com.overdrive.app.camera.DiLink100Platform.isByd100f();
+        }
+        // The BYD registration runs outside STATE, like every other SDK call here.
+        JSONObject receiver = com.overdrive.app.remoteaccess.KeyFobDaemonReceiver.renew(
+                com.overdrive.app.daemon.CameraDaemon.getAppContext(), wanted && allowed,
+                request.optLong("receiverGeneration", -1L), request.optLong("afterSequence", 0L));
+        JSONObject response = new JSONObject().put("success", allowed || !wanted)
+                .put("command", "remoteAccessKeyFobReceiverResponse").put("requestId", requestId)
+                .put("revision", revision).put("receiver", receiver)
+                .put("observedAtElapsedMs", SystemClock.elapsedRealtime());
+        HttpResponse.sendJson(out, RemoteDevViewBridgeAuth.sign(response));
+    }
+
+    /**
+     * BYD100F refuses the instrument key search to the app UID, so the app's fob worker
+     * ticks this daemon-side search. Stopping is always allowed; searching needs live lock consent.
+     */
+    private static void relayKeyFobSearch(RemoteDevViewBridgeAuth.AuthenticatedRequest authenticated,
+                                          OutputStream out) throws Exception {
+        JSONObject request = authenticated.request;
+        String requestId = request.getString("requestId");
+        long revision = request.getLong("revision");
+        boolean wanted = request.getBoolean("allowed");
+        long intervalMs = request.getLong("intervalMs");
+        if (requestId.isEmpty() || requestId.length() > 128
+                || (intervalMs != KeyFobPresenceEvaluator.POLL_INTERVAL_MS
+                    && intervalMs != KeyFobPresenceEvaluator.FAST_POLL_INTERVAL_MS))
+            throw new IllegalArgumentException("Invalid key fob search request");
+        boolean allowed;
+        synchronized (STATE) {
+            rememberNonce(authenticated.nonce, authenticated.timestampMs);
+            refreshSettings();
+            allowed = effectiveConfig.optBoolean("enabled") && effectiveConfig.optBoolean("keyFobEnabled")
+                    && effectiveConfig.optBoolean("keyFobLockEnabled")
+                    && effectiveConfig.optLong("revision") == revision
+                    && !com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity")
+                    && com.overdrive.app.camera.DiLink100Platform.isByd100f();
+        }
+        // The BYD search runs outside STATE, like every other SDK call here.
+        JSONObject search = com.overdrive.app.remoteaccess.KeyFobDaemonSearch.tick(
+                com.overdrive.app.daemon.CameraDaemon.getAppContext(), wanted && allowed,
+                request.optBoolean("parkedLocked"), intervalMs);
+        JSONObject response = new JSONObject().put("success", allowed || !wanted)
+                .put("command", "remoteAccessKeyFobSearchResponse").put("requestId", requestId)
+                .put("revision", revision).put("search", search)
+                .put("observedAtElapsedMs", SystemClock.elapsedRealtime());
         HttpResponse.sendJson(out, RemoteDevViewBridgeAuth.sign(response));
     }
 

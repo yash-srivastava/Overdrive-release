@@ -17,7 +17,7 @@ import org.json.JSONObject;
  * Callback-driven legacy physical-key search, advanced only by the existing
  * fob worker. No thread, Handler, timer, wake lock or lock command is created.
  */
-final class KeyFobPresenceSearch {
+final class KeyFobPresenceSearch implements KeyFobPresenceSource {
     private static final int INSTRUMENT = 1007;
     private static final int SETTING = 1023;
     private final Context context;
@@ -78,7 +78,7 @@ final class KeyFobPresenceSearch {
     }
 
     /** Invoked on the fob worker between normal scope/relay/event processing. */
-    synchronized void tick(long now, boolean allowed, boolean parkedLocked) {
+    @Override public synchronized void tick(long now, boolean allowed, boolean parkedLocked) {
         if (!allowed || !stillAllowed.getAsBoolean()) {
             if (enabled || cycle.snapshot().pausedLocked)
                 invalidate("disabled");
@@ -293,7 +293,7 @@ final class KeyFobPresenceSearch {
         }
     }
 
-    synchronized void invalidate(String nextReason) {
+    @Override public synchronized void invalidate(String nextReason) {
         requestIssued = false;
         enabled = false;
         cycle.reset();
@@ -302,7 +302,7 @@ final class KeyFobPresenceSearch {
         if (!cleanupPending) clearHandles();
     }
 
-    synchronized void close(boolean explicitRetry) {
+    @Override public synchronized void close(boolean explicitRetry) {
         if (enabled || cycle.snapshot().pending || cycle.snapshot().pausedLocked)
             invalidate("disabled");
         requestIssued = false;
@@ -310,15 +310,15 @@ final class KeyFobPresenceSearch {
         if (!cleanupPending) clearHandles();
     }
 
-    synchronized boolean hasCleanupFailure() {
+    @Override public synchronized boolean hasCleanupFailure() {
         return cleanupPending && cleanupAttempted;
     }
 
-    synchronized long wakeInMs(long now) {
+    @Override public synchronized long wakeInMs(long now) {
         return enabled ? cycle.wakeInMs(now) : cycle.intervalMs();
     }
 
-    synchronized JSONObject appendObservation(JSONObject observation) throws Exception {
+    @Override public synchronized JSONObject appendObservation(JSONObject observation) throws Exception {
         KeyFobPresenceCycle.Snapshot value = cycle.snapshot();
         return observation.put("presenceObservationState", value.state)
                 .put("presenceObservationElapsedRealtimeMs", value.observedMs)
@@ -331,7 +331,7 @@ final class KeyFobPresenceSearch {
                 .put("presenceSearchStatus", value.status);
     }
 
-    synchronized JSONObject runtime() throws Exception {
+    @Override public synchronized JSONObject runtime() throws Exception {
         JSONObject out = baseRuntime();
         Integer last = lastCallbackRaw;
         if (!"single".equals(keyModule) || last != null && (last == 2 || last == 3))
@@ -465,7 +465,7 @@ final class KeyFobPresenceSearch {
         }
 
         @Override public boolean supportsNativeApi() {
-            return Build.VERSION.SDK_INT == 29;
+            return KeyFobAccessMonitor.nativePlatform();
         }
 
         @Override public long elapsedRealtime() {

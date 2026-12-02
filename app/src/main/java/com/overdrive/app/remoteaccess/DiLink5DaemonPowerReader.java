@@ -47,6 +47,15 @@ public final class DiLink5DaemonPowerReader {
         return READER.readNow();
     }
 
+    private static volatile int relayedDriverLock = -1;
+    private static volatile long relayedDriverLockAtMs = -1L;
+
+    /** Driver door lock from the last validated daemon response, or -1 when older than maxAgeMs. */
+    public static int recentDriverLock(long maxAgeMs) {
+        long at = relayedDriverLockAtMs;
+        return at >= 0L && SystemClock.elapsedRealtime() - at <= maxAgeMs ? relayedDriverLock : -1;
+    }
+
     static boolean isAppProcess() {
         try {
             return APP_PROCESS.equals(Application.getProcessName());
@@ -64,7 +73,7 @@ public final class DiLink5DaemonPowerReader {
         return new Scope(generation, RemoteAccessSettings.read().optLong("revision", -1L), bodywork);
     }
 
-    private static String exchange(String envelope) throws Exception {
+    static String exchange(String envelope) throws Exception {
         HttpURLConnection connection = null;
         long deadline = SystemClock.elapsedRealtime() + TRANSPORT_TIMEOUT_MS;
         try {
@@ -219,6 +228,9 @@ public final class DiLink5DaemonPowerReader {
                 cachedAtMs = completed;
                 observedAtMs = integral(payload.get("observedAtElapsedMs"));
                 cachedPower = power;
+                int lock = payload.optInt("driverLock", -1);
+                relayedDriverLock = lock == 1 || lock == 2 ? lock : -1;
+                relayedDriverLockAtMs = completed;
                 return power;
             } catch (Throwable unavailable) {
                 clear();
