@@ -640,23 +640,41 @@ object ProjectionLayoutTools {
         if (reason == "stop_current_cluster_projection_before_starting_layout") {
             return fragment.getString(R.string.cluster_layouts_stop_projection_first)
         }
-        val known = when (reason) {
+        // Slot failures carry the slot id after a colon.
+        val known = when (reason.substringBefore(':')) {
             "active" -> R.string.cluster_layouts_running
-            "stopped" -> R.string.cluster_layouts_reason_stopped
+            "stopped", "sustained-release" -> R.string.cluster_layouts_reason_stopped
             "preparing_layout" -> R.string.cluster_layouts_reason_preparing
             "invalid_preset" -> R.string.cluster_layouts_reason_invalid_preset
             "layouts_require_verified_di3_platform" -> R.string.cluster_layouts_unavailable
-            "layout_cleanup_or_activation_in_progress", "another_cluster_mode_is_starting" ->
-                R.string.cluster_layouts_wait
+            "layout_cleanup_or_activation_in_progress", "another_cluster_mode_is_starting",
+            "previous_cluster_command_still_blocked" -> R.string.cluster_layouts_wait
             "activation_cancelled", "acc_off_or_activation_cancelled" -> R.string.cluster_layouts_reason_cancelled
-            "projection_closed" -> R.string.cluster_layouts_reason_projection_closed
+            // Projection close reasons the controller passes to the layout session.
+            "projection_closed", "projection_or_acc_identity_lost", "linger", "relayout", "shutdown", "max-cap",
+            "bs-disabled", "bs-gate-blocked", "retarget-headunit", "cast-app-uninstalled", "open-exception" ->
+                R.string.cluster_layouts_reason_projection_closed
             "cluster_projection_did_not_open" -> R.string.cluster_layouts_reason_projection_not_open
             "cluster_display_not_ready" -> R.string.cluster_layouts_reason_display_not_ready
-            "previous_layout_cleanup_pending", "previous_layout_recovery_pending" ->
-                R.string.cluster_layouts_reason_previous_pending
+            "previous_layout_cleanup_pending", "previous_layout_recovery_pending", "layout_mirror_detach_pending",
+            "slot_rehome_not_confirmed", "slot_cleanup_unconfirmed" -> R.string.cluster_layouts_reason_previous_pending
+            "presets_limit" -> R.string.cluster_layouts_reason_presets_limit
+            "save_failed" -> R.string.cluster_layouts_reason_save_failed
+            "preset_not_found" -> R.string.cluster_layouts_reason_preset_not_found
+            "slot_launch_failed" -> R.string.cluster_layouts_reason_app_not_started
+            "slot_foreground_not_verified", "slot_foreground_lost", "slot_window_clipped", "slot_resource_lost" ->
+                R.string.cluster_layouts_reason_app_not_shown
+            "layout_cluster_target_not_verified", "layout_cluster_target_changed",
+            "layout_cluster_target_unreadable" -> R.string.cluster_layouts_reason_target_changed
+            "acc_off_recovery_deferred", "acc-off" -> R.string.cluster_layouts_reason_car_off
             else -> null
         }
-        return known?.let { fragment.getString(it) } ?: reason.replace('_', ' ')
+        return when {
+            known != null -> fragment.getString(known)
+            reason.isBlank() -> ""
+            reason.startsWith("open-") -> fragment.getString(R.string.cluster_layouts_reason_projection_closed)
+            else -> fragment.getString(R.string.cluster_layouts_reason_unexpected, reason)
+        }
     }
 
     private fun toast(fragment: Fragment, text: Int) {

@@ -162,6 +162,11 @@ public final class ClusterTextInputService extends AccessibilityService {
         })) scanPending.set(false);
     }
 
+    /** Errors shown on the keyboard screen follow the in-app language, not the system one. */
+    private String appString(int id) {
+        return com.overdrive.app.util.AppLocaleContext.INSTANCE.of(this).getString(id);
+    }
+
     /** Resolve the current focused field off-thread, including a fresh daemon session check. */
     public void prepare(long expectedTargetId, Callback callback) {
         if (!schedule(() -> {
@@ -169,22 +174,22 @@ public final class ClusterTextInputService extends AccessibilityService {
             String error = null;
             try {
                 if (Build.VERSION.SDK_INT < 30) {
-                    error = getString(R.string.cluster_text_requires_android11);
+                    error = appString(R.string.cluster_text_requires_android11);
                 } else {
                     Session session = readSession();
                     if (session == null) {
                         clearTarget();
-                        error = getString(R.string.cluster_text_requires_cast);
+                        error = appString(R.string.cluster_text_requires_cast);
                     } else {
                         AccessibilityNodeInfo focused = focusedNode(session);
                         if (focused == null) {
                             clearTarget();
-                            error = getString(R.string.cluster_text_no_field);
+                            error = appString(R.string.cluster_text_no_field);
                         } else if (expectedTargetId > 0 && (target == null
                                 || target.id != expectedTargetId || !matchesTarget(session, focused))) {
                             focused.recycle();
                             clearTarget();
-                            error = getString(R.string.cluster_text_field_changed);
+                            error = appString(R.string.cluster_text_field_changed);
                         } else {
                             if (target == null || !matchesTarget(session, focused))
                                 replaceTarget(session, focused);
@@ -195,24 +200,24 @@ public final class ClusterTextInputService extends AccessibilityService {
                 }
             } catch (Exception ignored) {
                 clearTarget();
-                error = getString(R.string.cluster_text_unavailable);
+                error = appString(R.string.cluster_text_unavailable);
             }
             FocusTarget finalResult = result;
             String finalError = error;
             main.post(() -> {
                 if (instance != this) {
-                    callback.onResult(null, getString(R.string.cluster_text_unavailable));
+                    callback.onResult(null, appString(R.string.cluster_text_unavailable));
                 } else {
                     callback.onResult(finalResult, finalError);
                 }
             });
-        })) main.post(() -> callback.onResult(null, getString(R.string.cluster_text_unavailable)));
+        })) main.post(() -> callback.onResult(null, appString(R.string.cluster_text_unavailable)));
     }
 
     public void send(long targetId, String text, boolean submit, EditCallback callback) {
         if (!schedule(() -> {
             boolean success = false;
-            String error = getString(R.string.cluster_text_field_changed);
+            String error = appString(R.string.cluster_text_field_changed);
             AccessibilityNodeInfo focused = null;
             try {
                 if (target != null && target.token.matches(this, targetId)
@@ -229,7 +234,7 @@ public final class ClusterTextInputService extends AccessibilityService {
                                 && text.contentEquals(focused.getText() == null ? "" : focused.getText())
                                 && target.session.same(readSession());
                         if (!confirmed) {
-                            error = getString(R.string.cluster_text_rejected);
+                            error = appString(R.string.cluster_text_rejected);
                         } else if (submit) {
                             focused.recycle();
                             focused = null;
@@ -246,9 +251,9 @@ public final class ClusterTextInputService extends AccessibilityService {
                                     AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER)) {
                                 success = focused.performAction(
                                         AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
-                                error = success ? null : getString(R.string.cluster_text_submit_rejected);
+                                error = success ? null : appString(R.string.cluster_text_submit_rejected);
                             } else {
-                                error = getString(R.string.cluster_text_submit_rejected);
+                                error = appString(R.string.cluster_text_submit_rejected);
                             }
                         } else {
                             success = true;
@@ -257,7 +262,7 @@ public final class ClusterTextInputService extends AccessibilityService {
                     }
                 }
             } catch (Exception ignored) {
-                error = getString(R.string.cluster_text_unavailable);
+                error = appString(R.string.cluster_text_unavailable);
             } finally {
                 if (focused != null) focused.recycle();
                 if (!success) clearTarget();
@@ -265,7 +270,7 @@ public final class ClusterTextInputService extends AccessibilityService {
             boolean finalSuccess = success;
             String finalError = error;
             main.post(() -> callback.onResult(finalSuccess, finalError));
-        })) main.post(() -> callback.onResult(false, getString(R.string.cluster_text_unavailable)));
+        })) main.post(() -> callback.onResult(false, appString(R.string.cluster_text_unavailable)));
     }
 
     private boolean matchesTarget(Session session, AccessibilityNodeInfo node) {

@@ -980,9 +980,9 @@ object DiLink5ClusterCast {
     /** Reason shown to the user, in the app language. */
     private fun userReason(key: String, vararg args: Any?): String = projectionReason(key, *args)
 
-    /** User-facing start failure: English message for the log, [localized] for the user. */
-    private class ProjectionFailure(key: String) :
-        IllegalStateException(Messages.withLocale("en") { projectionReason(key) }) {
+    /** User-facing start failure: English message (or [logMessage]) for the log, [localized] for the user. */
+    private class ProjectionFailure(key: String, logMessage: String? = null) :
+        IllegalStateException(logMessage ?: Messages.withLocale("en") { projectionReason(key) }) {
         val localized: String = projectionReason(key)
     }
 
@@ -2410,7 +2410,7 @@ object DiLink5ClusterCast {
         try {
             if (!isCurrent(expectedGeneration, pkg)) return
             val context = CameraDaemon.getAppContext()
-                ?: throw IllegalStateException("daemon context unavailable")
+                ?: throw ProjectionFailure("internal_state_failed", "daemon context unavailable")
 
             val config = readProjectionConfig()
             val factoryMiniMap = !ClusterTransport.isAaosHdmi() &&
@@ -2419,14 +2419,15 @@ object DiLink5ClusterCast {
                 context, expectedGeneration, pkg, target.kind, config, factoryMiniMap
             )
             if (projectionTarget.width <= 1 || projectionTarget.height <= 1) {
-                throw IllegalStateException("invalid projection display size")
+                throw ProjectionFailure("internal_state_failed", "invalid projection display size")
             }
             val physicalDisplayId = projectionTarget.displayId
             val targetDisplayId = projectionTarget.contentDisplayId
             if (physicalDisplayId <= Display.DEFAULT_DISPLAY ||
                 targetDisplayId <= Display.DEFAULT_DISPLAY
             ) {
-                throw IllegalStateException(
+                throw ProjectionFailure(
+                    "internal_state_failed",
                     "invalid projection display identity physical=$physicalDisplayId content=$targetDisplayId"
                 )
             }
@@ -2597,17 +2598,19 @@ object DiLink5ClusterCast {
                     activeTarget.contentDisplayId,
                 ) { isCurrent(expectedGeneration, pkg) }
             ) {
-                throw IllegalStateException("previous display density could not be restored after task placement")
+                throw ProjectionFailure(
+                    "density_not_restored", "previous display density could not be restored after task placement")
             }
             if (activeTarget.deferCompositorEnable &&
                 !enableProjectionCompositorForCurrentSession(expectedGeneration, pkg)) {
-                throw IllegalStateException("compositor enable failed after verified direct placement")
+                throw ProjectionFailure(
+                    "internal_state_failed", "compositor enable failed after verified direct placement")
             }
             if (activeTarget.transport == "hosted") {
                 val location = ClusterFreeformWindow.findTaskLocation(pkg, activeTarget.contentDisplayId)
                 val currentOwner = DiLink5ProjectionOwnership.load(
                     activeTarget.hostedResourceGeneration
-                ) ?: throw IllegalStateException("hosted ownership record is missing")
+                ) ?: throw ProjectionFailure("internal_state_failed", "hosted ownership record is missing")
                 if (currentOwner.generation != activeTarget.hostedResourceGeneration ||
                     !DiLink5ProjectionOwnership.persist(currentOwner.copy(
                         packageName = pkg,
@@ -2617,7 +2620,7 @@ object DiLink5ClusterCast {
                             enableIndeterminateGeneration == expectedGeneration,
                         uncertain = !location.known
                     ))) {
-                    throw IllegalStateException("hosted ownership commit could not be persisted")
+                    throw ProjectionFailure("internal_state_failed", "hosted ownership commit could not be persisted")
                 }
             }
             if (!factoryMiniMap && !live.usesHdmiPanel) try {
@@ -2641,7 +2644,7 @@ object DiLink5ClusterCast {
             if (activeTarget.transport == "hosted") {
                 val owner = DiLink5ProjectionOwnership.load(
                     activeTarget.hostedResourceGeneration,
-                ) ?: throw IllegalStateException("hosted ownership disappeared after placement")
+                ) ?: throw ProjectionFailure("internal_state_failed", "hosted ownership disappeared after placement")
                 if (!DiLink5ProjectionOwnership.persist(owner.copy(
                         densityOwned = ClusterAppDensity.hasLease("di5:$expectedGeneration"),
                         densityOwner = if (ClusterAppDensity.hasLease("di5:$expectedGeneration"))
@@ -2649,7 +2652,8 @@ object DiLink5ClusterCast {
                         freeformOwned = ClusterFreeformWindow.hasFreeformSupportOwnership(),
                     ))
                 ) {
-                    throw IllegalStateException("hosted post-placement ownership could not be persisted")
+                    throw ProjectionFailure(
+                        "internal_state_failed", "hosted post-placement ownership could not be persisted")
                 }
             }
             // The panel can remain Off until the hosted task has a verified foreground and journal.
@@ -2681,8 +2685,8 @@ object DiLink5ClusterCast {
                             pkg = pkg
                         )
                     ) {
-                        throw IllegalStateException(
-                            "active-state marker could not be persisted"
+                        throw ProjectionFailure(
+                            "internal_state_failed", "active-state marker could not be persisted"
                         )
                     }
                     phase = SessionPhase.ACTIVE
@@ -2694,8 +2698,8 @@ object DiLink5ClusterCast {
                             ::publishActive,
                         ) != true
                     ) {
-                        throw IllegalStateException(
-                            "hosted projection surface was lost before publication"
+                        throw ProjectionFailure(
+                            "surface_lost", "hosted projection surface was lost before publication"
                         )
                     }
                 } else {
@@ -4553,7 +4557,8 @@ object DiLink5ClusterCast {
         }
         if (!canDispatchDiLink5ContainerEnable(preEnableCandidate?.displayId ?: -1)) {
             diLink5UnresolvedTargetFailureKey(topology, Build.MODEL)?.let { throw ProjectionFailure(it) }
-            throw IllegalStateException(
+            throw ProjectionFailure(
+                "internal_state_failed",
                 "DI5 projection target was not resolved before container enable"
             )
         }
@@ -4633,7 +4638,8 @@ object DiLink5ClusterCast {
         if (commandResult ==
             ClusterProjectionController.DiLink5CommandResult.TRANSPORT_FAILURE
         ) {
-            throw IllegalStateException(
+            throw ProjectionFailure(
+                "internal_state_failed",
                 "DI5 container command transport failed locally; refusing " +
                         "projection without a cleanup-capable control path"
             )
@@ -4642,7 +4648,8 @@ object DiLink5ClusterCast {
             commandResult !=
                 ClusterProjectionController.DiLink5CommandResult.ACCEPTED
         ) {
-            throw IllegalStateException(
+            throw ProjectionFailure(
+                "internal_state_failed",
                 "DI5 container enable was $commandResult; refusing a " +
                         "pre-existing numbered projection display"
             )
@@ -4670,10 +4677,10 @@ object DiLink5ClusterCast {
             return direct
         }
         if (!ClusterFreeformWindow.prepareHostedFreeformState()) {
-            throw IllegalStateException("hosted projection freeform restoration was not confirmed")
+            throw ProjectionFailure("internal_state_failed", "hosted projection freeform restoration was not confirmed")
         }
         return configureHostedProjectionTarget(context, direct, expectedGeneration, config)
-            ?: throw IllegalStateException("hosted projection resources unavailable")
+            ?: throw ProjectionFailure("internal_state_failed", "hosted projection resources unavailable")
     }
 
     private fun configureHostedProjectionTarget(
@@ -4883,7 +4890,8 @@ object DiLink5ClusterCast {
                 pkg = pkg
             )
         ) {
-            throw IllegalStateException(
+            throw ProjectionFailure(
+                "internal_state_failed",
                 "in-flight enable marker could not be persisted"
             )
         }
@@ -4904,7 +4912,8 @@ object DiLink5ClusterCast {
                 pkg = pkg
             )
         ) {
-            throw IllegalStateException(
+            throw ProjectionFailure(
+                "internal_state_failed",
                 "completed enable marker could not be persisted"
             )
         }
@@ -4932,7 +4941,8 @@ object DiLink5ClusterCast {
                 pkg = pkg
             )
         ) {
-            throw IllegalStateException(
+            throw ProjectionFailure(
+                "internal_state_failed",
                 "powered-state marker could not be persisted"
             )
         }

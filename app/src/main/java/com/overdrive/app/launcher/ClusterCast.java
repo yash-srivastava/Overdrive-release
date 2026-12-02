@@ -194,6 +194,11 @@ public final class ClusterCast {
         return false;
     }
 
+    /** Failure reason shown to the user, in the app language (server-i18n projection.*). */
+    private static String userReason(String key, Object... args) {
+        return com.overdrive.app.server.Messages.get("projection." + key, args);
+    }
+
     /** True when the freeform-on-cluster resize feature is enabled (UCM
      *  surveillance.clusterFreeformResize, default {@link #FREEFORM_RESIZE_DEFAULT} = ON). Read
      *  live + fully guarded so a missing/garbled config falls back to the default. */
@@ -941,7 +946,7 @@ public final class ClusterCast {
                 // projection close, and the boot sweep reparents anything left stranded.
                 logger.info("cluster cast: projection dropped our token — reconciling " + pkg);
                 ClusterAppDensity.deferRestoration("legacy:" + castSessionGeneration);
-                resolveOutcome(castSessionGeneration, false, "the cluster projection was closed");
+                resolveOutcome(castSessionGeneration, false, userReason("legacy_projection_closed"));
                 castPkg = null;
 
                 com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.release(com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.CAST);
@@ -975,7 +980,7 @@ public final class ClusterCast {
                 com.overdrive.app.launcher.layout.LayoutModeGate.enterStandard();
         if (admission == null) {
             logger.warn("cluster cast: stop Layouts before starting a single app");
-            return refuse("stop the cluster layout first");
+            return refuse(userReason("stop_layouts_first"));
         }
         try {
             return startAdmitted(pkg, explicitSelection);
@@ -995,22 +1000,22 @@ public final class ClusterCast {
             logger.warn("cluster cast: legacy projection blocked by "
                     + "unresolved cluster recovery ownership");
             return refuse(ClusterProjectionController.isLegacyRestoreInFlight()
-                    ? "the cluster is still restoring the gauges; try again in a moment"
-                    : "a previous cluster command has not returned yet");
+                    ? userReason("legacy_restoring_gauges")
+                    : userReason("legacy_command_pending"));
         }
         if (castStopInProgress) {
             logger.warn("cluster cast: start deferred while previous cast is stopping");
-            return refuse("the previous cast is still stopping");
+            return refuse(userReason("legacy_previous_stopping"));
         }
         if (pkg == null || pkg.trim().isEmpty() || !AppLauncher.isValidPackageName(pkg.trim())) {
             logger.warn("cluster cast: missing/invalid package");
-            return refuse("invalid package");
+            return refuse(userReason("invalid_package"));
         }
         pkg = pkg.trim();
         final String component = AppLauncher.resolveLauncherComponent(pkg);
         if (component == null) {
             logger.warn("cluster cast: could not resolve launcher component for " + pkg);
-            return refuse("the app has no launchable activity");
+            return refuse(userReason("legacy_no_launchable_activity"));
         }
         // REPLACING A LIVE CAST: undo the outgoing app's freeform state FIRST. Without this the old
         // app stays parked on the cluster in FREEFORM at its old box (stop() only ever acts on the
@@ -1051,7 +1056,7 @@ public final class ClusterCast {
                 castPkg = null;
 
                 com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.release(com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.CAST);
-                return refuse("the cluster projection is busy; try again in a moment");
+                return refuse(userReason("legacy_busy"));
             }
         } catch (Throwable t) {
             logger.warn("cluster cast: acquireSustained failed: " + t.getMessage());
@@ -1065,7 +1070,7 @@ public final class ClusterCast {
             castPkg = null;
 
             com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.release(com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.CAST);
-            return refuse("the cluster projection could not be opened");
+            return refuse(userReason("legacy_open_failed"));
         }
         final long generation = castSessionGeneration;
         beginOutcome(generation);
@@ -1159,7 +1164,7 @@ public final class ClusterCast {
                     + (android.os.SystemClock.elapsedRealtime() - startedAt) + "ms settle");
         }
         if (Thread.currentThread().isInterrupted()) return false;
-        if (accKnownOff()) return refuse("the car is off");
+        if (accKnownOff()) return refuse(userReason("legacy_car_off"));
         return start(pkg);
     }
 
@@ -1186,7 +1191,7 @@ public final class ClusterCast {
         lastLegacyFailure = "";
         ACCEPTED_GENERATION.remove();
         if (!startAfterSettle(pkg, settleMs)) {
-            if (lastLegacyFailure.isEmpty()) lastLegacyFailure = "the cast was not accepted";
+            if (lastLegacyFailure.isEmpty()) lastLegacyFailure = userReason("legacy_not_accepted");
             return false;
         }
         Long generation = ACCEPTED_GENERATION.get();
@@ -1194,9 +1199,9 @@ public final class ClusterCast {
         if (generation == null) return false;
         int outcome = awaitOutcome(generation, awaitMs);
         if (outcome == 0) {
-            lastLegacyFailure = "the cluster has not shown the app yet; it is still trying";
+            lastLegacyFailure = userReason("legacy_still_trying");
         } else if (outcome < 0 && lastLegacyFailure.isEmpty()) {
-            lastLegacyFailure = "a newer cluster request replaced this cast";
+            lastLegacyFailure = userReason("legacy_replaced");
         }
         return outcome > 0;
     }
@@ -1350,7 +1355,7 @@ public final class ClusterCast {
             stoppingGeneration = castSessionGeneration;
             castStopGeneration = stoppingGeneration;
             castStopInProgress = true;
-            resolveOutcome(stoppingGeneration, false, "the cast was stopped");
+            resolveOutcome(stoppingGeneration, false, userReason("legacy_stopped"));
         }
         com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.release(com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.CAST);
         // Freeform hygiene (feature-gated): if we converted the app to freeform, restore it to
@@ -1498,7 +1503,7 @@ public final class ClusterCast {
                             + "(closed via a direct forceClose — relayout / bs-disable / retarget); "
                             + "aborting launch without repaint");
                     ClusterAppDensity.deferRestoration("legacy:" + castSessionGeneration);
-                    resolveOutcome(castSessionGeneration, false, "the cluster projection was closed");
+                    resolveOutcome(castSessionGeneration, false, userReason("legacy_projection_closed"));
                     castPkg = null;
 
                     com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.release(com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.CAST);
@@ -1518,7 +1523,7 @@ public final class ClusterCast {
         final Thread self = Thread.currentThread();
         int displayId = awaitClusterDisplay(self);
         if (!stillOurs(self)) {
-            resolveOutcome(generation, false, "the cast was stopped");
+            resolveOutcome(generation, false, userReason("legacy_stopped"));
             return;   // stopped / superseded / projection torn down
         }
         // Publish the resolved cluster display so resize() can scope its task lookup to it. Set
@@ -1534,7 +1539,9 @@ public final class ClusterCast {
                             + (DISPLAY_WAIT_MS / 1000) + " s"
                     : "the cluster projection did not open";
             logger.warn("cluster cast: " + reason + " — aborting (no clobber of display 0)");
-            resolveOutcome(generation, false, reason);
+            resolveOutcome(generation, false, displayId == DISPLAY_TIMED_OUT
+                    ? userReason("legacy_display_timeout", String.valueOf(DISPLAY_WAIT_MS / 1000))
+                    : userReason("legacy_did_not_open"));
             stopIfSession(generation);
             if (displayId == DISPLAY_TIMED_OUT) {
                 armLateDisplayRetry(component.substring(0, component.indexOf('/')),
@@ -1573,7 +1580,7 @@ public final class ClusterCast {
         }
         if (!densityReady) {
             logger.warn("cluster cast: previous density could not be restored; launch aborted");
-            resolveOutcome(generation, false, "the previous cluster density could not be restored");
+            resolveOutcome(generation, false, userReason("density_not_restored"));
             stopIfSession(densityGeneration);
             return;
         }
@@ -1671,7 +1678,7 @@ public final class ClusterCast {
             }
         }
         if (!stillOurs(self)) {
-            resolveOutcome(generation, false, "the cast was stopped");
+            resolveOutcome(generation, false, userReason("legacy_stopped"));
             return;
         }
         if (resumed) {
@@ -1686,7 +1693,7 @@ public final class ClusterCast {
         }
         if (ownApp) {
             if (!resumed) {
-                resolveOutcome(generation, false, "the app did not come to the front on the cluster");
+                resolveOutcome(generation, false, userReason("legacy_not_in_front"));
             }
             return;
         }
@@ -1744,7 +1751,7 @@ public final class ClusterCast {
             }
             lastOnCluster = false;
             if (consecutiveMoves >= GUARD_MAX_CONSECUTIVE_MOVES) {
-                endCast(generation, pkg + " keeps leaving the cluster");
+                endCast(generation, "legacy_keeps_leaving", pkg);
                 return;
             }
             completeAt = Math.max(completeAt, Math.min(hardDeadline, now + GUARD_AFTER_MOVE_MS));
@@ -1766,7 +1773,7 @@ public final class ClusterCast {
         }
         if (!stillOurs(self)) return;
         if (!confirmed || !lastOnCluster) {
-            endCast(generation, "the app did not stay in front on the cluster");
+            endCast(generation, "legacy_not_staying");
             return;
         }
         watchSession(pkg, displayId, self, generation);
@@ -1784,16 +1791,17 @@ public final class ClusterCast {
                 misses = 0;
                 holdBeat(self);
             } else if (++misses >= SESSION_WATCH_MISSES) {
-                endCast(generation, pkg + " left the cluster");
+                endCast(generation, "legacy_left", pkg);
                 return;
             }
         }
     }
 
     /** Ends this cast (gauges restore) unless a newer cast already replaced it. */
-    private static void endCast(long generation, String reason) {
-        logger.warn("cluster cast: " + reason + " — ending the cast");
-        resolveOutcome(generation, false, reason);
+    private static void endCast(long generation, String key, Object... args) {
+        logger.warn("cluster cast: " + com.overdrive.app.server.Messages.withLocale("en",
+                () -> userReason(key, args)) + " — ending the cast");
+        resolveOutcome(generation, false, userReason(key, args));
         stopIfSession(generation);
     }
 

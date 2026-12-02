@@ -59,4 +59,12 @@
     <string name="cluster_layouts_reason_projection_not_open">La projection sur le combiné ne s’est pas ouverte</string>
     <string name="cluster_layouts_reason_display_not_ready">L’écran du combiné n’est pas prêt</string>
     <string name="cluster_layouts_reason_previous_pending">Le nettoyage de la disposition précédente est toujours en cours</string>
+    <string name="cluster_layouts_reason_presets_limit">Vous pouvez enregistrer jusqu’à 16 dispositions. Supprimez-en une pour en enregistrer une nouvelle.</string>
+    <string name="cluster_layouts_reason_save_failed">Impossible d’enregistrer la disposition</string>
+    <string name="cluster_layouts_reason_preset_not_found">Cette disposition n’existe plus</string>
+    <string name="cluster_layouts_reason_app_not_started">Une application n’a pas pu démarrer dans son volet</string>
+    <string name="cluster_layouts_reason_app_not_shown">Une application n’est pas restée visible dans son volet</string>
+    <string name="cluster_layouts_reason_target_changed">L’écran du combiné a changé ou n’a pas pu être vérifié</string>
+    <string name="cluster_layouts_reason_car_off">La voiture a été éteinte</string>
+    <string name="cluster_layouts_reason_unexpected">Erreur inattendue (%1$s)</string>
 </resources>

@@ -46,13 +46,20 @@ public final class ClusterLayoutsApiHandler {
             if (clean.endsWith("/presets")) {
                 LayoutPreset preset = ClusterLayoutStore.fromJson(request);
                 boolean saved = ClusterLayoutStore.save(preset);
+                // Reason codes: the app shows its own text for each.
+                boolean full = !saved && ClusterLayoutStore.find(preset.id) == null
+                        && ClusterLayoutStore.list().size() >= ClusterLayoutStore.MAX_PRESETS;
                 HttpResponse.sendJson(out, new JSONObject().put("success", saved)
-                        .put("reason", saved ? "" : "Could not save the layout; at most 16 presets are supported")
+                        .put("reason", saved ? "" : full ? "presets_limit" : "save_failed")
                         .put("preset", ClusterLayoutStore.toJson(preset)).toString());
             } else {
                 Object rawId = request.opt("presetId");
                 LayoutPreset preset = rawId instanceof String ? ClusterLayoutStore.find((String) rawId) : null;
-                if (preset == null) throw new IllegalArgumentException("Choose a saved layout");
+                if (preset == null) {
+                    HttpResponse.sendJson(out, new JSONObject().put("success", false)
+                            .put("reason", "preset_not_found").toString());
+                    return true;
+                }
                 boolean accepted = ClusterLayouts.start(preset);
                 if (!accepted) com.overdrive.app.daemon.CameraDaemon.log(
                         "Cluster layouts: start rejected reason=" + ClusterLayouts.status().optString("reason"));

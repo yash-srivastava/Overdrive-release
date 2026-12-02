@@ -4,8 +4,10 @@ import android.app.Activity
 import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.os.LocaleList
 import android.provider.Settings
 import android.text.InputType
 import android.text.InputFilter
@@ -20,8 +22,10 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AppCompatDelegate
 import com.overdrive.app.R
 import com.overdrive.app.services.ClusterTextInputService
+import com.overdrive.app.util.AppLocaleContext
 
 /** Head-unit keyboard for one verified editable field in a DI5 cast app. */
 class ClusterTextInputActivity : Activity() {
@@ -49,9 +53,22 @@ class ClusterTextInputActivity : Activity() {
             try {
                 context.startActivity(intent, options.toBundle())
             } catch (_: RuntimeException) {
-                Toast.makeText(context, R.string.cluster_text_unavailable, Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, AppLocaleContext.of(context).getString(R.string.cluster_text_unavailable),
+                    Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    // A plain Activity follows the in-app language only from Android 13; apply it below that too.
+    override fun attachBaseContext(newBase: Context) {
+        val locales = AppCompatDelegate.getApplicationLocales()
+        if (locales.isEmpty) {
+            super.attachBaseContext(newBase)
+            return
+        }
+        val config = Configuration(newBase.resources.configuration)
+        config.setLocales(LocaleList.forLanguageTags(locales.toLanguageTags()))
+        super.attachBaseContext(newBase.createConfigurationContext(config))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -36,6 +36,14 @@
     <string name="cluster_layouts_reason_projection_not_open">The cluster projection did not open</string>
     <string name="cluster_layouts_reason_display_not_ready">The cluster display is not ready</string>
     <string name="cluster_layouts_reason_previous_pending">The previous layout is still being cleaned up</string>
+    <string name="cluster_layouts_reason_presets_limit">You can save up to 16 layouts. Delete one to save a new one.</string>
+    <string name="cluster_layouts_reason_save_failed">The layout could not be saved</string>
+    <string name="cluster_layouts_reason_preset_not_found">This layout no longer exists</string>
+    <string name="cluster_layouts_reason_app_not_started">An app could not be started in its pane</string>
+    <string name="cluster_layouts_reason_app_not_shown">An app did not stay visible in its pane</string>
+    <string name="cluster_layouts_reason_target_changed">The cluster display changed or could not be checked</string>
+    <string name="cluster_layouts_reason_car_off">The car was switched off</string>
+    <string name="cluster_layouts_reason_unexpected">Unexpected error (%1$s)</string>
     <string name="cluster_layouts_stop_first">Stop the layout before starting a single app</string>
     <string name="cluster_layouts_stop_to_edit">Stop the layout before editing or deleting its preset</string>
     <string name="cluster_layouts_app_unavailable">An assigned app is no longer installed</string>
