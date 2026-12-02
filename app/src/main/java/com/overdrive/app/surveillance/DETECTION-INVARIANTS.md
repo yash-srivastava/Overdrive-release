@@ -57,6 +57,20 @@ fail safe and suppress only the deterrent; impact recording and notification con
 A deterrent command suppresses further impact reports while it is in flight and for
 10 s after execution returns, so a delayed horn cannot create its own trigger.
 
+**Class-filtered motion deterrence** consumes recent, camera-local AI batches, not
+actor lifetime summaries. Two matching person observations (three if the prior
+box was animal-classified) or three matching vehicle/bike observations with
+box displacement must overlap current MEDIUM+ motion in that camera. Matching
+observations may be up to 5 s apart; empty, heartbeat, light-probe and unmappable
+batches neither add nor refresh evidence. Evidence expires 3 s after inference
+publication or 5 s after capture, whichever is earlier, and must belong to the
+same arm, class config and motion sequence. A stale worker drops the command;
+light-echo suppression is armed only when a classified command reaches the router.
+The existing recording trigger gate still precedes the first dispatch; while recording, no additional
+dwell bar is required. Any-motion, screen and impact deterrence keep their own
+existing trigger paths. This evidence never feeds recording, severity or timeline
+classification. Thresholds are device-unverified.
+
 **With YOLO loaded, channels 2 and 4 cannot record on their own:** the final gate after
 the overrides (`if (aiAvailable && !aiRecentlyConfirmed && !salienceExempts) shouldSuppress = true`,
 v44.2) re-suppresses them, so only class evidence (1) authorizes a recording, and their

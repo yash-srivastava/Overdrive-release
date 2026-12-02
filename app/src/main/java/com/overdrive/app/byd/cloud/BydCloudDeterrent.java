@@ -12,6 +12,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 
 import com.overdrive.app.byd.routing.VehicleCommandRouter;
 import com.overdrive.app.byd.routing.VehicleCommandRouter.CommandResult;
@@ -99,15 +100,33 @@ public final class BydCloudDeterrent {
      * @return true only when a command was handed to the worker; every gate that holds it back returns false.
      */
     public boolean onMotionDetected(boolean sawPerson, boolean sawMovingObject, float nearestRow) {
-        // Quick checks on the calling thread (no I/O)
-        String action = getDeterrentAction();
-        if ("silent".equals(action)) {
+        return onMotionDetected(sawPerson, sawMovingObject, nearestRow, false, Long.MAX_VALUE, null, null);
+    }
+
+    /** Early class-confirmed path. The worker rechecks scope and calls onStarted only before routing. */
+    public boolean onClassifiedMotionDetected(boolean sawPerson, boolean sawMovingObject,
+                                              float nearestRow, long validUntilElapsedMs,
+                                              BooleanSupplier stillCurrent, Runnable onStarted) {
+        return onMotionDetected(sawPerson, sawMovingObject, nearestRow, true,
+                validUntilElapsedMs, stillCurrent, onStarted);
+    }
+
+    private boolean onMotionDetected(boolean sawPerson, boolean sawMovingObject,
+                                     float nearestRow, boolean classifiedOnly, long validUntilElapsedMs,
+                                     BooleanSupplier stillCurrent, Runnable onStarted) {
+        JSONObject surveillance = UnifiedConfigManager.getSurveillance();
+        String action = surveillance.optString("deterrentAction", "silent");
+        if (!"flash_lights".equals(action) && !"find_car".equals(action)) {
             return false;
         }
-        if (!triggerAllows(getDeterrentTrigger(), sawPerson, sawMovingObject)) {
+        String trigger = surveillance.optString("deterrentTrigger", "any");
+        if (classifiedOnly && !"person".equals(trigger) && !"person_or_vehicle".equals(trigger)) {
             return false;
         }
-        if (!zoneAllows(getDeterrentZone(), nearestRow)) {
+        if (!triggerAllows(trigger, sawPerson, sawMovingObject)) {
+            return false;
+        }
+        if (!zoneAllows(surveillance.optString("deterrentZone", "follow"), nearestRow)) {
             logger.debug("Deterrent: motion outside its zone");
             return false;
         }
@@ -116,7 +135,7 @@ public final class BydCloudDeterrent {
             return false;
         }
 
-        return dispatch(action, false);
+        return dispatch(action, false, validUntilElapsedMs, stillCurrent, onStarted);
     }
 
     /** Impact actions obey the same schedule and shared cloud-command gate as motion. */
@@ -128,12 +147,14 @@ public final class BydCloudDeterrent {
             logger.debug("Impact deterrent outside its scheduled hours");
             return false;
         }
-        return dispatch(action, true);
+        return dispatch(action, true, Long.MAX_VALUE, null, null);
     }
 
     /** Shared 60 s floor prevents motion and impact from issuing adjacent cloud commands. */
-    private boolean dispatch(String action, boolean impact) {
+    private boolean dispatch(String action, boolean impact, long validUntilElapsedMs,
+                             BooleanSupplier stillCurrent, Runnable onStarted) {
         long now = SystemClock.elapsedRealtime();
+        if (now > validUntilElapsedMs) return false;
         long lastCommand = lastCommandTimeMs.get();
         long cooldownMs = Math.max(MIN_COMMAND_GAP_MS, getCooldownMs());
         if (lastCommand > 0L && now - lastCommand < cooldownMs) {
@@ -162,12 +183,21 @@ public final class BydCloudDeterrent {
         final String dispatchedAction = action;
         try {
             executor.execute(() -> {
+                boolean admitted = false;
                 try {
-                    executeDeterrent(dispatchedAction, impact);
+                    if (SystemClock.elapsedRealtime() > validUntilElapsedMs
+                            || (stillCurrent != null && !stillCurrent.getAsBoolean())) {
+                        logger.debug("Classified cloud deterrent evidence expired or changed before execution");
+                        return;
+                    }
+                    admitted = executeDeterrent(dispatchedAction, impact, validUntilElapsedMs,
+                            stillCurrent, onStarted);
                 } catch (Exception e) {
                     logger.warn("Deterrent failed: " + e.getMessage());
                 } finally {
-                    lastCommandCompletedElapsedMs.set(SystemClock.elapsedRealtime());
+                    if (admitted || stillCurrent == null) {
+                        lastCommandCompletedElapsedMs.set(SystemClock.elapsedRealtime());
+                    }
                     commandInFlight.set(false);
                 }
             });
@@ -180,8 +210,9 @@ public final class BydCloudDeterrent {
     }
 
     /** Execute the deterrent action (runs on the background thread). */
-    private void executeDeterrent(String action, boolean impact) {
-        logger.info("Executing deterrent action: " + action);
+    private boolean executeDeterrent(String action, boolean impact, long validUntilElapsedMs,
+                                     BooleanSupplier stillCurrent, Runnable onStarted) {
+        boolean admitted = false;
 
         try {
             VehicleCommandRouter.VehicleCommand command;
@@ -194,7 +225,7 @@ public final class BydCloudDeterrent {
                     break;
                 default:
                     logger.warn("Unknown deterrent action: " + action);
-                    return;
+                    return false;
             }
 
             // Re-check after dispatch and stamp every attempt, including a DI5 power-gate hold.
@@ -203,8 +234,12 @@ public final class BydCloudDeterrent {
             long sharedGapMs = Math.max(MIN_COMMAND_GAP_MS, getCooldownMs());
             if (previousCommandAt > 0L && commandAt - previousCommandAt < sharedGapMs) {
                 logger.debug("Deterrent shared cooldown became active before execution");
-                return;
+                return false;
             }
+            if (commandAt > validUntilElapsedMs
+                    || (stillCurrent != null && !stillCurrent.getAsBoolean())) return false;
+            admitted = true;
+            logger.info("Executing deterrent action: " + action);
             lastCommandTimeMs.set(commandAt);
             if (impact) lastImpactCommandTimeMs.set(commandAt);
 
@@ -215,6 +250,14 @@ public final class BydCloudDeterrent {
                     com.overdrive.app.byd.routing.DrivingSafetyGuard.isDiLink5PowerStateConfirmed();
             if (!powerConfirmed) logger.info("Deterrent " + action + " held: DI5 power state unconfirmed");
             if (powerConfirmed) {
+                // DI5 confirmation can block; do not report a classified dispatch that expired during it.
+                if (SystemClock.elapsedRealtime() > validUntilElapsedMs
+                        || (stillCurrent != null && !stillCurrent.getAsBoolean())) {
+                    publishActuationWindow(ACTUATION_SETTLE_MS);
+                    logger.debug("Classified cloud deterrent evidence expired or changed before routing");
+                    return true;
+                }
+                if (onStarted != null) onStarted.run();
                 if ("find_car".equals(action)) hornBudget.record(commandAt);
                 com.overdrive.app.surveillance.EventTimelineCollector.recordDeterrentFired(
                         com.overdrive.app.surveillance.EventTimelineCollector.DETERRENT_CLOUD, action);
@@ -222,7 +265,7 @@ public final class BydCloudDeterrent {
                 publishActuationWindow(ACTUATION_SETTLE_MS);
                 logger.info("Deterrent " + action + " result=" + result.outcome
                         + " path=" + result.pathString());
-                return;
+                return true;
             }
             CommandResult result = CommandResult.blocked(com.overdrive.app.server.Messages.get(
                     "vehicle_control.blocked_unconfirmed"));
@@ -233,14 +276,10 @@ public final class BydCloudDeterrent {
         } catch (Exception e) {
             logger.warn("Deterrent execution failed: " + e.getMessage());
         }
+        return admitted;
     }
 
     // ── Config Readers ──────────────────────────────────────────────────
-
-    private static String getDeterrentAction() {
-        JSONObject surveillance = UnifiedConfigManager.getSurveillance();
-        return surveillance.optString("deterrentAction", "silent");
-    }
 
     /** {@code any} (default) | {@code person} | {@code person_or_vehicle}. */
     static boolean triggerAllows(String trigger, boolean sawPerson, boolean sawMovingObject) {
@@ -249,22 +288,12 @@ public final class BydCloudDeterrent {
         return true;
     }
 
-    private static String getDeterrentTrigger() {
-        JSONObject surveillance = UnifiedConfigManager.getSurveillance();
-        return surveillance.optString("deterrentTrigger", "any");
-    }
-
     /** {@code follow} (default) and {@code extended} add no filter; {@code close}/{@code normal} need motion in that zone's rows. */
     static boolean zoneAllows(String zone, float nearestRow) {
         if (!"close".equals(zone) && !"normal".equals(zone)) return true;
         return !Float.isNaN(nearestRow) && !Float.isInfinite(nearestRow)
                 && nearestRow >= com.overdrive.app.surveillance.MotionPipelineV2.Config
                         .maxDistanceRowForZone(zone);
-    }
-
-    private static String getDeterrentZone() {
-        JSONObject surveillance = UnifiedConfigManager.getSurveillance();
-        return surveillance.optString("deterrentZone", "follow");
     }
 
     /** Daily window in minutes since local midnight; start == end means all day. Off or invalid = always. */

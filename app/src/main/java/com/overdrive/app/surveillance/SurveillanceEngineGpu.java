@@ -662,7 +662,7 @@ public class SurveillanceEngineGpu {
     // THREAT_HIGH (loitering) or THREAT_MEDIUM (approaching). The fix extends the YOLO gate
     // to MEDIUM always, and to HIGH during the deterrent window.
     private static final long DETERRENT_SUPPRESSION_MS = 20000;
-    private long deterrentFiredTime = 0;  // Timestamp when deterrent was last dispatched
+    private volatile long deterrentFiredTime = 0;  // Timestamp when deterrent was last dispatched
 
     // NO-AI rate limit: minimum gap between consecutive motion-triggered recordings
     // when YOLO is unavailable (daemon-classpath OR user-disabled all classes). Without
@@ -1395,10 +1395,10 @@ public class SurveillanceEngineGpu {
     private volatile boolean eventEverApproaching = false;       // any non-static actor read APPROACHING this event
     private volatile boolean eventEverSawPerson = false;         // any YOLO-classified PERSON this event (any conf/sev/static) → hard KEEP
     private volatile boolean eventEverSawMovingObject = false;   // any YOLO-classified MOVING (!isStaticForTimeline) vehicle/bike/animal → hard KEEP (parked cars excluded — they are the FP target)
-    // Class-filtered deterrents: capture time of the newest confirmed person / moving vehicle or bike.
-    private volatile long deterrentPersonSeenWallMs = -1;
-    private volatile long deterrentMoverSeenWallMs = -1;
-    private static final long DETERRENT_EVIDENCE_MS = 5_000;
+    // Independent of recording/actor lifetimes; one immutable publication per AI camera batch.
+    private final java.util.concurrent.atomic.AtomicReferenceArray<CloudMotionEvidence> cloudMotionEvidence =
+            new java.util.concurrent.atomic.AtomicReferenceArray<>(MotionPipelineV2.NUM_QUADRANTS);
+    private final long[] lastCloudEvidenceAttempt = new long[MotionPipelineV2.NUM_QUADRANTS];
     private volatile boolean eventTriggerWasLateralMass = false; // trigger was a side-cam proximity-mass override → possible real lateral actor a fisheye-distorted YOLO can't classify → hard KEEP
     private volatile boolean eventTriggerWasAiTimeout = false;    // trigger fired on the AI-timeout fallback with NO in-sequence YOLO confirmation → could be a YOLO-missed real actor → hard KEEP
     // YOLO ran during this event AND produced raw class detections that the
@@ -1511,14 +1511,6 @@ public class SurveillanceEngineGpu {
             // far/mid lateral crosser at NOTICE) still protects its clip. Person
             // evidence can only ever PROTECT a clip, never delete one.
             if (a.classGroup == Actor.ClassGroup.PERSON) eventEverSawPerson = true;
-            if (a.confirmed && a.lastSeenWallMs > 0) {
-                if (a.classGroup == Actor.ClassGroup.PERSON) {
-                    if (a.lastSeenWallMs > deterrentPersonSeenWallMs) deterrentPersonSeenWallMs = a.lastSeenWallMs;
-                } else if (!a.isStaticForTimeline && (a.classGroup == Actor.ClassGroup.VEHICLE
-                        || a.classGroup == Actor.ClassGroup.BIKE)) {
-                    if (a.lastSeenWallMs > deterrentMoverSeenWallMs) deterrentMoverSeenWallMs = a.lastSeenWallMs;
-                }
-            }
             // Mirror the person KEEP for a MOVING vehicle/bike. A YOLO-classified
             // car/bike that is NOT timeline-static is a real moving object — the
             // discard must never delete it even if it stayed at NOTICE (a close
@@ -3703,6 +3695,9 @@ public class SurveillanceEngineGpu {
                         needed / 1000.0));
             }
             
+            // Once recording, fresh class evidence need not wait for another dwell bar.
+            if (recording) maybeDispatchClassifiedCloudMotion(results);
+
             long motionDuration = now - firstMotionTime;
 
             // Use peak threat for duration requirement (not just current frame).
@@ -4456,11 +4451,10 @@ public class SurveillanceEngineGpu {
                     // backoff instead of re-opening the recorder on every motion tick,
                     // but keep the deterrents firing as a normal trigger tick would.
                     else if (android.os.SystemClock.elapsedRealtime() < eventStartRetryAtMs) {
+                        maybeDispatchClassifiedCloudMotion(results);
                         try {
                             boolean cloudFired = com.overdrive.app.byd.cloud.BydCloudDeterrent.getInstance()
-                                    .onMotionDetected(freshDeterrentEvidence(deterrentPersonSeenWallMs),
-                                            freshDeterrentEvidence(deterrentMoverSeenWallMs),
-                                            deterrentNearestRow(results));
+                                    .onMotionDetected(false, false, deterrentNearestRow(results));
                             // Only a deterrent that actually fired arms its light-echo suppression (#546).
                             if (ScreenDeterrent.getInstance().onMotionDetected() | cloudFired) {
                                 deterrentFiredTime = now;
@@ -4476,6 +4470,9 @@ public class SurveillanceEngineGpu {
                     // lingered near the car. The 3-second sustained motion requirement already
                     // prevents rapid-fire false triggers, so the cooldown is unnecessary.
                     else {
+                        // The existing recording gate has accepted this event. Dispatch before
+                        // recorder setup and notification work, not before the gate itself.
+                        maybeDispatchClassifiedCloudMotion(results);
                         motionDetections++;
                         int bestQ = pipelineV2.getHighestThreatQuadrant();
                         // If no quadrant has motion (e.g., tracker held through flash),
@@ -4734,9 +4731,7 @@ public class SurveillanceEngineGpu {
                         // Each one independently honors its own enabled flag and cooldown.
                         try {
                             boolean cloudFired = com.overdrive.app.byd.cloud.BydCloudDeterrent.getInstance()
-                                    .onMotionDetected(freshDeterrentEvidence(deterrentPersonSeenWallMs),
-                                            freshDeterrentEvidence(deterrentMoverSeenWallMs),
-                                            deterrentNearestRow(results));
+                                    .onMotionDetected(false, false, deterrentNearestRow(results));
                             // Only a deterrent that actually fired arms its light-echo suppression (#546).
                             if (ScreenDeterrent.getInstance().onMotionDetected() | cloudFired) {
                                 deterrentFiredTime = now;
@@ -4757,9 +4752,7 @@ public class SurveillanceEngineGpu {
                     // Per-deterrent cooldowns prevent spamming.
                     try {
                         boolean cloudFired = com.overdrive.app.byd.cloud.BydCloudDeterrent.getInstance()
-                                .onMotionDetected(freshDeterrentEvidence(deterrentPersonSeenWallMs),
-                                            freshDeterrentEvidence(deterrentMoverSeenWallMs),
-                                            deterrentNearestRow(results));
+                                .onMotionDetected(false, false, deterrentNearestRow(results));
                         // Only a deterrent that actually fired arms its light-echo suppression (#546).
                         if (ScreenDeterrent.getInstance().onMotionDetected() | cloudFired) {
                             deterrentFiredTime = now;
@@ -4931,9 +4924,7 @@ public class SurveillanceEngineGpu {
                         }
                         try {
                             boolean cloudFired = com.overdrive.app.byd.cloud.BydCloudDeterrent.getInstance()
-                                    .onMotionDetected(freshDeterrentEvidence(deterrentPersonSeenWallMs),
-                                            freshDeterrentEvidence(deterrentMoverSeenWallMs),
-                                            deterrentNearestRow(results));
+                                    .onMotionDetected(false, false, deterrentNearestRow(results));
                             // Only a deterrent that actually fired arms its light-echo suppression (#546).
                             if (ScreenDeterrent.getInstance().onMotionDetected() | cloudFired) {
                                 deterrentFiredTime = now;
@@ -5719,6 +5710,7 @@ public class SurveillanceEngineGpu {
         final ClassConfig ccAtDispatch = classConfig;
         final int[] classFilterAtDispatch = ccAtDispatch.filter;
         final int cfgEpochAtDispatch = ccAtDispatch.epoch;
+        final long cloudSequenceAtDispatch = firstMotionElapsedMs;
         final Runnable aiTask = () -> {
             try {
                 // FIX (A8/B3): Snapshot the detector reference at lambda entry.
@@ -6236,6 +6228,20 @@ public class SurveillanceEngineGpu {
                                 publishedTriggerDets,
                                 baselineSpaceDets != null ? qHNorm : qH,
                                 usedFoveated));
+                        // Only mapped, motion-grounded, baseline-filtered batches may add a command.
+                        // Heartbeat and light-probe observations cannot authorize this channel.
+                        if (!isLightProbeRun && !isHeartbeatRun && snapshotConfirmedBlocks > 0
+                                && baselineSpaceDets != null
+                                && (!usedFoveated || (fovAgeAtDispatchNanos >= 0
+                                    && fovAgeAtDispatchNanos <= FOVEATED_SEED_MAX_AGE_NANOS))
+                                && active && armEpoch == taskEpoch
+                                && classConfig.epoch == cfgEpochAtDispatch && aiLaneStamp == laneStamp
+                                && firstMotionElapsedMs == cloudSequenceAtDispatch) {
+                            cloudMotionEvidence.set(qIdx, CloudMotionEvidence.update(
+                                    cloudMotionEvidence.get(qIdx), publishedTriggerDets,
+                                    detectionObservationElapsedMs, android.os.SystemClock.elapsedRealtime(),
+                                    taskEpoch, cfgEpochAtDispatch, cloudSequenceAtDispatch));
+                        }
                         lastEventQuadrant = qIdx;
                         
                         // THREAT-LEVEL DECISION MATRIX (AI background subtraction gate):
@@ -7656,11 +7662,44 @@ public class SurveillanceEngineGpu {
         return String.format("trust=%s(%s)", trusted ? "YES" : "NO→YOLO-gated", coh);
     }
 
-    /** Cloud Deterrent zone input: the nearest row of this tick's MEDIUM+ motion (larger = closer), NaN if none. */
-    /** A Person or Person-or-Vehicle deterrent needs that actor seen within the last few seconds. */
-    private static boolean freshDeterrentEvidence(long seenWallMs) {
-        long age = System.currentTimeMillis() - seenWallMs;
-        return seenWallMs > 0 && age >= 0 && age <= DETERRENT_EVIDENCE_MS;
+    /** Consume current class evidence on the motion thread, never a stale actor summary. */
+    private void maybeDispatchClassifiedCloudMotion(MotionPipelineV2.QuadrantResult[] results) {
+        if (!active || !useObjectDetection || !aiEnabled || firstMotionTime <= 0
+                || firstMotionElapsedMs <= 0) return;
+        long nowElapsed = android.os.SystemClock.elapsedRealtime();
+        for (int q = 0; q < MotionPipelineV2.NUM_QUADRANTS; q++) {
+            CloudMotionEvidence evidence = cloudMotionEvidence.get(q);
+            MotionPipelineV2.QuadrantResult r = results[q];
+            if (evidence == null || !evidence.belongsTo(armEpoch, classConfig.epoch, firstMotionElapsedMs)
+                    || !evidence.isFresh(nowElapsed) || evidence.observedAt <= lastCloudEvidenceAttempt[q]
+                    || lastAiConfirmationElapsedMs < evidence.observedAt
+                    || r == null || !r.motionDetected || r.brightnessSuppressed
+                    || r.threatLevel < MotionPipelineV2.THREAT_MEDIUM || r.confirmedBlocks <= 0
+                    || !quadrantEnabledForAi(q)) continue;
+            int classes = evidence.classesAt(r.centroidY, r.centroidX, GRID_BLOCK_SIZE);
+            if (classes == 0) continue;
+            lastCloudEvidenceAttempt[q] = evidence.observedAt;
+            final int camera = q;
+            try {
+                if (com.overdrive.app.byd.cloud.BydCloudDeterrent.getInstance()
+                        .onClassifiedMotionDetected((classes & CloudMotionEvidence.PERSON) != 0,
+                                (classes & CloudMotionEvidence.VEHICLE) != 0, r.centroidY,
+                                evidence.validUntilElapsedMs(),
+                                () -> active && useObjectDetection && aiEnabled
+                                        && evidence.belongsTo(armEpoch, classConfig.epoch, firstMotionElapsedMs)
+                                        && quadrantEnabledForAi(camera),
+                                () -> {
+                                    deterrentFiredTime = System.currentTimeMillis();
+                                    logger.info("Classified cloud deterrent queued: Q" + camera
+                                            + " evidenceAgeMs=" + (android.os.SystemClock.elapsedRealtime()
+                                            - evidence.completedAt));
+                                })) {
+                    return;
+                }
+            } catch (Exception e) {
+                logger.debug("Classified cloud deterrent dispatch failed: " + e.getMessage());
+            }
+        }
     }
 
     /** The AI size gate for one camera: never larger than the user's, smaller on an Extended zone. */
@@ -12669,6 +12708,8 @@ public class SurveillanceEngineGpu {
         aiConfirmShadow.reset();
         for (int q = 0; q < MotionPipelineV2.NUM_QUADRANTS; q++) {
             lastRawDetectionElapsedMs.set(q, 0L);
+            cloudMotionEvidence.set(q, null);
+            lastCloudEvidenceAttempt[q] = 0L;
         }
         peakThreatDuringSequence = 0;
         peakNearDuringSequence = false;  // Reset close-range fast-path latch
