@@ -115,8 +115,12 @@ public final class McuPowerHal {
      */
     private static volatile android.content.Context appContext;
 
+    static final long POWER_CLASS_MISSING_RETRY_MS = 60_000L;
+
     private static volatile Object cachedPowerDevice;
     private static volatile boolean powerDeviceClassMissing;
+    private static volatile long powerDeviceClassMissingAtMs;
+    private static volatile boolean powerDeviceMissingLogged;
     private static volatile Object cachedSpecialDevice;
     /**
      * Special-device handle for the opt-in parked keep-alive lease ONLY. Kept
@@ -133,12 +137,27 @@ public final class McuPowerHal {
         Class<?> load(String className) throws ClassNotFoundException;
     }
 
+    @FunctionalInterface
+    interface SdkEnsurer {
+        void ensure(android.content.Context context);
+    }
+
     private static volatile ClassLoaderProbe powerClassProbe = Class::forName;
+    private static volatile SdkEnsurer powerSdkEnsurer = McuPowerHal::ensureDilink5Sdk;
+    private static volatile java.util.function.LongSupplier clockMs = McuPowerHal::defaultClockMs;
 
     private McuPowerHal() {}
 
     static void setPowerClassProbeForTest(ClassLoaderProbe probe) {
         powerClassProbe = probe != null ? probe : Class::forName;
+    }
+
+    static void setPowerSdkEnsurerForTest(SdkEnsurer ensurer) {
+        powerSdkEnsurer = ensurer != null ? ensurer : McuPowerHal::ensureDilink5Sdk;
+    }
+
+    static void setClockForTest(java.util.function.LongSupplier clock) {
+        clockMs = clock != null ? clock : McuPowerHal::defaultClockMs;
     }
 
     /**
@@ -152,6 +171,8 @@ public final class McuPowerHal {
         // (possibly null) context and may be unusable.
         cachedPowerDevice = null;
         powerDeviceClassMissing = false;
+        powerDeviceClassMissingAtMs = 0L;
+        powerDeviceMissingLogged = false;
         cachedSpecialDevice = null;
         cachedLeaseSpecialDevice = null;
         leaseSpecialDeviceUnavailable = false;
@@ -530,24 +551,58 @@ public final class McuPowerHal {
         return confirmed;
     }
 
+    private static long defaultClockMs() {
+        try {
+            long elapsed = android.os.SystemClock.elapsedRealtime();
+            if (elapsed > 0L) return elapsed;
+        } catch (Throwable ignored) {
+        }
+        return System.nanoTime() / 1_000_000L;
+    }
+
+    private static void ensureDilink5Sdk(android.content.Context ctx) {
+        if (isDilink5Mode()) {
+            com.overdrive.app.byd.dilink5.Dilink5SdkInjector.ensure(ctx);
+        }
+    }
+
     private static Object resolvePowerDevice() {
         if (cachedPowerDevice != null) return cachedPowerDevice;
-        if (powerDeviceClassMissing) return null;
         if (appContext == null) {
             logger.debug("resolvePowerDevice: no appContext — call setAppContext first");
             return null;
         }
+        long now = clockMs.getAsLong();
+        if (powerDeviceClassMissing) {
+            long elapsed = now - powerDeviceClassMissingAtMs;
+            if (elapsed >= 0L && elapsed < POWER_CLASS_MISSING_RETRY_MS) {
+                return null;
+            }
+        }
+        try {
+            powerSdkEnsurer.ensure(appContext);
+        } catch (Throwable ignored) {
+        }
         try {
             Class<?> cls = powerClassProbe.load(POWER_CLASS);
+            powerDeviceClassMissing = false;
+            powerDeviceMissingLogged = false;
             Method getInstance = cls.getMethod("getInstance", android.content.Context.class);
             cachedPowerDevice = getInstance.invoke(null, appContext);
             if (cachedPowerDevice != null) {
                 logger.info("resolvePowerDevice: " + cachedPowerDevice.getClass().getName());
             }
         } catch (ClassNotFoundException e) {
+            powerDeviceClassMissingAtMs = clockMs.getAsLong();
             powerDeviceClassMissing = true;
-            logger.info("resolvePowerDevice: " + POWER_CLASS
-                    + " not present — MCU power calls will no-op");
+            if (!powerDeviceMissingLogged) {
+                powerDeviceMissingLogged = true;
+                logger.info("resolvePowerDevice: " + POWER_CLASS
+                        + " not present — MCU power calls will no-op (retrying in "
+                        + (POWER_CLASS_MISSING_RETRY_MS / 1_000L) + "s)");
+            } else {
+                logger.debug("resolvePowerDevice: " + POWER_CLASS + " still not present");
+            }
         } catch (Throwable t) {
             logger.debug("BYDAutoPowerDevice.getInstance failed: " + t.getMessage());
         }
