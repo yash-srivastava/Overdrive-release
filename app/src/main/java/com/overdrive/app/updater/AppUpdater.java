@@ -8,6 +8,7 @@ import android.os.StatFs;
 import android.util.Log;
 
 import com.overdrive.app.BuildConfig;
+import com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback;
 import com.overdrive.app.server.Messages;
 import com.overdrive.app.util.ShellProcessScripts;
 
@@ -21,6 +22,7 @@ import java.net.HttpURLConnection;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -29,13 +31,8 @@ import okhttp3.Response;
 /**
  * Checks GitHub Releases for app updates and handles download + silent install.
  *
- * Release model:
- * - Fixed tags: "alpha", "debug", "prod" (future)
- * - APK is replaced in-place on the same release
- * - Update detection: compare asset updated_at vs last installed timestamp
- * - Debug tag is ignored in release builds
- *
- * API: https://api.github.com/repos/yash-srivastava/Overdrive-release/releases/tags/{channel}
+ * Alpha releases are selected from a catalog; Braveheart checks the rolling
+ * release using version labels and the asset's updated_at timestamp.
  */
 public class AppUpdater {
 
@@ -43,7 +40,7 @@ public class AppUpdater {
     private static final String GITHUB_REPO = "yash-srivastava/Overdrive-release";
     private static final String PREFS_NAME = "app_updater";
     // LEGACY (pre-channel) baseline key/file. Still read once by
-    // migrateBaseline() to seed the per-channel "alpha" slot, then unused.
+    // migrateAlphaBaseline() to seed the per-channel "alpha" slot, then unused.
     // The live baseline is per-channel — see prefKeyForChannel /
     // timestampFileForChannel — so a braveheart asset timestamp can never
     // false-suppress against a stored alpha timestamp (or vice-versa).
@@ -365,7 +362,7 @@ public class AppUpdater {
      *
      * Direct exec is also faster (no socket round-trip per command).
      *
-     * Callback semantics match {@link com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback}:
+     * Callback semantics match {@link LaunchCallback}:
      * onLog gets the combined stdout/stderr, then onLaunched fires on success
      * (exit 0) or onError on a non-zero exit / spawn failure.
      */
@@ -403,8 +400,32 @@ public class AppUpdater {
         }
     }
 
+    /** Signal completion after publishing the callback's result. */
+    private static LaunchCallback completingShellCallback(boolean[] done,
+            Consumer<String> log, Runnable success, Consumer<String> error) {
+        return new LaunchCallback() {
+            @Override public void onLog(String message) {
+                if (log != null) log.accept(message);
+            }
+            @Override public void onLaunched() {
+                if (success != null) success.run();
+                complete();
+            }
+            @Override public void onError(String message) {
+                if (error != null) error.accept(message);
+                complete();
+            }
+            private void complete() {
+                synchronized (done) {
+                    done[0] = true;
+                    done.notifyAll();
+                }
+            }
+        };
+    }
+
     private void runShell(String command,
-                          com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback callback) {
+                          LaunchCallback callback) {
         // Tunnel through ADB if this process can't write /data/local/tmp
         // directly (the canonical app-process state). See canWriteLocalTmp
         // for why this beats a UID==2000 check.
@@ -412,7 +433,7 @@ public class AppUpdater {
             getAdbLauncher().executeShellCommand(command, callback);
             return;
         }
-        runShellDirect(command, callback);
+        runShellDirect(command, 0, callback);
     }
 
     /**
@@ -431,7 +452,7 @@ public class AppUpdater {
      * The daemon-process path (direct exec) is unchanged — no dadb involved.
      */
     private void runShellLong(String command, long deadlineMs,
-                              com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback callback) {
+                              LaunchCallback callback) {
         if (!canWriteLocalTmp()) {
             getAdbLauncher().executeShellCommandBulk(command, deadlineMs, callback);
             return;
@@ -441,12 +462,6 @@ public class AppUpdater {
         // install gate) forever, and the gate's age-based takeover would
         // eventually hand a second update the right to clobber this one.
         runShellDirect(command, deadlineMs, callback);
-    }
-
-    /** Daemon-process leg of {@link #runShell} (unbounded, short commands). */
-    private void runShellDirect(String command,
-                                com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback callback) {
-        runShellDirect(command, 0, callback);
     }
 
     /**
@@ -472,7 +487,7 @@ public class AppUpdater {
      * behavior for {@link #runShell}'s short commands.
      */
     private void runShellDirect(String command, long deadlineMs,
-                                com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback callback) {
+                                LaunchCallback callback) {
         String pidFile = null;
         try {
             String execCommand = command;
@@ -499,31 +514,15 @@ public class AppUpdater {
                 reaper.setDaemon(true);
                 reaper.start();
             }
-            StringBuilder out = new StringBuilder();
+            String combined;
             int exit;
             try {
-                java.io.BufferedReader stdout = new java.io.BufferedReader(
-                        new java.io.InputStreamReader(p.getInputStream()));
-                java.io.BufferedReader stderr = new java.io.BufferedReader(
-                        new java.io.InputStreamReader(p.getErrorStream()));
-                String line;
-                while ((line = stdout.readLine()) != null) {
-                    out.append(line).append('\n');
-                }
-                while ((line = stderr.readLine()) != null) {
-                    out.append(line).append('\n');
-                }
+                combined = readShellOutput(p);
                 exit = p.waitFor();
             } finally {
                 if (reaper != null) reaper.interrupt();
             }
-            String combined = out.toString().trim();
-            if (!combined.isEmpty()) callback.onLog(combined);
-            if (exit == 0) {
-                callback.onLaunched();
-            } else {
-                callback.onError("Exit " + exit + ": " + combined);
-            }
+            reportShellResult(callback, exit, combined);
         } catch (Exception e) {
             callback.onError("Execution failed: " + e.getMessage());
         } finally {
@@ -534,6 +533,25 @@ public class AppUpdater {
             if (pidFile != null) {
                 try { new java.io.File(pidFile).delete(); } catch (Exception ignored) {}
             }
+        }
+    }
+
+    private static String readShellOutput(Process process) throws java.io.IOException {
+        StringBuilder out = new StringBuilder();
+        for (InputStream stream : new InputStream[]{process.getInputStream(), process.getErrorStream()}) {
+            java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(stream));
+            String line;
+            while ((line = reader.readLine()) != null) out.append(line).append('\n');
+        }
+        return out.toString().trim();
+    }
+
+    private static void reportShellResult(LaunchCallback callback, int exit, String output) {
+        if (!output.isEmpty()) callback.onLog(output);
+        if (exit == 0) {
+            callback.onLaunched();
+        } else {
+            callback.onError("Exit " + exit + ": " + output);
         }
     }
 
@@ -586,7 +604,7 @@ public class AppUpdater {
      * /data/local/tmp writability check used by runShell.
      */
     private void runShellScript(String scriptBody,
-                                com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback callback) {
+                                LaunchCallback callback) {
         if (!canWriteLocalTmp()) {
             getAdbLauncher().executeShellScript(scriptBody, callback);
             return;
@@ -603,22 +621,8 @@ public class AppUpdater {
             scriptFile.setExecutable(true, false);
 
             Process p = Runtime.getRuntime().exec(new String[]{"sh", scriptPath});
-            StringBuilder out = new StringBuilder();
-            java.io.BufferedReader stdout = new java.io.BufferedReader(
-                    new java.io.InputStreamReader(p.getInputStream()));
-            java.io.BufferedReader stderr = new java.io.BufferedReader(
-                    new java.io.InputStreamReader(p.getErrorStream()));
-            String line;
-            while ((line = stdout.readLine()) != null) out.append(line).append('\n');
-            while ((line = stderr.readLine()) != null) out.append(line).append('\n');
-            int exit = p.waitFor();
-            String combined = out.toString().trim();
-            if (!combined.isEmpty()) callback.onLog(combined);
-            if (exit == 0) {
-                callback.onLaunched();
-            } else {
-                callback.onError("Exit " + exit + ": " + combined);
-            }
+            String combined = readShellOutput(p);
+            reportShellResult(callback, p.waitFor(), combined);
         } catch (Exception e) {
             callback.onError("Script execution failed: " + e.getMessage());
         } finally {
@@ -667,12 +671,19 @@ public class AppUpdater {
             String cmd = apkRemoval + "; " +
                     "find " + UpdateLifecycle.TELEGRAM_POST_UPDATE_HINT_FILE +
                     " -mmin +1440 -delete 2>/dev/null; echo done";
-            runShell(cmd, new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
+            runShell(cmd, new LaunchCallback() {
                 @Override public void onLog(String m) {}
                 @Override public void onLaunched() { Log.i(TAG, "Cleaned up leftover APK"); }
                 @Override public void onError(String e) {}
             });
         } catch (Exception ignored) {}
+    }
+
+    private static Request releaseRequest(String path) {
+        return new Request.Builder()
+                .url("https://api.github.com/repos/" + GITHUB_REPO + path)
+                .header("Accept", "application/vnd.github.v3+json")
+                .build();
     }
 
     /**
@@ -803,7 +814,7 @@ public class AppUpdater {
         // main-thread invoker never eats the SharedPreferences commit / shell.
         if (CHANNEL_ALPHA.equals(channel)) {
             executor.execute(() -> {
-                migrateBaseline(channel);
+                migrateAlphaBaseline();
                 runCallback(() -> callback.onNoUpdate(getDisplayVersion(context)));
             });
             return;
@@ -811,16 +822,8 @@ public class AppUpdater {
 
         executor.execute(() -> {
             try {
-                migrateBaseline(channel);
-                String apiUrl = "https://api.github.com/repos/" + GITHUB_REPO +
-                        "/releases/tags/" + channel;
-
                 OkHttpClient client = buildClient(15, 15);
-
-                Request request = new Request.Builder()
-                        .url(apiUrl)
-                        .header("Accept", "application/vnd.github.v3+json")
-                        .build();
+                Request request = releaseRequest("/releases/tags/" + channel);
 
                 try (Response response = client.newCall(request).execute()) {
                     if (!response.isSuccessful()) {
@@ -862,10 +865,7 @@ public class AppUpdater {
                     // "unknown" (which freezes the displayed version while the
                     // baseline still advances).
                     remoteVersion = resolveRemoteLabel(release, apkName, channel);
-                    // Report what AppUpdater previously persisted so the
-                    // user-facing "you're on version X" matches what
-                    // SettingsAboutFragment shows. BuildConfig.VERSION_NAME
-                    // is the gradle stub and unrelated to GitHub releases.
+                    // Keep the reported version aligned with the About screen.
                     String currentVersion = getDisplayVersion(context);
 
                     // CROSS-CHANNEL OFFER (checked FIRST, before any baseline
@@ -926,8 +926,7 @@ public class AppUpdater {
                     String remoteNumeric = numericVersion(remoteVersion);
                     String installedLabel = getDisplayVersion(context);
                     String installedNumeric =
-                            (channelOfLabel(installedLabel) != null
-                                    && channel.equals(channelOfLabel(installedLabel)))
+                            channel.equals(channelOfLabel(installedLabel))
                                     ? numericVersion(installedLabel) : "";
                     if (!remoteNumeric.isEmpty() && !installedNumeric.isEmpty()
                             && isNewerVersion(installedNumeric, remoteNumeric)) {
@@ -1044,9 +1043,7 @@ public class AppUpdater {
                     // running APK (out-of-band install of this exact build): then just re-seed.
                     if (apkUpdated && isRunningApk(context, apkDigest)) {
                         saveLastUpdateTimestamp(channel, updatedAt);
-                        if (appInstallTime > 0) {
-                            saveInstallTimeBaseline(context, channel, appInstallTime);
-                        }
+                        saveInstallTimeBaseline(context, channel, appInstallTime);
                         Log.i(TAG, "Remote asset is the running APK (" + currentVersion
                                 + ") — re-seeded baseline " + updatedAt);
                         runCallback(() -> callback.onNoUpdate(currentVersion));
@@ -1197,11 +1194,8 @@ public class AppUpdater {
         }
         final boolean[] done = {false};
         final String[] result = {null};
-        runShell("sha256sum " + APK_PATH, new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-            @Override public void onLog(String message) { result[0] = message; }
-            @Override public void onLaunched() { synchronized (done) { done[0] = true; done.notifyAll(); } }
-            @Override public void onError(String error) { synchronized (done) { done[0] = true; done.notifyAll(); } }
-        });
+        runShell("sha256sum " + APK_PATH, completingShellCallback(done, message -> result[0] = message,
+                null, null));
         awaitFlag(done, 30_000L);
         String line = done[0] && result[0] != null
                 ? result[0].trim().toLowerCase(java.util.Locale.ROOT) : "";
@@ -1294,20 +1288,9 @@ public class AppUpdater {
                     String downloadCmd = buildDownloadCommand(latestDownloadUrl, APK_PATH);
                     // Bulk lane: the command itself deadlines at 600s (timeout/
                     // --max-time inside buildDownloadCommand); 640s of margin.
-                    runShellLong(downloadCmd, DOWNLOAD_DEADLINE_MS, new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-                        @Override public void onLog(String message) {
-                            dlResult[0] = message;
-                        }
-                        @Override public void onLaunched() {
-                            dlDone[0] = true;
-                            synchronized (dlDone) { dlDone.notify(); }
-                        }
-                        @Override public void onError(String error) {
-                            dlResult[0] = "ERROR: " + error;
-                            dlDone[0] = true;
-                            synchronized (dlDone) { dlDone.notify(); }
-                        }
-                    });
+                    runShellLong(downloadCmd, DOWNLOAD_DEADLINE_MS, completingShellCallback(dlDone,
+                            message -> dlResult[0] = message, null,
+                            error -> dlResult[0] = "ERROR: " + error));
 
                     // Outer ceiling — only relevant for the shell path (the
                     // OkHttp path already returned synchronously above). MUST
@@ -1318,11 +1301,7 @@ public class AppUpdater {
                 }
 
                 if (cancelled) {
-                    runShell("rm -f " + APK_PATH, new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-                        @Override public void onLog(String m) {}
-                        @Override public void onLaunched() {}
-                        @Override public void onError(String e) {}
-                    });
+                    runShell("rm -f " + APK_PATH, NOOP_SHELL);
                     postInstallError(callback, "Cancelled");
                     return;
                 }
@@ -1347,18 +1326,9 @@ public class AppUpdater {
                 final boolean[] szDone = {false};
                 final String[] szResult = {null};
                 runShell("stat -c%s " + APK_PATH + " 2>/dev/null || echo 0",
-                        new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-                    @Override public void onLog(String message) { szResult[0] = message.trim(); }
-                    @Override public void onLaunched() {
-                        szDone[0] = true;
-                        synchronized (szDone) { szDone.notify(); }
-                    }
-                    @Override public void onError(String error) {
-                        szResult[0] = "0";
-                        szDone[0] = true;
-                        synchronized (szDone) { szDone.notify(); }
-                    }
-                });
+                        completingShellCallback(szDone,
+                                message -> szResult[0] = message.trim(), null,
+                                error -> szResult[0] = "0"));
                 synchronized (szDone) {
                     if (!szDone[0]) szDone.wait(10000);
                 }
@@ -1366,11 +1336,7 @@ public class AppUpdater {
                 long fileSize = 0;
                 try { fileSize = Long.parseLong(szResult[0].trim()); } catch (Exception ignored) {}
                 if (fileSize < 1_000_000) {
-                    runShell("rm -f " + APK_PATH, new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-                        @Override public void onLog(String m) {}
-                        @Override public void onLaunched() {}
-                        @Override public void onError(String e) {}
-                    });
+                    runShell("rm -f " + APK_PATH, NOOP_SHELL);
                     postInstallError(callback, Messages.get("errors.update_invalid_apk_size", String.valueOf(fileSize)));
                     return;
                 }
@@ -1570,21 +1536,10 @@ public class AppUpdater {
                     " --ez " + UpdateLifecycle.EXTRA_POST_UPDATE + " true" +
                     " --ez minimize_on_start true";
 
-                runShellLong(installCmd, INSTALL_DEADLINE_MS, new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-                    @Override public void onLog(String message) {
-                        Log.i(TAG, "Install: " + message);
-                        result[0] = message;
-                    }
-                    @Override public void onLaunched() {
-                        done[0] = true;
-                        synchronized (done) { done.notify(); }
-                    }
-                    @Override public void onError(String error) {
-                        result[0] = "ERROR: " + error;
-                        done[0] = true;
-                        synchronized (done) { done.notify(); }
-                    }
-                });
+                runShellLong(installCmd, INSTALL_DEADLINE_MS, completingShellCallback(done, message -> {
+                    Log.i(TAG, "Install: " + message);
+                    result[0] = message;
+                }, null, error -> result[0] = "ERROR: " + error));
 
                 // MUST outlast INSTALL_DEADLINE_MS: a 60s wait here used to
                 // roll back version metadata while pm install (up to minutes
@@ -1608,12 +1563,7 @@ public class AppUpdater {
                     // label, but REMOVE (not store the literal fallback) when
                     // there was no prior real build — keeps PREF_UPDATED_VERSION
                     // consistent across all three rollback paths.
-                    if (priorDisplayVersion != null && !priorDisplayVersion.isEmpty()
-                            && !DISPLAY_VERSION_FALLBACK.equals(priorDisplayVersion)) {
-                        pe.putString(PREF_UPDATED_VERSION, priorDisplayVersion);
-                    } else {
-                        pe.remove(PREF_UPDATED_VERSION);
-                    }
+                    restorePriorVersion(pe, priorDisplayVersion);
                     pe.commit();
                     // Restore the per-channel timestamp FILE too (the pref
                     // edit above only fixes the SharedPreferences half; the
@@ -1630,12 +1580,7 @@ public class AppUpdater {
                         // permanently stuck at onNoUpdate. Mirrors the detached
                         // path's empty-prior rm. App UID can't write
                         // /data/local/tmp directly, so route through runShell.
-                        runShell("rm -f " + timestampFileForChannel(channel),
-                                new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-                                    @Override public void onLog(String m) {}
-                                    @Override public void onLaunched() {}
-                                    @Override public void onError(String e) {}
-                                });
+                        runShell("rm -f " + timestampFileForChannel(channel), NOOP_SHELL);
                     }
                     // Restore VERSION_FILE to the prior display label so the
                     // About/web "current version" doesn't show the build that
@@ -1646,13 +1591,8 @@ public class AppUpdater {
                     // Wipe the post-update sentinels + the leftover APK — install
                     // never landed, so there's nothing for the next launch to
                     // recover from (rm APK mirrors the cancel/size-fail paths).
-                    runShell(
-                            "rm -f " + UPDATE_IN_PROGRESS_FILE + " " + POST_UPDATE_FILE + " " + APK_PATH,
-                            new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-                                @Override public void onLog(String m) {}
-                                @Override public void onLaunched() {}
-                                @Override public void onError(String e) {}
-                            });
+                    runShell("rm -f " + UPDATE_IN_PROGRESS_FILE + " " + POST_UPDATE_FILE + " " + APK_PATH,
+                            NOOP_SHELL);
                     // A daemon that survived the stop sweep must not stay start-latched.
                     if (cameraPrepareAttempted) abortPreparedCameraRestart();
                     abortCameraOnException = false;
@@ -1684,8 +1624,8 @@ public class AppUpdater {
     }
 
     /** No-op shell callback for fire-and-forget cleanup commands. */
-    private static final com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback NOOP_SHELL =
-            new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
+    private static final LaunchCallback NOOP_SHELL =
+            new LaunchCallback() {
                 @Override public void onLog(String m) {}
                 @Override public void onLaunched() {}
                 @Override public void onError(String e) {}
@@ -2100,6 +2040,14 @@ public class AppUpdater {
         }
     }
 
+    private static void restorePriorVersion(SharedPreferences.Editor editor, String version) {
+        if (version != null && !version.isEmpty() && !DISPLAY_VERSION_FALLBACK.equals(version)) {
+            editor.putString(PREF_UPDATED_VERSION, version);
+        } else {
+            editor.remove(PREF_UPDATED_VERSION);
+        }
+    }
+
     /**
      * Restore state written immediately before a prepared kill when no kill
      * handoff occurred. This keeps a safe abort from suppressing the same
@@ -2117,13 +2065,7 @@ public class AppUpdater {
                             .putString(prefKeyForChannel(channel),
                                     priorUpdateTimestamp != null
                                             ? priorUpdateTimestamp : "");
-            if (priorDisplayVersion != null
-                    && !priorDisplayVersion.isEmpty()
-                    && !DISPLAY_VERSION_FALLBACK.equals(priorDisplayVersion)) {
-                editor.putString(PREF_UPDATED_VERSION, priorDisplayVersion);
-            } else {
-                editor.remove(PREF_UPDATED_VERSION);
-            }
+            restorePriorVersion(editor, priorDisplayVersion);
             editor.commit();
 
             if (priorUpdateTimestamp != null
@@ -2143,8 +2085,7 @@ public class AppUpdater {
                             + "case \"$R\" in 'disabled for update'*|"
                             + "'disabled by stopAllDaemons sweep'*|"
                             + "'disabled by killDaemon'*) "
-                            + "rm -f \"$S\" 2>/dev/null;; esac; done",
-                    NOOP_SHELL);
+                            + "rm -f \"$S\" 2>/dev/null;; esac; done", NOOP_SHELL);
         } catch (Exception e) {
             Log.w(TAG, "Could not roll back aborted update metadata: "
                     + e.getMessage());
@@ -2506,11 +2447,7 @@ public class AppUpdater {
 
     private void cleanup(String path) {
         try {
-            runShell("rm -f " + path, new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-                @Override public void onLog(String m) {}
-                @Override public void onLaunched() {}
-                @Override public void onError(String e) {}
-            });
+            runShell("rm -f " + path, NOOP_SHELL);
         } catch (Exception ignored) {}
     }
 
@@ -2533,18 +2470,8 @@ public class AppUpdater {
                 "echo 'update at $(date)' > " + UPDATE_IN_PROGRESS_FILE + "; " +
                 "echo 'update at $(date)' > " + POST_UPDATE_FILE + "; " +
                 "echo done";
-        runShell(markerCmd, new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-            @Override public void onLog(String m) {}
-            @Override public void onLaunched() {
-                markerDone[0] = true;
-                synchronized (markerDone) { markerDone.notify(); }
-            }
-            @Override public void onError(String e) {
-                Log.w(TAG, "Sentinel write: " + e);
-                markerDone[0] = true;
-                synchronized (markerDone) { markerDone.notify(); }
-            }
-        });
+        runShell(markerCmd, completingShellCallback(markerDone, null, null,
+                e -> Log.w(TAG, "Sentinel write: " + e)));
         try {
             synchronized (markerDone) {
                 if (!markerDone[0]) markerDone.wait(3000);
@@ -2580,19 +2507,9 @@ public class AppUpdater {
                 "echo done\n";
 
         final boolean[] wdDone = {false};
-        runShellScript(killWatchdogsCmd, new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-            @Override public void onLog(String m) {}
-            @Override public void onLaunched() {
-                Log.i(TAG, "Watchdog scripts killed");
-                wdDone[0] = true;
-                synchronized (wdDone) { wdDone.notify(); }
-            }
-            @Override public void onError(String e) {
-                Log.w(TAG, "Watchdog kill: " + e);
-                wdDone[0] = true;
-                synchronized (wdDone) { wdDone.notify(); }
-            }
-        });
+        runShellScript(killWatchdogsCmd, completingShellCallback(wdDone, null,
+                () -> Log.i(TAG, "Watchdog scripts killed"),
+                e -> Log.w(TAG, "Watchdog kill: " + e)));
         try {
             synchronized (wdDone) {
                 if (!wdDone[0]) wdDone.wait(5000);
@@ -2609,19 +2526,9 @@ public class AppUpdater {
         
         for (String daemon : daemons) {
             final boolean[] done = {false};
-            launcher.killDaemon(daemon, new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-                @Override public void onLog(String m) {}
-                @Override public void onLaunched() {
-                    Log.i(TAG, "Stopped: " + daemon);
-                    done[0] = true;
-                    synchronized (done) { done.notify(); }
-                }
-                @Override public void onError(String e) {
-                    Log.w(TAG, "Stop " + daemon + ": " + e);
-                    done[0] = true;
-                    synchronized (done) { done.notify(); }
-                }
-            });
+            launcher.killDaemon(daemon, completingShellCallback(done, null,
+                    () -> Log.i(TAG, "Stopped: " + daemon),
+                    e -> Log.w(TAG, "Stop " + daemon + ": " + e)));
             
             try {
                 synchronized (done) {
@@ -2702,19 +2609,9 @@ public class AppUpdater {
 
         final boolean[] sweepDone = {false};
         final boolean[] cameraStopConfirmed = {false};
-        runShellScript(sweepScript, new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-            @Override public void onLog(String m) {}
-            @Override public void onLaunched() {
-                cameraStopConfirmed[0] = true;
-                sweepDone[0] = true;
-                synchronized (sweepDone) { sweepDone.notify(); }
-            }
-            @Override public void onError(String e) {
-                Log.w(TAG, "stopAllDaemons sweep error: " + e);
-                sweepDone[0] = true;
-                synchronized (sweepDone) { sweepDone.notify(); }
-            }
-        });
+        runShellScript(sweepScript, completingShellCallback(sweepDone, null,
+                () -> cameraStopConfirmed[0] = true,
+                e -> Log.w(TAG, "stopAllDaemons sweep error: " + e)));
         try {
             synchronized (sweepDone) {
                 if (!sweepDone[0]) sweepDone.wait(5000);
@@ -2905,35 +2802,27 @@ public class AppUpdater {
     /**
      * One-time, idempotent: seed the per-channel "alpha" baseline from the
      * legacy unsuffixed baseline so a current user who updated to this build
-     * via the bare "alpha" tag keeps their detection baseline. No-op for any
-     * channel other than alpha (braveheart has no legacy baseline — its first
-     * check hits the empty-baseline seed branch and stores a fresh one).
+     * via the bare "alpha" tag keeps their detection baseline.
      *
      * SharedPreferences half runs in-process (both UIDs). The filesystem half
      * routes through runShell (the app UID cannot write /data/local/tmp
      * directly) and only copies when the legacy file exists AND the
      * per-channel file does not, so a re-run never clobbers a live baseline.
      */
-    private void migrateBaseline(String channel) {
-        if (!CHANNEL_ALPHA.equals(channel)) return;
+    private void migrateAlphaBaseline() {
         try {
             SharedPreferences prefs =
                     context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            String perChannelKey = prefKeyForChannel(channel);
+            String perChannelKey = prefKeyForChannel(CHANNEL_ALPHA);
             if (!prefs.getString(perChannelKey, "").isEmpty()) return; // already migrated
             String legacy = prefs.getString(PREF_LAST_UPDATE_TIME, "");
             if (!legacy.isEmpty()) {
                 prefs.edit().putString(perChannelKey, legacy).commit();
             }
             final String src = UPDATE_TIMESTAMP_FILE;
-            final String dst = timestampFileForChannel(channel);
+            final String dst = timestampFileForChannel(CHANNEL_ALPHA);
             runShell("[ -f " + src + " ] && [ ! -f " + dst + " ] && cp " + src + " " + dst
-                            + " && chmod 644 " + dst + " 2>/dev/null; echo done",
-                    new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
-                        @Override public void onLog(String m) {}
-                        @Override public void onLaunched() {}
-                        @Override public void onError(String e) {}
-                    });
+                            + " && chmod 644 " + dst + " 2>/dev/null; echo done", NOOP_SHELL);
         } catch (Exception ignored) {}
     }
 
@@ -3035,7 +2924,7 @@ public class AppUpdater {
             // VERSION_FILE writes, which chmod 644 for the same reason.
             runShell("echo '" + safeTs + "' > " + tsFile
                             + "; chmod 644 " + tsFile + " 2>/dev/null",
-                    new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
+                    new LaunchCallback() {
                 @Override public void onLog(String m) {}
                 @Override public void onLaunched() {}
                 @Override public void onError(String error) {
@@ -3069,7 +2958,7 @@ public class AppUpdater {
             // republishes). Same chmod precedent as the .byd_device_id file.
             runShell("echo '" + shellSafe(version) + "' > " + VERSION_FILE
                             + "; chmod 644 " + VERSION_FILE + " 2>/dev/null",
-                    new com.overdrive.app.launcher.AdbDaemonLauncher.LaunchCallback() {
+                    new LaunchCallback() {
                 @Override public void onLog(String m) {}
                 @Override public void onLaunched() {}
                 @Override public void onError(String error) {
@@ -3156,7 +3045,6 @@ public class AppUpdater {
      * alongside the error toast.
      */
     public static String consumeFailedUpdateError(Context context) {
-        if (!hasFailedUpdateMarker()) return null;
         String err = null;
         String priorUpdateTs = null;
         String priorUpdateChannel = null;
@@ -3171,13 +3059,17 @@ public class AppUpdater {
                 while ((line = r.readLine()) != null) sb.append(line);
             }
             JSONObject j = new JSONObject(sb.toString());
+            // Validate and consume the same snapshot of the progress record.
+            if (!"error".equals(j.optString("phase", ""))) return null;
             err = j.optString("error", null);
             if (err == null || err.isEmpty()) err = j.optString("message", "Install failed");
             priorUpdateTs = j.optString("priorUpdateTs", null);
             priorUpdateChannel = j.optString("priorUpdateChannel", null);
             priorDisplayVersion = j.optString("priorDisplayVersion", null);
             recordTs = j.optLong("ts", 0);
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+            return null;
+        }
         // One-shot guard. The phase=error record is deliberately LEFT in place
         // below (so the web's reconnect re-read can observe it after the daemon
         // restarts — see the no-delete note further down), which means a later
@@ -3231,12 +3123,7 @@ public class AppUpdater {
             // a real prior label is restored; the fallback/empty sentinel means
             // "no prior real build" → remove.
             if (priorDisplayVersion != null) {
-                if (!priorDisplayVersion.isEmpty()
-                        && !DISPLAY_VERSION_FALLBACK.equals(priorDisplayVersion)) {
-                    e.putString(PREF_UPDATED_VERSION, priorDisplayVersion);
-                } else {
-                    e.remove(PREF_UPDATED_VERSION);
-                }
+                restorePriorVersion(e, priorDisplayVersion);
             }
             // Empty string is the legitimate "no prior install" sentinel
             // (saveLastUpdateTimestamp always writes a value after first
@@ -3266,27 +3153,6 @@ public class AppUpdater {
         // app UID can neither truncate nor unlink.)
         try { new java.io.File(POST_UPDATE_FILE).delete(); } catch (Exception ignored) {}
         return err;
-    }
-
-    /**
-     * True when the progress JSON exists and reports phase=error. Used as a
-     * gate so consumeJustUpdatedVersion doesn't toast "Updated to vX" for an
-     * install that never landed.
-     */
-    private static boolean hasFailedUpdateMarker() {
-        try {
-            java.io.File f = new java.io.File(com.overdrive.app.util.ScratchRoot.path("overdrive_update_progress.json"));
-            if (!f.exists()) return false;
-            StringBuilder sb = new StringBuilder();
-            try (java.io.BufferedReader r = new java.io.BufferedReader(
-                    new java.io.InputStreamReader(new java.io.FileInputStream(f)))) {
-                String line;
-                while ((line = r.readLine()) != null) sb.append(line);
-            }
-            return new JSONObject(sb.toString()).optString("phase", "").equals("error");
-        } catch (Exception e) {
-            return false;
-        }
     }
 
     // ==================== Alpha catalog (pick-any) ====================
@@ -3352,13 +3218,8 @@ public class AppUpdater {
     public void listVersions(VersionListCallback callback) {
         executor.execute(() -> {
             try {
-                String apiUrl = "https://api.github.com/repos/" + GITHUB_REPO +
-                        "/releases?per_page=100";
                 OkHttpClient client = buildClient(15, 15);
-                Request request = new Request.Builder()
-                        .url(apiUrl)
-                        .header("Accept", "application/vnd.github.v3+json")
-                        .build();
+                Request request = releaseRequest("/releases?per_page=100");
                 try (Response response = client.newCall(request).execute()) {
                     if (!response.isSuccessful()) {
                         String err = "GitHub API HTTP " + response.code();
@@ -3396,7 +3257,7 @@ public class AppUpdater {
                         if (notes.length() > RELEASE_NOTES_CAP) {
                             notes = notes.substring(0, RELEASE_NOTES_CAP);
                         }
-                        String relation = relationTo(currentVersion, label, numeric);
+                        String relation = relationTo(currentVersion, numeric);
                         VersionEntry entry = new VersionEntry(
                                 label, tag, apk[0], apk[2],
                                 rel.optString("published_at", ""), notes, relation);
@@ -3405,9 +3266,7 @@ public class AppUpdater {
                         // First wins, UNLESS the incumbent is the legacy bare
                         // "alpha" and this one is an explicit alpha-v* — prefer
                         // the immutable per-version release.
-                        if (existing == null) {
-                            byVersion.put(numeric, entry);
-                        } else if (existing.tag.equals("alpha") && isAlphaArchive) {
+                        if (existing == null || (existing.tag.equals("alpha") && isAlphaArchive)) {
                             byVersion.put(numeric, entry);
                         }
                     }
@@ -3459,7 +3318,7 @@ public class AppUpdater {
      * fresh sideload showing {@link #DISPLAY_VERSION_FALLBACK}) so the UI
      * shows a neutral chip rather than a misleading "older".
      */
-    private static String relationTo(String installed, String label, String numeric) {
+    private static String relationTo(String installed, String numeric) {
         if (installed == null || installed.isEmpty()
                 || DISPLAY_VERSION_FALLBACK.equals(installed)) {
             return "unknown";
@@ -3505,13 +3364,8 @@ public class AppUpdater {
         if (!isValidAlphaTag(tag)) {
             throw new IllegalArgumentException("Unsupported version tag: " + tag);
         }
-        String apiUrl = "https://api.github.com/repos/" + GITHUB_REPO +
-                "/releases/tags/" + tag;
         OkHttpClient client = buildClient(15, 15);
-        Request request = new Request.Builder()
-                .url(apiUrl)
-                .header("Accept", "application/vnd.github.v3+json")
-                .build();
+        Request request = releaseRequest("/releases/tags/" + tag);
         try (Response response = client.newCall(request).execute()) {
             if (!response.isSuccessful()) {
                 throw new java.io.IOException("GitHub API HTTP " + response.code());
@@ -3576,35 +3430,13 @@ public class AppUpdater {
     }
 
     /**
-     * The GitHub release label that was actually downloaded+installed, as the
-     * update flow recorded it (PREF_UPDATED_VERSION for the app process,
-     * VERSION_FILE for the daemon — both written from {@link #extractVersion}
-     * of the installed APK's filename, e.g. "alpha-v26.1"). This is the version
-     * the USER cares about: when an APK is re-published on the same release tag
-     * without bumping gradle's versionName, BuildConfig.VERSION_NAME goes stale
-     * but this label tracks the real GitHub build. Returns "" when nothing has
-     * been installed via the in-app updater yet (fresh sideload / Studio run).
-     *
-     * Staleness guard: VERSION_FILE / PREF_UPDATED_VERSION survive a
-     * cross-channel flash, so we ONLY trust the persisted label when its channel
-     * prefix matches the running build's channel (BuildConfig.UPDATE_CHANNEL).
-     * On a mismatch (ran alpha, persisted label is braveheart, or vice-versa)
-     * the persisted value is stale-for-this-build and we fall back to
-     * BuildConfig — this is exactly the "About showed the wrong channel after a
-     * cross-channel install" case the BuildConfig-only path was guarding.
+     * The installed GitHub label from the cross-UID version file, or "" when
+     * it is absent, malformed, from another channel or older than the running build.
+     * The file also tracks same-tag republishes without a BuildConfig version bump.
      */
-    private static String persistedGithubVersion(Context context) {
-        // SINGLE cross-process source of truth: the world-readable FILE
-        // /data/local/tmp/overdrive_version, written by EVERY install path
-        // (chmod 644) regardless of which process ran it. We deliberately do
-        // NOT consult per-UID SharedPreferences here: PREF_UPDATED_VERSION is
-        // per-process, so a daemon-run install (web/Telegram) updates the
-        // daemon's prefs + the file but NOT the app's prefs — reading the app's
-        // prefs is exactly what made the About row show a stale label while the
-        // webapp was correct. File-only ⇒ app, daemon, web, Telegram, IPC all
-        // resolve identically. If the file is absent/unreadable we fall back to
-        // the BuildConfig identity (caller), never to a per-UID pref.
-        // (context is unused now; kept for call-site compatibility.)
+    private static String persistedGithubVersion() {
+        // The world-readable file, not per-UID preferences, keeps all clients
+        // in agreement after daemon-run installs.
         String label = readVersionFile();
         if (label == null || label.isEmpty()
                 || DISPLAY_VERSION_FALLBACK.equals(label)) {
@@ -3663,7 +3495,7 @@ public class AppUpdater {
      * matches the GitHub build they're on, even when versionName wasn't bumped.
      */
     public static String getDisplayVersion(Context context) {
-        String github = persistedGithubVersion(context);
+        String github = persistedGithubVersion();
         return !github.isEmpty() ? github : getInstalledVersion();
     }
 
