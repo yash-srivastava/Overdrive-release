@@ -234,6 +234,22 @@ BYD.events = {
             .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     },
 
+    // Clip date / time in the page language from the car's local date and time;
+    // the daemon's US-English dateFormatted / timeFormatted are only the fallback.
+    _recDate(rec) {
+        const d = rec.date ? new Date(rec.date + 'T00:00:00') : null;
+        return d && !isNaN(d.getTime())
+            ? d.toLocaleDateString(BYD.i18n.getLang(), { month: 'short', day: 'numeric', year: 'numeric' })
+            : rec.dateFormatted || '';
+    },
+
+    _recTime(rec) {
+        const d = rec.date && rec.time ? new Date(rec.date + 'T' + rec.time) : null;
+        return d && !isNaN(d.getTime())
+            ? BYD.clock.time(d, BYD.i18n.getLang(), { hour: 'numeric', minute: '2-digit' })
+            : rec.timeFormatted || '';
+    },
+
     findRecording(key) {
         return this.recordings.find(rec => this.recordingKey(rec) === key)
             || this.recordings.find(rec => rec.filename === key);
@@ -1572,9 +1588,15 @@ BYD.events = {
     
     updateRecordingsTitle() {
         const title = document.getElementById('recordingsTitle');
-        let prefix = this.selectedDate
-            ? new Date(this.selectedDate + 'T00:00:00').toLocaleDateString(BYD.i18n.getLang(), { month: 'short', day: 'numeric', year: 'numeric' })
-            : BYD.i18n.t('events.all');
+        if (!this.selectedDate) {
+            // Whole titles: a translated "All" can't be put in front of the noun in every language.
+            const f = this.currentFilter;
+            title.textContent = BYD.i18n.t(f === 'sentry' ? 'events.all_sentry'
+                : f === 'proximity' ? 'events.all_proximity'
+                : f === 'replay' ? 'events.all_replay' : 'events.all_recordings');
+            return;
+        }
+        let prefix = new Date(this.selectedDate + 'T00:00:00').toLocaleDateString(BYD.i18n.getLang(), { month: 'short', day: 'numeric', year: 'numeric' });
 
         var suffixKey;
         if (this.currentFilter === 'sentry') suffixKey = 'events.title_sentry';
@@ -2159,7 +2181,7 @@ BYD.events = {
             const thumbId = this._thumbDomId(recordingKey);
             const badge = rec.type === 'sentry' ? BYD.i18n.t('events.badge_sentry') : rec.type === 'proximity' ? BYD.i18n.t('events.badge_proximity') : rec.type === 'replay' ? BYD.i18n.t('events.badge_replay') : BYD.i18n.t('events.badge_normal');
             const isSelected = this.selectedFiles.has(recordingKey);
-            const day = rec.dateFormatted || '';
+            const day = this._recDate(rec);
             const dayHead = day && day !== lastDay ? '<h2 class="day-head">' + day + '</h2>' : '';
             lastDay = day;
             
@@ -2267,7 +2289,7 @@ BYD.events = {
                 '<div class="recording-info">' +
                 '<span class="clip-watch-state clip-watch-state--unwatched"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="6"/></svg>' + this._esc(BYD.i18n.t('events.unwatched_clip')) + '</span>' +
                 '<span class="clip-watch-state clip-watch-state--watched"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>' + this._esc(BYD.i18n.t('events.watched_clip')) + '</span>' +
-                '<div class="clip-line"><span class="clip-time">' + rec.timeFormatted + '</span>' + storageChip + '</div>' +
+                '<div class="clip-line"><span class="clip-time">' + this._recTime(rec) + '</span>' + storageChip + '</div>' +
                 placeRow +
                 actorRow +
                 '<div class="recording-foot">' +
@@ -2555,8 +2577,8 @@ BYD.events = {
         this._clipAudioStart = null;
         this._cancelPlaylistRequest();
         document.getElementById('videoTitle').textContent = rec.filename;
-        document.getElementById('videoDate').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg> ' + (rec.dateFormatted || '');
-        document.getElementById('videoTime').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> ' + (rec.timeFormatted || '');
+        document.getElementById('videoDate').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg> ' + this._recDate(rec);
+        document.getElementById('videoTime').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> ' + this._recTime(rec);
         document.getElementById('videoSize').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> ' + (rec.sizeFormatted || '');
         
         const downloadBtn = document.getElementById('downloadBtn');
@@ -2747,7 +2769,9 @@ BYD.events = {
                 + encodeURIComponent(packId) + '/download';
         } catch (error) {
             if (BYD.core && BYD.core.toast) {
-                BYD.core.toast(error.message, 'error');
+                // fetch() rejects with the browser's English TypeError ("Failed to fetch").
+                BYD.core.toast(error instanceof TypeError
+                    ? tEv('events.pack_failed', 'Could not create evidence pack') : error.message, 'error');
             }
         }
     },

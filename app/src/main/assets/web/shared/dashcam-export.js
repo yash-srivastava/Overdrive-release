@@ -32,9 +32,11 @@ window.DashcamExport = (function () {
 
     function errorText(j, stopped) {
         var code = j && j.code ? String(j.code).replace(/[^a-z_]/g, '') : '';
-        var fallback = (j && j.error) || t('events.dv_failed', "Couldn't save the Dashcam view video");
-        if (stopped) return code ? t('events.dv_stopped_' + code, fallback) : fallback;
-        return t('events.dv_err_' + code, fallback);
+        var failed = t('events.dv_failed', "Couldn't save the Dashcam view video");
+        // The daemon's error text is English (kept for its log): a coded failure shows catalog text only.
+        if (!code) return (j && j.error) || failed;
+        var reason = t('events.dv_err_' + code, failed);
+        return stopped ? t('events.dv_stopped_' + code, reason) : reason;
     }
 
     function getJson(url, opts) {
