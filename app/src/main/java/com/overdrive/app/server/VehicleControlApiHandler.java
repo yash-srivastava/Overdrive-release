@@ -1092,6 +1092,8 @@ public class VehicleControlApiHandler {
                         com.overdrive.app.launcher.ClusterCast.getStartPhase());
                 response.put("castError",
                         com.overdrive.app.launcher.ClusterCast.getLastStartFailure());
+                response.put("carPlayCluster",
+                        com.overdrive.app.launcher.DiLink5ClusterCast.currentCarPlayClusterStatus());
             } else {
                 // Legacy transport: expose the recovery/protocol verdict so
                 // the UI can explain a block instead of a bare "cast failed"

@@ -31,7 +31,7 @@ internal object DiLink5InstrumentFullSession {
     private const val UNKNOWN = -1
     private const val OFF = 1
     private const val SIMPLE = 2
-    private const val FULL = 4
+    internal const val FULL = 4
     private val lock = Any()
     private val logger by lazy { DaemonLogger.getInstance("DiLink5InstrumentFull") }
 
@@ -256,9 +256,9 @@ internal object DiLink5InstrumentFullSession {
             return after in SIMPLE..FULL && io.writeOwner(null)
         }
 
-        fun isSelectionCurrent(generation: Long): Boolean {
+        fun isSelectionCurrent(generation: Long, onModeRead: (Int) -> Unit = {}): Boolean {
             val owner = io.readOwner()
-            val mode = io.readMode()
+            val mode = io.readMode().also(onModeRead)
             if (owner == null) return mode == FULL
             if (owner.generation != generation || owner.closing) return false
             if (owner.savedFullWake) {
@@ -295,8 +295,14 @@ internal object DiLink5InstrumentFullSession {
         return mode == OFF || mode == FULL
     }
 
-    fun isSelectionCurrent(context: Context, generation: Long): Boolean =
-        synchronized(lock) { attempt { Lifecycle(RuntimeIo(context)).isSelectionCurrent(generation) } }
+    fun isSelectionCurrent(context: Context, generation: Long, observeMode: (Int?) -> Unit): Boolean {
+        var mode: Int? = null
+        val current = synchronized(lock) {
+            attempt { Lifecycle(RuntimeIo(context)).isSelectionCurrent(generation) { mode = it } }
+        }
+        observeMode(mode)
+        return current
+    }
 
     fun start(context: Context, generation: Long, bootId: String, current: () -> Boolean = { true }): Boolean {
         if (!Sealion7HdmiProjection.isTestedFirmware()) return false
