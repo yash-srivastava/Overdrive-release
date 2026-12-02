@@ -61,6 +61,40 @@ public class TripPricingTest {
     }
 
     @Test
+    public void invalidRecordedTariffsFallBackToConfiguredRateAndCurrency() throws Exception {
+        JSONObject charge = new JSONObject().put("currency", "CHF ").put("tariffLabel", "Garage");
+        for (Object invalid : new Object[]{-1, 0, 100000, Double.MAX_VALUE,
+                "NaN", "Infinity", "-Infinity", "invalid"}) {
+            // First select a valid tariff so the fallback must also clear its provenance.
+            charge.put("rate", 0.11);
+            TripPricing.apply(trip, 2, config, charge);
+            assertEquals("charge", trip.rateSource);
+            assertEquals("Garage", trip.rateLabel);
+
+            charge.put("rate", invalid);
+            TripPricing.apply(trip, 2, config, charge);
+            assertEquals("config", trip.rateSource);
+            assertEquals("", trip.rateLabel);
+            assertEquals(config.getCurrency(), trip.currency);
+            assertEquals(0.30, trip.electricityRate, 0);
+            assertEquals(0.60, trip.electricCost, 0.000001);
+            assertEquals(0.60, trip.tripCost, 0.000001);
+        }
+    }
+
+    @Test
+    public void recordedTariffsBelowUpperLimitRemainUsable() throws Exception {
+        JSONObject charge = new JSONObject().put("rate", 99999.99)
+                .put("currency", "CHF ").put("tariffLabel", "Garage");
+        TripPricing.apply(trip, 2, config, charge);
+        assertEquals("charge", trip.rateSource);
+        assertEquals("Garage", trip.rateLabel);
+        assertEquals("CHF ", trip.currency);
+        assertEquals(99999.99, trip.electricityRate, 0);
+        assertEquals(199999.98, trip.tripCost, 0.000001);
+    }
+
+    @Test
     public void meteredHybridFuelKeepsBothLegsInOneCurrency() throws Exception {
         trip.isPhev = true;
         trip.fuelConStart = 100;

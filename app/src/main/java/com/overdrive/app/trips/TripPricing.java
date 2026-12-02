@@ -18,7 +18,8 @@ final class TripPricing {
         String currency = charge != null ? charge.optString("currency", "") : "";
         // Petrol is priced in the configured currency. A mixed-currency total would be invalid.
         boolean sameCurrency = trip.fuelCost <= 0 || currency.isEmpty() || currency.equals(config.getCurrency());
-        boolean useCharge = rate > 0 && sameCurrency;
+        // Historical charge rates must satisfy the same bounds as configured rates.
+        boolean useCharge = TripConfig.isValidElectricityRate(rate) && sameCurrency;
         trip.rateSource = useCharge ? "charge" : "config";
         trip.rateLabel = useCharge ? charge.optString("tariffLabel", "") : "";
         trip.electricityRate = useCharge ? rate : config.getElectricityRate();

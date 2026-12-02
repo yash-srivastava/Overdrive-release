@@ -161,7 +161,11 @@ public class TripConfig {
 
     /** Use the same admissible rate range as ChargingConfig; zero means no configured rate. */
     public void setElectricityRate(double rate) {
-        this.electricityRate = (rate > 0 && rate < 100000) ? rate : 0;
+        this.electricityRate = isValidElectricityRate(rate) ? rate : 0;
+    }
+
+    static boolean isValidElectricityRate(double rate) {
+        return rate > 0 && rate < 100000;
     }
 
     public void setCurrency(String currency) {
