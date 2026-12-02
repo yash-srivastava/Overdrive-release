@@ -457,55 +457,78 @@ BYD.performance = {
      */
     setupChartInteraction(canvas, chartType) {
         const self = this;
-        
-        // Mouse move handler
-        canvas.addEventListener('mousemove', (e) => {
+        let frame = null;
+        let pending = null;
+        let hideTimer = null;
+
+        const renderHover = (clientX, clientY) => {
             const rect = canvas.getBoundingClientRect();
-            const x = e.clientX - rect.left;
-            const y = e.clientY - rect.top;
-            self.handleChartHover(chartType, x, y, rect.width, rect.height);
-        });
-        
-        // Mouse leave handler
-        canvas.addEventListener('mouseleave', () => {
+            if (!rect.width || !rect.height) return;
+            self.handleChartHover(chartType, clientX - rect.left, clientY - rect.top,
+                rect.width, rect.height);
+        };
+        const flushHover = () => {
+            if (frame !== null) cancelAnimationFrame(frame);
+            frame = null;
+            const point = pending;
+            pending = null;
+            if (point) renderHover(point.x, point.y);
+        };
+        const cancelHover = () => {
+            if (frame !== null) cancelAnimationFrame(frame);
+            frame = null;
+            pending = null;
+        };
+        const cancelHide = () => {
+            if (hideTimer !== null) clearTimeout(hideTimer);
+            hideTimer = null;
+        };
+        const hideHover = () => {
+            cancelHover();
+            cancelHide();
+            if (self.tooltip.chartId !== chartType) return;
             self.tooltip.visible = false;
             self.tooltip.chartId = null;
             self.renderChartByType(chartType);
+        };
+        // Pointer events may arrive faster than the display can paint. Use the
+        // latest position and do the layout read and canvas redraw once per frame.
+        const queueHover = (clientX, clientY) => {
+            cancelHide();
+            pending = { x: clientX, y: clientY };
+            if (frame !== null) return;
+            frame = requestAnimationFrame(() => {
+                frame = null;
+                flushHover();
+            });
+        };
+
+        canvas.addEventListener('mousemove', (e) => {
+            queueHover(e.clientX, e.clientY);
         });
-        
-        // Touch support - need touchstart to initiate tracking
+        canvas.addEventListener('mouseleave', hideHover);
+
         canvas.addEventListener('touchstart', (e) => {
             e.preventDefault();
-            const rect = canvas.getBoundingClientRect();
+            cancelHover();
+            cancelHide();
             const touch = e.touches[0];
-            const x = touch.clientX - rect.left;
-            const y = touch.clientY - rect.top;
-            self.handleChartHover(chartType, x, y, rect.width, rect.height);
+            renderHover(touch.clientX, touch.clientY);
         }, { passive: false });
-        
+
         canvas.addEventListener('touchmove', (e) => {
             e.preventDefault();
-            const rect = canvas.getBoundingClientRect();
             const touch = e.touches[0];
-            const x = touch.clientX - rect.left;
-            const y = touch.clientY - rect.top;
-            self.handleChartHover(chartType, x, y, rect.width, rect.height);
+            queueHover(touch.clientX, touch.clientY);
         }, { passive: false });
-        
+
         canvas.addEventListener('touchend', () => {
-            // Keep tooltip visible for a moment on touch end, then hide
-            setTimeout(() => {
-                self.tooltip.visible = false;
-                self.tooltip.chartId = null;
-                self.renderChartByType(chartType);
-            }, 1500); // Keep visible for 1.5s after touch ends
+            // Paint the final position before starting the existing hide delay.
+            flushHover();
+            cancelHide();
+            hideTimer = setTimeout(hideHover, 1500);
         });
-        
-        canvas.addEventListener('touchcancel', () => {
-            self.tooltip.visible = false;
-            self.tooltip.chartId = null;
-            self.renderChartByType(chartType);
-        });
+        canvas.addEventListener('touchcancel', hideHover);
     },
     
     /**

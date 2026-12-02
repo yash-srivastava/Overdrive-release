@@ -146,3 +146,73 @@ for (const type of ['voltage', 'thermal']) {
     assert(calls.every(c => c.every(v => typeof v !== 'number' || Number.isFinite(v))));
 }
 console.log('Battery chart rendering and hover contracts passed');
+
+// Burst input should do one layout read and redraw per animation frame, using
+// the latest pointer location. Touch completion flushes the final position.
+const frames = new Map(), timers = new Map();
+let nextId = 0;
+const interactionBYD = { i18n: { t: key => key } };
+vm.runInNewContext(source, {
+    BYD: interactionBYD, window: { BYD: interactionBYD },
+    requestAnimationFrame(fn) { const id = ++nextId; frames.set(id, fn); return id; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+    setTimeout(fn) { const id = ++nextId; timers.set(id, fn); return id; },
+    clearTimeout(id) { timers.delete(id); }
+});
+const interaction = interactionBYD.performance;
+const listeners = {};
+let reads = 0;
+const inputCanvas = {
+    addEventListener(name, fn) { listeners[name] = fn; },
+    getBoundingClientRect() { reads++; return { left: 10, top: 20, width: 300, height: 150 }; }
+};
+interaction.history.cpuSystem = Array.from({ length: 60 }, (_, i) => i);
+interaction.history.cpuApp = interaction.history.cpuSystem.slice();
+const renders = [];
+interaction.renderChartByType = type => renders.push([type, interaction.tooltip.visible, interaction.tooltip.dataIndex]);
+interaction.setupChartInteraction(inputCanvas, 'cpu');
+function paint() {
+    for (const [id, fn] of Array.from(frames)) {
+        if (frames.delete(id)) fn();
+    }
+}
+for (let i = 0; i < 60; i++) {
+    for (let j = 0; j < 10; j++) listeners.mousemove({ clientX: 50 + j * 20, clientY: 70 });
+    paint();
+    assert.strictEqual(interaction.tooltip.dataIndex, Math.round(180 / 250 * 59));
+}
+assert.strictEqual(reads, 60);
+assert.strictEqual(renders.length, 60);
+console.log('Hover burst: 600 moves, 60 layout reads, 60 redraws');
+listeners.mousemove({ clientX: 100, clientY: 70 });
+listeners.mouseleave();
+paint();
+assert.strictEqual(interaction.tooltip.visible, false);
+assert.strictEqual(renders.length, 61);
+assert.strictEqual(reads, 60);
+
+let prevented = 0;
+const touch = x => ({ touches: [{ clientX: x, clientY: 70 }],
+    preventDefault() { prevented++; } });
+listeners.touchstart(touch(50));
+listeners.touchmove(touch(180));
+listeners.touchmove(touch(300));
+listeners.touchend();
+assert.strictEqual(prevented, 3);
+assert.strictEqual(interaction.tooltip.dataIndex, 59);
+assert.strictEqual(frames.size, 0);
+assert.strictEqual(timers.size, 1);
+listeners.touchstart(touch(100));
+assert.strictEqual(timers.size, 0, 'new gesture cancels previous hide');
+listeners.touchmove(touch(200));
+listeners.touchcancel();
+paint();
+assert.strictEqual(interaction.tooltip.visible, false);
+assert.strictEqual(frames.size, 0);
+listeners.touchstart(touch(100));
+listeners.touchend();
+for (const [id, fn] of Array.from(timers)) {
+    if (timers.delete(id)) fn();
+}
+assert.strictEqual(interaction.tooltip.visible, false);
+console.log('Hover touch completion, cancellation and delayed hide contracts passed');
