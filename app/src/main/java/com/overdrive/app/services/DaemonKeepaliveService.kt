@@ -61,6 +61,13 @@ class DaemonKeepaliveService : Service() {
         const val ACTION_VEHICLE_MODE_SYNC =
             "com.overdrive.app.action.VEHICLE_MODE_SYNC"
         const val EXTRA_ACTIVE_MODE = "active_mode"
+        const val ACTION_DI5_ACC_SYNC =
+            "com.overdrive.app.action.DI5_ACC_SYNC"
+        const val EXTRA_ACC_ON = "acc_on"
+        private val di5AccSyncExecutor =
+            java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+                Thread(runnable, "Di5KeepaliveAccSync").apply { isDaemon = true }
+            }
         private const val SUMMARY_NOTIFICATION_ID = 19875
         private const val SUMMARY_CHANNEL_ID = "overdrive_status_summary"
         private const val VEHICLE_MODE_SYNC_MAX_ATTEMPTS = 3
@@ -167,6 +174,9 @@ class DaemonKeepaliveService : Service() {
             com.overdrive.app.camera.dilink5.TsAvmCoordinator.ACTION_STOP_AVM
         val probeDiLink5Avm = intent?.action ==
             com.overdrive.app.camera.dilink5.TsAvmCoordinator.ACTION_PROBE_AVM
+        val di5AccSync = intent?.action == ACTION_DI5_ACC_SYNC
+            && intent.hasExtra(EXTRA_ACC_ON)
+        val di5AccOn = intent?.getBooleanExtra(EXTRA_ACC_ON, false) ?: false
         val startupSnapshot = startupOnOnlySnapshot
         val onOnlySnapshot = if (startupSnapshot != null) {
             startupOnOnlySnapshot = null
@@ -207,6 +217,12 @@ class DaemonKeepaliveService : Service() {
                 // and we SHOULD stay up.
                 DaemonStartupManager.noteParkObserved()
                 Log.i(TAG, "parked-shutdown marker present (onOnly=$onOnlySnapshot, not recovering) — not rebuilding; stopping keepalive service")
+                if (di5AccSync && !di5AccOn) {
+                    di5AccSyncExecutor.execute {
+                        com.overdrive.app.byd.BydDataCollector
+                            .syncDiLink5ProducerAuthoritativeAccState(false)
+                    }
+                }
                 if (startDiLink5Avm) {
                     com.overdrive.app.camera.dilink5.TsAvmCoordinator
                         .sendAppProcessResult(
@@ -298,6 +314,19 @@ class DaemonKeepaliveService : Service() {
                         "DiLink 5 camera mode is unavailable"
                     )
                 Log.w(TAG, "Ignoring DiLink 5 AVM request while platform is disabled")
+            }
+            return START_STICKY
+        }
+
+        if (di5AccSync) {
+            di5AccSyncExecutor.execute {
+                com.overdrive.app.byd.BydDataCollector
+                    .syncDiLink5ProducerAuthoritativeAccState(di5AccOn)
+            }
+            if (!di5AccOn && onOnlySnapshot) {
+                Log.i(TAG, "onOnly + authoritative DI5 ACC_OFF — full app-side standdown")
+                parkStanddown(applicationContext)
+                return START_NOT_STICKY
             }
             return START_STICKY
         }

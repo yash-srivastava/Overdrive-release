@@ -619,9 +619,14 @@ public class BydDataCollector {
             }
             if (appContext != null
                     && com.overdrive.app.byd.dilink5.Dilink5SdkInjector.ensure(appContext)) {
-                Boolean accOn =
-                        com.overdrive.app.monitor.AccMonitor.probeDiLink5AccOn(appContext);
-                collector.setAccState(accOn == null || accOn);
+                boolean needsAccSeed = !collector.diLink5ProducerActive;
+                Boolean probedAccOn = null;
+                if (needsAccSeed) {
+                    probedAccOn =
+                            com.overdrive.app.monitor.AccMonitor.probeDiLink5AccOn(appContext);
+                    diLink5ProducerAccSync.seedOnFreshStart(
+                            probedAccOn, collector.diLink5ProducerAccSink);
+                }
                 collector.init(appContext);
                 boolean retryStartup = collector.availableDevices.isEmpty()
                         || (freshStart && !collector.unavailableDevices.isEmpty());
@@ -629,6 +634,12 @@ public class BydDataCollector {
                     if (collector.availableDevices.isEmpty()) {
                         logger.warn("DI5 telemetry initialized without SDK devices");
                     }
+                    // Only seed/reconcile on a fresh producer start so routine telemetry syncs
+                    // can never race an authoritative ACC OFF and synthesize a false ON edge.
+                    Boolean accOn = needsAccSeed
+                            ? diLink5ProducerAccSync.finishFreshStart(
+                                    probedAccOn, collector.diLink5ProducerAccSink)
+                            : null;
                     // Boot with ACC already on produces no edge in setAccState: give the opt-in
                     // assist-off profile its once-per-cycle run here (idempotent per cycle).
                     if (Boolean.TRUE.equals(accOn) && collector.isDiLink5ProducerActive()) {
@@ -649,13 +660,62 @@ public class BydDataCollector {
         logger.warn("DI5 telemetry SDK unavailable in app process");
     }
 
+    private static final com.overdrive.app.byd.assist.DiLink5ProducerAccSync.AppState
+            diLink5ProducerAccSync =
+                    new com.overdrive.app.byd.assist.DiLink5ProducerAccSync.AppState();
+
+    private final com.overdrive.app.byd.assist.DiLink5ProducerAccSync.ProducerSink
+            diLink5ProducerAccSink =
+                    new com.overdrive.app.byd.assist.DiLink5ProducerAccSync.ProducerSink() {
+                        @Override
+                        public boolean isProducerActive() {
+                            return isDiLink5ProducerActive();
+                        }
+
+                        @Override
+                        public boolean isAccOn() {
+                            return accIsOn;
+                        }
+
+                        @Override
+                        public void setAccState(boolean accOn) {
+                            BydDataCollector.this.setAccState(accOn);
+                        }
+                    };
+
     public static void updateDiLink5ProducerAccState(boolean accOn) {
         if (isDiLink5ProducerProcess() && instance != null) {
             instance.setAccState(accOn);
         }
     }
 
+    /**
+     * Apply an authoritative ACC state pushed by the daemon (via {@code DILINK5_HELLO} or
+     * {@code DaemonKeepaliveService.ACTION_DI5_ACC_SYNC}). Also caches the state so a producer
+     * still starting up can use it when the app-process ACC probe returns {@code null}.
+     */
+    public static void syncDiLink5ProducerAuthoritativeAccState(boolean accOn) {
+        BydDataCollector collector = isDiLink5ProducerProcess() ? instance : null;
+        boolean offerStartupPass = diLink5ProducerAccSync.onAuthoritativeAccState(
+                accOn, collector != null ? collector.diLink5ProducerAccSink : null);
+        if (offerStartupPass && collector != null) {
+            Context appCtx = collector.context;
+            if (appCtx != null) {
+                // Producer started while the app-process ACC probe was unknown (defaulted
+                // accIsOn=true without triggering onProducerStarted). Offer the idempotent
+                // per-cycle startup pass now that the daemon has confirmed ACC ON.
+                com.overdrive.app.byd.assist.DiLink5AssistOffApplier
+                        .onProducerStarted(appCtx);
+                if (com.overdrive.app.byd.assist.D50fDmsOffApplier.isD50fPlatform()) {
+                    com.overdrive.app.byd.assist.D50fDmsOffApplier
+                            .onProducerStarted(appCtx);
+                }
+            }
+        }
+    }
+
     public static void stopDiLink5Producer() {
+        diLink5ProducerAccSync.reset();
         if (instance != null && instance.diLink5ProducerActive
                 && isMainAppProcess()) {
             instance.stop();
