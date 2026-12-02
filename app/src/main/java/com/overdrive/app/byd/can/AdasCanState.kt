@@ -8,7 +8,10 @@ import java.util.EnumSet
  * The latest ADAS readings with their frame times. Frames arrive on the SDK callback thread and readers take
  * snapshots on any thread. A distrusted group reads as absent until [endIgnitionCycle].
  */
-class AdasCanState internal constructor(private val log: (String) -> Unit) {
+class AdasCanState internal constructor(
+    private val lampProof: CruiseLampProof = CruiseLampProof.inMemory(),
+    private val log: (String) -> Unit,
+) {
     private class Stamped<out T>(val value: T, val atMs: Long)
 
     private val lock = Any()
@@ -28,8 +31,9 @@ class AdasCanState internal constructor(private val log: (String) -> Unit) {
     // The cruise check runs on the 1 s tick; blind-spot readers sample several times a second.
     private val accLamp = Disagreement(HOLD_MS, 2_500L)
     private val bsdAggregate = Disagreement(HOLD_MS, 1_000L)
-    // Whether a cruise lamp was seen lit with CAN cruise this ignition cycle; only then does its 0 count (noteAccLamp).
-    private var cruiseLampLit = false
+    // Cruise checks in a row that read a lamp lit with CAN cruise (noteAccLamp), and whether this cycle logged a report
+    // of cruise against lamps that have never proven themselves.
+    private var litChecks = 0
     private var unlitLampLogged = false
 
     /** Decodes and stores one whole report. */
@@ -141,27 +145,37 @@ class AdasCanState internal constructor(private val log: (String) -> Unit) {
 
     /**
      * One reading of the cluster's cruise lamps (1 the ACC or cruise-control lamp lit, 0 neither, other unknown) while
-     * CAN cruise is [canActive]. Lamps that stay off contradict the report only once one of them has been seen lit
-     * with it this ignition cycle. On a DiLink 3 every cruise register stayed at 0 through a drive on cruise (field log
-     * 2026-12-02), and a lamp that never lights says nothing about cruise. Plain cruise control lights only its own lamp.
+     * CAN cruise is [canActive]. Lamps that stay off contradict the report only once they have proven themselves on
+     * this car ([CruiseLampProof]: lit on two checks in a row with CAN cruise, kept across ignitions). On a DiLink 3
+     * every cruise register stayed at 0 through a drive on cruise (field log 2026-12-02), and a lamp that never lights
+     * says nothing about cruise. Plain cruise control lights only its own lamp.
      */
     fun noteAccLamp(canActive: Boolean, lamp: Int, nowMs: Long) {
-        var note: String? = null
-        val contradicted = synchronized(lock) {
-            if (canActive && lamp == 1 && !cruiseLampLit) {
-                cruiseLampLit = true
-                note = "Cruise lamp lit with CAN cruise: the cruise report is checked against the lamps from now on"
-            }
-            val held = accLamp.note(canActive && lamp == 0, nowMs)
-            if (held && !cruiseLampLit && !unlitLampLogged) {
-                unlitLampLogged = true
-                note = "CAN cruise active for over 3 s with no cruise lamp lit this cycle: the lamps are not checked"
-            }
-            held && cruiseLampLit
+        // The proof's file is read and written outside the lock, which the frame path takes for every report.
+        var proven = lampProof.proven()
+        val lit = synchronized(lock) {
+            litChecks = if (canActive && lamp == 1) litChecks + 1 else 0
+            litChecks >= PROOF_CHECKS
         }
-        note?.let(log)
-        if (contradicted) demote(AdasCanGroup.ACC, "cruise reported active while the cruise lamps, lit earlier, stayed off for over 3 s")
+        if (lit && !proven) {
+            proven = true
+            if (lampProof.confirm()) log("Cruise lamps proven: lit with CAN cruise, so the cruise report is checked against them from now on")
+        }
+        var unproven = false
+        val contradicted = synchronized(lock) {
+            val held = accLamp.note(canActive && lamp == 0, nowMs)
+            if (held && !proven && !unlitLampLogged) {
+                unlitLampLogged = true
+                unproven = true
+            }
+            held && proven
+        }
+        if (unproven) log("CAN cruise active for over 3 s with cruise lamps that have never lit on this car: the lamps are not checked")
+        if (contradicted) demote(AdasCanGroup.ACC, "cruise reported active while the proven cruise lamps stayed off for over 3 s")
     }
+
+    /** Whether this car's cruise lamps have proven themselves ([CruiseLampProof]), so that a 0 from them says off. */
+    fun cruiseLampsProven(): Boolean = lampProof.proven()
 
     /** One SDK blind-spot state reading (0 off, 1 idle, 2 occupied) taken while CAN filled a side. */
     fun noteBlindSpotAggregate(canWarns: Boolean, aggregate: Int, nowMs: Long) {
@@ -189,7 +203,7 @@ class AdasCanState internal constructor(private val log: (String) -> Unit) {
         sign = null
     }
 
-    /** Drops every reading. Demotions, and whether a cruise lamp was seen lit, stay for the ignition cycle. */
+    /** Drops every reading. Demotions stay for the ignition cycle, and the lamps' proof for good. */
     fun clearReadings() = synchronized(lock) {
         blindSpot = null
         acc = null
@@ -203,13 +217,13 @@ class AdasCanState internal constructor(private val log: (String) -> Unit) {
         bsdUnknownReads = 0
         accLamp.reset()
         bsdAggregate.reset()
+        litChecks = 0
     }
 
-    /** Starts a new ignition cycle: readings, contradictions, the lamps' proof and demotions are cleared. */
+    /** Starts a new ignition cycle: readings, contradictions and demotions are cleared. The lamps' proof stays. */
     fun endIgnitionCycle() {
         clearReadings()
         val restored = synchronized(lock) {
-            cruiseLampLit = false
             unlitLampLogged = false
             demoted.keys.toList().also { demoted.clear() }
         }
@@ -255,6 +269,8 @@ class AdasCanState internal constructor(private val log: (String) -> Unit) {
         const val SIGN_HOLD_MS = 10 * 60_000L
         private const val EPISODE_MARGIN_MS = 50L
         private const val HOLD_MS = 3_000L
+        // Lit cruise checks in a row that prove the lamps (CruiseLampProof).
+        private const val PROOF_CHECKS = 2
 
         private fun fresh(stamped: Stamped<*>, nowMs: Long, windowMs: Long) = nowMs - stamped.atMs in 0..windowMs
     }

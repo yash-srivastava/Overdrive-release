@@ -21,6 +21,8 @@ import com.overdrive.app.byd.can.AdasCanSnapshot;
 
 import org.junit.Test;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -256,18 +258,62 @@ public class BydDataCollectorAdasCanTest {
     }
 
     @Test public void theCruiseCheckCountsEitherLampAndReadsTheSecondOnlyWhenNeeded() throws Exception {
+        FakeInstrument lamps = new FakeInstrument();
+        BydDataCollector collector = collectorWith(lamps);
+        // Plain cruise control lights only its own lamp; the ACC lamp reads 2 (off) beside it.
+        lamps.acc = 2;
+        lamps.cruise = 1;
+        assertEquals(1, collector.readCruiseLampsNow());
+        lamps.acc = 1;
+        lamps.cruise = 0;
+        lamps.cruiseReads = 0;
+        assertEquals(1, collector.readCruiseLampsNow());
+        assertEquals("a lit ACC lamp settles it", 0, lamps.cruiseReads);
+        lamps.acc = 0;
+        lamps.cruise = 2;
+        assertEquals(0, collector.readCruiseLampsNow());
+        // A value no lamp state uses, beside one that reads off: off. Neither readable: unknown.
+        lamps.acc = 7;
+        assertEquals(0, collector.readCruiseLampsNow());
+        lamps.cruise = 9;
+        assertEquals(UNAVAILABLE, collector.readCruiseLampsNow());
+        // Without the monitor there is no proof yet, so the cruise registers' 0 says nothing.
+        assertEquals(false, collector.cruiseLampsProven());
+    }
+
+    @Test public void theLampRuleCountsEitherLamp() {
         AtomicInteger reads = new AtomicInteger();
         assertEquals(1, BydDataCollector.eitherLamp(1, () -> { reads.incrementAndGet(); return 0; }));
         assertEquals(0, reads.get());
-        // Plain cruise control lights only its own lamp.
-        assertEquals(1, BydDataCollector.eitherLamp(0, () -> 1));
         assertEquals(1, BydDataCollector.eitherLamp(UNAVAILABLE, () -> 1));
-        assertEquals(0, BydDataCollector.eitherLamp(0, () -> 0));
-        assertEquals(0, BydDataCollector.eitherLamp(0, () -> UNAVAILABLE));
         assertEquals(0, BydDataCollector.eitherLamp(UNAVAILABLE, () -> 0));
         assertEquals(UNAVAILABLE, BydDataCollector.eitherLamp(UNAVAILABLE, () -> UNAVAILABLE));
-        String source = read("app/src/main/java/com/overdrive/app/byd/BydDataCollector.java");
-        assertTrue(source.contains("monitor = AdasCanMonitor.create(this::readCruiseLampsNow, new AdasCaptureEgo());"));
+    }
+
+    /** The two instrument getters the cruise check reads, with the BYD SDK's names. */
+    public static final class FakeInstrument {
+        volatile int acc;
+        volatile int cruise;
+        volatile int cruiseReads;
+
+        public int getACCIndicateLightState() {
+            return acc;
+        }
+
+        public int getCruiseCtrlIndicatorState() {
+            cruiseReads++;
+            return cruise;
+        }
+    }
+
+    private static BydDataCollector collectorWith(FakeInstrument instrument) throws Exception {
+        Constructor<BydDataCollector> constructor = BydDataCollector.class.getDeclaredConstructor();
+        constructor.setAccessible(true);
+        BydDataCollector collector = constructor.newInstance();
+        Field device = BydDataCollector.class.getDeclaredField("instrumentDevice");
+        device.setAccessible(true);
+        device.set(collector, instrument);
+        return collector;
     }
 
     private static String read(String relative) throws Exception {

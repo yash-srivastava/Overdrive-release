@@ -7,13 +7,17 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 import java.io.IOException
 import java.util.function.BooleanSupplier
 import java.util.function.IntSupplier
 import java.util.function.LongSupplier
 
 class AdasCanMonitorTest {
+    @get:Rule val temp = TemporaryFolder()
     private val events = ArrayList<String>()
     private val logs = ArrayList<String>()
     private val markers = LinkedHashSet<CanKey>()
@@ -148,13 +152,16 @@ class AdasCanMonitorTest {
         assertTrue(monitor.snapshot().demoted.isEmpty())
         assertEquals(6, lampReads)
 
-        // A lamp seen lit with the report is live: off for over 3 s after that contradicts it.
+        // Lamps seen lit with the report on two checks are proven: off for over 3 s after that contradicts it.
         lamp = 1
-        now = 17_000
-        deliver(frame(0x32d, 0, 200, 0, 0, 0, 0, 0x40))
-        tickAt(17_000)
+        for (t in 17_000L..18_000L step 1_000) {
+            now = t
+            deliver(frame(0x32d, 0, 200, 0, 0, 0, 0, 0x40))
+            tickAt(t)
+        }
+        assertTrue(monitor.cruiseLampsProven())
         lamp = 0
-        for (t in 18_000L..22_000L step 1_000) {
+        for (t in 19_000L..23_000L step 1_000) {
             now = t
             deliver(frame(0x32d, 0, 200, 0, 0, 0, 0, 0x40))
             tickAt(t)
@@ -179,7 +186,8 @@ class AdasCanMonitorTest {
         assertEquals(600, lampReads)
         assertTrue(monitor.snapshot().demoted.isEmpty())
         assertEquals(100f, monitor.snapshot().acc!!.value.setKmh)
-        assertEquals(1, logs.count { it.startsWith("CAN cruise active for over 3 s with no cruise lamp lit") })
+        assertEquals(1, logs.count { it.startsWith("CAN cruise active for over 3 s with cruise lamps that have never lit") })
+        assertFalse(monitor.cruiseLampsProven())
         assertTrue(logs.none { it.startsWith("Distrusting") })
     }
 
@@ -523,6 +531,149 @@ class AdasCanMonitorTest {
         // A listener error can lose frames, and the report never repeats a change.
         client!!.onError()
         assertNull(monitor.snapshot().sign)
+    }
+
+    /** A held 0x2B4 sign beside a periodic 0x32D at 10 Hz, both classified, with frames up to [until]. */
+    private fun heldSignBesidePeriodicCruise(until: Long) {
+        monitor.open(null)
+        monitor.setAccOn(true)
+        monitor.demand("cluster", setOf(AdasCanGroup.SIGN, AdasCanGroup.ACC))
+        deliver(frame(0x2b4, 0, 0x20, 0, 0, 19))
+        for (t in 0L..until step 100) {
+            now = t
+            deliver(frame(0x32d, 0, 200, 0, 0, 0, 0, 0x40))
+            if (t % 1_000 == 0L) tickAt(t)
+        }
+        assertTrue(logs.contains("2b4/0 arrives only on change"))
+        assertTrue(logs.contains("32d/0 arrives every 100 ms"))
+    }
+
+    @Test
+    fun aReportStallDropsAHeldSignThatNoReAddConfirmsAndItsEndAsksAgain() {
+        // Field logs 2026-12-02: every periodic entry went silent at once for 3-7 s, with no listener error.
+        heldSignBesidePeriodicCruise(until = 5_000)
+        val adds = events.count { it == "+2b4/0" }
+        tickAt(7_000)
+        assertEquals(adds, events.count { it == "+2b4/0" })
+        // 3 s of silence: the watchdog re-adds 0x32D, and the sign entry is added again to ask for its frame.
+        tickAt(8_000)
+        assertEquals(1, logs.count { it.startsWith("No frames for") })
+        assertEquals(adds + 1, events.count { it == "+2b4/0" })
+        tickAt(9_000)
+        assertNotNull(monitor.snapshot().sign)
+        // No sign frame since that add: a change may have been lost, so the hold goes.
+        tickAt(10_000)
+        assertNull(monitor.snapshot().sign)
+        assertEquals(1, logs.count { it == "No 2b4/0 frame after a report stall and a re-add: the held sign is dropped" })
+
+        // The stream comes back; its end asks again, and the frame that answers brings the sign back.
+        for (t in 10_500L..11_000L step 100) {
+            now = t
+            deliver(frame(0x32d, 0, 200, 0, 0, 0, 0, 0x40))
+        }
+        tickAt(11_000)
+        assertEquals(1, logs.count { it.startsWith("Frames resumed on 32d/0") })
+        assertEquals(adds + 2, events.count { it == "+2b4/0" })
+        now = 11_300
+        deliver(frame(0x2b4, 0, 0x20, 0, 0, 19))
+        now = 70_000
+        assertEquals(90, monitor.snapshot().sign!!.value)
+    }
+
+    @Test
+    fun aStallBeforeTheSignReportIsClassifiedStillChecksItsHold() {
+        monitor.open(null)
+        monitor.setAccOn(true)
+        monitor.demand("cluster", setOf(AdasCanGroup.SIGN, AdasCanGroup.ACC))
+        for (t in 0L..4_000L step 100) {
+            now = t
+            deliver(frame(0x32d, 0, 200, 0, 0, 0, 0, 0x40))
+            if (t % 1_000 == 0L) tickAt(t)
+        }
+        now = 4_500
+        deliver(frame(0x2b4, 0, 0x20, 0, 0, 19))
+        // Silence since 4 s is a stall at 7 s, while 0x2B4 is still unclassified (and held as on-change).
+        tickAt(7_000)
+        assertEquals(CanReceiveTable.Delivery.UNKNOWN, monitor.delivery(CanKey(0x2B4, 0)))
+        assertEquals(2, events.count { it == "+2b4/0" })
+        tickAt(8_000)
+        tickAt(9_000)
+        assertNull(monitor.snapshot().sign)
+    }
+
+    @Test
+    fun aReAddThatBringsTheSignFrameKeepsTheHoldThroughAStall() {
+        heldSignBesidePeriodicCruise(until = 5_000)
+        tickAt(8_000)
+        // The add is answered at once, as adds were in five of six cases in the field logs.
+        now = 8_400
+        deliver(frame(0x2b4, 0, 0x20, 0, 0, 21))
+        tickAt(10_000)
+        tickAt(11_000)
+        now = 300_000
+        assertEquals(Fresh(100, 8_400L, 291_600L, AdasCanSource.TSR), monitor.snapshot().sign)
+        assertTrue(logs.none { it.contains("the held sign is dropped") })
+    }
+
+    @Test
+    fun aSignReportSilentForAMinuteIsAskedAgainAndOnlyAnAnswerChangesTheHold() {
+        monitor.open(null)
+        monitor.setAccOn(true)
+        monitor.demand("cluster", setOf(AdasCanGroup.SIGN))
+        deliver(frame(0x2b4, 0, 0x20, 0, 0, 19))
+        var adds = events.count { it == "+2b4/0" }
+        for (t in 1_000L..59_000L step 1_000) tickAt(t)
+        assertEquals(adds, events.count { it == "+2b4/0" })
+        tickAt(60_000)
+        assertEquals(++adds, events.count { it == "+2b4/0" })
+        // The add brings the current frame: the hold now runs from it, past the first frame's 10 minutes.
+        now = 60_300
+        deliver(frame(0x2b4, 0, 0x20, 0, 0, 19))
+        for (t in 61_000L..120_000L step 1_000) tickAt(t)
+        assertTrue(logs.last { it.startsWith("Diagnostics:") }.endsWith("; sign adds 1, 1 answered"))
+        tickAt(121_000)
+        assertEquals(++adds, events.count { it == "+2b4/0" })
+        // An unanswered ask never drops the sign; only the cap does, 10 min after the latest frame.
+        for (t in 122_000L..130_000L step 1_000) tickAt(t)
+        now = 600_001
+        assertNotNull(monitor.snapshot().sign)
+        now = 60_300 + AdasCanState.SIGN_HOLD_MS + 1
+        assertNull(monitor.snapshot().sign)
+        // No re-add counted: the asks are routine, and the watchdog's count stays its own.
+        assertTrue(logs.last { it.startsWith("Diagnostics:") }.contains("; re-adds 0;"))
+    }
+
+    @Test
+    fun aListenerErrorIsLoggedOncePerPeriodAndCountedInTheDiagnostics() {
+        monitor.open(null)
+        monitor.setAccOn(true)
+        client!!.onError()
+        client!!.onError()
+        assertEquals(1, logs.count { it.startsWith("Report listener error (1 so far): a fresh listener is attached") })
+        tickAt(60_000)
+        assertTrue(logs.last { it.startsWith("Diagnostics:") }.endsWith("; listener errors 2"))
+        monitor.setAccOn(false)
+        monitor.setAccOn(true)
+        client!!.onError()
+        assertEquals(1, logs.count { it.startsWith("Report listener error (3 so far)") })
+    }
+
+    @Test
+    fun aMonitorChecksCruiseWithTheLampsProofItIsGiven() {
+        val file = File(temp.root, CruiseLampProof.FILE_NAME)
+        file.writeText("build-1\n")
+        val proven = AdasCanMonitor(
+            reports = { _, _, _ -> AutoCloseable {} }, tableFor = { _ -> CanReceiveTable({ true }, Markers(), logs::add) },
+            enabled = BooleanSupplier { true }, accLamp = IntSupplier { 0 }, clock = LongSupplier { now },
+            worker = object : AdasCanMonitor.Worker {
+                override fun post(task: Runnable) = task.run()
+                override fun startTicks(periodMs: Long, task: Runnable) {}
+                override fun stopTicks() {}
+            },
+            log = logs::add, lampProof = CruiseLampProof(file) { "build-1" },
+        )
+        assertTrue(proven.cruiseLampsProven())
+        assertFalse(monitor.cruiseLampsProven())
     }
 
     @Test

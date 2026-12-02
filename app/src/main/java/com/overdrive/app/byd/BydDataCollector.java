@@ -25744,6 +25744,16 @@ public class BydDataCollector {
         return adasCanMonitor;
     }
 
+    /**
+     * Whether this car's cruise lamps have proven themselves: lit with the ADAS report's cruise, kept across ignitions on
+     * the same firmware (CruiseLampProof). Only then does a 0 from the cruise registers say cruise is off. False on
+     * DiLink 5 and before init.
+     */
+    public boolean cruiseLampsProven() {
+        AdasCanMonitor monitor = adasCanMonitor;
+        return monitor != null && monitor.cruiseLampsProven();
+    }
+
     /** The fresh ADAS CAN fields; {@link AdasCanSnapshot#EMPTY} while the reports are off or unavailable. */
     public AdasCanSnapshot adasCanSnapshot() {
         AdasCanMonitor monitor = adasCanMonitor;

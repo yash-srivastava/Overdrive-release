@@ -44,7 +44,13 @@ class CanReceiveTable internal constructor(
         var stalled = false
     }
 
-    /** How an owned ID's frames arrive, decided once per ignition, 3 s after its first frame. */
+    /**
+     * How an owned ID's frames arrive, decided once per ignition, 3 s after its first frame. A periodic report slower
+     * than about 3.3 Hz (frames over 300 ms apart on average), or one that stops within about a second of its first
+     * frame, is taken for on-change until a steady run of 6 s promotes it, and readers hold its readings as on-change
+     * (AdasCanState.snapshot). Neither happens on the cars measured: 0x2B4 sent at most a few frames a minute, and
+     * every periodic report ran at 10 Hz or faster.
+     */
     enum class Delivery { UNKNOWN, PERIODIC, ON_CHANGE }
 
     private class Flow {
@@ -179,8 +185,15 @@ class CanReceiveTable internal constructor(
     /** Sends the add again for an owned entry, for an event that should have brought a frame. */
     @Synchronized
     fun reAdd(key: CanKey): Boolean {
-        val entry = owned[key] ?: return false
+        if (key !in owned) return false
         reAdds++
+        return refresh(key)
+    }
+
+    /** Sends the add again for an owned entry without counting it as a re-add: a routine ask for its current frame. */
+    @Synchronized
+    fun refresh(key: CanKey): Boolean {
+        val entry = owned[key] ?: return false
         val sent = send(key, ADD)
         if (sent) {
             entry.accepted = true
@@ -188,6 +201,10 @@ class CanReceiveTable internal constructor(
         }
         return sent
     }
+
+    /** Whether an owned periodic entry has stopped delivering and not resumed ([watchdog]). */
+    @Synchronized
+    fun stalled(): Boolean = owned.values.any { it.stalled }
 
     /**
      * Re-adds an accepted entry whose frames stopped for over 3x their period (at least 2 s), which happens

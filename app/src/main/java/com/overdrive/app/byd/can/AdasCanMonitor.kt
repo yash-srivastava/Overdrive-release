@@ -12,6 +12,7 @@ import java.util.Locale
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.function.BooleanSupplier
 import java.util.function.IntSupplier
 import java.util.function.LongSupplier
@@ -33,6 +34,7 @@ class AdasCanMonitor internal constructor(
     private val worker: Worker,
     private val log: (String) -> Unit,
     captureFor: ((AdasCanCaptureControl.Host) -> AdasCanCaptureControl)? = null,
+    lampProof: CruiseLampProof = CruiseLampProof.inMemory(),
 ) {
     internal fun interface Reports {
         @Throws(Exception::class)
@@ -54,7 +56,7 @@ class AdasCanMonitor internal constructor(
     private val demands = HashMap<String, Set<AdasCanGroup>>()
 
     private val table = tableFor { context }
-    internal val state = AdasCanState(log)
+    internal val state = AdasCanState(lampProof, log)
     @Volatile private var live = false
     @Volatile private var cleanupPending = false
     @Volatile private var reportsFailed = false
@@ -73,6 +75,19 @@ class AdasCanMonitor internal constructor(
     private var bsdNotOccupiedAtMs = -1L
     private var bsdEpisodeFromMs = -1L
     private var bsdEventReAddAtMs = Long.MIN_VALUE
+    // The sign hold check (checkSignHold), worker thread only: whether a stall was on at the last tick; the open check's
+    // first and latest add, and whether no answer to it drops the held sign; the latest add of any kind; adds and
+    // answered checks for the diagnostics line.
+    private var stallWas = false
+    private var signCheckFromMs = -1L
+    private var signCheckAddMs = -1L
+    private var signCheckDrops = false
+    private var signAddAtMs = Long.MIN_VALUE
+    private var signAdds = 0
+    private var signAnswers = 0
+    // Listener errors since the monitor was made; the first of each period with the reports on is logged.
+    private val listenerErrors = AtomicInteger()
+    private var listenerErrorLogged = false
 
     // The running capture, read once per frame.
     @Volatile private var recorder: CaptureSession? = null
@@ -89,6 +104,7 @@ class AdasCanMonitor internal constructor(
         }
 
         override fun onError() {
+            listenerErrors.incrementAndGet()
             reportsFailed = true
             // Frames may be lost until the listener is back, and a sign report does not repeat its change.
             state.clearSigns()
@@ -172,8 +188,15 @@ class AdasCanMonitor internal constructor(
     private fun snapshotAt(now: Long) = state.snapshot(now, holdsSign(TSR_KEY), holdsSign(LIMIT_KEY))
 
     // Only an entry this monitor owns, so its frames are decoded. One not classified yet holds too: a report that stays
-    // silent for 3 s after its first frame is on-change from the next tick, and a periodic one is fresh until then.
+    // silent for 3 s after its first frame is on-change from the next tick, and a periodic one is fresh until then. A
+    // periodic report the table takes for on-change (CanReceiveTable.Delivery) is held as one; none is on these cars.
     private fun holdsSign(key: CanKey) = table.isOwned(key) && table.delivery(key) != CanReceiveTable.Delivery.PERIODIC
+
+    /**
+     * Whether this car's cruise lamps have proven themselves (CruiseLampProof), in this daemon life or an earlier one on
+     * the same firmware. Until they have, a 0 from them says nothing about cruise.
+     */
+    fun cruiseLampsProven(): Boolean = state.cruiseLampsProven()
 
     /** Fresh and trusted blind-spot levels, or null. */
     fun blindSpotLevels(): BlindSpotLevels? = if (live) state.blindSpotLevels(clock.asLong) else null
@@ -281,6 +304,7 @@ class AdasCanMonitor internal constructor(
         if (attachment != null && !reportsFailed) {
             table.watchdog(now)
             checkBlindSpotEvent(now)
+            checkSignHold(now)
         }
         crossCheckCruise(now)
         if (now - diagnosticsAtMs >= DIAGNOSTICS_MS) {
@@ -307,7 +331,53 @@ class AdasCanMonitor internal constructor(
         log("Blind-spot state occupied with no $BSD_KEY frame for 1.5 s; " + if (sent) "re-added" else "re-add refused")
     }
 
+    /**
+     * Keeps a held on-change sign (AdasCanState.snapshot) true to its report. Both field logs of 2026-12-02 show every
+     * periodic entry silent at once for 3-7 s with no listener error (the Seal at 10:43:26, the DiLink 3 at 18:29:30), and
+     * a sign's change frame lost in such a stall is never sent again; the watchdog re-adds only periodic entries. So when
+     * a stall starts or ends, the owned on-change sign entries are added again, and a sign frame by the first tick 1.5 s
+     * after the latest add confirms the reading; with none since a stall started, the held sign goes. A sign report
+     * silent for a minute is added again too, and that add only ever renews the hold: in those logs an add brought a
+     * 0x2B4 frame within 2 s five times out of six (the sixth, 8 s into an ignition, none for 69 s), and no log shows a
+     * second add of an entry that was still there, so silence after one is no evidence. The diagnostics line counts
+     * the adds and how many brought a frame.
+     */
+    private fun checkSignHold(now: Long) {
+        val stalled = table.stalled()
+        val edge = stalled != stallWas
+        stallWas = stalled
+        // The entries whose readings are held (holdsSign), once they have delivered.
+        val keys = SIGN_KEYS.filter { holdsSign(it) && table.lastFrameMs(it) >= 0 }
+        if (keys.isEmpty()) {
+            signCheckFromMs = -1L
+            return
+        }
+        if (signCheckFromMs >= 0 && now - signCheckAddMs > EVENT_WAIT_MS) {
+            val answered = keys.any { table.lastFrameMs(it) >= signCheckFromMs }
+            if (answered) signAnswers++
+            if (!answered && signCheckDrops) {
+                state.clearSigns()
+                log("No ${keys.joinToString(",")} frame after a report stall and a re-add: the held sign is dropped")
+            }
+            signCheckFromMs = -1L
+        }
+        val quiet = (signAddAtMs == Long.MIN_VALUE || now - signAddAtMs >= SIGN_REFRESH_MS) &&
+            keys.all { now - table.lastFrameMs(it) >= SIGN_REFRESH_MS }
+        if (!edge && !(quiet && signCheckFromMs < 0)) return
+        if (signCheckFromMs < 0) {
+            signCheckFromMs = now
+            signCheckDrops = false
+        }
+        // A stall that starts makes the open check one that drops; its end or a refresh leaves it as it is.
+        if (edge && stalled) signCheckDrops = true
+        signCheckAddMs = now
+        signAddAtMs = now
+        signAdds++
+        for (key in keys) table.refresh(key)
+    }
+
     private fun attach(boundContext: Context?, now: Long): Boolean {
+        val afterError = reportsFailed
         attachment?.let {
             try {
                 it.close()
@@ -323,6 +393,11 @@ class AdasCanMonitor internal constructor(
             reportsFailed = false
             table.restartWatch(now)
             if (attachFailureLogged) log("Report listener attached")
+            // The first error of each period with the reports on; the diagnostics line counts them all.
+            if (afterError && !listenerErrorLogged) {
+                listenerErrorLogged = true
+                log("Report listener error (${listenerErrors.get()} so far): a fresh listener is attached and held signs are dropped")
+            }
             attachFailureLogged = false
             true
         } catch (unavailable: Exception) {
@@ -364,6 +439,10 @@ class AdasCanMonitor internal constructor(
         reportsFailed = false
         attachRetryAtMs = 0L
         bsdEventReAddAtMs = Long.MIN_VALUE
+        stallWas = false
+        signCheckFromMs = -1L
+        signAddAtMs = Long.MIN_VALUE
+        listenerErrorLogged = false
         synchronized(lock) {
             bsdStateWas = Int.MIN_VALUE
             bsdOccupiedAtMs = -1L
@@ -399,10 +478,13 @@ class AdasCanMonitor internal constructor(
             "targets=${snapshot.targets.size}".takeIf { snapshot.targets.isNotEmpty() },
         )
         val unknown = state.drainUnknownClasses()
+        val errors = listenerErrors.get()
         log("Diagnostics: Hz [$rates]; groups ${subscribed.sorted().joinToString(",")}; owned ${table.ownedKeys().size}; " +
             "fresh ${fresh.joinToString(",").ifEmpty { "none" }}; stalls ${table.stalls}; re-adds ${table.reAdds}; " +
             "demoted ${state.demotions().keys.joinToString(",").ifEmpty { "none" }}" +
-            (if (unknown != 0) "; unknown classes 0x${Integer.toHexString(unknown)}" else ""))
+            (if (unknown != 0) "; unknown classes 0x${Integer.toHexString(unknown)}" else "") +
+            (if (signAdds > 0) "; sign adds $signAdds, $signAnswers answered" else "") +
+            (if (errors > 0) "; listener errors $errors" else ""))
     }
 
     companion object {
@@ -415,6 +497,8 @@ class AdasCanMonitor internal constructor(
         private val BSD_KEY = CanKey(0x418, 0)
         private val TSR_KEY = CanKey(0x2B4, 0)
         private val LIMIT_KEY = CanKey(0x237, 0)
+        private val SIGN_KEYS = listOf(LIMIT_KEY, TSR_KEY)
+        private const val SIGN_REFRESH_MS = 60_000L
         private val ALL_KEYS: List<CanKey> = AdasCanGroup.values().flatMap { it.keys }
         /** The demand owner of a raw capture. */
         const val CAPTURE_OWNER = "adas.canCapture"
@@ -422,7 +506,7 @@ class AdasCanMonitor internal constructor(
         /**
          * The daemon's monitor. [accLamp] reads the cluster's cruise lamps: 1 while the ACC or the cruise-control lamp is
          * lit, 0 while neither is, anything else unknown. [ego] feeds a raw capture's speed, gear and steering; the
-         * capture's flag and folder live in the scratch root.
+         * capture's flag and folder, and the lamps' proof (CruiseLampProof), live in the scratch root.
          */
         @JvmStatic
         @JvmOverloads
@@ -450,6 +534,7 @@ class AdasCanMonitor internal constructor(
                         host = host,
                     )
                 },
+                lampProof = CruiseLampProof(File(ScratchRoot.path(CruiseLampProof.FILE_NAME))) { android.os.Build.FINGERPRINT },
             )
         }
 
