@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_security_byd_tools_title">Menu dịch vụ BYD</string>
+    <string name="settings_security_byd_tools_description">Mở các công cụ cấu hình tích hợp của màn hình trung tâm.</string>
+    <string name="settings_security_byd_adb_title">ADB / Tùy chọn nhà phát triển</string>
+    <string name="settings_security_byd_adb_hint">Mở Tùy chọn nhà phát triển và bật gỡ lỗi USB tại đó.</string>
+    <string name="settings_security_byd_adb_unavailable">Cài đặt ADB không khả dụng trên firmware này.</string>
+    <string name="settings_security_country_code_title">Mã quốc gia</string>
+    <string name="settings_security_country_code_warning">Thao tác này mở cài đặt quốc gia/khu vực của BYD. Thay đổi mã quốc gia có thể ảnh hưởng đến các dịch vụ theo khu vực hoặc yêu cầu khởi động lại màn hình trung tâm. Chỉ tiếp tục khi xe đang đỗ.</string>
+    <string name="settings_security_country_code_open">Mở cài đặt</string>
+    <string name="settings_security_country_code_unavailable">Mã quốc gia không khả dụng trên màn hình trung tâm này.</string>
+</resources>
