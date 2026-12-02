@@ -4547,10 +4547,7 @@ object DiLink5ClusterCast {
             ) ?: resolveAuthoritativeProjectionDisplay(manager, preferFull, false)
         }
         if (!canDispatchDiLink5ContainerEnable(preEnableCandidate?.displayId ?: -1)) {
-            if (topology == DiLink5ProjectionTopology.TRINKET_DEBUG_ONLY &&
-                Build.MODEL.orEmpty().startsWith("D50F_LC", ignoreCase = true)) {
-                throw ProjectionFailure("cluster_background_only")
-            }
+            diLink5UnresolvedTargetFailureKey(topology, Build.MODEL)?.let { throw ProjectionFailure(it) }
             throw IllegalStateException(
                 "DI5 projection target was not resolved before container enable"
             )
@@ -5935,6 +5932,17 @@ internal fun classifyDiLink5ProjectionTopology(
     }
     return DiLink5ProjectionTopology.DISCOVERY_REQUIRED
 }
+
+/**
+ * The reason to show when no cast target resolved (#1750). The Seal D50F (`D50F_LC`, trinket) cluster
+ * only exposes `fission_bg_*`, a background display owned by the vendor container service: windows
+ * placed there draw but never reach the physical cluster, so casting apps there is not supported.
+ * Null keeps the generic failure for every other car.
+ */
+internal fun diLink5UnresolvedTargetFailureKey(topology: DiLink5ProjectionTopology, model: String?): String? =
+    if (topology == DiLink5ProjectionTopology.TRINKET_DEBUG_ONLY &&
+        model.orEmpty().startsWith("D50F", ignoreCase = true)
+    ) "cluster_cast_unsupported_d50f" else null
 
 internal fun shouldForceRestartDiLink5Task(
     locationKnown: Boolean,
