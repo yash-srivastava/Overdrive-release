@@ -1137,7 +1137,7 @@
         try {
             var d = new Date(iso);
             if (!isNaN(d.getTime())) {
-                return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+                return d.toLocaleDateString(BYD.i18n.getLang(), { year: 'numeric', month: 'short', day: 'numeric' });
             }
         } catch (e) {}
         return String(iso).split('T')[0];

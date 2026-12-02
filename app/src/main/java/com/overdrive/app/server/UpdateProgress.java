@@ -25,6 +25,19 @@ final class UpdateProgress {
         }
     }
 
+    /** Progress line for an AppUpdater step in the app language; its English text only picks the phase. */
+    static String stepMessage(String phase, String englishMessage) {
+        switch (phase) {
+            case "verifying": return Messages.get("messages.update_verifying");
+            case "stopping_daemons": return Messages.get("messages.update_stopping_daemons");
+            case "installing":
+                return englishMessage != null && englishMessage.contains("installed")
+                        ? Messages.get("messages.update_installing_finishing")
+                        : Messages.get("messages.update_installing");
+            default: return Messages.get("messages.update_downloading_indeterminate");
+        }
+    }
+
     static JSONObject idle() throws Exception {
         JSONObject result = new JSONObject();
         result.put("phase", "idle");

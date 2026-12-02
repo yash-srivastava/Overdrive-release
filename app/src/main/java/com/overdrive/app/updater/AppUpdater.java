@@ -2997,6 +2997,41 @@ public class AppUpdater {
         }
         return error;
     }
+
+    // Check, version-list and alpha-resolve failures stay English for the log; the helpers
+    // below let the app (string resources) and the daemon (Messages) show them in the app language.
+    private static final java.util.regex.Pattern GITHUB_HTTP_ERROR =
+            java.util.regex.Pattern.compile("^GitHub API (?:error: )?HTTP (\\d{3})\\b");
+
+    /** HTTP status of a "GitHub API error: HTTP n" / "GitHub API HTTP n" failure, else -1. */
+    public static int githubHttpStatus(String error) {
+        if (error == null) return -1;
+        java.util.regex.Matcher m = GITHUB_HTTP_ERROR.matcher(error.trim());
+        return m.find() ? Integer.parseInt(m.group(1)) : -1;
+    }
+
+    /** "No APK found in release" (check) or "No APK in release tag" (alpha resolve). */
+    public static boolean isNoApkError(String error) {
+        return error != null && error.trim().startsWith("No APK ");
+    }
+
+    /** OkHttp failure text meaning GitHub could not be reached. */
+    public static boolean isNetworkError(String error) {
+        if (error == null) return false;
+        String lower = error.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("unable to resolve host") || lower.contains("failed to connect")
+                || lower.contains("timeout") || lower.contains("timed out")
+                || lower.contains("network is unreachable") || lower.contains("connection");
+    }
+
+    /** Daemon-side wording of a check failure; unrecognised details pass through unchanged. */
+    public static String userFacingCheckError(String error) {
+        int status = githubHttpStatus(error);
+        if (status > 0) return Messages.get("errors.update_github_http", String.valueOf(status));
+        if (isNoApkError(error)) return Messages.get("errors.update_no_apk");
+        if (isNetworkError(error)) return Messages.get("errors.update_github_unreachable");
+        return error;
+    }
     private void postProgress(InstallCallback cb, String msg) {
         runCallback(() -> cb.onProgress(msg));
     }

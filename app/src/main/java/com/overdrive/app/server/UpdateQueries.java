@@ -83,7 +83,7 @@ final class UpdateQueries {
         JSONObject result = new JSONObject();
         try {
             if (check) result.put("available", false);
-            result.put("error", error != null ? error : "unknown");
+            result.put("error", error != null ? AppUpdater.userFacingCheckError(error) : "unknown");
             result.put("currentVersion", AppUpdater.getDisplayVersionFromFile());
         } catch (Exception ignored) {}
         return result;
