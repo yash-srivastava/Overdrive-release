@@ -90,7 +90,7 @@ class LogManager private constructor(@Volatile private var config: LogConfig) {
                 writer.println(logLine)
                 writer.flush()
                 
-                val currentSize = fileSizes.getOrDefault(tag, 0L) + logLine.length + 1
+                val currentSize = fileSizes.getOrDefault(tag, 0L) + utf8LogLineSize(logLine)
                 fileSizes[tag] = currentSize
 
                 // Long arithmetic: maxFileSizeMB is Int, so `maxFileSizeMB *
@@ -200,3 +200,9 @@ class LogManager private constructor(@Volatile private var config: LogConfig) {
         }
     }
 }
+
+private val logLineSeparatorBytes = System.lineSeparator().toByteArray(Charsets.UTF_8).size
+
+/** Byte count of a line written by the UTF-8 PrintWriter, including println's separator. */
+internal fun utf8LogLineSize(line: String): Long =
+    line.toByteArray(Charsets.UTF_8).size.toLong() + logLineSeparatorBytes
