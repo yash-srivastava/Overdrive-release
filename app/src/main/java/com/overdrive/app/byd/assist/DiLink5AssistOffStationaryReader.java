@@ -25,6 +25,9 @@ import java.lang.reflect.Method;
  * collector snapshot:
  * <ul>
  *   <li>A finite moving speed ({@code > STATIONARY_MAX_KMH}) from either source always wins.</li>
+ *   <li>A known live gear other than {@code P} ({@code R/N/D/M/S}) vetoes any stationary snapshot
+ *       or adapter speed ({@code <= STATIONARY_MAX_KMH}), returning {@code NaN} speed with that
+ *       live gear so {@link DiLink5AssistOffPlan#motion} yields {@code NO_EVIDENCE}.</li>
  *   <li>An adapter speed at or below {@code STATIONARY_MAX_KMH} is only trusted as a known
  *       stationary speed when corroborated by a live {@code getGear() == P (1)}, so an unhydrated
  *       {@code CarPropertyService} default of {@code 0.0f} (or a firmware whose
@@ -59,22 +62,39 @@ public final class DiLink5AssistOffStationaryReader {
         }
     }
 
+    interface AdapterLookup {
+        Object acquire(Context context, String tsAdapterGetter, String carAdapterKey);
+    }
+
     /**
      * Resolves stationary evidence from the collector snapshot plus a live DiLink 5
      * {@code CarAdapterService} check. If the snapshot already proves the vehicle is moving,
      * returns immediately without making Binder calls.
      */
     public static Reading resolve(Context context, double snapshotSpeedKmh, int snapshotGearMode) {
+        return resolve(
+                context,
+                snapshotSpeedKmh,
+                snapshotGearMode,
+                (ctx, tsGetter, key) -> BydDeviceHelper.acquireDiLink5CarAdapter(
+                        ctx, null, tsGetter, key));
+    }
+
+    static Reading resolve(
+            Context context,
+            double snapshotSpeedKmh,
+            int snapshotGearMode,
+            AdapterLookup adapterLookup) {
         double snapSpeed = sanitizeSpeed(snapshotSpeedKmh);
         int snapGear = sanitizeGear(snapshotGearMode);
         if (Double.isFinite(snapSpeed) && snapSpeed > DiLink5AssistOffPlan.STATIONARY_MAX_KMH) {
             return new Reading(snapSpeed, snapGear);
         }
-        if (context == null) {
+        if (context == null || adapterLookup == null) {
             return new Reading(snapSpeed, snapGear);
         }
-        int adapterGear = readLiveAdapterGear(context);
-        double adapterSpeed = readLiveAdapterSpeedKmh(context);
+        int adapterGear = readLiveAdapterGear(context, adapterLookup);
+        double adapterSpeed = readLiveAdapterSpeedKmh(context, adapterLookup);
         return combine(snapSpeed, snapGear, adapterSpeed, adapterGear);
     }
 
@@ -110,19 +130,26 @@ public final class DiLink5AssistOffStationaryReader {
             return new Reading(movingSpeed, resolvedGear);
         }
 
-        // 2. Keep a finite stationary collector snapshot speed when available.
+        // 2. A known live gear other than P vetoes any stationary snapshot or adapter speed so a
+        // stale 0.0 km/h snapshot (or 0.0f adapter speed in R/N/D/M/S) yields NO_EVIDENCE.
+        if (liveGear != BydVehicleData.UNAVAILABLE
+                && liveGear != DiLink5AssistOffPlan.GEAR_PARK) {
+            return new Reading(Double.NaN, liveGear);
+        }
+
+        // 3. Keep a finite stationary collector snapshot speed when no live non-P gear vetoes it.
         if (Double.isFinite(snapSpeed)) {
             return new Reading(snapSpeed, resolvedGear);
         }
 
-        // 3. Only promote an adapter stationary speed (<= STATIONARY_MAX_KMH) when corroborated by
-        // live gear == P. An unhydrated 0.0f default (gear unknown) or a 0.0f reading in D/R/N
-        // never authorizes a write on its own.
+        // 4. Only promote an adapter stationary speed (<= STATIONARY_MAX_KMH) when corroborated by
+        // live gear == P. An unhydrated 0.0f default (gear unknown) never authorizes a write on
+        // its own.
         if (Double.isFinite(liveSpeed) && liveGear == DiLink5AssistOffPlan.GEAR_PARK) {
             return new Reading(liveSpeed, liveGear);
         }
 
-        // 4. Otherwise speed remains unknown (NaN) and gear decides (P -> STATIONARY, else
+        // 5. Otherwise speed remains unknown (NaN) and gear decides (P -> STATIONARY, else
         // NO_EVIDENCE).
         return new Reading(Double.NaN, resolvedGear);
     }
@@ -149,20 +176,28 @@ public final class DiLink5AssistOffStationaryReader {
         return sanitizeSpeed(((Number) raw).doubleValue());
     }
 
-    private static int readLiveAdapterGear(Context context) {
-        Object adapter = BydDeviceHelper.acquireDiLink5CarAdapter(
-                context, null, CABIN_TS_GETTER, CABIN_ADAPTER_KEY);
-        if (adapter == null) return BydVehicleData.UNAVAILABLE;
-        Object raw = invokeDirectOrVerifiedWrapper(adapter, "getGear");
-        return parseGearResult(raw);
+    private static int readLiveAdapterGear(Context context, AdapterLookup adapterLookup) {
+        try {
+            Object adapter = adapterLookup.acquire(context, CABIN_TS_GETTER, CABIN_ADAPTER_KEY);
+            if (adapter == null) return BydVehicleData.UNAVAILABLE;
+            Object raw = invokeDirectOrVerifiedWrapper(adapter, "getGear");
+            return parseGearResult(raw);
+        } catch (Throwable failure) {
+            logger.debug("DI5 assist-off live gear lookup failed: " + failure.getMessage());
+            return BydVehicleData.UNAVAILABLE;
+        }
     }
 
-    private static double readLiveAdapterSpeedKmh(Context context) {
-        Object adapter = BydDeviceHelper.acquireDiLink5CarAdapter(
-                context, null, SENSOR_TS_GETTER, SENSOR_ADAPTER_KEY);
-        if (adapter == null) return Double.NaN;
-        Object raw = invokeDirectOrVerifiedWrapper(adapter, "getCurrentSpeed");
-        return parseSpeedResult(raw);
+    private static double readLiveAdapterSpeedKmh(Context context, AdapterLookup adapterLookup) {
+        try {
+            Object adapter = adapterLookup.acquire(context, SENSOR_TS_GETTER, SENSOR_ADAPTER_KEY);
+            if (adapter == null) return Double.NaN;
+            Object raw = invokeDirectOrVerifiedWrapper(adapter, "getCurrentSpeed");
+            return parseSpeedResult(raw);
+        } catch (Throwable failure) {
+            logger.debug("DI5 assist-off live speed lookup failed: " + failure.getMessage());
+            return Double.NaN;
+        }
     }
 
     /**
