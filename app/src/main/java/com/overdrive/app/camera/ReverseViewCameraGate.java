@@ -109,11 +109,50 @@ public final class ReverseViewCameraGate {
                     log.info("Reverse-view hold over after " + hold.heldMs(now)
                             + "ms; opening the camera");
                 }
-                return true;
+                return awaitFactoryViewClosed(stillRequired, log);
             }
             if (!logged && log != null) {
                 log.info("Car is in R: holding our camera open (up to " + MAX_HOLD_MS
                         + "ms) so the car's reverse view opens first");
+                logged = true;
+            }
+            if (stillRequired != null && !stillRequired.get()) return false;
+            try {
+                Thread.sleep(POLL_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+    }
+
+    /**
+     * #1001 follow-up: the car's factory camera view also opens on P->D (no R involved), and our
+     * cold open about 4 s later raced it. Wait while it is on top, up to
+     * {@link CarViewStreamHold#FACTORY_VIEW_OPEN_DEFER_MS}; unknown never waits.
+     *
+     * @return false when {@code stillRequired} went false or the thread was interrupted
+     */
+    static boolean awaitFactoryViewClosed(StillRequired stillRequired, Logger log) {
+        long start = android.os.SystemClock.elapsedRealtime();
+        boolean logged = false;
+        while (true) {
+            long waited = android.os.SystemClock.elapsedRealtime() - start;
+            Boolean top = FactoryCameraView.isTop();
+            if (!CarViewStreamHold.deferOpenForFactoryView(true, top, waited)) {
+                if (logged && log != null) {
+                    log.info(Boolean.TRUE.equals(top)
+                            ? "Factory camera view still open after " + waited
+                                    + "ms; opening our camera anyway"
+                            : "Factory camera view closed after " + waited
+                                    + "ms; opening our camera");
+                }
+                return true;
+            }
+            if (!logged && log != null) {
+                log.info("Factory camera view (" + FactoryCameraView.PACKAGE
+                        + ") is on top: deferring our camera open (up to "
+                        + CarViewStreamHold.FACTORY_VIEW_OPEN_DEFER_MS + "ms)");
                 logged = true;
             }
             if (stillRequired != null && !stillRequired.get()) return false;

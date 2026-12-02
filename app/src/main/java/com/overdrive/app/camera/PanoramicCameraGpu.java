@@ -9983,6 +9983,7 @@ public class PanoramicCameraGpu {
     // the watchdog. 0 = no event pending.
     private final CarViewStreamState carViewStream = new CarViewStreamState();
     private boolean carViewHoldLogged;
+    private boolean carViewFactoryHoldLogged;
     private long carViewErrorHoldLoggedOpenSeq = -1L;
 
     private void noteCarViewTookStream() {
@@ -10015,24 +10016,53 @@ public class PanoramicCameraGpu {
         if (seen == 0L) return CAR_VIEW_NONE;
         long eventMs = CarViewStreamState.eventMs(seen);
         boolean resumed = CarViewStreamState.resumed(seen);
-        if (CarViewStreamHold.shouldHold(byd100fRecovery, eventMs, resumed,
-                ReverseViewCameraGate.freshGear(), now)) {
+        // #1001 follow-up: past the timed hold, keep holding while the car's factory camera view
+        // (com.byd.avc) is still on top; one cached task query per watchdog tick.
+        int decision = CarViewStreamHold.holdDecision(byd100fRecovery, eventMs, resumed,
+                ReverseViewCameraGate.freshGear(), now, FactoryCameraView::isTop);
+        if (CarViewStreamHold.holds(decision)) {
             if (!carViewHoldLogged) {
                 carViewHoldLogged = true;
                 logger.info("Car camera view took the stream (event "
                     + CarViewStreamHold.EVENT_CAR_VIEW_TOOK_STREAM + "): holding restart "
                     + (now - eventMs) + "ms after the event so the car's view is not interrupted");
             }
+            if (decision == CarViewStreamHold.HOLD_FACTORY_VIEW && !carViewFactoryHoldLogged) {
+                carViewFactoryHoldLogged = true;
+                logger.info("Car camera view hold extended: the factory camera view ("
+                    + FactoryCameraView.PACKAGE + ") is still on top " + (now - eventMs)
+                    + "ms after the event (cap " + CarViewStreamHold.FACTORY_VIEW_CAP_MS + "ms)");
+            }
             return CAR_VIEW_HOLD;
         }
         // Only the event decided on here; a newer event published meanwhile stays pending.
         carViewStream.clear(seen);
+        if (decision == CarViewStreamHold.CAPPED) {
+            logger.warn("Car camera view hold capped at " + (now - eventMs)
+                + "ms with the factory camera view still on top; restarting our camera");
+        } else if (carViewFactoryHoldLogged) {
+            logger.info("Factory camera view closed " + (now - eventMs)
+                + "ms after the event; releasing the car-view hold");
+        }
+        carViewFactoryHoldLogged = false;
         if (carViewHoldLogged) {
             carViewHoldLogged = false;
             logger.info("Car camera view hold over after " + (now - eventMs)
                 + "ms (framesResumed=" + resumed + ")");
         }
         return resumed ? CAR_VIEW_NONE : CAR_VIEW_LAPSED;
+    }
+
+    /**
+     * BYD100F (#1001): true while a car-view hold may still be keeping our camera off (an event is
+     * pending without frames, inside the absolute cap). Recording's wedge recovery defers on it.
+     */
+    public boolean isCarViewHoldActive() {
+        if (!byd100fRecovery) return false;
+        long seen = carViewStream.read();
+        if (seen == 0L || CarViewStreamState.resumed(seen)) return false;
+        long age = android.os.SystemClock.elapsedRealtime() - CarViewStreamState.eventMs(seen);
+        return age >= 0L && age < CarViewStreamHold.FACTORY_VIEW_CAP_MS;
     }
 
     private boolean holdStallRestartForReverseView() {
@@ -10146,7 +10176,8 @@ public class PanoramicCameraGpu {
             return;
         }
         if (CarViewStreamHold.errorRestartHeld(byd100fRecovery, carViewStream.read(),
-                ReverseViewCameraGate.freshGear(), android.os.SystemClock.elapsedRealtime())) {
+                ReverseViewCameraGate.freshGear(), android.os.SystemClock.elapsedRealtime(),
+                FactoryCameraView::isTop)) {
             // The car's own view has the stream: no reopen from here. The frame-stall watchdog
             // owns recovery and restarts once the car-view hold is over.
             if (carViewErrorHoldLoggedOpenSeq != openSeq) {
