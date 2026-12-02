@@ -1092,7 +1092,7 @@ public class DiLink5RuntimeContractTest {
                 "if (USE_DILINK5_QCARCAM_PATH) {",
                 ".setOutputFps(fps);",
                 "} else if (cam != null) {",
-                "AvmCameraHelper.setCameraFps(cam, fps);");
+                "AvmCameraHelper.setCameraFps(cam, halFpsFor(fps));");
     }
 
     @Test

@@ -84,6 +84,15 @@ public class PanoramicCameraGpu {
     private final boolean PACE_LEGACY_RECORDER =
         !USE_DILINK5_QCARCAM_PATH && !USE_CAMERA2_AVM_PATH && !USE_OEM_SURFACE_TEXTURE_PATH;
     private final RecorderFramePacer recorderPacer = new RecorderFramePacer();
+    // DiLink 3 reader: the HAL stays at its native rate and frames are picked by
+    // capture time (BYD's own limiter spaces them unevenly). Kill switch:
+    // camera.evenCadence=false.
+    private final boolean EVEN_CADENCE = PACE_LEGACY_RECORDER && !USE_SURFACE_TEXTURE_CONSUMER
+        && com.overdrive.app.surveillance.RecordingEngine.defaultIsCpu()
+        && resolveEvenCadenceFromConfig();
+    private final CaptureCadenceGate cadenceGate = new CaptureCadenceGate();  // GL thread
+    private final FrameCadenceStats cadenceStats = new FrameCadenceStats();   // GL thread
+    private final FrameCadenceStats halCadenceStats = new FrameCadenceStats(); // GL thread
     // DiLink 4-only compatibility path: leave the OEM panorama output untouched
     // and consume preview port 0 exactly as supplied by the HAL.
     private final boolean USE_PASSIVE_APA_MODE =
@@ -190,6 +199,21 @@ public class PanoramicCameraGpu {
         } catch (Throwable t) {
             return com.overdrive.app.surveillance.RecordingEngine.WHY_CAMERA_MODE;
         }
+    }
+
+    private static boolean resolveEvenCadenceFromConfig() {
+        try {
+            org.json.JSONObject cam = com.overdrive.app.config.UnifiedConfigManager
+                .loadConfig().optJSONObject("camera");
+            return cam == null || cam.optBoolean("evenCadence", true);
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /** Rate to ask the HAL for: its native rate when {@link CaptureCadenceGate} paces instead. */
+    private int halFpsFor(int fps) {
+        return EVEN_CADENCE && CaptureCadenceGate.handles(fps) ? CaptureCadenceGate.NATIVE_FPS : fps;
     }
 
     private static int resolveCameraLayoutModeFromConfig() {
@@ -5972,7 +5996,7 @@ public class PanoramicCameraGpu {
         // HAL rejects setCameraFps once a consumer is bound — even before
         // startPreview. Order matches both oem's AVMCameraRecorder and the
         // legacy ImageReader path: open → setCameraFps → attach → start.
-        AvmCameraHelper.setCameraFps(cameraObj, targetFps);
+        AvmCameraHelper.setCameraFps(cameraObj, halFpsFor(targetFps));
 
         // oem-parity: register the AVMCamera IEventCallback BEFORE the
         // consumer attach so the 1003 first-frame event and any pre-frame
@@ -6197,9 +6221,14 @@ public class PanoramicCameraGpu {
                 }
                 emittedDimsLogged = true;
             }
+            final long frameNs = nextFrameTimestampNs(image, pickupNs);
+            if (captureClockEligible) halCadenceStats.add(frameNs);
+            if (EVEN_CADENCE && captureClockEligible && !cadenceGate.admit(frameNs, targetFps)) {
+                return false;  // not due: straight back to the HAL (closed below)
+            }
             if (gpuBindOptional && !gpuSkipBroken && !gpuFrameWanted() && keepFrameUnbound(image)) {
                 frameGpuBound = false;
-                currentFrameTimestampNs = nextFrameTimestampNs(image, pickupNs);
+                currentFrameTimestampNs = frameNs;
                 transferredOwnership = true;
                 return true;
             }
@@ -6247,7 +6276,7 @@ public class PanoramicCameraGpu {
             // Resolve the per-frame PTS: the camera's capture stamp on the DiLink 3
             // CPU reader, else System.nanoTime() (the PRIVATE-reader HAL stamp is
             // stuck / different-epoch) — see nextFrameTimestampNs().
-            currentFrameTimestampNs = nextFrameTimestampNs(image, pickupNs);
+            currentFrameTimestampNs = frameNs;
             transferredOwnership = true;
             // Bump the per-bind seq counter so the AI-lane GL thread can
             // detect a fresh frame is ready. Bumped AFTER the bind succeeds
@@ -7541,6 +7570,7 @@ public class PanoramicCameraGpu {
             }
             long stageAfterAcquireNs = System.nanoTime();
             frameCounter++;
+            if (captureClockEligible) cadenceStats.add(currentFrameTimestampNs);
             if (byd100fRecovery) Byd100fCameraRecovery.PROCESS_BUDGET.onGenuineFrame();
             if (carViewStream.pendingWithoutFrames()) noteFrameAfterCarView();
             lastFrameTime = System.currentTimeMillis();
@@ -8224,6 +8254,21 @@ public class PanoramicCameraGpu {
                     if (paced[0] < paced[1]) {
                         logger.info("Recorder pacing: drew " + paced[0] + " of " + paced[1]
                             + " camera frames (target=" + targetFps + ")");
+                    }
+                }
+                String cadence = cadenceStats.drainSummary();
+                String halCadence = halCadenceStats.drainSummary();
+                if (cadence != null) {
+                    logger.info("Frame cadence (target=" + targetFps + ", HAL=" + halFpsFor(targetFps)
+                        + ", even=" + EVEN_CADENCE + "): used " + cadence
+                        + (halCadence != null ? " | delivered " + halCadence : ""));
+                }
+                if (EVEN_CADENCE) {
+                    long[] cad = cadenceGate.drainCounts();
+                    if (cad[1] > 0) {
+                        logger.info("Even cadence: used " + cad[0] + ", returned " + cad[1]
+                            + " camera frames (target=" + targetFps + ", HAL="
+                            + halFpsFor(targetFps) + ")");
                     }
                 }
 
@@ -11693,7 +11738,7 @@ public class PanoramicCameraGpu {
                 .setOutputFps(fps);
         } else if (cam != null) {
             try {
-                AvmCameraHelper.setCameraFps(cam, fps);
+                AvmCameraHelper.setCameraFps(cam, halFpsFor(fps));
             } catch (Throwable t) {
                 logger.warn("Live setCameraFps failed: " + t.getMessage());
             }
