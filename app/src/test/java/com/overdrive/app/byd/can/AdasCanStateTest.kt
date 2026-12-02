@@ -152,6 +152,71 @@ class AdasCanStateTest {
     }
 
     @Test
+    fun aCruiseLampThatNeverLightsNeverDemotesCanCruise() {
+        // Field log 2026-12-02 (DiLink 3): CAN reported cruise while every cruise register stayed 0 for the whole drive.
+        var t = 0L
+        while (t <= 60_000L) {
+            state.accept(frame(0x32d, 0, Bits().put(44, 4, 4).put(0, 9, 200)), t)
+            state.noteAccLamp(true, 0, t)
+            t += 1_000L
+        }
+        assertTrue(state.demotions().isEmpty())
+        assertEquals(100f, state.snapshot(60_000).acc!!.value.setKmh)
+        assertEquals(1, logs.count { it.startsWith("CAN cruise active for over 3 s with no cruise lamp lit") })
+        assertTrue(logs.none { it.startsWith("Distrusting") })
+
+        // Once a lamp lights with CAN cruise it is live, and lamps that stay off then contradict the report.
+        state.noteAccLamp(true, 1, 61_000)
+        assertEquals(1, logs.count { it.startsWith("Cruise lamp lit with CAN cruise") })
+        for (at in longArrayOf(62_000, 63_000, 64_000, 65_000)) state.noteAccLamp(true, 0, at)
+        assertTrue(state.demotions().isEmpty())
+        state.noteAccLamp(true, 0, 66_000)
+        assertEquals(setOf(AdasCanGroup.ACC), state.demotions().keys)
+
+        // The proof belongs to the ignition cycle; clearing the readings keeps it, a new cycle does not.
+        state.endIgnitionCycle()
+        for (at in longArrayOf(70_000, 71_000, 72_000, 73_000, 74_000, 75_000)) state.noteAccLamp(true, 0, at)
+        assertTrue(state.demotions().isEmpty())
+        state.noteAccLamp(true, 1, 76_000)
+        state.clearReadings()
+        for (at in longArrayOf(77_000, 78_000, 79_000, 80_000, 81_000)) state.noteAccLamp(true, 0, at)
+        assertEquals(setOf(AdasCanGroup.ACC), state.demotions().keys)
+    }
+
+    @Test
+    fun anOnChangeSignIsHeldUntilItsNextFrameForAtMostTenMinutes() {
+        state.accept(frame(0x2b4, 0, Bits().put(24, 8, 17).put(5, 3, 1)), 1_000)
+        for (later in longArrayOf(10_000, 60_000, 5 * 60_000)) {
+            assertEquals("$later ms", Fresh(80, 1_000, later, AdasCanSource.TSR), state.snapshot(1_000 + later, tsrOnChange = true).sign)
+            assertEquals(1, state.snapshot(1_000 + later, tsrOnChange = true).signState!!.value)
+        }
+        assertNotNull(state.snapshot(1_000 + AdasCanState.SIGN_HOLD_MS, tsrOnChange = true).sign)
+        assertNull(state.snapshot(1_001 + AdasCanState.SIGN_HOLD_MS, tsrOnChange = true).sign)
+        assertNull(state.snapshot(1_001 + AdasCanState.SIGN_HOLD_MS, tsrOnChange = true).signState)
+        // A periodic report's reading still expires with its frames.
+        assertNotNull(state.snapshot(4_000).sign)
+        assertNull(state.snapshot(4_001).sign)
+        assertNull(state.snapshot(4_001).signState)
+
+        // The next frame replaces the reading: a withdrawn sign stays withdrawn, its state held as the sign was.
+        state.accept(frame(0x2b4, 0, Bits().put(24, 8, 17).put(5, 3, 0)), 100_000)
+        assertNull(state.snapshot(400_000, tsrOnChange = true).sign)
+        assertEquals(Fresh(0, 100_000, 300_000, AdasCanSource.TSR), state.snapshot(400_000, tsrOnChange = true).signState)
+        // The limit report holds on its own delivery.
+        state.accept(frame(0x237, 0, Bits().put(38, 5, 13)), 100_000)
+        assertNull(state.snapshot(400_000, tsrOnChange = true).sign)
+        assertEquals(Fresh(60, 100_000, 300_000, AdasCanSource.LIMIT), state.snapshot(400_000, limitOnChange = true).sign)
+
+        state.clearSigns()
+        assertNull(state.snapshot(100_001, tsrOnChange = true, limitOnChange = true).sign)
+        assertNull(state.snapshot(100_001, tsrOnChange = true).signState)
+        state.accept(frame(0x2b4, 0, Bits().put(24, 8, 17).put(5, 3, 1)), 200_000)
+        state.demote(AdasCanGroup.SIGN, "test")
+        assertNull(state.snapshot(200_100, tsrOnChange = true).sign)
+        assertNull(state.snapshot(200_100, tsrOnChange = true).signState)
+    }
+
+    @Test
     fun aWarningAgainstAnIdleBlindSpotStateDemotesCanBlindSpot() {
         state.accept(frame(0x418, 0, Bits().put(8, 2, 1)), 0)
         var t = 0L

@@ -148,8 +148,13 @@ class AdasCanMonitorTest {
         assertTrue(monitor.snapshot().demoted.isEmpty())
         assertEquals(6, lampReads)
 
+        // A lamp seen lit with the report is live: off for over 3 s after that contradicts it.
+        lamp = 1
+        now = 17_000
+        deliver(frame(0x32d, 0, 200, 0, 0, 0, 0, 0x40))
+        tickAt(17_000)
         lamp = 0
-        for (t in 17_000L..21_000L step 1_000) {
+        for (t in 18_000L..22_000L step 1_000) {
             now = t
             deliver(frame(0x32d, 0, 200, 0, 0, 0, 0, 0x40))
             tickAt(t)
@@ -157,6 +162,25 @@ class AdasCanMonitorTest {
         assertNull(monitor.snapshot().acc)
         assertEquals(setOf(AdasCanGroup.ACC), monitor.snapshot().demoted)
         assertEquals(1, logs.count { it.startsWith("Distrusting CAN ACC") })
+    }
+
+    @Test
+    fun cruiseLampsThatNeverLightLeaveCanCruiseTrustedForTheDrive() {
+        // Field log 2026-12-02 (DiLink 3): the cruise registers read 0 all drive while CAN reported cruise.
+        monitor.open(null)
+        monitor.setAccOn(true)
+        monitor.demand("cluster", setOf(AdasCanGroup.ACC))
+        lamp = 0
+        for (t in 1_000L..600_000L step 1_000) {
+            now = t
+            deliver(frame(0x32d, 0, 200, 0, 0, 0, 0, 0x40))
+            tickAt(t)
+        }
+        assertEquals(600, lampReads)
+        assertTrue(monitor.snapshot().demoted.isEmpty())
+        assertEquals(100f, monitor.snapshot().acc!!.value.setKmh)
+        assertEquals(1, logs.count { it.startsWith("CAN cruise active for over 3 s with no cruise lamp lit") })
+        assertTrue(logs.none { it.startsWith("Distrusting") })
     }
 
     @Test
@@ -428,6 +452,77 @@ class AdasCanMonitorTest {
         monitor.demand("cluster", setOf(AdasCanGroup.SIGN))
         deliver(frame(0x2b4, 0, 0x20, 0, 0, 19))
         assertEquals(90, monitor.snapshot().sign!!.value)
+    }
+
+    @Test
+    fun anOnChangeSignStaysTheReadingUntilItsNextFrame() {
+        // Field log 2026-12-02: 0x2B4 arrived only on change, so a 3 s window showed each sign for 3 s.
+        monitor.open(null)
+        monitor.setAccOn(true)
+        monitor.demand("cluster", setOf(AdasCanGroup.SIGN))
+        now = 1_000
+        deliver(frame(0x2b4, 0, 0x20, 0, 0, 19))
+        // Not classified yet: still the reading after 3 s, so the first sign of a drive never blinks off.
+        now = 4_500
+        assertEquals(90, monitor.snapshot().sign!!.value)
+        tickAt(5_000)
+        assertTrue(logs.contains("2b4/0 arrives only on change"))
+        for (later in longArrayOf(10_000L, 60_000L, 300_000L)) {
+            now = 1_000 + later
+            assertEquals("$later ms", Fresh(90, 1_000L, later, AdasCanSource.TSR), monitor.snapshot().sign)
+        }
+        now = 1_000 + AdasCanState.SIGN_HOLD_MS
+        assertNotNull(monitor.snapshot().sign)
+        now++
+        assertNull(monitor.snapshot().sign)
+
+        // The next frame replaces it, and the ignition going off clears it.
+        now = 700_000
+        deliver(frame(0x2b4, 0, 0x20, 0, 0, 21))
+        now = 760_000
+        assertEquals(100, monitor.snapshot().sign!!.value)
+        monitor.setAccOn(false)
+        monitor.setAccOn(true)
+        assertNull(monitor.snapshot().sign)
+    }
+
+    @Test
+    fun aPeriodicSignReportThatStopsStillExpires() {
+        monitor.open(null)
+        monitor.setAccOn(true)
+        monitor.demand("cluster", setOf(AdasCanGroup.SIGN))
+        for (t in 0L..4_000L step 100) {
+            now = t
+            deliver(frame(0x2b4, 0, 0x20, 0, 0, 19))
+        }
+        assertTrue(logs.contains("2b4/0 arrives every 100 ms"))
+        now = 7_000
+        assertEquals(90, monitor.snapshot().sign!!.value)
+        now = 7_001
+        assertNull(monitor.snapshot().sign)
+        assertNull(monitor.snapshot().signState)
+    }
+
+    @Test
+    fun aHeldSignGoesWhenItsReportMayHaveMissedAChange() {
+        monitor.open(null)
+        monitor.setAccOn(true)
+        monitor.demand("cluster", setOf(AdasCanGroup.SIGN))
+        deliver(frame(0x2b4, 0, 0x20, 0, 0, 19))
+        tickAt(3_000)
+        now = 60_000
+        assertNotNull(monitor.snapshot().sign)
+        // Released, then demanded again: the changes in between were never seen.
+        monitor.release("cluster")
+        assertNull(monitor.snapshot().sign)
+        monitor.demand("cluster", setOf(AdasCanGroup.SIGN))
+        assertNull(monitor.snapshot().sign)
+        deliver(frame(0x2b4, 0, 0x20, 0, 0, 19))
+        now = 120_000
+        assertNotNull(monitor.snapshot().sign)
+        // A listener error can lose frames, and the report never repeats a change.
+        client!!.onError()
+        assertNull(monitor.snapshot().sign)
     }
 
     @Test

@@ -21,7 +21,7 @@ import java.util.function.LongSupplier
  * The blind-spot report is on whenever active; other groups follow [demand]. `adas.canReports = false` or
  * `setprop debug.od.adascan 0` keeps it off: no table entry, listener or thread. All table and listener work
  * runs on one worker thread, never on the caller's. While on, a 1 s tick re-adds stalled entries, checks the
- * cruise report against the ACC lamp and logs a diagnostics line every 60 s. A raw capture
+ * cruise report against the cruise lamps and logs a diagnostics line every 60 s. A raw capture
  * ([AdasCanCaptureControl]) costs the frame path one volatile read while it is off.
  */
 class AdasCanMonitor internal constructor(
@@ -90,6 +90,8 @@ class AdasCanMonitor internal constructor(
 
         override fun onError() {
             reportsFailed = true
+            // Frames may be lost until the listener is back, and a sign report does not repeat its change.
+            state.clearSigns()
             post()
         }
     }
@@ -161,8 +163,17 @@ class AdasCanMonitor internal constructor(
         if (wake) post()
     }
 
-    /** The fresh fields, or [AdasCanSnapshot.EMPTY] while the reports are off. */
-    fun snapshot(): AdasCanSnapshot = if (live) state.snapshot(clock.asLong) else AdasCanSnapshot.EMPTY
+    /**
+     * The fresh fields, or [AdasCanSnapshot.EMPTY] while the reports are off. A sign report that arrives only on change
+     * keeps its last frame as its reading until the next one (AdasCanState.snapshot).
+     */
+    fun snapshot(): AdasCanSnapshot = if (live) snapshotAt(clock.asLong) else AdasCanSnapshot.EMPTY
+
+    private fun snapshotAt(now: Long) = state.snapshot(now, holdsSign(TSR_KEY), holdsSign(LIMIT_KEY))
+
+    // Only an entry this monitor owns, so its frames are decoded. One not classified yet holds too: a report that stays
+    // silent for 3 s after its first frame is on-change from the next tick, and a periodic one is fresh until then.
+    private fun holdsSign(key: CanKey) = table.isOwned(key) && table.delivery(key) != CanReceiveTable.Delivery.PERIODIC
 
     /** Fresh and trusted blind-spot levels, or null. */
     fun blindSpotLevels(): BlindSpotLevels? = if (live) state.blindSpotLevels(clock.asLong) else null
@@ -243,6 +254,9 @@ class AdasCanMonitor internal constructor(
         }
         val keys = groups.flatMapTo(LinkedHashSet()) { it.keys }
         captureControl?.let { keys += it.ownedExtras }
+        // Sign readings from before the sign reports were last subscribed missed every change since. Cleared before
+        // the add, so no frame of the new subscription is lost.
+        if (AdasCanGroup.SIGN in groups && AdasCanGroup.SIGN !in subscribed) state.clearSigns()
         table.own(keys, now)
         if (groups != subscribed) {
             subscribed = groups
@@ -361,7 +375,7 @@ class AdasCanMonitor internal constructor(
         if (wasLive) log("Reports off")
     }
 
-    // The SDK lamp is read only while ACC is demanded and its report says cruise is active.
+    // The SDK lamps are read only while ACC is demanded and its report says cruise is active.
     private fun crossCheckCruise(now: Long) {
         val acc = if (AdasCanGroup.ACC in subscribed) state.accState(now) else null
         if (acc == null || !acc.active) {
@@ -378,7 +392,7 @@ class AdasCanMonitor internal constructor(
 
     private fun logDiagnostics(now: Long) {
         val rates = table.drainRates(now).entries.joinToString(" ") { (key, hz) -> String.format(Locale.ROOT, "%s=%.1f", key, hz) }
-        val snapshot = state.snapshot(now)
+        val snapshot = snapshotAt(now)
         val fresh = listOfNotNull(
             "bsd".takeIf { snapshot.bsd != null }, "sign".takeIf { snapshot.sign != null }, "acc".takeIf { snapshot.acc != null },
             "ldw".takeIf { snapshot.ldw != null }, "lanes".takeIf { snapshot.laneLeft != null || snapshot.laneRight != null },
@@ -399,13 +413,16 @@ class AdasCanMonitor internal constructor(
         private const val EVENT_WAIT_MS = 1_500L
         private const val EVENT_READD_MS = 60_000L
         private val BSD_KEY = CanKey(0x418, 0)
+        private val TSR_KEY = CanKey(0x2B4, 0)
+        private val LIMIT_KEY = CanKey(0x237, 0)
         private val ALL_KEYS: List<CanKey> = AdasCanGroup.values().flatMap { it.keys }
         /** The demand owner of a raw capture. */
         const val CAPTURE_OWNER = "adas.canCapture"
 
         /**
-         * The daemon's monitor. [accLamp] reads the cluster ACC lamp: 1 lit, 0 off, anything else unknown. [ego] feeds
-         * a raw capture's speed, gear and steering; the capture's flag and folder live in the scratch root.
+         * The daemon's monitor. [accLamp] reads the cluster's cruise lamps: 1 while the ACC or the cruise-control lamp is
+         * lit, 0 while neither is, anything else unknown. [ego] feeds a raw capture's speed, gear and steering; the
+         * capture's flag and folder live in the scratch root.
          */
         @JvmStatic
         @JvmOverloads

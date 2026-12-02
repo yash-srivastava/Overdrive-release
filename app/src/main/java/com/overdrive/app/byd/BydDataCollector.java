@@ -5220,6 +5220,22 @@ public class BydDataCollector {
         return normalizeInstrumentLamp(readLegacyInt(instrumentDevice, "getACCIndicateLightState", 0, 15));
     }
 
+    /**
+     * Either cruise lamp, for the ADAS report's cruise check: 1 while the ACC lamp or the plain cruise-control lamp is
+     * lit, 0 while neither is and one of them reads off, else UNAVAILABLE. Plain cruise lights only its own lamp.
+     */
+    public int readCruiseLampsNow() {
+        return eitherLamp(readAccLampNow(), this::readCruiseLampNow);
+    }
+
+    /** {@link #readCruiseLampsNow}'s rule. The second lamp is read only while the first is not lit. */
+    static int eitherLamp(int first, IntSupplier second) {
+        if (first == 1) return 1;
+        int other = second.getAsInt();
+        if (other == 1) return 1;
+        return first == 0 || other == 0 ? 0 : BydVehicleData.UNAVAILABLE;
+    }
+
     /** Electric parking brake lamp: 1 lit, 0 off, or UNAVAILABLE (DiLink 3 reads 1 while applied). */
     public int readEpbLampNow() {
         return normalizeInstrumentLamp(readLegacyInt(instrumentDevice, "getELECParkingState", 0, 15));
@@ -25692,7 +25708,7 @@ public class BydDataCollector {
         if (isMainAppProcess()) return;
         AdasCanMonitor monitor = adasCanMonitor;
         if (monitor == null) {
-            monitor = AdasCanMonitor.create(this::readAccLampNow, new AdasCaptureEgo());
+            monitor = AdasCanMonitor.create(this::readCruiseLampsNow, new AdasCaptureEgo());
             adasCanMonitor = monitor;
         }
         monitor.open(context);

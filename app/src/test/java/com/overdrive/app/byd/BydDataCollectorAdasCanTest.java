@@ -255,6 +255,21 @@ public class BydDataCollectorAdasCanTest {
         };
     }
 
+    @Test public void theCruiseCheckCountsEitherLampAndReadsTheSecondOnlyWhenNeeded() throws Exception {
+        AtomicInteger reads = new AtomicInteger();
+        assertEquals(1, BydDataCollector.eitherLamp(1, () -> { reads.incrementAndGet(); return 0; }));
+        assertEquals(0, reads.get());
+        // Plain cruise control lights only its own lamp.
+        assertEquals(1, BydDataCollector.eitherLamp(0, () -> 1));
+        assertEquals(1, BydDataCollector.eitherLamp(UNAVAILABLE, () -> 1));
+        assertEquals(0, BydDataCollector.eitherLamp(0, () -> 0));
+        assertEquals(0, BydDataCollector.eitherLamp(0, () -> UNAVAILABLE));
+        assertEquals(0, BydDataCollector.eitherLamp(UNAVAILABLE, () -> 0));
+        assertEquals(UNAVAILABLE, BydDataCollector.eitherLamp(UNAVAILABLE, () -> UNAVAILABLE));
+        String source = read("app/src/main/java/com/overdrive/app/byd/BydDataCollector.java");
+        assertTrue(source.contains("monitor = AdasCanMonitor.create(this::readCruiseLampsNow, new AdasCaptureEgo());"));
+    }
+
     private static String read(String relative) throws Exception {
         Path fromModule = Paths.get(relative.substring("app/".length()));
         Path path = Files.exists(fromModule) ? fromModule : Paths.get(relative);
