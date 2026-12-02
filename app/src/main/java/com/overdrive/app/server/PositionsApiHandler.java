@@ -154,10 +154,11 @@ public final class PositionsApiHandler {
         // the user can pose the seat and then save what they see. Read-only; deliberately
         // separate from /api/debug/seat/read, which is a probe with a debug posture.
         if (pathOnly.equals("/api/positions/current") && "GET".equals(method)) {
-            JSONObject axes = readLive(out);
-            if (axes == null) return true;
-            JSONObject cur = new JSONObject().put("axes", axes);
+            BodyworkSeatProbe.PositionSnapshot geometry = readLive(out);
+            if (geometry == null) return true;
+            JSONObject cur = new JSONObject().put("axes", geometry.axes);
             putGateState(cur);
+            if (geometry.geometryReadOnly) cur.put(BodyworkSeatProbe.GEOMETRY_READ_ONLY, true);
             // Live ambient rides along so the page can show what the car is set to now and
             // offer "save this". Absent rather than empty when unreadable, so the UI can tell
             // "the car did not say" from "the lights are off".
@@ -213,6 +214,8 @@ public final class PositionsApiHandler {
 
     private static void putGateState(JSONObject target) {
         try { target.put("acc", com.overdrive.app.monitor.AccMonitor.isAccOn()); }
+        catch (Throwable ignore) { }
+        try { target.put(BodyworkSeatProbe.GEOMETRY_READ_ONLY, BodyworkSeatProbe.positionGeometryReadOnly()); }
         catch (Throwable ignore) { }
         try {
             String reason =
@@ -270,7 +273,8 @@ public final class PositionsApiHandler {
             HttpResponse.sendJson(out, 503, new JSONObject().put("error", "Daemon Context unavailable").toString());
             return true;
         }
-        JSONObject axes = BodyworkSeatProbe.readFullBundle(ctx);
+        BodyworkSeatProbe.PositionSnapshot geometry = BodyworkSeatProbe.readPositionSnapshot(ctx);
+        JSONObject axes = geometry.axes;
         if (axes.length() == 0) {
             HttpResponse.sendJsonError(out, "read of live geometry returned nothing (bodywork device unavailable?)");
             return true;
@@ -297,7 +301,7 @@ public final class PositionsApiHandler {
         // OverDrive mirror that also remembers the lighting is strictly more than the native
         // position it shadows. Null when the car will not report it; never a default.
         JSONObject ambient = com.overdrive.app.byd.AmbientProbe.read(ctx);
-        JSONObject entry = PositionStore.getInstance().upsertCaptured(profile, slot, name, axes, ambient, now);
+        JSONObject entry = PositionStore.getInstance().upsertCaptured(profile, slot, name, geometry, ambient, now);
         if (entry == null) {
             // Store unreadable or the write did not land — never confirm a capture that is not on disk.
             HttpResponse.sendJsonError(out, "capture could not be saved; the stored position is unchanged");
@@ -388,14 +392,14 @@ public final class PositionsApiHandler {
         String name = param(q, body, "name");
         if (name == null) { HttpResponse.sendJsonError(out, "create needs a name"); return true; }
         Parts parts = Parts.parse(param(q, body, "parts"));
-        JSONObject axes = parts.geometry ? readLive(out) : null;
-        if (parts.geometry && axes == null) return true;   // readLive already answered
+        BodyworkSeatProbe.PositionSnapshot geometry = parts.geometry ? readLive(out) : null;
+        if (parts.geometry && geometry == null) return true;   // readLive already answered
         JSONObject ambient = parts.ambient ? readLiveAmbient() : null;
         if (parts.ambient && ambient == null) {
             HttpResponse.sendJsonError(out, "read of live ambient state returned nothing");
             return true;
         }
-        JSONObject entry = PositionStore.getInstance().createUser(name, axes, ambient, System.currentTimeMillis());
+        JSONObject entry = PositionStore.getInstance().createUser(name, geometry, ambient, System.currentTimeMillis());
         if (entry == null) { sendStoreOrOwnError(out, "name must be 1..60 characters, and at least one part must be saved"); return true; }
         log("created " + entry.optString("id") + " name=" + name);
         HttpResponse.sendJson(out, entry.toString());
@@ -411,14 +415,14 @@ public final class PositionsApiHandler {
         String id = param(q, body, "id");
         if (id == null) { HttpResponse.sendJsonError(out, "save needs an id"); return true; }
         Parts parts = Parts.parse(param(q, body, "parts"));
-        JSONObject axes = parts.geometry ? readLive(out) : null;
-        if (parts.geometry && axes == null) return true;
+        BodyworkSeatProbe.PositionSnapshot geometry = parts.geometry ? readLive(out) : null;
+        if (parts.geometry && geometry == null) return true;
         JSONObject ambient = parts.ambient ? readLiveAmbient() : null;
         if (parts.ambient && ambient == null) {
             HttpResponse.sendJsonError(out, "read of live ambient state returned nothing");
             return true;
         }
-        JSONObject entry = PositionStore.getInstance().updateParts(id, axes, ambient, System.currentTimeMillis());
+        JSONObject entry = PositionStore.getInstance().updateParts(id, geometry, ambient, System.currentTimeMillis());
         if (entry == null) {
             sendStoreOrOwnError(out, "no user position with id=" + id + " (captured positions cannot be overwritten)");
             return true;
@@ -606,13 +610,14 @@ public final class PositionsApiHandler {
         return com.overdrive.app.byd.AmbientProbe.read(ctx);
     }
 
-    private static JSONObject readLive(OutputStream out) throws Exception {
+    private static BodyworkSeatProbe.PositionSnapshot readLive(OutputStream out) throws Exception {
         Context ctx = resolveContext();
         if (ctx == null) {
             HttpResponse.sendJson(out, 503, new JSONObject().put("error", "Daemon Context unavailable").toString());
             return null;
         }
-        JSONObject axes = BodyworkSeatProbe.readFullBundle(ctx);
+        BodyworkSeatProbe.PositionSnapshot geometry = BodyworkSeatProbe.readPositionSnapshot(ctx);
+        JSONObject axes = geometry.axes;
         if (axes.length() == 0) {
             HttpResponse.sendJsonError(out, "read of live geometry returned nothing (bodywork device unavailable?)");
             return null;
@@ -625,7 +630,7 @@ public final class PositionsApiHandler {
                     + "as unavailable); nothing was saved");
             return null;
         }
-        return axes;
+        return geometry;
     }
 
     /** Apply a stored position (moves seat + mirrors). */
@@ -642,6 +647,13 @@ public final class PositionsApiHandler {
         boolean hasAmbient = PositionStore.hasAmbient(pos);
         if (!hasGeometry && !hasAmbient) {
             HttpResponse.sendJsonError(out, "position stores nothing to apply");
+            return true;
+        }
+        if (hasGeometry && (BodyworkSeatProbe.positionGeometryReadOnly()
+                || PositionStore.isGeometryReadOnly(pos))) {
+            HttpResponse.sendJson(out, 409, new JSONObject()
+                    .put("success", false)
+                    .put("error", Messages.get("errors.seatpos_geometry_read_only")).toString());
             return true;
         }
         JSONObject axes = pos.optJSONObject("axes");

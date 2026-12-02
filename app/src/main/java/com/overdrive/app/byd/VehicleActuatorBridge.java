@@ -604,6 +604,14 @@ public final class VehicleActuatorBridge {
                 context, newDiLink5BridgeIntent(DILINK5_POSITION_READ), false);
     }
 
+    public static org.json.JSONObject readDiLink5Position(
+            android.content.Context context, boolean geometryReadOnly) {
+        if (!geometryReadOnly) return readDiLink5Position(context);
+        // The Sealion 7 getter path does not use ACC, like the adapter probe.
+        return dispatchDiLink5Json(
+                context, newDiLink5BridgeIntent(DILINK5_POSITION_READ), false, false);
+    }
+
     public static org.json.JSONObject probeDiLink5Position(android.content.Context context) {
         return dispatchDiLink5Json(
                 context, newDiLink5BridgeIntent(DILINK5_POSITION_PROBE), false, false);

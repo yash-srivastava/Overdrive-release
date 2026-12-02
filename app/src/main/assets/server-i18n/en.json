@@ -173,6 +173,7 @@
     "trips_analytics_not_initialized": "Trip analytics not initialized",
     "charging_analytics_not_initialized": "Charging analytics not initialized",
     "seatpos_model_not_acknowledged": "vehicle model not acknowledged for seat writes; open the Seat Positions page once and confirm to enable applies",
+    "seatpos_geometry_read_only": "Seat and mirror movement is unavailable for this position.",
     "seatpos_seat_write_unconfirmed": "the car did not confirm the seat write",
     "seatpos_ambient_write_unconfirmed": "the car did not confirm the ambient-light write",
     "automation_import_none_valid": "No valid automations found in the file",
