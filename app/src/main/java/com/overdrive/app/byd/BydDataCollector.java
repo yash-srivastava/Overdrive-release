@@ -4,6 +4,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.SystemClock;
 
+import com.overdrive.app.byd.assist.DiLink5AssistOffControls;
+import com.overdrive.app.byd.assist.DiLink5AssistOffGate;
+import com.overdrive.app.byd.assist.DiLink5AssistOffPlan;
 import com.overdrive.app.byd.bodywork.BodyworkConstants;
 import com.overdrive.app.byd.can.AdasCanMonitor;
 import com.overdrive.app.byd.can.AdasCanSnapshot;
@@ -23409,7 +23412,9 @@ public class BydDataCollector {
      * writing to a dead device.
      */
     public boolean setLaneAssistMode(int mode) {
-        if (refuseDiLink5AdasNoOp("setLKSMode")) return false;
+        if (isDiLink5Vehicle()) {
+            return mode == 0 && setDiLink5LaneAssistOff(DiLink5AssistOffControls.LDA);
+        }
         if (ensureAdasDevice() == null) {
             logger.warn("setLaneAssistMode: adasDevice unavailable");
             return false;
@@ -23679,6 +23684,66 @@ public class BydDataCollector {
                 ? ((Number) value).intValue() : BydVehicleData.UNAVAILABLE;
     }
 
+    private boolean isDiLink5LaneAssistModelConfirmed() {
+        if (!isDiLink5ProducerActive()) return false;
+        try {
+            org.json.JSONObject vehicle = com.overdrive.app.config.UnifiedConfigManager.getVehicle();
+            return DiLink5AssistOffGate.modelConfirmedForProfile(
+                    isDiLink5Vehicle(), vehicle.optString("modelId"), vehicle.optString("modelSource"));
+        } catch (Exception unreadable) {
+            return false;
+        }
+    }
+
+    /** Explicit Off command on a confirmed Sealion 7, with one write and ready SDK readback. */
+    private boolean setDiLink5LaneAssistOff(DiLink5AssistOffControls.Spec spec) {
+        if (!isDiLink5LaneAssistModelConfirmed()
+                || !DrivingSafetyGuard.isDiLink5AccOnAndParked()) return false;
+        Object dp = ensureDiLink5DiPilotDevice();
+        int before = readDiLink5LaneAssistState(dp, spec);
+        if (before == BydVehicleData.UNAVAILABLE) return false;
+        if (!isDiLink5LaneAssistModelConfirmed()
+                || !DrivingSafetyGuard.isDiLink5AccOnAndParked()
+                || !VehicleActuatorBridge.confirmDiLink5WriteSafety()) return false;
+        if (DiLink5AssistOffControls.isOff(spec.control, before, true)) return true;
+
+        Object rc = BydDeviceHelper.callMethod(dp, spec.setter, spec.offWriteValue);
+        if (!(rc instanceof Number) || ((Number) rc).intValue() < 0) {
+            logger.warn(spec.setter + ": DiPilot refused the Off request (rc=" + rc + ")");
+            return false;
+        }
+        long deadline = SystemClock.elapsedRealtime() + DiLink5AssistOffPlan.VERIFY_WINDOW_MS;
+        int after = BydVehicleData.UNAVAILABLE;
+        boolean confirmed = false;
+        while (VehicleActuatorBridge.isDiLink5WriteRequestCurrent()) {
+            after = readDiLink5LaneAssistState(dp, spec);
+            confirmed = DiLink5AssistOffControls.isOff(spec.control, after, true)
+                    && VehicleActuatorBridge.isDiLink5WriteRequestCurrent();
+            if (confirmed || SystemClock.elapsedRealtime() >= deadline) break;
+            SystemClock.sleep(DiLink5AssistOffPlan.VERIFY_POLL_MS);
+        }
+        logger.info(spec.setter + ": before=" + before + " after=" + after
+                + " confirmed=" + confirmed);
+        return confirmed;
+    }
+
+    private int readDiLink5LaneAssistState(Object dp, DiLink5AssistOffControls.Spec spec) {
+        // A disconnected DiPilot adapter also returns zero, so require a live CPD state.
+        String cpdGetter = DiLink5AssistOffControls.CPD.getter;
+        if (!BydDeviceHelper.isDiLink5AdapterReady(context, dp, "getCarAssistAdapterManager")
+                || !DiLink5AssistOffControls.isReadinessRead(
+                        readDiLink5DiPilotSwitch(dp, cpdGetter))) {
+            return BydVehicleData.UNAVAILABLE;
+        }
+        int read = readDiLink5DiPilotSwitch(dp, spec.getter);
+        if (read < 0 || read == 0xffff
+                || (read == spec.offReadback && !DiLink5AssistOffControls.isReadinessRead(
+                        readDiLink5DiPilotSwitch(dp, cpdGetter)))) {
+            return BydVehicleData.UNAVAILABLE;
+        }
+        return read;
+    }
+
     /**
      * DI5 speed-limit warning/control. Their own getters are a constant 0 on DI5 and the per-frame
      * variants have no setter, so the plain setter is confirmed through the per-frame getters. It
@@ -23928,6 +23993,9 @@ public class BydDataCollector {
 
     /** Emergency / Urgent Lane Keeping (ELKA) on/off (on=2/off=1). SAFETY (auto-steer). */
     public boolean setEmergencyLaneKeeping(boolean enabled) {
+        if (isDiLink5Vehicle()) {
+            return !enabled && setDiLink5LaneAssistOff(DiLink5AssistOffControls.ELKA);
+        }
         return setAdasFeature(BydFeatureIds.ADAS_ELKA_SWITCH_SET, enabled ? 2 : 1);
     }
 

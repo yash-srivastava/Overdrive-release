@@ -7,6 +7,7 @@ import com.overdrive.app.byd.cloud.BydCloudConfig;
 import com.overdrive.app.byd.cloud.BydCloudDataProvider;
 import com.overdrive.app.byd.cloud.CloudCapabilities;
 import com.overdrive.app.byd.cloud.VehicleCloudSnapshot;
+import com.overdrive.app.camera.dilink5.DiLink5Platform;
 import com.overdrive.app.config.ServiceModeFeatureGate;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.logging.DaemonLogger;
@@ -1779,17 +1780,22 @@ public final class VehicleCommandRouter {
     }
 
     /**
-     * Lane-assist mode (Lane Departure Warning / Prevention) via
-     * BYDAutoADASDevice.setLKSMode. SDK-only — a dedicated ADAS-device method, no BYD
-     * cloud equivalent. This is a MULTI-mode control (not on/off): app-level mode
-     * 0=Off, 1=LDW, 2=LDP, 3=LDW+LDP (BydDataCollector maps to the MCU values).
+     * Lane-assist mode (0=Off, 1=LDW, 2=LDP, 3=LDW+LDP). Legacy cars use setLKSMode.
+     * On DiLink 5 only Off is supported, via DiPilot on the confirmed Sealion 7.
      */
     public static final class AdasLaneAssistCommand extends VehicleCommand {
         public final int mode;
         public AdasLaneAssistCommand(int mode) { this.mode = mode; }
         public String name() { return "adas-lane-assist"; }
-        public Capability sdkCapability() { return Capability.REQUIRED; }
+        public Capability sdkCapability() {
+            return DiLink5Platform.isSelected() && mode != 0 ? Capability.NONE : Capability.REQUIRED;
+        }
         public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
+        public MotionSafety motionSafety() {
+            return DiLink5Platform.isSelected() && mode == 0
+                    ? MotionSafety.BLOCK_WHILE_MOVING : MotionSafety.UNRESTRICTED;
+        }
+        public String motionSafetyGuardKey() { return DrivingSafetyGuard.GUARD_DILINK5_LANE_ASSIST; }
         public boolean executeViaSdk(BydDataCollector c) { return c.setLaneAssistMode(mode); }
     }
 
@@ -1894,8 +1900,15 @@ public final class VehicleCommandRouter {
         public final boolean enabled;
         public AdasEmergencyLaneKeepCommand(boolean on) { this.enabled = on; }
         public String name() { return "adas-elka"; }
-        public Capability sdkCapability() { return Capability.REQUIRED; }
+        public Capability sdkCapability() {
+            return DiLink5Platform.isSelected() && enabled ? Capability.NONE : Capability.REQUIRED;
+        }
         public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
+        public MotionSafety motionSafety() {
+            return DiLink5Platform.isSelected() && !enabled
+                    ? MotionSafety.BLOCK_WHILE_MOVING : MotionSafety.UNRESTRICTED;
+        }
+        public String motionSafetyGuardKey() { return DrivingSafetyGuard.GUARD_DILINK5_LANE_ASSIST; }
         public boolean executeViaSdk(BydDataCollector c) { return c.setEmergencyLaneKeeping(enabled); }
     }
 
