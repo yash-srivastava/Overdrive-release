@@ -53,6 +53,37 @@ public final class NetRoute {
         return probe(new byte[]{0x26, 0x06, 0x47, 0x00, 0x47, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0x11, 0x11});
     }
 
+    /**
+     * The interface the kernel would use to reach {@code host} (#1748): an address literal only,
+     * no DNS. Null for a hostname, so the caller falls back to {@link #probe()}.
+     */
+    public static Snapshot probeTo(String host) {
+        if (host == null) return null;
+        String h = host.trim();
+        if (h.startsWith("[") && h.endsWith("]")) h = h.substring(1, h.length() - 1);
+        boolean v4 = h.matches("\\d{1,3}(\\.\\d{1,3}){3}");
+        boolean v6 = h.indexOf(':') >= 0 && h.matches("[0-9a-fA-F:.]+");
+        if (!v4 && !v6) return null;
+        try {
+            return probe(InetAddress.getByName(h).getAddress());
+        } catch (Throwable t) {
+            return NONE;
+        }
+    }
+
+    /** Whether any VPN tunnel interface ({@link LanHold#isTunnel}) is up. */
+    public static boolean tunnelUp() {
+        try {
+            java.util.Enumeration<NetworkInterface> all = NetworkInterface.getNetworkInterfaces();
+            while (all != null && all.hasMoreElements()) {
+                NetworkInterface ni = all.nextElement();
+                if (ni.isUp() && LanHold.isTunnel(ni.getName())) return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
     private static Snapshot probe(byte[] target) {
         try (DatagramSocket s = new DatagramSocket()) {
             s.connect(InetAddress.getByAddress(target), 53);

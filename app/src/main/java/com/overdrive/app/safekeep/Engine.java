@@ -416,6 +416,12 @@ final class Engine {
                 continue;
             }
             boolean lan = lanReachable(d);
+            // #1748: a LAN-only destination that isn't reachable now and would only be tried over
+            // mobile data is held: not attempted, not a failure, resumed on a later plan.
+            if (!lan && lanHold(d)) {
+                whyOut[0] = "waiting_lan";
+                continue;
+            }
             // The first user-requested row that can really go (a Wi-Fi-only one must not block a
             // mobile-confirmed one behind it).
             for (Ledger.Item manual : ledger.eligible(d.id, ALL_LANES, mediaBp == null ? 2 : 0, now, true, 20)) {
@@ -791,6 +797,33 @@ final class Engine {
         }
         lanProbe.put(hostPort, new long[]{ok ? 1 : 0, now});
         return ok;
+    }
+
+    /** {@link LanHold}: true when {@code d} is LAN-only and no local route can reach it now. */
+    boolean lanHold(SafeKeepConfig.Destination d) {
+        String hostPort = lanHostPort(d);
+        if (hostPort == null) return false;
+        String host = hostPort.substring(0, hostPort.lastIndexOf(':'));
+        com.overdrive.app.safekeep.util.NetRoute.Snapshot egress =
+                com.overdrive.app.safekeep.util.NetRoute.probeTo(host);
+        if (egress == null) egress = com.overdrive.app.safekeep.util.NetRoute.probe();
+        boolean hold = com.overdrive.app.safekeep.util.LanHold.shouldHold(true, false, egress,
+                com.overdrive.app.safekeep.util.NetRoute.tunnelUp());
+        if (hold) logLanHold(d.id, egress);
+        return hold;
+    }
+
+    private final ConcurrentHashMap<String, Long> lanHoldLoggedAt = new ConcurrentHashMap<>();
+
+    /** Once per destination per 10 min. */
+    private void logLanHold(String id, com.overdrive.app.safekeep.util.NetRoute.Snapshot egress) {
+        long now = System.currentTimeMillis();
+        Long last = lanHoldLoggedAt.get(id);
+        if (last != null && now - last < 600_000L) return;
+        lanHoldLoggedAt.put(id, now);
+        logger.info("Destination " + id + " is on the local network but the car isn't (route "
+                + (egress == null ? "none" : egress.transport + "/" + egress.iface)
+                + "); holding uploads until Wi-Fi or a VPN can reach it");
     }
 
     static String lanHostPort(SafeKeepConfig.Destination d) {

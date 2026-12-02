@@ -5984,6 +5984,7 @@
     "r_live_view": "Paused while live view is open",
     "r_interactive": "Paused for blind spot / voice / remote view",
     "r_mobile_cap": "Monthly mobile data allowance used",
+    "r_waiting_lan": "Waiting for home Wi-Fi (local network destination)",
     "r_paused": "Paused by you",
     "r_backoff": "Retrying shortly",
     "r_rate_limited": "Storage asked us to slow down; retrying",
