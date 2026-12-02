@@ -4,6 +4,7 @@ import com.overdrive.app.safekeep.SafeKeepSecrets;
 import com.overdrive.app.safekeep.auth.OAuthTokens;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
@@ -50,15 +51,21 @@ final class OneDriveDestination implements Destination {
         return GRAPH + "/me/drive/special/approot:/" + Http.encodePath(path) + ":";
     }
 
+    /**
+     * Upload-session request. Never {@code item.fileSize}: OneDrive answers it with 400 invalidRequest;
+     * a full drive still fails with 507 once fragments arrive.
+     */
+    static JSONObject sessionBody() throws JSONException {
+        return new JSONObject().put("item",
+                new JSONObject().put("@microsoft.graph.conflictBehavior", "replace"));
+    }
+
     @Override
     public void begin(UploadJob job) throws DestError {
         if (!job.state.optString("uploadUrl", "").isEmpty()) return;
         for (int attempt = 0; attempt < 2; attempt++) {
             try {
-                // fileSize makes OneDrive refuse up front when the drive can't hold the file.
-                JSONObject body = new JSONObject().put("item",
-                        new JSONObject().put("@microsoft.graph.conflictBehavior", "replace")
-                                .put("fileSize", job.length));
+                JSONObject body = sessionBody();
                 try (Response r = call(new Request.Builder().url(itemUrl(job.remotePath) + "/createUploadSession")
                         .post(RequestBody.create(body.toString(), JSON)))) {
                     String text = Http.body(r);
