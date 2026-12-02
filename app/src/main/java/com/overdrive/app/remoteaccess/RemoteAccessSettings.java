@@ -143,6 +143,15 @@ public final class RemoteAccessSettings {
         return com.overdrive.app.camera.DiLink100Platform.isByd100f();
     }
 
+    /** Presence for automations; never with locked actions, where a user rule could lock or unlock. */
+    public static boolean publishesPresence(JSONObject settings) {
+        return publishesPresence(settings, actionsLocked());
+    }
+
+    static boolean publishesPresence(JSONObject settings, boolean actionsLocked) {
+        return !actionsLocked && settings.optBoolean("enabled") && settings.optBoolean("keepBluetoothOn");
+    }
+
     /** Detection only. cloudFallback stays as saved: the dashboard lock and unlock buttons share it. */
     static JSONObject lockActions(JSONObject settings) throws Exception {
         JSONObject result = new JSONObject(settings.toString());

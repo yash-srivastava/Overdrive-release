@@ -2916,7 +2916,7 @@ public final class RemoteAccessApiHandler {
         }
         boolean safe = motionFresh && com.overdrive.app.remoteaccess.ProximityAutomationState.safeForPresence(
                 motion.power, motion.movementBlockReason);
-        boolean enabled = effectiveConfig.optBoolean("enabled") && effectiveConfig.optBoolean("keepBluetoothOn");
+        boolean enabled = RemoteAccessSettings.publishesPresence(effectiveConfig);
         // An unconfirmed gate read (legacy gear freshness race, GPS gap) is no evidence either
         // way: hold the published state and the visit until it outlasts one evidence lease.
         if (enabled && !safe) {
