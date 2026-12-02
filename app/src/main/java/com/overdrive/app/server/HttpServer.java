@@ -1324,7 +1324,7 @@ public class HttpServer {
             CameraDaemon.log("HTTP error: " + e.getMessage());
             if (routed && marked != null && marked.status() < 0) {
                 try {
-                    HttpResponse.sendJsonError(out, "Internal server error");
+                    HttpResponse.sendJsonError(out, Messages.get("errors.internal_server_error"));
                 } catch (Exception ignored) { /* peer may have disconnected */ }
             }
         } finally {

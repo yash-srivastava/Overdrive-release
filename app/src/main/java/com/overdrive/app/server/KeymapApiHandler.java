@@ -1548,8 +1548,11 @@ public final class KeymapApiHandler {
 
         VehicleControlCatalog.ControlAction action = entity.toAction(sub, payload, snap);
         if (action == null || action.command == null) {
+            logger.info("No action for " + key + (sub != null ? "/" + sub : "") + " payload='" + payload + "'");
             response.put("success", false);
-            response.put("error", "No action for " + key + (sub != null ? "/" + sub : "") + " payload='" + payload + "'");
+            // A light "toggle" fails closed while its on/off state is unknown (see toAction).
+            response.put("error", Messages.get("toggle".equalsIgnoreCase(payload.trim())
+                    ? "errors.keymap_toggle_state_unknown" : "vehicle_control.not_supported"));
             return response;
         }
 
@@ -1641,7 +1644,7 @@ public final class KeymapApiHandler {
         // automationApiRequest returns the full HTTP response (status line + headers
         // + body), or null when the path is outside the automation allowlist, the
         // route is unhandled, or the handler threw. A non-null "HTTP/1.1 2xx" is success.
-        String httpResponse = server.automationApiRequest(method, path, body);
+        String httpResponse = server.automationApiRequest(method, path, localizePresetPhrase(path, body));
         // ...but the status line ALONE is not enough: HttpResponse.sendJsonError replies
         // 200 with {"success":false}, so a rejected request (a bad value, a feature that
         // declined) looked identical to a working one and was logged as SUCCESS. Treat an
@@ -1653,10 +1656,57 @@ public final class KeymapApiHandler {
 
         response.put("success", ok);
         if (!ok) {
-            response.put("error", httpResponse == null
-                    ? "API request denied or not handled" : "API request returned an error");
+            // Show the handler's own reason when its reply has one.
+            String reason = httpResponse == null ? null : replyReason(httpResponse);
+            response.put("error", reason != null ? reason : Messages.get(httpResponse == null
+                    ? "errors.keymap_api_request_denied" : "errors.keymap_api_request_failed"));
         }
         return response;
+    }
+
+    // The Speak / Show toast presets in key-mapping.js store their English phrase;
+    // the car says or shows it in the app language when the binding fires.
+    static final String[][] PRESET_PHRASES = {
+            {"Hello", "messages.keymap_phrase_hello"},
+            {"Please fasten your seatbelt", "messages.keymap_phrase_seatbelt"},
+            {"Arriving soon", "messages.keymap_phrase_arriving"},
+    };
+
+    /** {@code body} with a Speak / Show toast preset phrase put in the app language. */
+    static String localizePresetPhrase(String path, String body) {
+        String field = "/api/vehicle/speak".equals(path) ? "text"
+                : "/api/vehicle/message".equals(path) ? "message" : null;
+        if (field == null || body == null || body.isEmpty()) return body;
+        try {
+            JSONObject json = new JSONObject(body);
+            String text = json.optString(field, "");
+            for (String[] preset : PRESET_PHRASES) {
+                if (preset[0].equals(text)) return json.put(field, Messages.get(preset[1])).toString();
+            }
+        } catch (Exception ignored) {
+            // Not JSON: send it unchanged and let the handler answer.
+        }
+        return body;
+    }
+
+    /**
+     * The "message" (else "error") text of a JSON object reply, or null when it has none:
+     * the same order the web pages use, since some handlers put a code in "error".
+     */
+    static String replyReason(String httpResponse) {
+        try {
+            int sep = httpResponse.indexOf("\r\n\r\n");
+            if (sep < 0) return null;
+            String body = httpResponse.substring(sep + 4).trim();
+            if (!body.startsWith("{")) return null;
+            JSONObject json = new JSONObject(body);
+            String message = json.optString("message", "").trim();
+            if (!message.isEmpty()) return message;
+            String error = json.optString("error", "").trim();
+            return error.isEmpty() ? null : error;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /**
