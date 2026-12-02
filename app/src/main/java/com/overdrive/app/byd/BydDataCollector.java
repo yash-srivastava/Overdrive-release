@@ -528,6 +528,8 @@ public class BydDataCollector {
     private volatile int diLink5PublishedLockEventState;
     private String lastDiLink5LockReadDiagnostic;
     private long lastDiLink5LockReadDiagnosticAtElapsedMs;
+    private final DiLink5DoorLockControl.ReadBackoff diLink5TypedLockReadBackoff =
+            new DiLink5DoorLockControl.ReadBackoff();
     // Daemon: per-rail lock evidence for CameraDaemon's lock gate. With the default enabled set
     // (typed-cabin only) it is byte-for-byte the former single DiLink5LockSafetyCache.
     private final DiLink5LockEvidenceLedger diLink5GateLock =
@@ -19342,7 +19344,7 @@ public class BydDataCollector {
         if (isDiLink5BridgeConsumer()) {
             state = readDiLink5GateDoorLockState();
         } else if (isDiLink5Vehicle()) {
-            state = readDiLink5DriverLock().state;
+            state = readDiLink5DriverLockOnDemand().state;
         } else {
             state = readLocalTypedDoorLockState();
             if (state == DOOR_STATE_INVALID && otaDevice != null) {
@@ -19383,18 +19385,40 @@ public class BydDataCollector {
         return !isDoorStateConfirmedLocked(state) || recentlyUnlocked;
     }
 
-    private DiLink5DoorLockControl.ReadResult readDiLink5DriverLock() {
-        Object sourceDevice = doorLockDevice;
-        String modeGeneration =
-                com.overdrive.app.camera.dilink5.DiLink5Platform.currentActiveModeGeneration();
-        DiLink5DoorLockControl.ReadResult result = DiLink5DoorLockControl.readDriverLock(
+    private DiLink5DoorLockControl.ReadResult readDiLink5DriverLockFresh(
+            Object sourceDevice, String modeGeneration) {
+        return DiLink5DoorLockControl.readDriverLock(
                 sourceDevice,
                 () -> isDiLink5ProducerActive() && doorLockDevice == sourceDevice
                         && com.overdrive.app.camera.dilink5.DiLink5Platform
                                 .matchesActiveModeGeneration(modeGeneration));
+    }
+
+    private DiLink5DoorLockControl.ReadResult readDiLink5DriverLockOnDemand() {
+        Object sourceDevice = doorLockDevice;
+        String modeGeneration =
+                com.overdrive.app.camera.dilink5.DiLink5Platform.currentActiveModeGeneration();
+        DiLink5DoorLockControl.ReadResult result =
+                readDiLink5DriverLockFresh(sourceDevice, modeGeneration);
+        diLink5TypedLockReadBackoff.record(
+                sourceDevice, modeGeneration, result, SystemClock.elapsedRealtime());
+        return result;
+    }
+
+    private DiLink5DoorLockControl.ReadResult readDiLink5DriverLock() {
+        Object sourceDevice = doorLockDevice;
+        String modeGeneration =
+                com.overdrive.app.camera.dilink5.DiLink5Platform.currentActiveModeGeneration();
+        long now = SystemClock.elapsedRealtime();
+        DiLink5DoorLockControl.ReadResult result = diLink5TypedLockReadBackoff
+                .cachedResultIfBackingOff(sourceDevice, modeGeneration, now);
+        if (result == null) {
+            result = readDiLink5DriverLockFresh(sourceDevice, modeGeneration);
+            now = SystemClock.elapsedRealtime();
+            diLink5TypedLockReadBackoff.record(sourceDevice, modeGeneration, result, now);
+        }
         String diagnostic = "source=typed-cabin raw=" + result.nativeState
                 + " state=" + result.state + " reason=" + result.reason;
-        long now = SystemClock.elapsedRealtime();
         boolean typedLineJustLogged = false;
         if (!diagnostic.equals(lastDiLink5LockReadDiagnostic)
                 || now - lastDiLink5LockReadDiagnosticAtElapsedMs >= 30_000L) {
@@ -19532,6 +19556,7 @@ public class BydDataCollector {
         lastDiLink5LockDiagLogAtElapsedMs = 0L;
         lastDiLink5ProducerSettingsReadAtElapsedMs = 0L;
         diLink5OtaLockDebounce.reset();
+        diLink5TypedLockReadBackoff.reset();
         diLink5OtaLockRaw = Integer.MIN_VALUE;
         diLink5OtaLockState = DOOR_STATE_INVALID;
         diLink5OtaLockReadAtElapsedMs = 0L;
