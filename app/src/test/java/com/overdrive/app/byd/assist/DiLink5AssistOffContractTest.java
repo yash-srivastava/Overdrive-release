@@ -300,6 +300,26 @@ public class DiLink5AssistOffContractTest {
         }
     }
 
+    @Test
+    public void stationaryReaderUsesTypedCarAdaptersAndFailsClosed() throws IOException {
+        String applier = read(APPLIER);
+        assertTrue(applier.contains("DiLink5AssistOffStationaryReader.resolve("));
+
+        String reader = read(
+                "app/src/main/java/com/overdrive/app/byd/assist/DiLink5AssistOffStationaryReader.java");
+        assertTrue(reader.contains("BydDeviceHelper.acquireDiLink5CarAdapter("));
+        assertTrue(reader.contains("\"getCarCabinAdapterManager\""));
+        assertTrue(reader.contains("\"cabin\""));
+        assertTrue(reader.contains("\"getGear\""));
+        assertTrue(reader.contains("\"sensor\""));
+        assertTrue(reader.contains("\"getCurrentSpeed\""));
+        assertTrue(reader.contains("BydDeviceHelper::isDiLink5BinderServiceAlive"));
+        assertTrue(reader.contains("liveGear == DiLink5AssistOffPlan.GEAR_PARK"));
+        assertFalse(reader.contains("transact("));
+        assertFalse(reader.contains("\"dumpsys"));
+        assertFalse(reader.contains("GearMonitor.getInstance()"));
+    }
+
     private static String read(String relativePath) throws IOException {
         Path current = Paths.get(System.getProperty("user.dir")).toAbsolutePath().normalize();
         while (current != null) {
