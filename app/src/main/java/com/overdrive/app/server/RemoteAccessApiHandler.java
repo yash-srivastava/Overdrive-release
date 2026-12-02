@@ -378,6 +378,7 @@ public final class RemoteAccessApiHandler {
     private static void saveConfig(String body, OutputStream out) throws Exception {
         synchronized (MUTATION) {
             JSONObject patch = new JSONObject(body);
+            if (RemoteAccessSettings.actionsLocked()) patch = RemoteAccessSettings.lockedPatch(patch);
             JSONObject current = RemoteAccessSettings.read();
             JSONObject next = RemoteAccessSettings.merge(current, patch);
             if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_proximity_settings"), out)) return;
@@ -2592,7 +2593,8 @@ public final class RemoteAccessApiHandler {
                         .put("bluetoothReconnect", BluetoothPlatformSupport.reconnectSupported())
                         .put("keyFob", KeyFobAccessMonitor.platformSupported())
                         .put("keyFobLock", KeyFobAccessMonitor.platformSupported())
-                        .put("keyFobUnlockOnly", false).put("maxPhones", 8));
+                        .put("keyFobUnlockOnly", false).put("maxPhones", 8)
+                        .put("actionsLocked", RemoteAccessSettings.actionsLocked()));
     }
 
     /** The same aged snapshot is available to integrations without starting a sampler. */

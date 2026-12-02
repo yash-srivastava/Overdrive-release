@@ -6648,6 +6648,7 @@
     "grace_quiet_hint": "After a proximity unlock, an automatic lock waits until a door opens or the relock grace passes (3–30 s). After a confirmed proximity lock, a lone keyfob detection within the quiet period (3–30 s) is not an arrival. Normal mode uses 10 s for both.",
     "monitor_preview": "Monitor preview",
     "preview_note": "Monitor preview is on. Vehicle commands are disabled.",
+    "actions_locked_warning": "Automatic lock and unlock are not available on this car (DiLink 100, BYD100F). There is no reliable way to lock it and arm its alarm automatically, so these settings are off and cannot be changed. Phone and keyfob detection still work, and no vehicle command is sent.",
     "bluetooth_shared": "Keep Bluetooth on while parked",
     "bluetooth_shared_desc": "Shared with Surveillance, Automations and key bindings. Saves immediately, even with proximity monitoring off. Turning this off disables Bluetooth while vehicle power is off.",
     "bluetooth_saved_on": "Shared parked Bluetooth enabled",

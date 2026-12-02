@@ -9,7 +9,7 @@
     <script src="../shared/app-shell.js?v=27"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=3">
-    <link rel="stylesheet" href="../shared/remote-access.css?v=18">
+    <link rel="stylesheet" href="../shared/remote-access.css?v=19">
 </head>
 <body>
     <div class="app-layout">
@@ -183,6 +183,7 @@
                             <span class="ra-rule-copy"><strong data-i18n="remote_access.monitor_preview">Monitor preview</strong><span data-i18n="remote_access.monitor_preview_desc">Show arrivals and departures without sending vehicle commands. Turn off to allow your enabled lock and unlock rules.</span></span>
                             <span class="ra-switch"><input type="checkbox" id="raLearningMode" checked><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
                         </label>
+                        <div id="raActionsLocked" class="ra-error" role="alert" data-i18n="remote_access.actions_locked_warning" hidden>Automatic lock and unlock are not available on this car (DiLink 100, BYD100F). There is no reliable way to lock it and arm its alarm automatically, so these settings are off and cannot be changed. Phone and keyfob detection still work, and no vehicle command is sent.</div>
                         <div class="ra-actions-grid">
                             <label class="ra-rule">
                                 <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 9-3"/></svg></span>
@@ -357,7 +358,7 @@
     <script src="../shared/auth.js?v=18"></script>
     <script src="../shared/core.js?v=31"></script>
     <script src="../shared/update-flow.js?v=7"></script>
-    <script src="../shared/remote-access.js?v=38"></script>
+    <script src="../shared/remote-access.js?v=39"></script>
     <script>
         function toggleSidebar() {
             var sidebar = document.getElementById('sidebar');
