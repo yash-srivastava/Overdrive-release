@@ -53,6 +53,10 @@ public class GpuMosaicRecorder {
     
     // OpenGL program and locations
     private int programId;
+    private int plainProgramId;
+    private int plainPositionLocation;
+    private int plainTexCoordLocation;
+    private int plainTexMatrixLocation;
     private int uCameraTexLocation;
     private int uApaModeLocation;
     private int uTexMatrixLocation;
@@ -569,6 +573,7 @@ public class GpuMosaicRecorder {
                 logger.info("EGLCore changed; rebuilding recorder GL resources");
             }
             programId = 0;
+            plainProgramId = 0;
             overlayTextureId = 0;
             overlayTextureInitialized = false;
             overlayTextureReady = false;
@@ -748,6 +753,7 @@ public class GpuMosaicRecorder {
             uOverlayTexLocation = GLES20.glGetUniformLocation(programId, "uOverlayTex");
 
             GlUtil.checkGlError("glGetLocation");
+            initPlainMosaicProgram();
         } else {
             logger.info("Reusing mosaic shader program for encoder reinitialization");
         }
@@ -913,6 +919,162 @@ public class GpuMosaicRecorder {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
         long tAfterClearNs = System.nanoTime();
 
+        long stageOverlayNs;
+        if (plainProgramId != 0 && PlainMosaicShader.eligible(cameraLayout, recordLayout,
+                rectifyK1, rectifyK2, redMaskEnabled,
+                overlayEnabled && overlayRecordingModeAllowed)) {
+            GLES20.glUseProgram(plainProgramId);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+            GLES20.glBindTexture(isTexture2D ? GLES20.GL_TEXTURE_2D
+                : GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTextureId);
+            GLES20.glUniformMatrix4fv(plainTexMatrixLocation, 1, false, currentTexMatrix, 0);
+            drawQuad(plainPositionLocation, plainTexCoordLocation);
+            stageOverlayNs = 0L;
+        } else {
+            stageOverlayNs = drawGeneralMosaic(cameraTextureId, windshieldTextureId, windshieldReady);
+        }
+        long tAfterShaderNs = System.nanoTime();
+
+        // Telemetry overlay is composited inside the mosaic fragment shader.
+        // No second program switch, blend-state change, quad setup, or draw.
+        long tAfterOverlayNs = tAfterShaderNs;
+
+        // Push the HAL sensor timestamp straight through. MediaCodec uses the
+        // value stamped on the encoder surface via eglPresentationTimeANDROID
+        // to compute PTS, so the recorded MP4 inherits true camera cadence
+        // without any software smoothing/EMA layer in between.
+        //
+        // Swap-time monotonic clamp: if the candidate is not strictly greater
+        // than the previously-stamped value, bump by 1 ms. This guards the
+        // muxer against any path that produces a non-monotonic PTS — most
+        // notably the HW→NANO clock-domain transition where queued frames
+        // already inside MediaCodec's input pool carry pre-transition
+        // timestamps that can sequence-wise leapfrog post-transition ones.
+        long stampedPtsNs = frameTimestampNs;
+        if (stampedPtsNs <= lastSwappedPtsNs) {
+            stampedPtsNs = lastSwappedPtsNs + 1_000_000L;  // +1 ms
+        }
+        lastSwappedPtsNs = stampedPtsNs;
+
+        try {
+            eglCore.swapBuffersWithTimestamp(encoderSurface, stampedPtsNs);
+            consecutiveSurfaceErrors = 0;  // Reset on success
+        } catch (RuntimeException e) {
+            consecutiveSurfaceErrors++;
+            if (consecutiveSurfaceErrors >= SURFACE_ERROR_REINIT_THRESHOLD) {
+                logger.error("Encoder surface dead after " + consecutiveSurfaceErrors +
+                    " consecutive errors, requesting reinit");
+                needsReinit = true;
+                // Destroy before dropping it: init()/release() only free a non-null surface.
+                try {
+                    eglCore.destroySurface(encoderSurface);
+                } catch (Throwable ignored) {
+                }
+                encoderSurface = null;  // Prevent further attempts
+                return;
+            }
+            if (consecutiveSurfaceErrors <= 3) {
+                logger.warn("swapBuffers failed (" + consecutiveSurfaceErrors + "): " + e.getMessage());
+            }
+            return;
+        }
+        long tAfterSwapNs = System.nanoTime();
+
+        // Track draw duration to detect encoder backpressure
+        long elapsedNs = tAfterSwapNs - startTime;
+        lastDrawDurationNs = elapsedNs;
+        CameraLoadProbe.noteDraw(elapsedNs);
+
+        if (elapsedNs > maxDrawDurationNs) {
+            consecutiveSlowFrames++;
+        } else {
+            consecutiveSlowFrames = 0;
+        }
+
+        // Per-stage diagnostic: track the worst frame in a 30s window so we
+        // can localize the dominant cost on bad frames. The PARENT stage
+        // timer in PanoramicCameraGpu sees this whole method as
+        // "mosaic+swap"; if its worst frame exceeds the per-frame budget,
+        // this log will tell us which sub-stage was responsible (overlay
+        // upload? encoder backpressure in rt/swap? shader draw?).
+        //
+        // rt = glClear span = first GL cmd after makeCurrent, where the
+        // encoder-input buffer is dequeued; treat rt+swap together as the
+        // encoder-queue wait. See issue #176 (was previously labeled "cls").
+        long stageTotalNs    = tAfterSwapNs       - t0;
+        long stageMakeNs     = tAfterMakeCurrentNs - t0;
+        long stageViewportNs = tAfterViewportNs   - tAfterMakeCurrentNs;
+        long stageRtNs       = tAfterClearNs      - tAfterViewportNs;
+        long stageShaderNs   = (tAfterShaderNs - tAfterClearNs) - stageOverlayNs;
+        long stageSwapNs     = tAfterSwapNs       - tAfterOverlayNs;
+        drawStageWindowFrames++;
+        if (stageTotalNs > drawStageWorstTotalNs) {
+            drawStageWorstTotalNs        = stageTotalNs;
+            drawStageWorstMakeCurrentNs  = stageMakeNs;
+            drawStageWorstViewportNs     = stageViewportNs;
+            drawStageWorstRenderTargetNs = stageRtNs;
+            drawStageWorstShaderNs       = stageShaderNs;
+            drawStageWorstOverlayNs      = stageOverlayNs;
+            drawStageWorstSwapNs         = stageSwapNs;
+        }
+        long nowMsForStage = System.currentTimeMillis();
+        if (drawStageWindowStartMs == 0) {
+            drawStageWindowStartMs = nowMsForStage;
+        } else if (nowMsForStage - drawStageWindowStartMs >= DRAW_STAGE_LOG_INTERVAL_MS) {
+            logger.info(String.format(
+                    "DrawStage(worst/30s): total=%dms mc=%dms vp=%dms rt=%dms shd=%dms ovl=%dms swap=%dms (frames=%d)",
+                    drawStageWorstTotalNs        / 1_000_000,
+                    drawStageWorstMakeCurrentNs  / 1_000_000,
+                    drawStageWorstViewportNs     / 1_000_000,
+                    drawStageWorstRenderTargetNs / 1_000_000,
+                    drawStageWorstShaderNs       / 1_000_000,
+                    drawStageWorstOverlayNs      / 1_000_000,
+                    drawStageWorstSwapNs         / 1_000_000,
+                    drawStageWindowFrames));
+            drawStageWorstTotalNs = 0;
+            drawStageWorstMakeCurrentNs = 0;
+            drawStageWorstViewportNs = 0;
+            drawStageWorstRenderTargetNs = 0;
+            drawStageWorstShaderNs = 0;
+            drawStageWorstOverlayNs = 0;
+            drawStageWorstSwapNs = 0;
+            drawStageWindowFrames = 0;
+            drawStageWindowStartMs = nowMsForStage;
+        }
+
+        // Update stats (only count if actually recording to file)
+        if (recording) {
+            frameCount++;
+        }
+
+
+    }
+
+    private void initPlainMosaicProgram() {
+        int candidate = 0;
+        try {
+            candidate = GlUtil.createProgram(PlainMosaicShader.VERTEX,
+                PlainMosaicShader.fragment(quadrantStripOffsetX, isTexture2D));
+            if (candidate == 0) return; // The general shader remains available.
+            plainPositionLocation = GLES20.glGetAttribLocation(candidate, "aPosition");
+            plainTexCoordLocation = GLES20.glGetAttribLocation(candidate, "aTexCoord");
+            plainTexMatrixLocation = GLES20.glGetUniformLocation(candidate, "uTexMatrix");
+            GlUtil.checkGlError("plain mosaic locations");
+            if (plainPositionLocation < 0 || plainTexCoordLocation < 0 || plainTexMatrixLocation < 0) {
+                throw new IllegalStateException("Missing plain mosaic shader location");
+            }
+            // uCameraTex is the only sampler and defaults to unit 0 after link.
+            plainProgramId = candidate;
+            logger.info("Plain mosaic shader available");
+        } catch (RuntimeException e) {
+            if (candidate != 0) GLES20.glDeleteProgram(candidate);
+            logger.warn("Plain mosaic shader unavailable; using general shader: " + e.getMessage());
+        }
+    }
+
+    // Keep the general program's dirty flags pending while the plain variant runs.
+    private long drawGeneralMosaic(int cameraTextureId, int windshieldTextureId,
+                                   boolean windshieldReady) {
         // Use our shader program
         GLES20.glUseProgram(programId);
 
@@ -1079,137 +1241,26 @@ public class GpuMosaicRecorder {
             }
         }
 
-        // Set up vertex attributes
-        GLES20.glEnableVertexAttribArray(aPositionLocation);
-        GLES20.glVertexAttribPointer(aPositionLocation, 2, GLES20.GL_FLOAT, false, 0, vertexBuffer);
+        drawQuad(aPositionLocation, aTexCoordLocation);
+        return tAfterOverlayUploadNs - tBeforeOverlayUploadNs;
+    }
 
-        GLES20.glEnableVertexAttribArray(aTexCoordLocation);
-        GLES20.glVertexAttribPointer(aTexCoordLocation, 2, GLES20.GL_FLOAT, false, 0, texCoordBuffer);
+    private void drawQuad(int positionLocation, int texCoordLocation) {
+        // Set up vertex attributes
+        GLES20.glEnableVertexAttribArray(positionLocation);
+        GLES20.glVertexAttribPointer(positionLocation, 2, GLES20.GL_FLOAT, false, 0, vertexBuffer);
+
+        GLES20.glEnableVertexAttribArray(texCoordLocation);
+        GLES20.glVertexAttribPointer(texCoordLocation, 2, GLES20.GL_FLOAT, false, 0, texCoordBuffer);
 
         // Draw fullscreen quad (shader does the 2x2 grid mapping)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
 
         // Disable vertex arrays
-        GLES20.glDisableVertexAttribArray(aPositionLocation);
-        GLES20.glDisableVertexAttribArray(aTexCoordLocation);
-        long tAfterShaderNs = System.nanoTime();
-
-        // Telemetry overlay is composited inside the mosaic fragment shader.
-        // No second program switch, blend-state change, quad setup, or draw.
-        long tAfterOverlayNs = tAfterShaderNs;
-
-        // Push the HAL sensor timestamp straight through. MediaCodec uses the
-        // value stamped on the encoder surface via eglPresentationTimeANDROID
-        // to compute PTS, so the recorded MP4 inherits true camera cadence
-        // without any software smoothing/EMA layer in between.
-        //
-        // Swap-time monotonic clamp: if the candidate is not strictly greater
-        // than the previously-stamped value, bump by 1 ms. This guards the
-        // muxer against any path that produces a non-monotonic PTS — most
-        // notably the HW→NANO clock-domain transition where queued frames
-        // already inside MediaCodec's input pool carry pre-transition
-        // timestamps that can sequence-wise leapfrog post-transition ones.
-        long stampedPtsNs = frameTimestampNs;
-        if (stampedPtsNs <= lastSwappedPtsNs) {
-            stampedPtsNs = lastSwappedPtsNs + 1_000_000L;  // +1 ms
-        }
-        lastSwappedPtsNs = stampedPtsNs;
-
-        try {
-            eglCore.swapBuffersWithTimestamp(encoderSurface, stampedPtsNs);
-            consecutiveSurfaceErrors = 0;  // Reset on success
-        } catch (RuntimeException e) {
-            consecutiveSurfaceErrors++;
-            if (consecutiveSurfaceErrors >= SURFACE_ERROR_REINIT_THRESHOLD) {
-                logger.error("Encoder surface dead after " + consecutiveSurfaceErrors +
-                    " consecutive errors, requesting reinit");
-                needsReinit = true;
-                // Destroy before dropping it: init()/release() only free a non-null surface.
-                try {
-                    eglCore.destroySurface(encoderSurface);
-                } catch (Throwable ignored) {
-                }
-                encoderSurface = null;  // Prevent further attempts
-                return;
-            }
-            if (consecutiveSurfaceErrors <= 3) {
-                logger.warn("swapBuffers failed (" + consecutiveSurfaceErrors + "): " + e.getMessage());
-            }
-            return;
-        }
-        long tAfterSwapNs = System.nanoTime();
-
-        // Track draw duration to detect encoder backpressure
-        long elapsedNs = tAfterSwapNs - startTime;
-        lastDrawDurationNs = elapsedNs;
-        CameraLoadProbe.noteDraw(elapsedNs);
-
-        if (elapsedNs > maxDrawDurationNs) {
-            consecutiveSlowFrames++;
-        } else {
-            consecutiveSlowFrames = 0;
-        }
-
-        // Per-stage diagnostic: track the worst frame in a 30s window so we
-        // can localize the dominant cost on bad frames. The PARENT stage
-        // timer in PanoramicCameraGpu sees this whole method as
-        // "mosaic+swap"; if its worst frame exceeds the per-frame budget,
-        // this log will tell us which sub-stage was responsible (overlay
-        // upload? encoder backpressure in rt/swap? shader draw?).
-        //
-        // rt = glClear span = first GL cmd after makeCurrent, where the
-        // encoder-input buffer is dequeued; treat rt+swap together as the
-        // encoder-queue wait. See issue #176 (was previously labeled "cls").
-        long stageTotalNs    = tAfterSwapNs       - t0;
-        long stageMakeNs     = tAfterMakeCurrentNs - t0;
-        long stageViewportNs = tAfterViewportNs   - tAfterMakeCurrentNs;
-        long stageRtNs       = tAfterClearNs      - tAfterViewportNs;
-        long stageOverlayNs  = tAfterOverlayUploadNs - tBeforeOverlayUploadNs;
-        long stageShaderNs   = (tAfterShaderNs - tAfterClearNs) - stageOverlayNs;
-        long stageSwapNs     = tAfterSwapNs       - tAfterOverlayNs;
-        drawStageWindowFrames++;
-        if (stageTotalNs > drawStageWorstTotalNs) {
-            drawStageWorstTotalNs        = stageTotalNs;
-            drawStageWorstMakeCurrentNs  = stageMakeNs;
-            drawStageWorstViewportNs     = stageViewportNs;
-            drawStageWorstRenderTargetNs = stageRtNs;
-            drawStageWorstShaderNs       = stageShaderNs;
-            drawStageWorstOverlayNs      = stageOverlayNs;
-            drawStageWorstSwapNs         = stageSwapNs;
-        }
-        long nowMsForStage = System.currentTimeMillis();
-        if (drawStageWindowStartMs == 0) {
-            drawStageWindowStartMs = nowMsForStage;
-        } else if (nowMsForStage - drawStageWindowStartMs >= DRAW_STAGE_LOG_INTERVAL_MS) {
-            logger.info(String.format(
-                    "DrawStage(worst/30s): total=%dms mc=%dms vp=%dms rt=%dms shd=%dms ovl=%dms swap=%dms (frames=%d)",
-                    drawStageWorstTotalNs        / 1_000_000,
-                    drawStageWorstMakeCurrentNs  / 1_000_000,
-                    drawStageWorstViewportNs     / 1_000_000,
-                    drawStageWorstRenderTargetNs / 1_000_000,
-                    drawStageWorstShaderNs       / 1_000_000,
-                    drawStageWorstOverlayNs      / 1_000_000,
-                    drawStageWorstSwapNs         / 1_000_000,
-                    drawStageWindowFrames));
-            drawStageWorstTotalNs = 0;
-            drawStageWorstMakeCurrentNs = 0;
-            drawStageWorstViewportNs = 0;
-            drawStageWorstRenderTargetNs = 0;
-            drawStageWorstShaderNs = 0;
-            drawStageWorstOverlayNs = 0;
-            drawStageWorstSwapNs = 0;
-            drawStageWindowFrames = 0;
-            drawStageWindowStartMs = nowMsForStage;
-        }
-
-        // Update stats (only count if actually recording to file)
-        if (recording) {
-            frameCount++;
-        }
-
-
+        GLES20.glDisableVertexAttribArray(positionLocation);
+        GLES20.glDisableVertexAttribArray(texCoordLocation);
     }
-    
+
     /**
      * Starts recording to a file.
      *
@@ -2067,6 +2118,10 @@ public class GpuMosaicRecorder {
             GlUtil.deleteProgram(programId);
             programId = 0;
         }
+        if (plainProgramId != 0) {
+            GlUtil.deleteProgram(plainProgramId);
+            plainProgramId = 0;
+        }
         
         // Release merged telemetry overlay texture.
         if (overlayTextureId != 0) {
@@ -2138,6 +2193,10 @@ public class GpuMosaicRecorder {
         if (programId != 0) {
             GlUtil.deleteProgram(programId);
             programId = 0;
+        }
+        if (plainProgramId != 0) {
+            GlUtil.deleteProgram(plainProgramId);
+            plainProgramId = 0;
         }
         if (overlayTextureId != 0) {
             GLES20.glDeleteTextures(1, new int[]{overlayTextureId}, 0);
@@ -3022,10 +3081,7 @@ public class GpuMosaicRecorder {
             "}\n" +
             "void main() {\n" +
             "    vec2 samplePos;\n" +
-            "    float frontOffset = %.5f;\n" +
-            "    float rightOffset = %.5f;\n" +
-            "    float rearOffset  = %.5f;\n" +
-            "    float leftOffset  = %.5f;\n" +
+            PlainMosaicShader.GRID_OFFSETS +
             "    if (uApaMode > 2.5) {\n" +
             "        // DiLink 4 per-output-corner producer remap + per-role\n" +
             "        // X/Y flip. Each of the four output\n" +
@@ -3108,15 +3164,7 @@ public class GpuMosaicRecorder {
             "            samplePos = vec2(off + camUV.x * 0.25, camUV.y);\n" +
             "        }\n" +
             "    } else {\n" +
-            "        vec2 gridPos = step(0.5, vTexCoord);\n" +
-            "        float stripOffsetX;\n" +
-            "        if (gridPos.x < 0.5) {\n" +
-            "            stripOffsetX = gridPos.y < 0.5 ? frontOffset : rearOffset;\n" +
-            "        } else {\n" +
-            "            stripOffsetX = gridPos.y < 0.5 ? rightOffset : leftOffset;\n" +
-            "        }\n" +
-            "        float localX = mod(vTexCoord.x, 0.5) * 0.5;\n" +  // 0..0.25 in producer strip
-            "        float localY = mod(vTexCoord.y, 0.5) * 2.0;\n" +  // 0..1
+            PlainMosaicShader.GRID_COORDS +
             // Two-parameter division-model dewarp:
             //     samplePos = outputPos / (1 + k1·r² + k2·r⁴)
             // Applied in per-CAMERA image space (treat the per-cam tile as
@@ -3145,7 +3193,7 @@ public class GpuMosaicRecorder {
             // jitter at r² near 0 cannot push us into the neighbouring
             // quadrant.
             "        if (uRectifyK1 == 0.0 && uRectifyK2 == 0.0) {\n" +
-            "            samplePos = vec2(stripOffsetX + localX, localY);\n" +
+            "            samplePos = " + PlainMosaicShader.GRID_SAMPLE + ";\n" +
             "        } else {\n" +
             "            vec2 nxy = vec2(localX / 0.25, localY) * 2.0 - 1.0;\n" + // -1..+1 in tile units
             // Aspect-correct radial: compute r² in true tile-pixel space
