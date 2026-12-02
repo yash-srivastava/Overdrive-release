@@ -92,9 +92,7 @@ public class GpuMosaicRecorder {
     // GL thread (init) and the reader is the encoder GL thread (drawFrame),
     // and there's no enclosing lock between them.
     private volatile float rectifyAspect = 0.75f;
-    private int uRectifyK1Location;
-    private int uRectifyK2Location;
-    private int uRectifyAspectLocation;
+    private int uRectifyLocation;
     // DiLink 5 raw-fisheye un-warp (see DiLink5FisheyeModel). tan(output
     // half-FOV); 0 = off. Only sampled in the full-frame (uApaMode==1) branch
     // and only ever pushed non-zero on DiLink 5, so DiLink 4 passive APA —
@@ -108,6 +106,8 @@ public class GpuMosaicRecorder {
     // x = dedicated windshield frame ready, y = telemetry overlay ready.
     // Packed into one vec2 to keep fragment-uniform usage bounded on GLES 2.0.
     private int uTextureReadyLocation;
+    // Program state, not context state: replay after every init.
+    private int lastTextureReadyMask = -1;
     private int uOverlayTexLocation;
     private int aPositionLocation;
     private int aTexCoordLocation;
@@ -152,6 +152,9 @@ public class GpuMosaicRecorder {
         0f, 0f, 0f, 1f,
     };
     
+    private final float[] uploadedTexMatrix = new float[16];
+    private boolean texMatrixUploaded;
+
     // Vertex data
     private FloatBuffer vertexBuffer;
     private FloatBuffer texCoordBuffer;
@@ -738,9 +741,7 @@ public class GpuMosaicRecorder {
             uFlipForLeftLocation  = GLES20.glGetUniformLocation(programId, "uFlipForLeft");
             uRedMaskStrengthLocation = GLES20.glGetUniformLocation(programId, "uRedMaskStrength");
             uApaCenterInsetLocation = GLES20.glGetUniformLocation(programId, "uApaCenterInset");
-            uRectifyK1Location = GLES20.glGetUniformLocation(programId, "uRectifyK1");
-            uRectifyK2Location = GLES20.glGetUniformLocation(programId, "uRectifyK2");
-            uRectifyAspectLocation = GLES20.glGetUniformLocation(programId, "uRectifyAspect");
+            uRectifyLocation = GLES20.glGetUniformLocation(programId, "uRectify");
             uDl5FishTanLocation = GLES20.glGetUniformLocation(programId, "uDl5FishTan");
             uRecordLayoutLocation = GLES20.glGetUniformLocation(programId, "uRecordLayout");
             uWindshieldTexLocation = GLES20.glGetUniformLocation(programId, "uWindshieldTex");
@@ -751,6 +752,19 @@ public class GpuMosaicRecorder {
         } else {
             logger.info("Reusing mosaic shader program for encoder reinitialization");
         }
+
+        // Sampler assignments persist in this program, even when other passes
+        // use the shared context. Replay at init; texture bindings still vary.
+        GLES20.glUseProgram(programId);
+        GLES20.glUniform1i(uCameraTexLocation, 0);
+        if (uWindshieldTexLocation >= 0) {
+            GLES20.glUniform1i(uWindshieldTexLocation, 2);
+        }
+        if (uOverlayTexLocation >= 0) {
+            // Different sampler types must never share a texture unit.
+            GLES20.glUniform1i(uOverlayTexLocation, 1);
+        }
+        GlUtil.checkGlError("mosaic sampler assignments");
 
         if (vertexBuffer == null) {
             vertexBuffer = GlUtil.createFloatBuffer(VERTEX_COORDS);
@@ -814,6 +828,8 @@ public class GpuMosaicRecorder {
         // true at the field, so cold start was fine and only the re-init path
         // was affected, which is exactly why this went unnoticed.
         uniformsDirty.set(true);
+        lastTextureReadyMask = -1;
+        texMatrixUploaded = false;
 
         logger.info("GpuMosaicRecorder initialized (encoder codec=" +
             (encoder.isHevcCodec() ? "H.265" : "H.264") + ")");
@@ -922,7 +938,6 @@ public class GpuMosaicRecorder {
             isTexture2D ? GLES20.GL_TEXTURE_2D
                         : GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
             cameraTextureId);
-        GLES20.glUniform1i(uCameraTexLocation, 0);
         // Bind the optional windshield texture to unit 2 (dashcam top band).
         // Fall back to the camera texture when no windshield frame is ready so
         // the external sampler always has a valid binding; the shader gates
@@ -936,14 +951,6 @@ public class GpuMosaicRecorder {
             (windshieldReady && windshieldTextureId != 0)
                 ? windshieldTextureId
                 : (isTexture2D ? 0 : cameraTextureId));
-        if (uWindshieldTexLocation >= 0) {
-            GLES20.glUniform1i(uWindshieldTexLocation, 2);
-        }
-        // Keep the overlay sampler off unit 0: sharing the camera's unit with a
-        // different sampler type (OES vs 2D) fails the draw on strict drivers.
-        if (uOverlayTexLocation >= 0) {
-            GLES20.glUniform1i(uOverlayTexLocation, 1);
-        }
         // Upload telemetry bitmap before the mosaic draw so the main shader
         // can composite it in the same full-screen pass. The CPU Canvas raster
         // remains on OverlayBitmapRenderer's background worker; the GL thread
@@ -975,16 +982,13 @@ public class GpuMosaicRecorder {
                             + " bitmap=" + overlayBitmap.getWidth() + "x"
                             + overlayBitmap.getHeight());
                     }
-                }
-
-                if (overlayTextureReady) {
+                } else if (overlayTextureReady) {
+                    // An upload already bound this texture; only cached frames
+                    // need the separate bind (other GL passes may change it).
                     GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
                     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTextureId);
-                    if (uOverlayTexLocation >= 0) {
-                        GLES20.glUniform1i(uOverlayTexLocation, 1);
-                    }
-                    overlayCompositeReady = true;
                 }
+                overlayCompositeReady = overlayTextureReady;
             } catch (Exception e) {
                 // Preserve the camera frame if an overlay upload fails.
                 // The overlay is simply omitted for this frame.
@@ -993,11 +997,13 @@ public class GpuMosaicRecorder {
                 }
             }
         }
-        if (uTextureReadyLocation >= 0) {
-            GLES20.glUniform2f(
-                uTextureReadyLocation,
-                (windshieldReady && windshieldTextureId != 0) ? 1.0f : 0.0f,
-                overlayCompositeReady ? 1.0f : 0.0f);
+        int textureReadyMask = (windshieldReady && windshieldTextureId != 0 ? 1 : 0)
+            | (overlayCompositeReady ? 2 : 0);
+        if (uTextureReadyLocation >= 0 && textureReadyMask != lastTextureReadyMask) {
+            GLES20.glUniform2f(uTextureReadyLocation,
+                (textureReadyMask & 1) != 0 ? 1.0f : 0.0f,
+                (textureReadyMask & 2) != 0 ? 1.0f : 0.0f);
+            lastTextureReadyMask = textureReadyMask;
         }
         long tAfterOverlayUploadNs = System.nanoTime();
         // uApaMode uniform: rewrite only on layout change. Per GLES2 spec
@@ -1025,8 +1031,11 @@ public class GpuMosaicRecorder {
         // SurfaceTexture transform matrix. Published per-frame from
         // PanoramicCameraGpu after updateTexImage(). Identity if the path
         // never set one — that matches legacy ImageReader behaviour.
-        if (uTexMatrixLocation >= 0) {
-            GLES20.glUniformMatrix4fv(uTexMatrixLocation, 1, false, currentTexMatrix, 0);
+        if (uTexMatrixLocation >= 0 && (!texMatrixUploaded
+                || !java.util.Arrays.equals(currentTexMatrix, uploadedTexMatrix))) {
+            System.arraycopy(currentTexMatrix, 0, uploadedTexMatrix, 0, 16);
+            GLES20.glUniformMatrix4fv(uTexMatrixLocation, 1, false, uploadedTexMatrix, 0);
+            texMatrixUploaded = true;
         }
         // Quasi-static uniforms (manual-Y-flip, per-role producer corner +
         // flip, red-mask, APA center inset) change only on config / layout
@@ -1065,14 +1074,16 @@ public class GpuMosaicRecorder {
             if (uApaCenterInsetLocation >= 0) {
                 GLES20.glUniform1f(uApaCenterInsetLocation, apaCenterInset);
             }
-            if (uRectifyK1Location >= 0) {
-                GLES20.glUniform1f(uRectifyK1Location, rectifyK1);
-            }
-            if (uRectifyK2Location >= 0) {
-                GLES20.glUniform1f(uRectifyK2Location, rectifyK2);
-            }
-            if (uRectifyAspectLocation >= 0) {
-                GLES20.glUniform1f(uRectifyAspectLocation, rectifyAspect);
+            if (uRectifyLocation >= 0) {
+                float k1 = rectifyK1;
+                float k2 = rectifyK2;
+                float aspect = rectifyAspect;
+                // The edge-fill zoom is constant across every fragment.
+                // Calculate it once per dirty update, not per output pixel.
+                float aspect2 = aspect * aspect;
+                float aspect4 = aspect2 * aspect2;
+                float zoom = 1.0f + k1 * aspect2 + k2 * aspect4;
+                GLES20.glUniform4f(uRectifyLocation, k1, k2, aspect, zoom);
             }
             if (uDl5FishTanLocation >= 0) {
                 GLES20.glUniform1f(uDl5FishTanLocation, dl5FishTan);
@@ -2955,8 +2966,7 @@ public class GpuMosaicRecorder {
             // in the legacy 4-strip BYD HAL output. k1 is the primary r²
             // term; k2 is the r⁴ corner-boost term. Only sampled in the
             // uApaMode==0 branch — see comment near the dewarp block.
-            "uniform float uRectifyK1;\n" +
-            "uniform float uRectifyK2;\n" +
+            // Packed as (k1, k2, tile aspect, edge-fill zoom).
             // Per-cam tile aspect ratio (height / width). 0.75 on Seal
             // (1280×960), 0.5625 on Tang (1280×720). Used inside the
             // dewarp block so the radial distance is computed in true
@@ -2964,13 +2974,13 @@ public class GpuMosaicRecorder {
             // contour is elliptical (vertical content corrected less
             // than horizontal content of the same physical length).
             // Identity-equivalent at any aspect when k1 = k2 = 0.
-            "uniform float uRectifyAspect;\n" +
+            "uniform vec4 uRectify;\n" +
             "uniform float uRecordLayout;\n" +
             com.overdrive.app.camera.dilink5.DiLink5FisheyeModel.GLSL +
             "varying vec2 vTexCoord;\n" +
             "varying vec2 vScreenCoord;\n" +
             // NOTE: the previous revision of this file had a 4-tap
-            // Catmull-Rom bicubic sampler here, gated on uRectifyK1 > 0.
+            // Catmull-Rom bicubic sampler here, gated on uRectify.x > 0.
             // It saturated the Adreno 610 command queue at 2560×1920 and
             // pushed the encoder eglSwap into 65-80ms territory; the
             // shared-EGL-group AiLaneGl pipeline's glClientWaitSync then
@@ -2981,7 +2991,7 @@ public class GpuMosaicRecorder {
             // are kept; bicubic was a marginal sharpness gain that's not
             // worth the GPU pressure.
             // Shared lens dewarp — the "un-fisheye" setting
-            // (recording.rectifyStrength → uRectifyK1/K2). `t` is a per-camera
+            // (recording.rectifyStrength → uRectify.xy). `t` is a per-camera
             // tile coord in 0..1; returns the dewarped sample coord in 0..1
             // (clamped). Identity when k1 = k2 = 0 (setting off). The dashcam
             // 360 slices call this so they honour the setting exactly like the
@@ -2993,17 +3003,14 @@ public class GpuMosaicRecorder {
             // With the default zero-strength setting, dewarp is an identity
             // transform. Return the original coordinate without per-fragment
             // dot products, reciprocals, aspect correction, or clamping.
-            "    if (uRectifyK1 == 0.0 && uRectifyK2 == 0.0) return t;\n" +
+            "    if (uRectify.x == 0.0 && uRectify.y == 0.0) return t;\n" +
             "    vec2 nxy = t * 2.0 - 1.0;\n" +
-            "    vec2 nxyAspect = vec2(nxy.x, nxy.y * uRectifyAspect);\n" +
+            "    vec2 nxyAspect = vec2(nxy.x, nxy.y * uRectify.z);\n" +
             "    float r2 = dot(nxyAspect, nxyAspect);\n" +
             "    float r4 = r2 * r2;\n" +
-            "    float invDenom = 1.0 / (1.0 + uRectifyK1 * r2 + uRectifyK2 * r4);\n" +
-            "    float aspect2 = uRectifyAspect * uRectifyAspect;\n" +
-            "    float aspect4 = aspect2 * aspect2;\n" +
-            "    float zoom = 1.0 + uRectifyK1 * aspect2 + uRectifyK2 * aspect4;\n" +
-            "    vec2 srcAspect = (nxyAspect * invDenom) * zoom;\n" +
-            "    vec2 srcTile = vec2(srcAspect.x, srcAspect.y / uRectifyAspect);\n" +
+            "    float invDenom = 1.0 / (1.0 + uRectify.x * r2 + uRectify.y * r4);\n" +
+            "    vec2 srcAspect = (nxyAspect * invDenom) * uRectify.w;\n" +
+            "    vec2 srcTile = vec2(srcAspect.x, srcAspect.y / uRectify.z);\n" +
             "    vec2 camUV = srcTile * 0.5 + 0.5;\n" +
             "    return clamp(camUV, vec2(0.0), vec2(1.0));\n" +
             "}\n" +
@@ -3144,7 +3151,7 @@ public class GpuMosaicRecorder {
             // 0.25-wide column of the producer strip — a single-precision
             // jitter at r² near 0 cannot push us into the neighbouring
             // quadrant.
-            "        if (uRectifyK1 == 0.0 && uRectifyK2 == 0.0) {\n" +
+            "        if (uRectify.x == 0.0 && uRectify.y == 0.0) {\n" +
             "            samplePos = vec2(stripOffsetX + localX, localY);\n" +
             "        } else {\n" +
             "            vec2 nxy = vec2(localX / 0.25, localY) * 2.0 - 1.0;\n" + // -1..+1 in tile units
@@ -3154,10 +3161,10 @@ public class GpuMosaicRecorder {
             // circular in pixel space; without it vertical content is
             // under-corrected. Reuse `aspectY` for the inverse on the way
             // out so the final UV mapping back to the strip is consistent.
-            "        vec2 nxyAspect = vec2(nxy.x, nxy.y * uRectifyAspect);\n" +
+            "        vec2 nxyAspect = vec2(nxy.x, nxy.y * uRectify.z);\n" +
             "        float r2 = dot(nxyAspect, nxyAspect);\n" +
             "        float r4 = r2 * r2;\n" +
-            "        float invDenom = 1.0 / (1.0 + uRectifyK1 * r2 + uRectifyK2 * r4);\n" +
+            "        float invDenom = 1.0 / (1.0 + uRectify.x * r2 + uRectify.y * r4);\n" +
             // Zoom factor: pick so the cardinal-axis edge midpoint of
             // the SHORTER axis (Y on a 4:3 landscape tile) maps exactly
             // to the source's Y edge. Using the longer-axis edge would
@@ -3168,13 +3175,10 @@ public class GpuMosaicRecorder {
             // borders. The Y-edge midpoint is at nxyAspect = (0, aspect)
             // → r² = aspect², so the matching denominator is
             // 1 + k1·aspect² + k2·aspect⁴.
-            "        float aspect2 = uRectifyAspect * uRectifyAspect;\n" +
-            "        float aspect4 = aspect2 * aspect2;\n" +
-            "        float zoom = 1.0 + uRectifyK1 * aspect2 + uRectifyK2 * aspect4;\n" +
             // Apply the dewarp in aspect-squashed space, then invert the
             // squash so the final UV is back in tile coords.
-            "        vec2 srcAspect = (nxyAspect * invDenom) * zoom;\n" +
-            "        vec2 srcTile = vec2(srcAspect.x, srcAspect.y / uRectifyAspect);\n" +
+            "        vec2 srcAspect = (nxyAspect * invDenom) * uRectify.w;\n" +
+            "        vec2 srcTile = vec2(srcAspect.x, srcAspect.y / uRectify.z);\n" +
             "        vec2 camUV = srcTile * 0.5 + 0.5;\n" +
             "        camUV = clamp(camUV, vec2(0.0), vec2(1.0));\n" +
             "        samplePos = vec2(stripOffsetX + camUV.x * 0.25, camUV.y);\n" +
