@@ -3932,6 +3932,12 @@ public class BydDataCollector {
      */
     private synchronized void refreshDiLink5AutomationSnapshot() {
         if (!isDiLink5ProducerActive()) return;
+        // #1522: the SDK's own power level, published for the daemon as independent evidence
+        // that admits a weak "IVI awake" ON. Clean values only; written on change or every 10 s.
+        try {
+            com.overdrive.app.power.SdkPowerLevelHint.observe(context, readPowerLevelNow());
+        } catch (Throwable ignored) {
+        }
         synchronized (chargingEdgePublishLock) {
             BydVehicleData current = snapshot.get();
             if (current == null || !isDiLink5ProducerActive()) return;

@@ -7584,14 +7584,30 @@ public class AccSentryDaemon {
                     boolean ignitionBroadcast =
                             com.overdrive.app.power.IgnitionBroadcastHint
                                     .isFresh(sentryEnteredAtElapsedMs);
+                    // #1522: the app process's SDK power level is the same kind of second
+                    // source. A rise to ON (2/3) after this sentry entry (or, on a cold start,
+                    // in this boot) corroborates the weak reading; 0/1 never forces OFF.
+                    boolean sdkPowerOn =
+                            com.overdrive.app.power.SdkPowerLevelHint
+                                    .admitsOn(sentryEnteredAtElapsedMs);
                     java.util.concurrent.atomic.AtomicLong sourceElapsedMs = new java.util.concurrent.atomic.AtomicLong();
                     Boolean isOn = com.overdrive.app.monitor.AccMonitor
                             .probeDiLink5AccOnForTransition(
                                     appContext,
                                     current.generation > 0L
                                             && !current.sentryMode,
-                                    ignitionBroadcast, sourceElapsedMs);
+                                    ignitionBroadcast || sdkPowerOn, sourceElapsedMs);
                     if (isOn != null) {
+                        if (sdkPowerOn && !ignitionBroadcast && isOn.booleanValue()
+                                && (current.sentryMode || current.generation == 0L)) {
+                            log("DiLink 5 ACC heartbeat: admitting ACC ON: IVI weak ON corroborated by"
+                                    + " app-process SDK power level ("
+                                    + com.overdrive.app.power.SdkPowerLevelHint
+                                            .describeLatest(sentryEnteredAtElapsedMs)
+                                    + "): "
+                                    + com.overdrive.app.monitor.AccMonitor
+                                            .describeLastDiLink5AccObservation());
+                        }
                         if (ignitionBroadcast
                                 && isOn.booleanValue()
                                 && current.sentryMode) {
@@ -7656,6 +7672,9 @@ public class AccSentryDaemon {
                                             .IgnitionBroadcastHint
                                             .describeLatest(
                                                     sentryEnteredAtElapsedMs)
+                                    + ", sdkPowerHint="
+                                    + com.overdrive.app.power.SdkPowerLevelHint
+                                            .describeLatest(sentryEnteredAtElapsedMs)
                                     + ", ticks=" + undecidedTicks + "): "
                                     + com.overdrive.app.monitor.AccMonitor
                                             .describeLastDiLink5AccObservation());
