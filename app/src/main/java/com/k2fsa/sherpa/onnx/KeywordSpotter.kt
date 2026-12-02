@@ -43,6 +43,8 @@ class KeywordSpotter(
         }
     }
 
+    @Suppress("DEPRECATION")
+
     protected fun finalize() {
         if (ptr != 0L) {
             delete(ptr)

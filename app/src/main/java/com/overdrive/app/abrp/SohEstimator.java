@@ -344,8 +344,8 @@ public class SohEstimator {
         estimatorGeneration++;
         if (previous > 0 && !sameNominal(previous, capacityKwh)) {
             invalidateActiveTripKwhBaseline("auto nominal changed "
-                + String.format("%.1f", previous) + "→"
-                + String.format("%.1f", capacityKwh) + " kWh");
+                + String.format(Locale.US, "%.1f", previous) + "→"
+                + String.format(Locale.US, "%.1f", capacityKwh) + " kWh");
         }
         logger.info("Nominal capacity set to " + capacityKwh
             + " KWh (source=" + nominalSource + ")");
@@ -484,8 +484,8 @@ public class SohEstimator {
                 }
                 if (capacityChanged) {
                     invalidateActiveTripKwhBaseline("user nominal changed " +
-                        String.format("%.1f", previous) + "→" +
-                        String.format("%.1f", capacityKwh) + " kWh");
+                        String.format(Locale.US, "%.1f", previous) + "→" +
+                        String.format(Locale.US, "%.1f", capacityKwh) + " kWh");
                 }
                 if (identityChanged) {
                     estimatorGeneration++;
@@ -557,7 +557,7 @@ public class SohEstimator {
                         : InitializationState.DEFERRED;
                 if (previous > 0) {
                     invalidateActiveTripKwhBaseline("user nominal cleared (was "
-                        + String.format("%.1f", previous) + " kWh)");
+                        + String.format(Locale.US, "%.1f", previous) + " kWh)");
                 }
                 if (tombstoneOutcome != PersistenceOutcome.DURABLE) {
                     throw new IllegalStateException(
@@ -596,7 +596,7 @@ public class SohEstimator {
                 return;
             }
             if (nominalCapacityKwh > 0) {
-                logger.debug("Pack voltage " + String.format("%.1f", packVoltage) +
+                logger.debug("Pack voltage " + String.format(Locale.US, "%.1f", packVoltage) +
                     "V ignored — capacity already detected: " + nominalCapacityKwh + " kWh");
                 return;
             }
@@ -606,10 +606,10 @@ public class SohEstimator {
             if (capacity > 0
                     && setAutoNominalCapacityKwhLocked(capacity, "auto")) {
                 logger.info("Pack Voltage Capacity: " + capacity + " kWh (voltage=" +
-                    String.format("%.1f", packVoltage) + "V, nominal cellV=3.2V" +
+                    String.format(Locale.US, "%.1f", packVoltage) + "V, nominal cellV=3.2V" +
                     ", cells≈" + cellCount + "s)");
             } else if (capacity <= 0) {
-                logger.debug("Pack voltage " + String.format("%.1f", packVoltage) + "V → " +
+                logger.debug("Pack voltage " + String.format(Locale.US, "%.1f", packVoltage) + "V → " +
                     cellCount + " cells — no matching BYD pack");
             }
         }
@@ -817,9 +817,9 @@ public class SohEstimator {
                                 BatterySocData sd = vdm != null ? vdm.getBatterySoc() : null;
                                 if (sd != null && sd.socPercent > 0) {
                                     double impliedFull = hevVal / (sd.socPercent / 100.0);
-                                    hevHint = " (raw kWh; soc=" + String.format("%.0f", sd.socPercent)
-                                        + "% → impliedFull=" + String.format("%.1f", impliedFull)
-                                        + " kWh, ×2=" + String.format("%.1f", hevVal * 2)
+                                    hevHint = " (raw kWh; soc=" + String.format(Locale.US, "%.0f", sd.socPercent)
+                                        + "% → impliedFull=" + String.format(Locale.US, "%.1f", impliedFull)
+                                        + " kWh, ×2=" + String.format(Locale.US, "%.1f", hevVal * 2)
                                         + "; compare to gross nominal " + nominalCapacityKwh + " kWh)";
                                 }
                             } catch (Exception ignored) {}
@@ -982,11 +982,11 @@ public class SohEstimator {
                 }
                 if (likelyPhevKwhBug) {
                     logger.info("SOC heuristic skipped: remainKwh (" +
-                        String.format("%.1f", remainingKwh) + ") ≈ socPercent (" +
-                        String.format("%.1f", socData.socPercent) + ") — likely SOC-as-kWh firmware bug");
+                        String.format(Locale.US, "%.1f", remainingKwh) + ") ≈ socPercent (" +
+                        String.format(Locale.US, "%.1f", socData.socPercent) + ") — likely SOC-as-kWh firmware bug");
                 } else if (nominalCapacityKwh > 0 && nominalCapacityKwh < 30 && estimatedCapacity > 40) {
-                    logger.info("SOC heuristic skipped: estimated " + String.format("%.1f", estimatedCapacity) +
-                        " kWh but nominal already detected as " + String.format("%.1f", nominalCapacityKwh) +
+                    logger.info("SOC heuristic skipped: estimated " + String.format(Locale.US, "%.1f", estimatedCapacity) +
+                        " kWh but nominal already detected as " + String.format(Locale.US, "%.1f", nominalCapacityKwh) +
                         " kWh — PHEV remainKwh unreliable");
                 } else {
                     double packV = Double.NaN;
@@ -1005,11 +1005,11 @@ public class SohEstimator {
                             boolean snapped = snapDelta > 0.5;
                             logger.info("SOC-derived nominal capacity: " + matched + " kWh"
                                 + (snapped
-                                    ? " (estimated " + String.format("%.1f", estimatedCapacity)
+                                    ? " (estimated " + String.format(Locale.US, "%.1f", estimatedCapacity)
                                       + " kWh, snapped to nearest known pack)"
                                     : "")
-                                + " [SOC=" + String.format("%.1f", socData.socPercent) + "%, remain="
-                                + String.format("%.1f", remainingKwh) + " kWh]");
+                                + " [SOC=" + String.format(Locale.US, "%.1f", socData.socPercent) + "%, remain="
+                                + String.format(Locale.US, "%.1f", remainingKwh) + " kWh]");
                             return;
                         }
                     }
@@ -1057,7 +1057,7 @@ public class SohEstimator {
                     if (setAutoNominalCapacityKwhLocked(
                             capacity, "auto")) {
                         logger.info("Pack Voltage Capacity: " + capacity + " kWh (voltage=" +
-                            String.format("%.1f", voltage) + "V, nominal cellV=3.2V" +
+                            String.format(Locale.US, "%.1f", voltage) + "V, nominal cellV=3.2V" +
                             ", cells≈" + cellCount + "s)");
                         return;
                     }
@@ -1102,9 +1102,9 @@ public class SohEstimator {
             double relativeDelta = Math.abs(impliedKwh - bmsKwh) / bmsKwh;
             if (relativeDelta > 0.25) {
                 logger.warn("BMS exact-Ah result " + bmsKwh + " kWh contradicted by SOC ratio: "
-                    + String.format("%.1f", impliedKwh) + " kWh (remain="
-                    + String.format("%.1f", remainKwh) + ", SOC="
-                    + String.format("%.0f", soc) + "%) — falling through to SOC heuristic");
+                    + String.format(Locale.US, "%.1f", impliedKwh) + " kWh (remain="
+                    + String.format(Locale.US, "%.1f", remainKwh) + ", SOC="
+                    + String.format(Locale.US, "%.0f", soc) + "%) — falling through to SOC heuristic");
                 return true;
             }
         } catch (Exception ignored) {}
@@ -1186,8 +1186,8 @@ public class SohEstimator {
             if (active == null) return;
             if (active.kwhStart == 0 && active.kwhEnd == 0) return;
             logger.info("Invalidating active trip kWh baseline (" + reason + ") — "
-                + "kwhStart=" + String.format("%.2f", active.kwhStart)
-                + " kwhEnd=" + String.format("%.2f", active.kwhEnd));
+                + "kwhStart=" + String.format(Locale.US, "%.2f", active.kwhStart)
+                + " kwhEnd=" + String.format(Locale.US, "%.2f", active.kwhEnd));
             active.kwhStart = 0;
             active.kwhEnd = 0;
         } catch (Throwable t) {
@@ -1212,8 +1212,8 @@ public class SohEstimator {
             saturationStreak++;
             if (saturationStreak == 1 || saturationStreak % SATURATION_WARN_PERIOD == 0) {
                 logger.warn("SOH saturated at " + (rawSoh < MIN_SOH ? "60%" : "100%")
-                    + " rail (raw=" + String.format("%.1f", rawSoh)
-                    + "%, nominal=" + String.format("%.1f", nominalCapacityKwh) + " kWh"
+                    + " rail (raw=" + String.format(Locale.US, "%.1f", rawSoh)
+                    + "%, nominal=" + String.format(Locale.US, "%.1f", nominalCapacityKwh) + " kWh"
                     + ", source=" + nominalSource + ", streak=" + saturationStreak
                     + (rawSoh > MAX_SOH
                         ? ") — BMS reads above nominal (impossible SOH>100%); nominal may be set too low"
@@ -1295,7 +1295,7 @@ public class SohEstimator {
                 if (socData == null) {
                     why = "no SOC data";
                 } else if (socData.socPercent < 10) {
-                    why = "SOC " + String.format("%.0f", socData.socPercent) + "% below seed threshold";
+                    why = "SOC " + String.format(Locale.US, "%.0f", socData.socPercent) + "% below seed threshold";
                 } else if (socData.socPercent > 100) {
                     why = "SOC out of range";
                 } else if (vd == null || Double.isNaN(vd.remainKwh) || vd.remainKwh <= 0) {
@@ -1304,14 +1304,14 @@ public class SohEstimator {
                     why = "energy reading rejected by ratio gate";
                 }
                 logger.info("Seeding SOH at 100% baseline (" + why + ") — nominal="
-                    + String.format("%.2f", seedNominalKwh) + " kWh");
+                    + String.format(Locale.US, "%.2f", seedNominalKwh) + " kWh");
                 candidateSoh = 100.0;
             }
 
             if (tryCommitInitialSeed(
                     seedGeneration, seedNominalKwh, candidateSoh)) {
                 logger.info("Initial SOH seeded: "
-                    + String.format("%.1f", candidateSoh) + "%");
+                    + String.format(Locale.US, "%.1f", candidateSoh) + "%");
             }
         } catch (Exception e) {
             logger.debug("Initial SOH seed failed: " + e.getMessage());
@@ -1672,7 +1672,7 @@ public class SohEstimator {
             }
             if (restored.peakRemainKwhAtFull > 0) {
                 logger.info("Restored peak frame anchor: "
-                    + String.format("%.2f", restored.peakRemainKwhAtFull) + " kWh ("
+                    + String.format(Locale.US, "%.2f", restored.peakRemainKwhAtFull) + " kWh ("
                     + restored.peakRemainKwhSamples + "/"
                     + PEAK_REMAIN_KWH_REQUIRED_SAMPLES + " samples)"
                     + (restored.peakMismatchNotified
@@ -2057,11 +2057,11 @@ public class SohEstimator {
             // DC charging is accepted now; cluster-displayed energy/SOC remains accurate enough for SOH math, the AC-only gate was over-cautious.
             if (packTempCelsius < 15.0 || packTempCelsius > 35.0) {
                 logger.debug("Calibration rejected: Pack temperature (" +
-                    String.format("%.1f", packTempCelsius) + "°C) outside optimal SOH window (15-35°C).");
+                    String.format(Locale.US, "%.1f", packTempCelsius) + "°C) outside optimal SOH window (15-35°C).");
                 return CalibrationReplayOutcome.PERMANENTLY_REJECTED;
             }
             if (socDelta < 25.0) {
-                logger.debug("Calibration rejected: SOC delta " + String.format("%.1f", socDelta) +
+                logger.debug("Calibration rejected: SOC delta " + String.format(Locale.US, "%.1f", socDelta) +
                     "% < 25% minimum for LFP accuracy");
                 return CalibrationReplayOutcome.PERMANENTLY_REJECTED;
             }
@@ -2088,7 +2088,7 @@ public class SohEstimator {
             // Reject genuinely-implausible calibrations; clamp a slightly-high one
             // to the 100% ceiling (a full charge can measure a touch above nominal).
             if (calibratedSoh < MIN_SOH || calibratedSoh > 130.0) {
-                logger.warn("Calibration SOH out of range: " + String.format("%.1f", calibratedSoh) + "% — rejected");
+                logger.warn("Calibration SOH out of range: " + String.format(Locale.US, "%.1f", calibratedSoh) + "% — rejected");
                 return CalibrationReplayOutcome.PERMANENTLY_REJECTED;
             }
             if (calibratedSoh > MAX_SOH) calibratedSoh = MAX_SOH;
@@ -2137,10 +2137,10 @@ public class SohEstimator {
                 return CalibrationReplayOutcome.RETRY_LATER;
             }
 
-            logger.info("Calibration anchor: " + String.format("%.1f", calibratedSoh) + "% (temp=" +
-                String.format("%.1f", packTempCelsius) + "°C, " +
-                String.format("%.1f", energyEnteredBatteryKwh) + " kWh / " +
-                String.format("%.1f", socDelta) + "% display delta)");
+            logger.info("Calibration anchor: " + String.format(Locale.US, "%.1f", calibratedSoh) + "% (temp=" +
+                String.format(Locale.US, "%.1f", packTempCelsius) + "°C, " +
+                String.format(Locale.US, "%.1f", energyEnteredBatteryKwh) + " kWh / " +
+                String.format(Locale.US, "%.1f", socDelta) + "% display delta)");
             return CalibrationReplayOutcome.APPLIED;
         }
     }
@@ -2217,7 +2217,7 @@ public class SohEstimator {
                 / (cellCount * BYD_BLADE_REFERENCE_CELL_VOLTAGE);
             if (nominalAh < 30 || nominalAh > 350) {
                 logger.debug("Capacity-Ah anchor rejected: derived nominal "
-                    + String.format("%.1f", nominalAh) + " Ah outside expected range");
+                    + String.format(Locale.US, "%.1f", nominalAh) + " Ah outside expected range");
                 return;
             }
 
@@ -2232,8 +2232,8 @@ public class SohEstimator {
                     capacityAhDisabled = true;
                     persistEstimate();   // survive daemon restart
                     logger.warn("Capacity-Ah anchor disabled: BMS Ah ("
-                        + String.format("%.1f", bmsReportedAh) + ") matches nameplate ("
-                        + String.format("%.1f", nominalAh) + ") for "
+                        + String.format(Locale.US, "%.1f", bmsReportedAh) + ") matches nameplate ("
+                        + String.format(Locale.US, "%.1f", nominalAh) + ") for "
                         + capacityAhNameplateMatchCount
                         + " consecutive ticks — firmware not coulomb-counting");
                 }
@@ -2291,9 +2291,9 @@ public class SohEstimator {
             // nominal entered a touch low) is clamped to the 100% ceiling, not
             // discarded — SOH cannot exceed 100%, but the pack is clearly healthy.
             if (soh < MIN_SOH || soh > 130.0) {
-                logger.debug("Capacity-Ah anchor rejected: " + String.format("%.1f", soh)
-                    + "% outside " + MIN_SOH + "-130 range (reported=" + String.format("%.1f", bmsReportedAh)
-                    + " Ah, nominal=" + String.format("%.1f", nominalAh) + " Ah)");
+                logger.debug("Capacity-Ah anchor rejected: " + String.format(Locale.US, "%.1f", soh)
+                    + "% outside " + MIN_SOH + "-130 range (reported=" + String.format(Locale.US, "%.1f", bmsReportedAh)
+                    + " Ah, nominal=" + String.format(Locale.US, "%.1f", nominalAh) + " Ah)");
                 return;
             }
             if (soh > MAX_SOH) soh = MAX_SOH;
@@ -2302,9 +2302,9 @@ public class SohEstimator {
             capacityAhTimestampMs = System.currentTimeMillis();
             persistEstimate();
 
-            logger.info("Capacity-Ah anchor: " + String.format("%.1f", soh)
-                + "% (reported=" + String.format("%.1f", bmsReportedAh) + " Ah, nominal="
-                + String.format("%.1f", nominalAh) + " Ah, " + cellCount + "s cells)");
+            logger.info("Capacity-Ah anchor: " + String.format(Locale.US, "%.1f", soh)
+                + "% (reported=" + String.format(Locale.US, "%.1f", bmsReportedAh) + " Ah, nominal="
+                + String.format(Locale.US, "%.1f", nominalAh) + " Ah, " + cellCount + "s cells)");
         }
     }
 
@@ -2349,26 +2349,26 @@ public class SohEstimator {
                 peakRemainKwhSamples = Math.min(peakRemainKwhSamples + 1, PEAK_REMAIN_KWH_REQUIRED_SAMPLES);
                 if (firstObservation) {
                     double ratio = remainKwh / nominalCapacityKwh;
-                    logger.info("Peak frame anchor seeded: " + String.format("%.2f", remainKwh)
-                        + " kWh at " + String.format("%.0f", socPercent) + "% SOC (nominal="
-                        + String.format("%.1f", nominalCapacityKwh) + " kWh, ratio="
-                        + String.format("%.2f", ratio) + ")");
+                    logger.info("Peak frame anchor seeded: " + String.format(Locale.US, "%.2f", remainKwh)
+                        + " kWh at " + String.format(Locale.US, "%.0f", socPercent) + "% SOC (nominal="
+                        + String.format(Locale.US, "%.1f", nominalCapacityKwh) + " kWh, ratio="
+                        + String.format(Locale.US, "%.2f", ratio) + ")");
                     if (ratio < 0.85) {
                         logger.warn("Frame mismatch: peak observed kWh ("
-                            + String.format("%.2f", remainKwh) + ") is "
-                            + String.format("%.0f", ratio * 100)
-                            + "% of user nominal (" + String.format("%.1f", nominalCapacityKwh)
+                            + String.format(Locale.US, "%.2f", remainKwh) + ") is "
+                            + String.format(Locale.US, "%.0f", ratio * 100)
+                            + "% of user nominal (" + String.format(Locale.US, "%.1f", nominalCapacityKwh)
                             + ") — user may have entered nameplate vs usable. SOH dialog will flag.");
                     }
                 } else {
-                    logger.debug("Peak frame anchor raised: " + String.format("%.2f", prev)
-                        + " → " + String.format("%.2f", remainKwh) + " kWh");
+                    logger.debug("Peak frame anchor raised: " + String.format(Locale.US, "%.2f", prev)
+                        + " → " + String.format(Locale.US, "%.2f", remainKwh) + " kWh");
                 }
                 persistEstimate();
             } else if (peakRemainKwhSamples < PEAK_REMAIN_KWH_REQUIRED_SAMPLES) {
                 peakRemainKwhSamples++;
                 if (peakRemainKwhSamples == PEAK_REMAIN_KWH_REQUIRED_SAMPLES) {
-                    logger.info("Peak frame anchor stabilized at " + String.format("%.2f", peakRemainKwhAtFull)
+                    logger.info("Peak frame anchor stabilized at " + String.format(Locale.US, "%.2f", peakRemainKwhAtFull)
                         + " kWh after " + peakRemainKwhSamples + " samples");
                     persistEstimate();
                 }
@@ -2417,7 +2417,7 @@ public class SohEstimator {
             persistEstimate();
             logger.info("Published frame-mismatch notification (peak="
                 + peakStr + " kWh, nominal=" + nomStr + " kWh, ratio="
-                + String.format("%.2f", ratio) + ")");
+                + String.format(Locale.US, "%.2f", ratio) + ")");
         } catch (Throwable t) {
             // Bus failure must not break the SOH pipeline. Leave flag false
             // so a later observation retries.

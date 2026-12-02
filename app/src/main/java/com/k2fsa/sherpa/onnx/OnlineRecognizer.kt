@@ -105,6 +105,8 @@ class OnlineRecognizer(
         }
     }
 
+    @Suppress("DEPRECATION")
+
     protected fun finalize() {
         if (ptr != 0L) {
             delete(ptr)

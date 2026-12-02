@@ -824,8 +824,7 @@ class YoloDetector(private val context: Context) {
                 // actual ratios there is no way to tell a genuinely tiny far
                 // object from a big partial-body blob whose bbox is short.
                 if (bestClass == CLASS_PERSON) {
-                    logger.info("YOLO size-gate dropped PERSON conf=%.3f relH=%.3f (need %.3f) box=%dx%d quad=%dx%d"
-                        .format(bestConf, relH, minRelativeHeight, objW, objH, quadrantWidth, quadrantHeight))
+                    logger.info(java.lang.String.format(java.util.Locale.US, "YOLO size-gate dropped PERSON conf=%.3f relH=%.3f (need %.3f) box=%dx%d quad=%dx%d", bestConf, relH, minRelativeHeight, objW, objH, quadrantWidth, quadrantHeight))
                 }
                 continue
             }
@@ -859,13 +858,7 @@ class YoloDetector(private val context: Context) {
         // class-filter mismatch. Emitted at most once per inference and only on the
         // empty path, so it costs nothing in the common case.
         if (final.isEmpty()) {
-            logger.info(("YOLO raw funnel: raw=%.3f class=%d person=%.3f | " +
-                    "rej conf=%d implausible=%d unwanted=%d size=%d | " +
-                    "confThr=%.2f minRelH=%.3f in=%dx%d quad=%dx%d")
-                .format(rawPeakConf, rawPeakClass, peakPersonConf,
-                        rejConf, rejImplausible, rejUnwanted, rejSize,
-                        confThreshold, minRelativeHeight,
-                        imgWidth, imgHeight, quadrantWidth, quadrantHeight))
+            logger.info(java.lang.String.format(java.util.Locale.US, "YOLO raw funnel: raw=%.3f class=%d person=%.3f | rej conf=%d implausible=%d unwanted=%d size=%d | confThr=%.2f minRelH=%.3f in=%dx%d quad=%dx%d", rawPeakConf, rawPeakClass, peakPersonConf, rejConf, rejImplausible, rejUnwanted, rejSize, confThreshold, minRelativeHeight, imgWidth, imgHeight, quadrantWidth, quadrantHeight))
         }
 
         return final
@@ -1016,8 +1009,7 @@ class YoloDetector(private val context: Context) {
             if (!passes) {
                 rejSize++
                 if (classId == CLASS_PERSON) {
-                    logger.info("YOLO size-gate dropped PERSON conf=%.3f relH=%.3f (need %.3f) box=%dx%d quad=%dx%d"
-                        .format(score, relH, minRelativeHeight, objW, objH, quadrantWidth, quadrantHeight))
+                    logger.info(java.lang.String.format(java.util.Locale.US, "YOLO size-gate dropped PERSON conf=%.3f relH=%.3f (need %.3f) box=%dx%d quad=%dx%d", score, relH, minRelativeHeight, objW, objH, quadrantWidth, quadrantHeight))
                 }
                 continue
             }
@@ -1032,13 +1024,7 @@ class YoloDetector(private val context: Context) {
         val final = summarizeDetections(detections, " [e2e]")
 
         if (final.isEmpty()) {
-            logger.info(("YOLO raw funnel [e2e]: raw=%.3f class=%d person=%.3f | " +
-                    "rej conf=%d implausible=%d unwanted=%d size=%d | " +
-                    "confThr=%.2f minRelH=%.3f in=%dx%d quad=%dx%d")
-                .format(rawPeakConf, rawPeakClass, peakPersonConf,
-                        rejConf, rejImplausible, rejUnwanted, rejSize,
-                        confThreshold, minRelativeHeight,
-                        imgWidth, imgHeight, quadrantWidth, quadrantHeight))
+            logger.info(java.lang.String.format(java.util.Locale.US, "YOLO raw funnel [e2e]: raw=%.3f class=%d person=%.3f | rej conf=%d implausible=%d unwanted=%d size=%d | confThr=%.2f minRelH=%.3f in=%dx%d quad=%dx%d", rawPeakConf, rawPeakClass, peakPersonConf, rejConf, rejImplausible, rejUnwanted, rejSize, confThreshold, minRelativeHeight, imgWidth, imgHeight, quadrantWidth, quadrantHeight))
         }
 
         return final
@@ -1117,9 +1103,9 @@ class YoloDetector(private val context: Context) {
 
         // An empty result is DEBUG: each parser reports its raw funnel at INFO.
         if (final.isNotEmpty()) {
-            logger.info("Detected ${final.size} objects: person=$personCount car=$carCount bike=$bikeCount animal=$animalCount (max_conf=${"%.3f".format(bestKeptConf)} class=$bestKeptClass)$logSuffix")
+            logger.info("Detected ${final.size} objects: person=$personCount car=$carCount bike=$bikeCount animal=$animalCount (max_conf=${java.lang.String.format(java.util.Locale.US, "%.3f", bestKeptConf)} class=$bestKeptClass)$logSuffix")
         } else {
-            logger.debug("Detected 0 objects: person=$personCount car=$carCount bike=$bikeCount animal=$animalCount (max_conf=${"%.3f".format(bestKeptConf)} class=$bestKeptClass)$logSuffix")
+            logger.debug("Detected 0 objects: person=$personCount car=$carCount bike=$bikeCount animal=$animalCount (max_conf=${java.lang.String.format(java.util.Locale.US, "%.3f", bestKeptConf)} class=$bestKeptClass)$logSuffix")
         }
 
         return final
