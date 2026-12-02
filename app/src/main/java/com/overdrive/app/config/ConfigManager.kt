@@ -6,7 +6,7 @@ import com.overdrive.app.logging.LogConfig
 import com.overdrive.app.logging.LogLevel
 
 /**
- * Persists app logging and daemon settings via SharedPreferences.
+ * Persists app logging settings via SharedPreferences.
  */
 class ConfigManager private constructor(private val context: Context) {
     
@@ -63,42 +63,6 @@ class ConfigManager private constructor(private val context: Context) {
         
         loggingConfigCache = config
         notifyListeners("loggingConfig", old, config)
-    }
-    
-    /**
-     * Get daemon configuration.
-     */
-    fun getDaemonConfig(type: DaemonType): DaemonConfig {
-        val autoStart = prefs.getBoolean("daemon_${type.name.lowercase()}_autostart", false)
-        val retryAttempts = prefs.getInt("daemon_${type.name.lowercase()}_retry", 3)
-        val retryDelay = prefs.getLong("daemon_${type.name.lowercase()}_retry_delay", 5000)
-        
-        return DaemonConfig(
-            type = type,
-            autoStart = autoStart,
-            retryAttempts = retryAttempts,
-            retryDelayMs = retryDelay
-        )
-    }
-    
-    /**
-     * Update daemon configuration.
-     */
-    fun updateDaemonConfig(type: DaemonType, config: DaemonConfig) {
-        if (!config.isValid()) {
-            return
-        }
-        
-        val old = getDaemonConfig(type)
-        
-        prefs.edit().apply {
-            putBoolean("daemon_${type.name.lowercase()}_autostart", config.autoStart)
-            putInt("daemon_${type.name.lowercase()}_retry", config.retryAttempts)
-            putLong("daemon_${type.name.lowercase()}_retry_delay", config.retryDelayMs)
-            apply()
-        }
-        
-        notifyListeners("daemonConfig_${type.name}", old, config)
     }
     
     /**
