@@ -250,7 +250,7 @@ public final class RemoteCommunicationApiHandler {
         if ("dialog".equals(renderedKind)) {
             int timeoutSec = "long".equals(duration) ? 20 : 8;
             result = MessageOverlayController.showDialogAcknowledged(
-                    request.optString("title", "Remote message"),
+                    request.optString("title", Messages.get("communicate.remote_message_title")),
                     message,
                     "OK",
                     severity,

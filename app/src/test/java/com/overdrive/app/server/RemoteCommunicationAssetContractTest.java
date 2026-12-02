@@ -9,6 +9,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import org.json.JSONException;
+import org.json.JSONObject;
 import org.junit.Test;
 
 /** Source-level ownership and lifecycle guards for the Communicate feature. */
@@ -323,6 +325,34 @@ public class RemoteCommunicationAssetContractTest {
         assertTrue(receiver.contains("buffer.close()"));
         assertTrue(receiver.contains("track.pause()"));
         assertTrue(receiver.contains("track.flush()"));
+    }
+
+    @Test
+    public void receiverRefusalCodesHaveServerCatalogText()
+            throws IOException, JSONException {
+        JSONObject communicate = new JSONObject(readRepositoryFile(
+                "app/src/main/assets/server-i18n/en.json")).getJSONObject("communicate");
+        String receiver = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/services/RemoteVoiceService.java");
+        String bridge = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/communication/RemoteVoiceBridge.java");
+
+        // RemoteCommunicationWebSocket.rejectedReason looks these codes up; a missing key
+        // would show the English detail in the browser.
+        for (String code : new String[] {
+                "emergency_disabled", "voice_disabled", "overlay_permission"}) {
+            assertTrue(code, receiver.contains("failure = \"" + code + "\""));
+            assertTrue(code, communicate.getJSONObject("availability").has(code + "_reason"));
+        }
+        for (String code : new String[] {"overlay_failed", "audio_output_failed"}) {
+            assertTrue(code, receiver.contains("failure = \"" + code + "\""));
+            assertTrue(code, communicate.has("talk_" + code));
+        }
+        for (String code : new String[] {"receiver_not_started", "receiver_unavailable"}) {
+            assertTrue(code, bridge.contains("\"" + code + "\""));
+            assertTrue(code, communicate.has("talk_" + code));
+        }
+        assertTrue(communicate.has("talk_receiver_disconnected"));
     }
 
     @Test

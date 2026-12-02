@@ -28,7 +28,9 @@ var CommunicatePage = {
         var keys = {
             'Touch cancelled': 'communicate.reason_touch_cancelled',
             'Page hidden': 'communicate.reason_page_hidden',
-            'Navigation': 'communicate.reason_navigation'
+            'Navigation': 'communicate.reason_navigation',
+            '30 second limit reached': 'communicate.limit_30s',
+            'Microphone stream became inactive': 'communicate.mic_inactive'
         };
         return keys[reason] ? this.tt(keys[reason], reason) : reason;
     },
