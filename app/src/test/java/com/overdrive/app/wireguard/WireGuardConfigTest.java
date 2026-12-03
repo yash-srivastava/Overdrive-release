@@ -1,11 +1,18 @@
 package com.overdrive.app.wireguard;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Arrays;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.json.JSONObject;
 import org.junit.Test;
 
 public class WireGuardConfigTest {
@@ -278,5 +285,34 @@ public class WireGuardConfigTest {
             assertFalse(e.getMessage(), e.getMessage().contains(longName));
             assertTrue(e.getMessage(), e.getMessage().contains("unknown Interface key"));
         }
+    }
+
+    @Test
+    public void errorsCarryCodeLineAndArgumentsForTheServerText() {
+        try {
+            WireGuardConfig.parse(OPNSENSE.replace("vpn.example.org:51820", "vpn.example.org:0"));
+            fail();
+        } catch (WireGuardConfig.ParseError e) {
+            assertEquals("endpoint_port", e.code);
+            assertEquals(10, e.line);
+            assertArrayEquals(new Object[] {"0"}, e.args());
+            assertEquals("line 10: Endpoint: invalid port \"0\"", e.getMessage());
+        }
+    }
+
+    @Test
+    public void everyErrorCodeHasAServerMessage() throws Exception {
+        String src = new String(Files.readAllBytes(new File(
+                "src/main/java/com/overdrive/app/wireguard/WireGuardConfig.java").toPath()), StandardCharsets.UTF_8);
+        JSONObject errors = new JSONObject(new String(Files.readAllBytes(new File(
+                "src/main/assets/server-i18n/en.json").toPath()), StandardCharsets.UTF_8)).getJSONObject("errors");
+        assertTrue(errors.has("wireguard_cfg_line"));
+        Matcher m = Pattern.compile("err\\(\"([a-z_]+)\"").matcher(src);
+        int codes = 0;
+        while (m.find()) {
+            codes++;
+            assertTrue(m.group(1), errors.has("wireguard_cfg_" + m.group(1)));
+        }
+        assertTrue(codes > 20);
     }
 }

@@ -220,7 +220,14 @@ const ABRP = {
                 const presEl = document.getElementById('abrpAppPresence');
                 if (presEl) {
                     if (s.appGate && s.abrp_app_state) {
-                        presEl.textContent = s.abrp_app_state + (s.abrp_app_active ? ' ✓' : '');
+                        // abrp_app_state is a code from AbrpAppPresence.describe().
+                        const stateKey = {
+                            'foreground': 'abrp.app_state_foreground',
+                            'background': 'abrp.app_state_background',
+                            'not running': 'abrp.app_state_not_running'
+                        }[s.abrp_app_state];
+                        const state = stateKey ? BYD.i18n.t(stateKey) : null;
+                        presEl.textContent = (state && state !== stateKey ? state : s.abrp_app_state) + (s.abrp_app_active ? ' ✓' : '');
                     } else {
                         presEl.textContent = '--';
                     }

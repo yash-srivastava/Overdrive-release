@@ -2852,7 +2852,7 @@
                 var row = document.createElement('div');
                 row.className = 'device-row';
                 var lastSeen = s.lastSeenAt
-                    ? new Date(s.lastSeenAt).toLocaleString()
+                    ? new Date(s.lastSeenAt).toLocaleString(BYD.i18n.getLang())
                     : BYD.i18n.t('notif.device_never');
                 var isThis = localId && s.id === localId;
                 // "(this device)" tag is rendered as a small subdued chip so
@@ -2860,15 +2860,17 @@
                 // signal removeDevice() uses to do a FULL local+server
                 // unsubscribe instead of the previous server-only path.
                 var thisDeviceTag = isThis
-                    ? ' <span class="device-row-self" data-i18n="notif.device_this_device">(this device)</span>'
+                    ? ' <span class="device-row-self">' + escapeHtml(BYD.i18n.t('notif.device_this_device')) + '</span>'
                     : '';
+                // pwa-init.js stores 'Browser' for desktop browsers; translate it here so stored rows follow.
+                var label = s.label === 'Browser' ? BYD.i18n.t('notif.device_browser') : s.label;
                 var btnLabel = isThis
                     ? BYD.i18n.t('notif.device_remove_this')
                     : BYD.i18n.t('notif.device_remove');
                 row.innerHTML =
                     '<div class="device-row-top">' +
                         '<div>' +
-                            '<div class="device-row-label">' + escapeHtml(s.label || BYD.i18n.t('notif.unnamed_device')) + thisDeviceTag + '</div>' +
+                            '<div class="device-row-label">' + escapeHtml(label || BYD.i18n.t('notif.unnamed_device')) + thisDeviceTag + '</div>' +
                             '<div class="device-row-meta">' + escapeHtml(BYD.i18n.t('notif.device_last_seen', {time: lastSeen})) + '</div>' +
                         '</div>' +
                         '<button class="notif-btn danger" data-id="' + escapeAttr(s.id) + '"' +

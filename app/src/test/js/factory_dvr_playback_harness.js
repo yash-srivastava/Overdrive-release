@@ -34,7 +34,7 @@ async function setup() {
     player.play = () => new Promise((resolve, reject) => pending.push({ resolve, reject }));
     const clips = ['a', 'b'].map(id => ({ id, name: id + '.mp4',
         relativePath: id + '.mp4', modified: 0, bytes: 1024 }));
-    const BYD = { i18n: { t: key => key } };
+    const BYD = { i18n: { t: key => key, plural: key => key, getLang: () => 'en' } };
     const sandbox = {
         BYD, window: { BYD }, document: {
             getElementById: id => ids[id], createElement: element

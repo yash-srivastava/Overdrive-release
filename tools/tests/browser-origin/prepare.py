@@ -53,6 +53,7 @@ public class HttpServer {
     boolean serveStaticFile(OutputStream out,String path,String... extra) {
         throw new AssertionError("Unexpected static route: " + path);
     }
+    boolean serveManifest(OutputStream out) { throw new AssertionError("Unexpected static route: manifest"); }
     boolean routeToHandlers(String method,String path,String body,String range,String etag,
                             OutputStream out) throws Exception {
         HttpResponse.sendJson(out,"{\\"dummySentinel\\":true}");

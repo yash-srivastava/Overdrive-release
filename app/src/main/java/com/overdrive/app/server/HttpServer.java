@@ -1117,7 +1117,7 @@ public class HttpServer {
                     HttpResponse.sendError(out, 404, "communicate.html not found");
                 }
             } else if (path.startsWith("/manifest.json")) {
-                if (!serveStaticFile(out, "local/manifest.json")) {
+                if (!serveManifest(out)) {
                     HttpResponse.sendError(out, 404, "manifest.json not found");
                 }
             } else if (path.startsWith("/sw.js")) {
@@ -2722,6 +2722,27 @@ public class HttpServer {
      */
     private boolean serveStaticFile(OutputStream out, String relativePath) {
         return serveStaticFile(out, relativePath, null);
+    }
+
+    /** The PWA manifest with the install dialog's name and description in the app language. */
+    private boolean serveManifest(OutputStream out) throws Exception {
+        if ("en".equals(LocaleManager.get()) || !Messages.hasOwnTranslation("pwa.name")) {
+            return serveStaticFile(out, "local/manifest.json");
+        }
+        byte[] body;
+        try {
+            File file = new File(WEB_ROOT, "local/manifest.json");
+            JSONObject manifest = new JSONObject(new String(
+                    java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8));
+            manifest.put("name", Messages.get("pwa.name"));
+            manifest.put("description", Messages.get("pwa.description"));
+            body = manifest.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            CameraDaemon.log("Localized manifest failed: " + e.getMessage());
+            return serveStaticFile(out, "local/manifest.json");
+        }
+        HttpResponse.sendBinaryNoStore(out, getContentType("manifest.json"), body, null);
+        return true;
     }
 
     private boolean serveStaticFile(OutputStream out, String relativePath, String ifNoneMatch) {

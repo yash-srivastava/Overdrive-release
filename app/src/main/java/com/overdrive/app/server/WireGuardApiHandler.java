@@ -105,13 +105,23 @@ public class WireGuardApiHandler {
             r.put("success", true);
             r.put("summary", summary.toJson());
             HttpResponse.sendJsonNoCors(out, r.toString());
-        } catch (IllegalArgumentException e) {
+        } catch (WireGuardConfig.ParseError e) {
             // Validation message only; it never echoes config contents beyond a line number.
+            sendError(out, 400, parseErrorText(e));
+        } catch (IllegalArgumentException e) {
             sendError(out, 400, e.getMessage());
         } catch (Exception e) {
             logger.error("WireGuard config save failed: " + e.getMessage());
             sendError(out, 500, Messages.get("errors.wireguard_save_failed", e.getMessage()));
         }
+    }
+
+    /** The validation error in the UI language; ini key names and values stay as written. */
+    static String parseErrorText(WireGuardConfig.ParseError e) {
+        String key = "errors.wireguard_cfg_" + e.code;
+        String text = Messages.get(key, e.args());
+        if (text.equals(key)) return e.getMessage();
+        return e.line > 0 ? Messages.get("errors.wireguard_cfg_line", String.valueOf(e.line), text) : text;
     }
 
     private static void handleDelete(OutputStream out) throws Exception {

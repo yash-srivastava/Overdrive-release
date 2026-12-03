@@ -49,6 +49,7 @@ object RemoteDevViewController : Application.ActivityLifecycleCallbacks {
     const val PHYSICAL_COMPATIBILITY_DETAIL =
         "This Android build blocks Remote Dev View's private display. " +
             "Open and unlock Overdrive on the head unit, then retry."
+    const val NO_ACTIVITY_DETAIL = "No Overdrive activity is ready"
 
     private const val TAG = "RemoteDevView"
     private const val UI_TIMEOUT_SECONDS = 6L
@@ -177,7 +178,7 @@ object RemoteDevViewController : Application.ActivityLifecycleCallbacks {
             success = activity != null && !activity.isFinishing && !activity.isDestroyed,
             handled = false,
             activityName = activity?.javaClass?.name,
-            detail = if (activity == null) "No Overdrive activity is ready" else null,
+            detail = if (activity == null) NO_ACTIVITY_DETAIL else null,
         )
     }
 
@@ -371,7 +372,7 @@ object RemoteDevViewController : Application.ActivityLifecycleCallbacks {
         }
         val result = runOnUiThread {
             val activity = readyActivity()
-                ?: return@runOnUiThread InputResult(false, false, null, "No Overdrive activity is ready")
+                ?: return@runOnUiThread InputResult(false, false, null, NO_ACTIVITY_DETAIL)
             val decor = activity.window.decorView
             val decorLocation = IntArray(2).also { decor.getLocationOnScreen(it) }
             val screenX = decorLocation[0] + normalizedX * decor.width
@@ -426,7 +427,7 @@ object RemoteDevViewController : Application.ActivityLifecycleCallbacks {
         }
         val result = runOnUiThread {
             val activity = readyActivity()
-                ?: return@runOnUiThread InputResult(false, false, null, "No Overdrive activity is ready")
+                ?: return@runOnUiThread InputResult(false, false, null, NO_ACTIVITY_DETAIL)
             if (keyCode == KeyEvent.KEYCODE_BACK) {
                 @Suppress("DEPRECATION")
                 activity.onBackPressed()
@@ -451,7 +452,7 @@ object RemoteDevViewController : Application.ActivityLifecycleCallbacks {
         }
         val result = runOnUiThread {
             val activity = readyActivity()
-                ?: return@runOnUiThread InputResult(false, false, null, "No Overdrive activity is ready")
+                ?: return@runOnUiThread InputResult(false, false, null, NO_ACTIVITY_DETAIL)
             val root = topInputRoot(activity.window.decorView, activity)
             val focused = root.findFocus()
             var handled = false

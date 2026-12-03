@@ -9,6 +9,11 @@
         return value === 'factory_dvr.' + key ? fallback : value;
     }
     function setStatus(message) { status.textContent = message; }
+    function videoCount(n) {
+        var key = 'factory_dvr.videos_count';
+        var value = BYD.i18n.plural(key, n);
+        return value === key ? n + ' ' + t('videos', 'factory videos') : value;
+    }
     function bytes(n) { return (n / (1024 * 1024)).toFixed(1) + ' MB'; }
     function url(id, download) {
         return '/api/factory-dvr/file?id=' + encodeURIComponent(id) + (download ? '&download=1' : '');
@@ -43,7 +48,7 @@
         row.appendChild(path);
         var meta = document.createElement('p');
         meta.className = 'factory-meta';
-        meta.textContent = new Date(clip.modified).toLocaleString() + ' · ' + bytes(clip.bytes);
+        meta.textContent = new Date(clip.modified).toLocaleString(BYD.i18n.getLang()) + ' · ' + bytes(clip.bytes);
         row.appendChild(meta);
         var actions = document.createElement('div');
         actions.className = 'factory-clip-actions';
@@ -79,7 +84,7 @@
                 } else if (!data.videos || !data.videos.length) {
                     setStatus(t('empty', 'No readable factory videos were found.'));
                 } else {
-                    setStatus(data.videos.length + ' ' + t('videos', 'factory videos') +
+                    setStatus(videoCount(data.videos.length) +
                         (data.limited ? ' · ' + t('limited', 'List limited to the newest recordings') : ''));
                     data.videos.forEach(addClip);
                 }
