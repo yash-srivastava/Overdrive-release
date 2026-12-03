@@ -297,7 +297,9 @@ public class BydCloudApiHandler {
                 response.put("success", false);
                 response.put("error", e instanceof BydCloudClient.ReplyCodeException
                         && !"1009".equals(((BydCloudClient.ReplyCodeException) e).code)
-                        ? Messages.get("errors.bydcloud_login_pin_rejected") : signInErrorText(e));
+                        ? Messages.get("errors.bydcloud_login_pin_rejected",
+                                ((BydCloudClient.ReplyCodeException) e).code)
+                        : signInErrorText(e));
                 HttpResponse.sendJson(out, response.toString());
                 return;
             }
