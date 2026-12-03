@@ -87,6 +87,8 @@
     "reset_soc_history_pending": "An earlier reset or charging-history clear did not finish",
     "reset_soc_history_failed": "Database error: {0}",
     "quality_missing_section_or_data": "Missing 'section' or 'data' in request",
+    "quality_storage_unavailable": "The selected storage is not available right now",
+    "quality_config_section_save_failed": "Could not save the settings",
     "recordings_invalid_filename": "Invalid filename",
     "recordings_thumbnail_not_found_with_filename": "Thumbnail not found: {0}",
     "recordings_video_not_found_with_filename": "Video not found: {0}",

@@ -15,6 +15,7 @@ BYD.recording = {
         // Server-supplied for UI dynamic rendering (filled by loadConfig):
         cameraFpsActual: null,
         cameraFpsClampNote: null,
+        cameraFpsRequested: null,
         recordingQualityOptions: {},
         activeRecordingEstimate: null,
         nativeResolution: null,
@@ -229,6 +230,7 @@ BYD.recording = {
                 cameraFps: data.cameraFps || 15,
                 cameraFpsActual: data.cameraFpsActual || null,
                 cameraFpsClampNote: data.cameraFpsClampNote || null,
+                cameraFpsRequested: data.cameraFpsRequested || null,
                 recordingQualityOptions: data.recordingQualityOptions || {},
                 qualityOptionsByFps: data.qualityOptionsByFps || null,
                 activeRecordingEstimate: data.activeRecordingEstimate || null,
@@ -887,8 +889,11 @@ BYD.recording = {
         const actual = this.config.cameraFpsActual;
         if (actual == null) { row.style.display = 'none'; return; }
         row.style.display = '';
-        if (this.config.cameraFpsClampNote) {
-            el.textContent = this.config.cameraFpsClampNote;
+        const requested = this.config.cameraFpsRequested;
+        if (requested) {
+            const key = 'recording.fps_clamp_note';
+            const note = BYD.i18n.t(key, { actual: Math.round(actual), requested: requested });
+            el.textContent = (note && note !== key) ? note : (this.config.cameraFpsClampNote || (actual + ' fps'));
         } else {
             el.textContent = actual + ' fps';
         }
