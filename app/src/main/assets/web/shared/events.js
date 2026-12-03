@@ -909,6 +909,11 @@ BYD.events = {
         this.renderCalendar();
         this.updateRecordingsTitle();
         this.updateCalendarButton();
+        // BYD.clock can learn the head unit's 12/24-hour setting after the first list render:
+        // repaint so clip times follow it without a reload.
+        window.addEventListener('byd:clock-changed', () => {
+            if (this._initDone) this.renderRecordings();
+        });
         // Before the reads below: a page with a handler is refreshed in place, never reloaded.
         if (window.BYD && BYD.offline && typeof BYD.offline.onReconnect === 'function') {
             BYD.offline.onReconnect(() => this._refreshAfterReconnect());
