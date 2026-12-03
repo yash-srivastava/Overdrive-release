@@ -2019,10 +2019,16 @@ var VC = {
                         return;
                     }
                     if (s.state === 'error') {
+                        // s.error is English for logs; show the localized text for its errorCode.
+                        // Only an HTTP status ("HTTP 404") is shown as is.
                         // t() answers null before the catalog loads; never hand onDone a null error.
-                        onDone(null, s.error
-                            ? (BYD.i18n.t('vehicle.download_failed_with_detail', { detail: s.error }) || s.error)
-                            : (BYD.i18n.t('vehicle.download_failed') || 'Download failed'));
+                        var codeKey = { storage: 'vehicle.download_failed_storage',
+                            corrupt: 'vehicle.download_failed_corrupt',
+                            network: 'vehicle.download_failed_network' }[s.errorCode];
+                        onDone(null, (codeKey && BYD.i18n.t(codeKey))
+                            || (s.errorCode === 'http' && s.error
+                                && BYD.i18n.t('vehicle.download_failed_with_detail', { detail: s.error }))
+                            || BYD.i18n.t('vehicle.download_failed') || 'Download failed');
                         return;
                     }
                     if (onProgress) {
