@@ -1079,6 +1079,7 @@ class DashboardFragment : Fragment() {
                 "SCHEDULED" -> R.string.dashboard_modern_charge_scheduled
                 "TERMINATED" -> R.string.dashboard_modern_charge_stopped
                 "TIMEOUT" -> R.string.dashboard_modern_charge_timed_out
+                "DISCHARGING" -> R.string.dashboard_modern_discharging
                 else -> R.string.dashboard_modern_plugged_in
             })
         }
