@@ -131,6 +131,7 @@
     <string name="glass_eff_normal">Normal</string>
     <string name="glass_eff_heavy">Élevée</string>
     <string name="glass_eff_very_heavy">Très élevée</string>
+    <string name="glass_eff_vs_usual">d’habitude %1$s</string>
     <string name="glass_trip_fuel">%1$s L de carburant</string>
     <string name="glass_trip_score">Score %1$d</string>
     <string name="glass_cap_efficiency">EFFICACITÉ</string>
