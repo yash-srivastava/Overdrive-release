@@ -466,7 +466,7 @@ public final class MediaPlaybackService extends Service {
                 TextToSpeech engine = new TextToSpeech(getApplicationContext(), status -> {
                     ttsReady = (status == TextToSpeech.SUCCESS);
                     if (ttsReady) {
-                        try { tts.setLanguage(Locale.getDefault()); } catch (Throwable ignored) {}
+                        try { tts.setLanguage(voiceLocale(tts)); } catch (Throwable ignored) {}
                         String pend = pendingSpeak;
                         String pendCh = pendingSpeakChannel;
                         int pendStartId = pendingSpeakStartId;
@@ -511,6 +511,23 @@ public final class MediaPlaybackService extends Service {
                 finishSession(startId, generation);
             }
         }
+    }
+
+    /**
+     * The chosen app language when the engine has a voice for it; on Auto, or when it is
+     * already the system language, the system locale (keeps the regional voice).
+     */
+    private static Locale voiceLocale(TextToSpeech engine) {
+        Locale sys = Locale.getDefault();
+        try {
+            if (com.overdrive.app.server.LocaleManager.isAuto()) return sys;
+            Locale want = Locale.forLanguageTag(com.overdrive.app.server.LocaleManager.get());
+            if (want.getLanguage().equals(sys.getLanguage())
+                    && (want.getCountry().isEmpty() || want.getCountry().equals(sys.getCountry()))) return sys;
+            if (engine.isLanguageAvailable(want) >= TextToSpeech.LANG_AVAILABLE) return want;
+        } catch (Throwable ignored) {
+        }
+        return sys;
     }
 
     private void speakNow(String text, String channel, int startId, long generation) {

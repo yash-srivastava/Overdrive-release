@@ -13,7 +13,8 @@ import java.util.Locale;
 
 /**
  * Pre-generated spoken confirmations in assets/voice/prompts/{en,zh}; names come from
- * {@link #keyFor} and tools/voice/gen_voice_prompts.py. Engine-thread only.
+ * {@link #keyFor} and tools/voice/gen_voice_prompts.py. Other languages the app translates have
+ * no clips, so the caller plays an earcon instead. Engine-thread only.
  */
 final class VoicePrompts {
 
@@ -67,6 +68,7 @@ final class VoicePrompts {
     int play(String key, String locale, String channel) {
         stop();
         String lang = langOf(locale);
+        if (lang == null) return -1;
         MediaPlayer mp = new MediaPlayer();
         try (AssetFileDescriptor fd = app.getAssets().openFd(DIR + lang + "/" + key + ".m4a")) {
             int stream = Earcons.streamFor(channel);
@@ -99,15 +101,26 @@ final class VoicePrompts {
 
     /** Whether the clip for [key] exists in this locale's set. */
     boolean has(String key, String locale) {
-        try (AssetFileDescriptor fd = app.getAssets().openFd(DIR + langOf(locale) + "/" + key + ".m4a")) {
+        String lang = langOf(locale);
+        if (lang == null) return false;
+        try (AssetFileDescriptor fd = app.getAssets().openFd(DIR + lang + "/" + key + ".m4a")) {
             return fd.getLength() > 0;
         } catch (Throwable t) {
             return false;
         }
     }
 
-    private static String langOf(String locale) {
-        return locale != null && locale.toLowerCase(Locale.ROOT).startsWith("zh") ? "zh" : "en";
+    /**
+     * The clip set for this locale, or null for other languages the app translates (never English
+     * clips next to a translated overlay). Languages the app does not translate show English, so
+     * they keep the English clips.
+     */
+    static String langOf(String locale) {
+        String l = locale == null ? "" : locale.toLowerCase(Locale.ROOT);
+        if (l.startsWith("zh")) return "zh";
+        if (l.startsWith("en")) return "en";
+        if (!l.isEmpty() && com.overdrive.app.server.LocaleManager.resolveOrNull(l) == null) return "en";
+        return null;
     }
 
     void stop() {
