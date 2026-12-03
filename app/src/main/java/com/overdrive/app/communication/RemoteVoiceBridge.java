@@ -23,8 +23,12 @@ public final class RemoteVoiceBridge implements Closeable {
     }
 
     public static final class RejectedException extends IOException {
-        public RejectedException(String message) {
+        /** Stable reason code the daemon maps to catalog text; the message stays English. */
+        public final String code;
+
+        public RejectedException(String code, String message) {
             super(message);
+            this.code = code;
         }
     }
 
@@ -73,7 +77,8 @@ public final class RemoteVoiceBridge implements Closeable {
         try {
             receiver = serverSocket.accept();
         } catch (SocketTimeoutException timeout) {
-            throw new RejectedException("The car audio receiver did not start");
+            throw new RejectedException(
+                    "receiver_not_started", "The car audio receiver did not start");
         } finally {
             try { serverSocket.close(); } catch (Throwable ignored) {}
         }
@@ -87,12 +92,16 @@ public final class RemoteVoiceBridge implements Closeable {
         String status = controlInput.readUTF();
         String reason = controlInput.readUTF();
         if (!expectedToken.equals(receivedToken)) {
-            throw new RejectedException("The car audio receiver handshake was rejected");
+            throw new RejectedException(
+                    "receiver_unavailable", "The car audio receiver handshake was rejected");
         }
         if (!"READY".equals(status)) {
+            // RemoteVoiceService sends a stable failure code as the reason.
+            boolean coded = reason != null && !reason.trim().isEmpty();
             throw new RejectedException(
-                    reason == null || reason.trim().isEmpty()
-                            ? "The car audio receiver is unavailable" : reason);
+                    coded ? reason.trim() : "receiver_unavailable",
+                    coded ? "The car audio receiver refused the session: " + reason.trim()
+                            : "The car audio receiver is unavailable");
         }
         receiver.setSoTimeout(0);
         sendOverlaySafety(true);

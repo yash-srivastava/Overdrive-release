@@ -66,6 +66,18 @@ public final class RemoteCommunicationWebSocket {
         }
     }
 
+    /** Display text for a receiver refusal, keyed by its stable code (the settings codes reuse
+     *  the availability text); an unknown code falls back to the English detail. */
+    static String rejectedReason(RemoteVoiceBridge.RejectedException rejected) {
+        for (String key : new String[] {
+                "communicate.availability." + rejected.code + "_reason",
+                "communicate.talk_" + rejected.code}) {
+            String text = Messages.get(key);
+            if (!key.equals(text)) return text;
+        }
+        return rejected.getMessage();
+    }
+
     private static final class Session implements RemoteVoiceBridge.Listener {
         private final Socket socket;
         private final Object outputLock = new Object();
@@ -128,7 +140,8 @@ public final class RemoteCommunicationWebSocket {
                                 settings.outputLevel),
                         this);
             } catch (RemoteVoiceBridge.RejectedException rejected) {
-                failAndClose(rejected.getMessage(), 1011);
+                logger.warn("PTT receiver rejected: " + rejected.getMessage());
+                failAndClose(rejectedReason(rejected), 1011);
                 return;
             }
             if (stopRequested) return;
@@ -277,7 +290,8 @@ public final class RemoteCommunicationWebSocket {
         }
 
         @Override public void onReceiverLost(String reason) {
-            requestStop(reason);
+            // The bridge reports English detail; the browser shows catalog text.
+            requestStop(Messages.get("communicate.talk_receiver_disconnected"));
         }
 
         void requestStop(String reason) {

@@ -180,8 +180,10 @@ public final class MessageOverlayController {
                             ? DisplayResult.degraded(reason.trim())
                             : DisplayResult.displayed();
                 }
-                return DisplayResult.failed(
-                        reasonGiven ? reason : Messages.get("communicate.message_display_failed"));
+                // The app process reports English detail: keep it in the log and return the
+                // catalog text, which the Communicate page shows.
+                if (reasonGiven) logger.warn("Message not displayed: " + reason.trim());
+                return DisplayResult.failed(Messages.get("communicate.message_display_failed"));
             } catch (SocketTimeoutException timeout) {
                 return DisplayResult.failed(
                         Messages.get("communicate.message_no_ack"));
