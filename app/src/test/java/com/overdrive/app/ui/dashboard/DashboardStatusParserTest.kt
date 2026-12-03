@@ -315,7 +315,7 @@ class DashboardStatusParserTest {
               "charging": {
                 "charging": false,
                 "plugged": true,
-                "stateName": "Ready",
+                "status": "READY",
                 "powerKw": -4,
                 "timeToFullMin": -1,
                 "sessionKwh": 0
@@ -327,7 +327,7 @@ class DashboardStatusParserTest {
         val charging = result.snapshot.charging!!
         assertFalse(charging.charging)
         assertTrue(charging.plugged)
-        assertEquals("Ready", charging.stateName)
+        assertEquals("READY", charging.chargeStatus)
         assertNull(charging.powerKw)
         assertNull(charging.timeToFullMinutes)
         assertNull(charging.sessionKwh)
@@ -446,7 +446,7 @@ class DashboardStatusParserTest {
                   "recordingStatus": {"gear": $value},
                   "charging": {
                     "plugged": true,
-                    "stateName": $value,
+                    "status": $value,
                     "sessionEnergySource": $value,
                     "sessionKwh": 2.1
                   }
@@ -458,7 +458,7 @@ class DashboardStatusParserTest {
             assertEquals(43.0, result.snapshot.socPercent!!, 0.0)
             val charging = result.snapshot.charging!!
             assertTrue(charging.plugged)
-            assertNull("stateName: $value", charging.stateName)
+            assertNull("status: $value", charging.chargeStatus)
             assertNull("sessionEnergySource: $value", charging.sessionEnergySource)
             assertEquals(2.1, charging.sessionKwh!!, 0.0)
             assertTrue(charging.sessionEnergyEstimated)
@@ -474,7 +474,7 @@ class DashboardStatusParserTest {
               "recordingStatus": {"gear": "P"},
               "charging": {
                 "plugged": true,
-                "stateName": " Ready ",
+                "status": " SCHEDULED ",
                 "sessionEnergySource": " metered_counter ",
                 "sessionKwh": 2.1
               }
@@ -484,7 +484,7 @@ class DashboardStatusParserTest {
 
         assertEquals("P", result.snapshot.gear)
         val charging = result.snapshot.charging!!
-        assertEquals("Ready", charging.stateName)
+        assertEquals("SCHEDULED", charging.chargeStatus)
         assertEquals("metered_counter", charging.sessionEnergySource)
         assertFalse(charging.sessionEnergyEstimated)
     }

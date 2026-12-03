@@ -107,6 +107,7 @@
     <string name="overlay_mode_proximity_cd">Proximity-guard recording</string>
     <string name="overlay_recording_mode_failed">Recording mode change failed</string>
     <string name="overlay_recording_mode_failed_fmt">Recording mode change failed: %1$s</string>
+    <string name="overlay_recording_mode_no_response">the camera daemon is not responding</string>
 
     <!-- item_log_entry placeholders (timestamp/tag/message are runtime, but these are
          placeholder/preview text used at design time and visible in some empty states) -->
@@ -305,6 +306,14 @@
     <string name="camera_mapping_summary_probing">Panoramic stream: Legacy auto-detect / probing</string>
     <string name="camera_mapping_current_format">Current mapping: %1$s</string>
     <string name="camera_mapping_current_none">Current mapping: Auto / default</string>
+    <string name="camera_role_windshield">Windshield</string>
+    <string name="camera_role_cabin">Cabin</string>
+    <string name="camera_role_pano_front">360 Front</string>
+    <string name="camera_role_pano_rear">360 Rear</string>
+    <string name="camera_role_pano_left">360 Left</string>
+    <string name="camera_role_pano_right">360 Right</string>
+    <string name="camera_candidate_direct">Direct camera %1$d</string>
+    <string name="camera_candidate_slice">Merged slice %1$d</string>
     <string name="camera_mapping_hint">OverDrive keeps the legacy startup behavior by default, but now lets you calibrate the merged panoramic strip properly. Preview each raw merged slice, map the logical 360 roles to the slice that actually shows front/right/rear/left on your vehicle, and the daemon will reuse that layout for recording, streaming, and AI after restart.</string>
 
     <!-- fragment_dashboard -->
@@ -489,6 +498,24 @@
     <string name="adb_preset_commands_header">Preset commands</string>
     <string name="adb_output_header">Output</string>
     <string name="adb_output_ready">$ Ready for commands…</string>
+    <string name="adb_output_error">Error: %1$s</string>
+    <string name="adb_preset_process_status">Process Status</string>
+    <string name="adb_preset_port_status">Port Status</string>
+    <string name="adb_preset_proxy_logs">Proxy Logs</string>
+    <string name="adb_preset_tunnel_logs">Tunnel Logs</string>
+    <string name="adb_preset_camera_logs">Camera Logs</string>
+    <string name="adb_preset_sentry_logs">Sentry Logs</string>
+    <string name="adb_preset_kill_proxy">Kill Proxy</string>
+    <string name="adb_preset_kill_tunnel">Kill Tunnel</string>
+    <string name="adb_preset_kill_camera">Kill Camera</string>
+    <string name="adb_preset_kill_sentry">Kill Sentry</string>
+    <string name="adb_preset_storage">Storage</string>
+    <string name="adb_preset_battery">Battery</string>
+    <string name="adb_preset_network">Network</string>
+    <string name="adb_preset_ping_test">Ping Test</string>
+    <string name="adb_preset_proxy_settings">Proxy Settings</string>
+    <string name="adb_preset_reset_proxy">Reset Proxy</string>
+    <string name="adb_preset_acc_props">ACC Props</string>
     <string name="adb_console_hero_title">ADB Console</string>
     <string name="adb_console_hero_subtitle">Run shell commands on the device</string>
 
@@ -676,6 +703,13 @@
     <string name="soh_dialog_calibration_anchor_label">Last calibrated</string>
     <string name="soh_dialog_source_user">user-set</string>
     <string name="soh_dialog_source_auto">auto-detected</string>
+    <string name="soh_dialog_display_source_oem">Vehicle</string>
+    <string name="soh_dialog_display_source_frame_anchor">Observed full charge</string>
+    <string name="soh_dialog_display_source_calibration">Charge calibration</string>
+    <string name="soh_dialog_display_source_live">Live estimate</string>
+    <string name="soh_dialog_method_vehicle">Vehicle-reported</string>
+    <string name="soh_dialog_method_estimated">Estimated</string>
+    <string name="soh_dialog_samples_calibration">Calibration %1$.1f%%</string>
     <string name="soh_dialog_model_not_selected">Not selected</string>
     <string name="soh_dialog_capacity_not_detected">Not detected</string>
     <string name="soh_dialog_calibration_format">%1$.1f%% on %2$s</string>
@@ -798,6 +832,9 @@
     <string name="toast_traffic_monitor_enabling">Enabling Traffic Monitor…</string>
     <string name="toast_traffic_monitor_disabling">Disabling Traffic Monitor…</string>
     <string name="toast_traffic_monitor_persist_failed">Applied, but the preference could not be saved — it will not survive a firmware update.</string>
+    <string name="toast_traffic_monitor_still_enabled">Traffic Monitor is still enabled — the change did not take effect.</string>
+    <string name="toast_traffic_monitor_still_disabled">Traffic Monitor is still disabled — the change did not take effect.</string>
+    <string name="toast_traffic_monitor_state_unknown">Could not confirm the Traffic Monitor state. Check it again.</string>
 
     <string name="dialog_close">Close</string>
     <string name="dialog_reset">Reset</string>
@@ -818,6 +855,14 @@
     <string name="dialog_reset_complete_title">Reset complete</string>
     <string name="dialog_reset_partial_title">Reset finished with errors</string>
     <string name="reset_category_failed">failed</string>
+    <plurals name="reset_result_rows">
+        <item quantity="one">(%d row)</item>
+        <item quantity="other">(%d rows)</item>
+    </plurals>
+    <plurals name="reset_result_files">
+        <item quantity="one">(%d file)</item>
+        <item quantity="other">(%d files)</item>
+    </plurals>
 
     <string name="dialog_traffic_cannot_check_title">Cannot Check Status</string>
     <string name="dialog_traffic_cannot_check_message">ADB connection is not ready yet.\n\nThe app needs ADB access to manage system packages. Please ensure:\n\n• USB Debugging is enabled in Developer Options\n• The ADB authorization prompt has been accepted\n\nThe status will update automatically once connected.</string>
@@ -1563,6 +1608,8 @@
     <string name="scratch_root_working">Switching daemon storage…</string>
     <string name="scratch_root_failed">Could not switch daemon storage: %1$s</string>
     <string name="scratch_root_failed_adb">ADB shell is not reachable. Enable USB/wireless debugging and try again.</string>
+    <string name="scratch_root_failed_no_ack">the ADB shell did not confirm the change</string>
+    <string name="scratch_root_failed_pref">the setting could not be saved</string>
     <string name="scratch_root_restart">Restart now</string>
     <!-- Sub-label used on diagnostics utility cards in landscape (hint to tap). -->
 
@@ -1660,6 +1707,9 @@
     <string name="vehicle_dialog_summary_effective">Effective: %1$.1f kWh</string>
     <string name="vehicle_dialog_summary_calibration">Last calibrated: %1$.1f%% on %2$s</string>
     <string name="vehicle_dialog_soh_unavailable">unavailable</string>
+    <string name="vehicle_dialog_soh_vehicle">%1$.1f%% (vehicle)</string>
+    <string name="vehicle_dialog_soh_live">%1$.1f%% (live)</string>
+    <string name="vehicle_dialog_soh_last_charge">%1$.1f%% (from last charge)</string>
     <!-- Combined Recordings+Storage chip: e.g. "8.4 GB used · 12 GB free" -->
     <string name="dashboard_metric_storage_chip">%1$s used · %2$s free</string>
     <string name="dashboard_metric_storage_chip_pending">Storage —</string>

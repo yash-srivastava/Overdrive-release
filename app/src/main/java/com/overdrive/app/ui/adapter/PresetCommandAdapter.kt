@@ -29,7 +29,7 @@ class PresetCommandAdapter(
     
     inner class PresetViewHolder(private val chip: Chip) : RecyclerView.ViewHolder(chip) {
         fun bind(preset: PresetCommand) {
-            chip.text = preset.label
+            chip.setText(preset.labelRes)
             chip.setOnClickListener { onClick(preset) }
         }
     }

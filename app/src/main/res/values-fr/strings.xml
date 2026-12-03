@@ -162,6 +162,14 @@
     <string name="camera_mapping_summary_probing">Flux panoramique : ancienne détection automatique / sondage</string>
     <string name="camera_mapping_current_format">Association actuelle : %1$s</string>
     <string name="camera_mapping_current_none">Association actuelle : automatique / par défaut</string>
+    <string name="camera_role_windshield">Pare-brise</string>
+    <string name="camera_role_cabin">Habitacle</string>
+    <string name="camera_role_pano_front">360 avant</string>
+    <string name="camera_role_pano_rear">360 arrière</string>
+    <string name="camera_role_pano_left">360 gauche</string>
+    <string name="camera_role_pano_right">360 droite</string>
+    <string name="camera_candidate_direct">Caméra directe %1$d</string>
+    <string name="camera_candidate_slice">Tranche fusionnée %1$d</string>
     <string name="camera_mapping_hint">OverDrive conserve par défaut l\'ancien comportement au démarrage, mais permet désormais de calibrer correctement la vue panoramique fusionnée. Prévisualisez chaque segment brut de l\'image panoramique assemblée, associez les vues logiques 360° aux segments qui correspondent réellement à l\'avant, à la droite, à l\'arrière et à la gauche de votre véhicule : après redémarrage, le service réutilisera cette configuration pour l\'enregistrement, le streaming et l\'IA.</string>
     <!-- fragment_dashboard -->
     <string name="dashboard_scan_to_connect">Scannez pour vous connecter</string>
@@ -234,7 +242,7 @@
     <string name="onboarding_camera_verify_ok">Ça semble correct</string>
     <string name="onboarding_camera_verify_repick">Resélectionner</string>
     <string name="onboarding_camera_windshield_title">Bandeau de la route sur les enregistrements ? (facultatif)</string>
-    <string name="onboarding_camera_windshield_body">Pour la disposition dashcam d\'origine — la caméra de pare-brise en bandeau en haut de l\'enregistrement — choisissez Windshield dans le menu des rôles, sélectionnez la caméra avant, puis Enregistrer. La plupart des propriétaires peuvent ignorer cette étape.</string>
+    <string name="onboarding_camera_windshield_body">Pour la disposition dashcam d\'origine — la caméra de pare-brise en bandeau en haut de l\'enregistrement — choisissez Pare-brise dans le menu des rôles, sélectionnez la caméra avant, puis Enregistrer. La plupart des propriétaires peuvent ignorer cette étape.</string>
     <string name="onboarding_camera_windshield_primary">Montrez-moi</string>
     <string name="onboarding_camera_windshield_skip">Non merci</string>
     <!-- Vehicle profile chapter -->
@@ -312,6 +320,24 @@
     <string name="adb_preset_commands_header">Commandes prédéfinies</string>
     <string name="adb_output_header">Sortie</string>
     <string name="adb_output_ready">$ Prêt pour les commandes…</string>
+    <string name="adb_output_error">Erreur : %1$s</string>
+    <string name="adb_preset_process_status">État des processus</string>
+    <string name="adb_preset_port_status">État des ports</string>
+    <string name="adb_preset_proxy_logs">Journaux proxy</string>
+    <string name="adb_preset_tunnel_logs">Journaux tunnel</string>
+    <string name="adb_preset_camera_logs">Journaux caméra</string>
+    <string name="adb_preset_sentry_logs">Journaux surveillance</string>
+    <string name="adb_preset_kill_proxy">Arrêt forcé proxy</string>
+    <string name="adb_preset_kill_tunnel">Arrêt forcé tunnel</string>
+    <string name="adb_preset_kill_camera">Arrêt forcé caméra</string>
+    <string name="adb_preset_kill_sentry">Arrêt forcé surveillance</string>
+    <string name="adb_preset_storage">Stockage</string>
+    <string name="adb_preset_battery">Batterie</string>
+    <string name="adb_preset_network">Réseau</string>
+    <string name="adb_preset_ping_test">Test ping</string>
+    <string name="adb_preset_proxy_settings">Paramètres proxy</string>
+    <string name="adb_preset_reset_proxy">Réinitialiser le proxy</string>
+    <string name="adb_preset_acc_props">Propriétés ACC</string>
     <string name="adb_console_hero_title">Console ADB</string>
     <string name="adb_console_hero_subtitle">Exécuter des commandes shell sur l\'appareil</string>
     <!-- fragment_webview -->
@@ -453,6 +479,13 @@
     <string name="soh_dialog_calibration_anchor_label">Dernière calibration</string>
     <string name="soh_dialog_source_user">défini par l\'utilisateur</string>
     <string name="soh_dialog_source_auto">détecté automatiquement</string>
+    <string name="soh_dialog_display_source_oem">Véhicule</string>
+    <string name="soh_dialog_display_source_frame_anchor">Pleine charge observée</string>
+    <string name="soh_dialog_display_source_calibration">Calibration de recharge</string>
+    <string name="soh_dialog_display_source_live">Estimation en direct</string>
+    <string name="soh_dialog_method_vehicle">Valeur du véhicule</string>
+    <string name="soh_dialog_method_estimated">Estimation</string>
+    <string name="soh_dialog_samples_calibration">Calibration %1$.1f%%</string>
     <string name="soh_dialog_model_not_selected">Pas sélectionné</string>
     <string name="soh_dialog_capacity_not_detected">Non détecté</string>
     <string name="soh_dialog_calibration_format">%1$.1f%% le %2$s</string>
@@ -571,6 +604,14 @@
     <string name="dialog_reset_following_title">Réinitialiser ce qui suit ?</string>
     <string name="dialog_reset_following_message">Cette opération ne peut pas être annulée.\n\n%1$s</string>
     <string name="dialog_reset_complete_title">Réinitialisation terminée</string>
+    <plurals name="reset_result_rows">
+        <item quantity="one">(%d ligne)</item>
+        <item quantity="other">(%d lignes)</item>
+    </plurals>
+    <plurals name="reset_result_files">
+        <item quantity="one">(%d fichier)</item>
+        <item quantity="other">(%d fichiers)</item>
+    </plurals>
     <string name="dialog_traffic_cannot_check_title">Impossible de vérifier le statut</string>
     <string name="dialog_traffic_cannot_check_message">La connexion ADB n\'est pas encore prête.\n\nL\'application a besoin d\'un accès ADB pour gérer les paquets système. Veuillez vous assurer que :\n\n• Le débogage USB est activé dans les Options pour les développeurs\n• L\'invite d\'autorisation ADB a été acceptée\n\nLe statut sera mis à jour automatiquement une fois connecté.</string>
     <string name="dialog_traffic_disable_title">Désactiver BYD Traffic Monitor ?</string>
@@ -945,6 +986,9 @@
     <string name="vehicle_dialog_summary_effective">Effective : %1$.1f kWh</string>
     <string name="vehicle_dialog_summary_calibration">Dernière calibration : %1$.1f%% le %2$s</string>
     <string name="vehicle_dialog_soh_unavailable">non disponible</string>
+    <string name="vehicle_dialog_soh_vehicle">%1$.1f%% (véhicule)</string>
+    <string name="vehicle_dialog_soh_live">%1$.1f%% (en direct)</string>
+    <string name="vehicle_dialog_soh_last_charge">%1$.1f%% (dernière recharge)</string>
     <!-- Combined Recordings+Storage chip: e.g. "8.4 GB used · 12 GB free" -->
     <string name="dashboard_metric_storage_chip">%1$s utilisés · %2$s libres</string>
     <string name="dashboard_metric_storage_chip_pending">Stockage —</string>
@@ -1549,6 +1593,7 @@
     <string name="action_share_evidence_pack">Partager le dossier de preuves</string>
     <string name="overlay_recording_mode_failed">Échec du changement de mode d’enregistrement</string>
     <string name="overlay_recording_mode_failed_fmt">Échec du changement de mode d’enregistrement : %1$s</string>
+    <string name="overlay_recording_mode_no_response">le service Caméra ne répond pas</string>
     <string name="tailscale_enable_https">Servir l’interface web en HTTPS</string>
     <string name="tailscale_https_explainer">Publie le tableau de bord uniquement sur votre tailnet, à une adresse https://…ts.net de confiance. MagicDNS et les certificats HTTPS doivent déjà être activés dans la console d’administration Tailscale.</string>
     <string name="toast_tailscale_https_enabled">HTTPS tailnet activé</string>
@@ -1663,6 +1708,9 @@
     <string name="settings_auto_update_desc">Désactivé par défaut ; Braveheart uniquement. Vérifie au démarrage, puis environ toutes les 6 heures (30 minutes si une mise à jour est en attente) tant que le service tourne. Nécessite un Wi-Fi confirmé non limité par Android (y compris votre réglage réseau Limité ; refus si ce réglage est illisible), ACC coupé depuis 30 minutes, surveillance désactivée et aucun enregistrement. Le mode véhicule allumé uniquement ne peut pas installer automatiquement, car son service s’arrête à la coupure de l’ACC. Nécessite un libellé de version et un versionCode plus récents, avec la même clé de signature APK ; les builds personnalisés aux libellés plus anciens peuvent quand même être remplacés. OverDrive redémarre après l’installation.</string>
     <string name="settings_auto_update_save_failed">Impossible d’enregistrer la préférence de mise à jour automatique</string>
     <string name="toast_traffic_monitor_persist_failed">Appliqué, mais la préférence n’a pas pu être enregistrée — elle ne survivra pas à une mise à jour du firmware.</string>
+    <string name="toast_traffic_monitor_still_enabled">Traffic Monitor toujours activé — la modification n\'a pas pris effet.</string>
+    <string name="toast_traffic_monitor_still_disabled">Traffic Monitor toujours désactivé — la modification n\'a pas pris effet.</string>
+    <string name="toast_traffic_monitor_state_unknown">Impossible de confirmer l\'état du Traffic Monitor. Vérifiez-le à nouveau.</string>
     <string name="toast_token_regenerate_failed">Impossible de modifier le jeton. Rien n’a changé, réessayez.</string>
     <string name="dashboard_tunnel_failed">Erreur du tunnel</string>
     <string name="dashboard_tunnel_stopping">Arrêt du tunnel…</string>
@@ -1953,6 +2001,8 @@
     <string name="scratch_root_working">Changement du stockage du service…</string>
     <string name="scratch_root_failed">Impossible de changer le stockage du service : %1$s</string>
     <string name="scratch_root_failed_adb">Le shell ADB est injoignable. Activez le débogage USB/sans fil et réessayez.</string>
+    <string name="scratch_root_failed_no_ack">le shell ADB n\'a pas confirmé la modification</string>
+    <string name="scratch_root_failed_pref">le réglage n\'a pas pu être enregistré</string>
     <string name="scratch_root_restart">Redémarrer maintenant</string>
     <string name="nav_page_safekeep">SafeKeep</string>
     <string name="integrations_safekeep_desc">Conservez une copie sûre des clips de surveillance, des enregistrements dashcam et des trajets dans votre propre stockage Google Drive, OneDrive, NAS ou S3.</string>

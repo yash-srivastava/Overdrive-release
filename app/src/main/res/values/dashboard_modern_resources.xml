@@ -26,6 +26,10 @@
     <string name="dashboard_modern_plugged_in">Plugged in</string>
     <string name="dashboard_modern_charge_complete">Charge complete</string>
     <string name="dashboard_modern_charge_fault">Charging needs attention</string>
+    <string name="dashboard_modern_charge_scheduled">Charging scheduled</string>
+    <string name="dashboard_modern_charge_stopped">Charging stopped</string>
+    <string name="dashboard_modern_charge_timed_out">Charging timed out</string>
+    <string name="dashboard_modern_discharging">Discharging</string>
     <string name="dashboard_modern_charge_power">%1$.1f kW</string>
     <string name="dashboard_modern_charge_power_estimated">~%1$.1f kW</string>
     <string name="dashboard_modern_charge_power_label">Power</string>

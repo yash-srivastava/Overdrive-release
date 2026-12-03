@@ -17,6 +17,9 @@
     <string name="dashboard_modern_plugged_in">Branché</string>
     <string name="dashboard_modern_charge_complete">Recharge terminée</string>
     <string name="dashboard_modern_charge_fault">La recharge nécessite votre attention</string>
+    <string name="dashboard_modern_charge_scheduled">Recharge programmée</string>
+    <string name="dashboard_modern_charge_stopped">Recharge interrompue</string>
+    <string name="dashboard_modern_charge_timed_out">Délai de recharge dépassé</string>
     <string name="dashboard_modern_charge_power">%1$.1f kW</string>
     <string name="dashboard_modern_charge_power_estimated">~%1$.1f kW</string>
     <string name="dashboard_modern_charge_power_label">Puissance</string>

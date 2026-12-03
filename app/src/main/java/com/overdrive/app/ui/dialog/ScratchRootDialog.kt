@@ -16,6 +16,7 @@ import com.overdrive.app.camera.dilink5.DiLink5CaptureStop
 import com.overdrive.app.camera.dilink5.DiLink5Platform
 import com.overdrive.app.launcher.AdbDaemonLauncher
 import com.overdrive.app.launcher.DaemonLauncher
+import com.overdrive.app.util.AppLocaleContext
 import com.overdrive.app.util.ScratchRoot
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -107,7 +108,7 @@ object ScratchRootDialog {
                 performSwitch(activity.applicationContext, launcher, enabled)
             } catch (t: Throwable) {
                 Log.w(TAG, "switch failed", t)
-                t.message ?: t.javaClass.simpleName
+                activity.getString(R.string.error_unknown)
             } finally {
                 try { launcher.releasePerInstanceResources() } catch (_: Throwable) {}
             }
@@ -150,19 +151,25 @@ object ScratchRootDialog {
         val command = if (enabled) ScratchRoot.enableCommand() else ScratchRoot.disableCommand()
         val expected = if (enabled) ScratchRoot.ENABLE_OK else ScratchRoot.DISABLE_OK
         val marker = runCommand(launcher, command)
+        val text = AppLocaleContext.of(context)
         if (marker.error != null) {
+            Log.w(TAG, "marker command failed: ${marker.error}")
             return if (marker.error.contains("connect", ignoreCase = true)
                 || marker.error.contains("refused", ignoreCase = true)
                 || marker.error.contains("timeout", ignoreCase = true)
-            ) context.getString(R.string.scratch_root_failed_adb) else marker.error
+                || marker.error.contains("port not open", ignoreCase = true)
+                || marker.error.contains("auth pending", ignoreCase = true)
+            ) text.getString(R.string.scratch_root_failed_adb)
+            else text.getString(R.string.scratch_root_failed_no_ack)
         }
         if (!marker.output.contains(expected)) {
-            return marker.output.trim().ifEmpty { "no acknowledgement from shell" }
+            Log.w(TAG, "marker not acknowledged: ${marker.output.trim()}")
+            return text.getString(R.string.scratch_root_failed_no_ack)
         }
 
         // 3. Persist. From here the next app process resolves the new root.
         if (!ScratchRoot.setAlternateEnabled(context, enabled)) {
-            return "preference could not be saved"
+            return text.getString(R.string.scratch_root_failed_pref)
         }
         Log.i(TAG, "scratch root switched: ${ScratchRoot.describe()}")
         return null
