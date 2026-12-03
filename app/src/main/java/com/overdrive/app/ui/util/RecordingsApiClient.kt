@@ -1,6 +1,8 @@
 package com.overdrive.app.ui.util
 
 import android.util.Log
+import androidx.annotation.StringRes
+import com.overdrive.app.R
 import com.overdrive.app.ui.model.RecordingFile
 import com.overdrive.app.util.DaemonHttpClient
 import okhttp3.OkHttpClient
@@ -191,7 +193,10 @@ object RecordingsApiClient {
 
     data class IncidentPackDownload(
         val file: File? = null,
-        val error: String? = null
+        /** The daemon's own error text, already in the app language. */
+        val error: String? = null,
+        /** App-side failure, shown when the daemon sent no text. */
+        @StringRes val errorRes: Int? = null
     )
 
     /** /api/recordings/places row. */
@@ -473,7 +478,7 @@ object RecordingsApiClient {
         destinationDir: File
     ): IncidentPackDownload {
         if (!RECORDING_ID.matches(recordingId)) {
-            return IncidentPackDownload(error = "This recording is not indexed yet.")
+            return IncidentPackDownload(errorRes = R.string.toast_evidence_pack_unavailable)
         }
 
         var create: java.net.HttpURLConnection? = null
@@ -497,20 +502,19 @@ object RecordingsApiClient {
             val createBody = responseText(connection, createCode)
             if (createCode !in 200..299) {
                 return IncidentPackDownload(
-                    error = apiError(createBody, "Could not create evidence pack.")
+                    error = apiError(createBody),
+                    errorRes = R.string.evidence_pack_error_create
                 )
             }
 
             val packId = JSONObject(createBody).optString("id")
             if (!PACK_ID.matches(packId)) {
-                return IncidentPackDownload(
-                    error = "The daemon returned an invalid evidence-pack id."
-                )
+                return IncidentPackDownload(errorRes = R.string.evidence_pack_error_create)
             }
             downloadIncidentPack(packId, destinationDir)
         } catch (t: Throwable) {
             Log.w(TAG, "createIncidentPack failed: ${t.message}")
-            IncidentPackDownload(error = t.message ?: "Could not create evidence pack.")
+            IncidentPackDownload(errorRes = R.string.evidence_pack_error_create)
         } finally {
             create?.disconnect()
         }
@@ -523,7 +527,7 @@ object RecordingsApiClient {
         if ((!destinationDir.isDirectory && !destinationDir.mkdirs()) ||
             !destinationDir.canWrite()
         ) {
-            return IncidentPackDownload(error = "Could not prepare evidence-pack storage.")
+            return IncidentPackDownload(errorRes = R.string.evidence_pack_error_storage)
         }
 
         val target = File(destinationDir, "OverDrive-Incident-$packId.zip")
@@ -540,10 +544,8 @@ object RecordingsApiClient {
             val code = connection.responseCode
             if (code !in 200..299) {
                 return IncidentPackDownload(
-                    error = apiError(
-                        responseText(connection, code),
-                        "Could not download evidence pack."
-                    )
+                    error = apiError(responseText(connection, code)),
+                    errorRes = R.string.evidence_pack_error_download
                 )
             }
             connection.inputStream.use { input ->
@@ -560,18 +562,18 @@ object RecordingsApiClient {
                 }
             }
             if (!isZip(partial)) {
-                return IncidentPackDownload(error = "The downloaded evidence pack is invalid.")
+                return IncidentPackDownload(errorRes = R.string.evidence_pack_error_invalid)
             }
             if (target.exists() && !target.delete()) {
-                return IncidentPackDownload(error = "Could not replace the cached evidence pack.")
+                return IncidentPackDownload(errorRes = R.string.evidence_pack_error_storage)
             }
             if (!partial.renameTo(target)) {
-                return IncidentPackDownload(error = "Could not finish the evidence-pack download.")
+                return IncidentPackDownload(errorRes = R.string.evidence_pack_error_storage)
             }
             IncidentPackDownload(file = target)
         } catch (t: Throwable) {
             Log.w(TAG, "downloadIncidentPack failed: ${t.message}")
-            IncidentPackDownload(error = t.message ?: "Could not download evidence pack.")
+            IncidentPackDownload(errorRes = R.string.evidence_pack_error_download)
         } finally {
             partial.delete()
             download?.disconnect()
@@ -590,11 +592,11 @@ object RecordingsApiClient {
         return stream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
     }
 
-    private fun apiError(body: String, fallback: String): String {
+    private fun apiError(body: String): String? {
         return try {
-            JSONObject(body).optString("error").takeIf(String::isNotBlank) ?: fallback
+            JSONObject(body).optString("error").takeIf(String::isNotBlank)
         } catch (_: Throwable) {
-            fallback
+            null
         }
     }
 

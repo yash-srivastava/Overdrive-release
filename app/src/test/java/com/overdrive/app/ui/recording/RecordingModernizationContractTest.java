@@ -1,5 +1,6 @@
 package com.overdrive.app.ui.recording;
 
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
@@ -112,6 +113,9 @@ public class RecordingModernizationContractTest {
         assertTrue(client.contains("\"/api/genai/incidents\""));
         assertTrue(client.contains("\"/api/genai/incidents/$packId/download\""));
         assertTrue(client.contains("Thread.currentThread().isInterrupted"));
+        // The toast reason is the daemon's own text or a string resource, never exception text.
+        assertFalse(client.contains("error = t.message"));
+        assertTrue(library.contains("getString(result.errorRes ?: R.string.error_unknown)"));
         assertTrue(providerPaths.contains("path=\"incident-packs/\""));
     }
 
