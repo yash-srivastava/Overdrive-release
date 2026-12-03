@@ -50,9 +50,13 @@ public class SocHistoryDatabase {
     // touching durability. WRITE_DELAY stays out of the URL: a head unit loses power
     // abruptly with the car, so H2CommitPoint raises it at runtime only together with
     // an explicit commit + fsync per write (the store stays at 500 ms if that fails).
-    private static final String JDBC_URL = "jdbc:h2:file:" + DB_PATH +
-        ";FILE_LOCK=FS;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE" +
-        ";AUTO_COMPACT_FILL_RATE=50";
+    private static final String JDBC_URL = jdbcUrlFor(DB_PATH);
+
+    private static String jdbcUrlFor(String dbPath) {
+        return "jdbc:h2:file:" + dbPath +
+            ";FILE_LOCK=FS;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE" +
+            ";AUTO_COMPACT_FILL_RATE=50";
+    }
     
     // Table names
     private static final String TABLE_SOC = "soc_history";
@@ -130,8 +134,7 @@ public class SocHistoryDatabase {
     private ScheduledExecutorService scheduler;
     private volatile boolean isRunning = false;
     private volatile boolean isInitialized = false;
-    private final com.overdrive.app.storage.H2StoreSalvage storeSalvage =
-            new com.overdrive.app.storage.H2StoreSalvage(DB_PATH, logger);
+    private final com.overdrive.app.storage.H2StoreSalvage storeSalvage;
     
     // Charging session tracking
     private volatile boolean wasCharging = false;
@@ -340,6 +343,8 @@ public class SocHistoryDatabase {
     /** Highest in-memory charging identity allocated, including clear/reset replacement rows. */
     private volatile long lastAllocatedChargingStartMs = 0L;
     private final java.io.File chargingLifecycleJournalFile;
+    private final String dbPath;
+    private final String jdbcUrl;
     private boolean chargingLifecycleJournalLoaded = false;
     /** A journal that could not be decoded or set aside must remain byte-for-byte untouched. */
     private boolean chargingLifecycleJournalReadFailed = false;
@@ -439,7 +444,23 @@ public class SocHistoryDatabase {
     }
 
     SocHistoryDatabase(java.io.File chargingLifecycleJournalFile) {
+        this(chargingLifecycleJournalFile, DB_PATH, JDBC_URL);
+    }
+
+    /**
+     * Tests open a scratch store; production always uses {@link #DB_PATH}. The URL, salvage and
+     * stale-lock cleanup all follow this path, so a test can never touch the real store.
+     */
+    SocHistoryDatabase(java.io.File chargingLifecycleJournalFile, String dbPath) {
+        this(chargingLifecycleJournalFile, dbPath, jdbcUrlFor(dbPath));
+    }
+
+    private SocHistoryDatabase(java.io.File chargingLifecycleJournalFile, String dbPath,
+                               String jdbcUrl) {
         this.chargingLifecycleJournalFile = chargingLifecycleJournalFile;
+        this.dbPath = dbPath;
+        this.jdbcUrl = jdbcUrl;
+        this.storeSalvage = new com.overdrive.app.storage.H2StoreSalvage(dbPath, logger);
         // Load the H2 JDBC driver (pure Java - always works)
         try {
             Class.forName("org.h2.Driver");
@@ -470,7 +491,7 @@ public class SocHistoryDatabase {
         synchronized (lock) {
             if (isInitialized) return;  // Double-check after acquiring lock
             
-            logger.info("Initializing H2 database at: " + DB_PATH);
+            logger.info("Initializing H2 database at: " + dbPath);
             // The sidecar owns lifecycle durability while H2 is unavailable. Load it before attempting
             // JDBC so a process that cannot open H2 at all can still journal its first physical ON edge.
             loadChargingLifecycleJournal();
@@ -482,7 +503,7 @@ public class SocHistoryDatabase {
                 try {
                     // Open H2 connection (pure Java - no native code)
                     connection = com.overdrive.app.storage.H2CommitPoint.wrap(
-                            DriverManager.getConnection(JDBC_URL, "sa", ""));
+                            DriverManager.getConnection(jdbcUrl, "sa", ""));
                     logger.info("H2 connection established");
                     
                     // Tune H2 for embedded daemon use
@@ -496,7 +517,7 @@ public class SocHistoryDatabase {
                     isInitialized = true;
                     reconcileChargingLifecycleJournalWithDatabase();
                     replayPendingChargingPostCommitMetadata();
-                    logger.info("SOC History Database initialized via H2 (Pure Java): " + DB_PATH);
+                    logger.info("SOC History Database initialized via H2 (Pure Java): " + dbPath);
                     return;  // Success - exit
                     
                 } catch (Exception e) {
@@ -534,7 +555,7 @@ public class SocHistoryDatabase {
      */
     private void cleanupStaleLocks() {
         try {
-            java.io.File lockFile = new java.io.File(DB_PATH + ".lock.db");
+            java.io.File lockFile = new java.io.File(dbPath + ".lock.db");
             if (lockFile.exists()) {
                 // Check if the lock file is stale (older than 5 minutes with no active process)
                 long ageMs = System.currentTimeMillis() - lockFile.lastModified();
@@ -546,7 +567,7 @@ public class SocHistoryDatabase {
             }
             
             // Also try to clean up trace files
-            java.io.File traceFile = new java.io.File(DB_PATH + ".trace.db");
+            java.io.File traceFile = new java.io.File(dbPath + ".trace.db");
             if (traceFile.exists()) {
                 traceFile.delete();
             }
@@ -1043,7 +1064,7 @@ public class SocHistoryDatabase {
                     connection = null;
                 }
                 connection = com.overdrive.app.storage.H2CommitPoint.wrap(
-                        DriverManager.getConnection(JDBC_URL, "sa", ""));
+                        DriverManager.getConnection(jdbcUrl, "sa", ""));
                 // Re-assert the schema BEFORE flagging ready. If the store
                 // file was wiped or recreated, H2 hands back a fresh EMPTY
                 // database — flagging initialized without this would leave
@@ -1094,6 +1115,16 @@ public class SocHistoryDatabase {
         // are already failing. Any single success resets it (see noteStatementOk).
         return writeFailures.get() >= MAX_CONSECUTIVE_FAILURES
                 || readFailures.get() >= MAX_CONSECUTIVE_FAILURES;
+    }
+
+    /**
+     * User-initiated maintenance (reset, clear, delete, cost edit) reopens a dead store first, as
+     * the SOC recorder does. A bare {@code connection == null} test failed these silently until the
+     * next 2-minute recording tick reopened the store, and let a closed handle fail outright.
+     */
+    private boolean maintenanceStoreReady() {
+        if (!isInitialized || isConnectionDead()) reconnect();
+        return isInitialized && !isConnectionDead();
     }
 
     /**
@@ -10768,7 +10799,7 @@ public class SocHistoryDatabase {
 
     /** Wipe only the charging-related tables (user "Clear charging history"). Returns rows deleted. */
     public synchronized long clearChargingHistory() {
-        if (!isInitialized || connection == null) return -1;
+        if (!maintenanceStoreReady()) return -1;
         if (!reconcilePendingChargingMaintenanceIntent(null)) return -1;
         final long[] deleted = {0L};
         ChargingMaintenanceIntent stagedIntent = null;
@@ -10811,7 +10842,7 @@ public class SocHistoryDatabase {
      * on success (also true if the row was already gone).
      */
     public synchronized boolean deleteChargingSession(long id) {
-        if (!isInitialized || connection == null) return false;
+        if (!maintenanceStoreReady()) return false;
         try {
             long startTime;
             long endTime;
@@ -10888,10 +10919,10 @@ public class SocHistoryDatabase {
      * rebuild that day's authoritative rollup in the same transaction.
      */
     public synchronized boolean updateChargingSessionCost(long id, double newCost) {
-        if (!isInitialized || connection == null
-                || !Double.isFinite(newCost)
+        if (!Double.isFinite(newCost)
                 || !Float.isFinite((float) newCost)
-                || (newCost < 0 && newCost != -1)) {
+                || (newCost < 0 && newCost != -1)
+                || !maintenanceStoreReady()) {
             return false;
         }
 
@@ -11844,6 +11875,58 @@ public class SocHistoryDatabase {
     
     // ==================== MAINTENANCE ====================
 
+    static final String RESET_ERROR_UNAVAILABLE = "errors.reset_soc_history_unavailable";
+    static final String RESET_ERROR_PENDING = "errors.reset_soc_history_pending";
+    static final String RESET_ERROR_FAILED = "errors.reset_soc_history_failed";
+
+    // Why the last resetAll() returned -1. Guarded by this; read through resetAllWithReason().
+    private String resetAllErrorKey;
+    private String resetAllErrorDetail;
+
+    /** Result of {@link #resetAllWithReason()}. */
+    public static final class ResetOutcome {
+        public final long rowsDeleted;
+        /** server-i18n key, null on success. */
+        public final String errorKey;
+        /** Argument for {@link #RESET_ERROR_FAILED}; null for the other keys. */
+        public final String errorDetail;
+
+        ResetOutcome(long rowsDeleted, String errorKey, String errorDetail) {
+            this.rowsDeleted = rowsDeleted;
+            this.errorKey = errorKey;
+            this.errorDetail = errorDetail;
+        }
+    }
+
+    /** {@link #resetAll()} plus why it failed, read under the same lock so no other reset interleaves. */
+    public synchronized ResetOutcome resetAllWithReason() {
+        long rows = resetAll();
+        return rows >= 0
+                ? new ResetOutcome(rows, null, null)
+                : new ResetOutcome(rows, resetAllErrorKey, resetAllErrorDetail);
+    }
+
+    private long failResetAll(String errorKey, String detail) {
+        resetAllErrorKey = errorKey;
+        resetAllErrorDetail = detail;
+        return -1;
+    }
+
+    /** First line of the failure, short enough for the reset dialog. */
+    private static String resetFailureDetail(Exception e) {
+        String message = e.getMessage();
+        if (message == null || message.trim().isEmpty()) return e.getClass().getSimpleName();
+        String line = message.trim();
+        int lineEnd = line.indexOf('\n');
+        if (lineEnd >= 0) line = line.substring(0, lineEnd).trim();
+        // H2 appends "; SQL statement:" and an error code such as "[42102-224]".
+        int statement = line.indexOf("; SQL statement:");
+        if (statement >= 0) line = line.substring(0, statement).trim();
+        line = line.replaceFirst("\\s*\\[\\d+-\\d+]$", "");
+        if (line.isEmpty()) return e.getClass().getSimpleName();
+        return line.length() > 160 ? line.substring(0, 160) + "…" : line;
+    }
+
     /**
      * Wipes every row from soc_history and charging_sessions. Used by the
      * user-initiated "Reset Data" feature to clear SOC graphs and 12V history.
@@ -11851,8 +11934,19 @@ public class SocHistoryDatabase {
      * continue to work.
      */
     public synchronized long resetAll() {
-        if (!isInitialized || connection == null) return -1;
-        if (!reconcilePendingChargingMaintenanceIntent(null)) return -1;
+        resetAllErrorKey = null;
+        resetAllErrorDetail = null;
+        if (!maintenanceStoreReady()) {
+            logger.warn("resetAll skipped: the SOC database is not open");
+            return failResetAll(RESET_ERROR_UNAVAILABLE, null);
+        }
+        if (!reconcilePendingChargingMaintenanceIntent(null)) {
+            ChargingMaintenanceIntent pending = pendingChargingMaintenanceIntent;
+            logger.warn("resetAll skipped: an earlier charging maintenance ("
+                    + (pending != null ? pending.operation : "unknown")
+                    + ") is still unresolved");
+            return failResetAll(RESET_ERROR_PENDING, null);
+        }
         final int[] deleted = new int[4];
         ChargingMaintenanceIntent stagedIntent = null;
         try {
@@ -11891,7 +11985,7 @@ public class SocHistoryDatabase {
                 return total;
             }
             logger.error("resetAll failed", e);
-            return -1;
+            return failResetAll(RESET_ERROR_FAILED, resetFailureDetail(e));
         }
     }
 
