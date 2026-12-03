@@ -166,7 +166,8 @@ public final class SegmentRecovery {
             try {
                 remux(tmp, j, w, videoOnlyReason == null, staging);
             } catch (IOException | RuntimeException e) {
-                if (videoOnlyReason != null) throw e;
+                // An interrupted recovery is not an audio failure: stop instead of a second full pass.
+                if (videoOnlyReason != null || Thread.currentThread().isInterrupted()) throw e;
                 logger.warn("Recovery with audio failed (" + e.getMessage() + "), retrying video-only: "
                         + tmp.getName());
                 RemovableStorageFs.delete(staging);
