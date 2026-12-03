@@ -3655,6 +3655,7 @@
     "files_paren": "({n} files)",
     "failed": "failed",
     "reset_complete": "Reset complete",
+    "reset_partial": "Reset finished with errors",
     "cat_trips": "Trips",
     "cat_soc_history": "SoC + 12V history",
     "cat_soh": "SoH calibration",
