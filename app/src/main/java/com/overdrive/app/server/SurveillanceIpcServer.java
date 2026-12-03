@@ -2291,7 +2291,7 @@ public class SurveillanceIpcServer implements Runnable {
         android.content.Context ctx = CameraDaemon.getAppContext();
         if (ctx == null) {
             response.put("success", false);
-            response.put("error", "App context not ready");
+            response.put("error", Messages.get("errors.update_app_context_not_ready"));
             return;
         }
 
@@ -2318,7 +2318,7 @@ public class SurveillanceIpcServer implements Runnable {
         }
         if (result == null) {
             response.put("success", false);
-            response.put("error", "Update check timed out");
+            response.put("error", Messages.get("errors.update_check_timed_out"));
             return;
         }
         copyUpdateResult(result, response);
@@ -2334,7 +2334,7 @@ public class SurveillanceIpcServer implements Runnable {
         android.content.Context ctx = CameraDaemon.getAppContext();
         if (ctx == null) {
             response.put("success", false);
-            response.put("error", "App context not ready");
+            response.put("error", Messages.get("errors.update_app_context_not_ready"));
             return;
         }
         JSONObject result = null;
@@ -2345,7 +2345,7 @@ public class SurveillanceIpcServer implements Runnable {
         }
         if (result == null) {
             response.put("success", false);
-            response.put("error", "Version list timed out");
+            response.put("error", Messages.get("errors.update_check_timed_out"));
             return;
         }
         if (!result.has("error")) result.put("available", true);
@@ -2381,14 +2381,14 @@ public class SurveillanceIpcServer implements Runnable {
         // public mode any more than the HTTP twin lets a tunnel visitor do so).
         if (CameraDaemon.isPublicMode()) {
             response.put("success", false);
-            response.put("error", "Update disabled in public mode");
+            response.put("error", Messages.get("errors.update_disabled_in_public_mode"));
             return;
         }
         String value = request.optString("channel", "");
         if (!com.overdrive.app.updater.AppUpdater.CHANNEL_ALPHA.equals(value)
                 && !com.overdrive.app.updater.AppUpdater.CHANNEL_BRAVEHEART.equals(value)) {
             response.put("success", false);
-            response.put("error", "Invalid update channel");
+            response.put("error", Messages.get("errors.update_invalid_channel"));
             return;
         }
         boolean ok = com.overdrive.app.config.UnifiedConfigManager.setUpdateChannel(value);
@@ -2397,7 +2397,7 @@ public class SurveillanceIpcServer implements Runnable {
             com.overdrive.app.config.UnifiedConfigManager.forceReload();
             response.put("channel", value);
         } else {
-            response.put("error", "Could not save the update channel");
+            response.put("error", Messages.get("errors.update_channel_write_failed"));
         }
     }
 
@@ -2419,7 +2419,7 @@ public class SurveillanceIpcServer implements Runnable {
         android.content.Context ctx = CameraDaemon.getAppContext();
         if (ctx == null) {
             response.put("success", false);
-            response.put("error", "App context not ready");
+            response.put("error", Messages.get("errors.update_app_context_not_ready"));
             return;
         }
 
@@ -2427,7 +2427,7 @@ public class SurveillanceIpcServer implements Runnable {
         // is already owner-paired but this keeps the policy uniform.
         if (CameraDaemon.isPublicMode()) {
             response.put("success", false);
-            response.put("error", "Update disabled in public mode");
+            response.put("error", Messages.get("errors.update_disabled_in_public_mode"));
             return;
         }
 
@@ -2438,7 +2438,9 @@ public class SurveillanceIpcServer implements Runnable {
         // install, INSTALL_STALE_MS self-recovers).
         if (!com.overdrive.app.updater.AppUpdater.tryBeginInstall()) {
             response.put("success", false);
-            response.put("error", "Update already in progress");
+            response.put("error", Messages.get("errors.update_already_in_progress"));
+            // The app matches this code, not the localized text.
+            response.put("code", "update_in_progress");
             return;
         }
 
@@ -2465,7 +2467,7 @@ public class SurveillanceIpcServer implements Runnable {
                 com.overdrive.app.updater.AppUpdater.endInstall();
                 try { updater.close(); } catch (Exception ignored) {}
                 response.put("success", false);
-                response.put("error", "Version is not on the active channel");
+                response.put("error", Messages.get("errors.update_channel_tag_mismatch"));
                 return;
             }
             // Bound the alpha resolve so it can't run past the app's IPC read
@@ -2514,14 +2516,19 @@ public class SurveillanceIpcServer implements Runnable {
                 com.overdrive.app.updater.AppUpdater.endInstall();
                 try { updater.close(); } catch (Exception ignored) {}
                 response.put("success", false);
-                response.put("error", "Pre-install check failed: resolve timed out");
+                response.put("error", Messages.get("errors.update_check_timed_out"));
                 return;
             }
             if (aErr[0] != null) {
                 com.overdrive.app.updater.AppUpdater.endInstall();
                 try { updater.close(); } catch (Exception ignored) {}
                 response.put("success", false);
-                response.put("error", "Pre-install check failed: " + aErr[0]);
+                // pt/he Telegram maps the English line to its own error_details text.
+                response.put("error", com.overdrive.app.telegram.TelegramMessages.mapsTechnicalDetails()
+                        ? Messages.withLocale("en", () -> Messages.get(
+                                "errors.update_pre_install_failed_with_detail", aErr[0]))
+                        : Messages.get("errors.update_pre_install_failed_with_detail",
+                                com.overdrive.app.updater.AppUpdater.userFacingCheckError(aErr[0])));
                 return;
             }
             versionRef[0] = aResolved[0];
@@ -2556,14 +2563,19 @@ public class SurveillanceIpcServer implements Runnable {
                 com.overdrive.app.updater.AppUpdater.endInstall();
                 try { updater.close(); } catch (Exception ignored) {}
                 response.put("success", false);
-                response.put("error", "Pre-install check failed: " + err[0]);
+                // pt/he Telegram maps the English line to its own error_details text.
+                response.put("error", com.overdrive.app.telegram.TelegramMessages.mapsTechnicalDetails()
+                        ? Messages.withLocale("en", () -> Messages.get(
+                                "errors.update_pre_install_failed_with_detail", err[0]))
+                        : Messages.get("errors.update_pre_install_failed_with_detail",
+                                com.overdrive.app.updater.AppUpdater.userFacingCheckError(err[0])));
                 return;
             }
             if (!available[0]) {
                 com.overdrive.app.updater.AppUpdater.endInstall();
                 try { updater.close(); } catch (Exception ignored) {}
                 response.put("success", false);
-                response.put("error", "No update available");
+                response.put("error", Messages.get("errors.update_no_update_available"));
                 return;
             }
         }
@@ -2634,7 +2646,7 @@ public class SurveillanceIpcServer implements Runnable {
                         if (m.contains("Verifying")) phase = "verifying";
                         else if (m.contains("Stopping daemons")) phase = "stopping_daemons";
                         else if (m.contains("Installing") || m.contains("installed")) phase = "installing";
-                        writeInstallProgress(phase, -1, m, null);
+                        writeInstallProgress(phase, -1, UpdateProgress.stepMessage(phase, m), null);
                     }
                     @Override public void onDownloadProgress(int percent) {
                         // Coalesce: AppUpdater can fire this every percent;

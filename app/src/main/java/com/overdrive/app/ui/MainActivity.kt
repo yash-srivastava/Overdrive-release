@@ -1241,7 +1241,7 @@ open class MainActivity : AppCompatActivity() {
                     updater.close()
                     return
                 }
-                Toast.makeText(this@MainActivity, getString(R.string.toast_update_check_failed, error), Toast.LENGTH_LONG).show()
+                Toast.makeText(this@MainActivity, getString(R.string.toast_update_check_failed, updateCheckErrorText(error)), Toast.LENGTH_LONG).show()
                 updater.close()
             }
         })
@@ -1290,10 +1290,23 @@ open class MainActivity : AppCompatActivity() {
                     return
                 }
                 Toast.makeText(this@MainActivity,
-                    getString(R.string.toast_update_check_failed, error), Toast.LENGTH_LONG).show()
+                    getString(R.string.toast_update_check_failed, updateCheckErrorText(error)), Toast.LENGTH_LONG).show()
                 updater.close()
             }
         })
+    }
+
+    /** AppUpdater reports check failures in English for the log; show them in the app language. */
+    private fun updateCheckErrorText(error: String): String {
+        val status = com.overdrive.app.updater.AppUpdater.githubHttpStatus(error)
+        return when {
+            status > 0 -> getString(R.string.update_check_error_github_http, status)
+            com.overdrive.app.updater.AppUpdater.isNoApkError(error) ->
+                getString(R.string.update_check_error_no_apk)
+            com.overdrive.app.updater.AppUpdater.isNetworkError(error) ->
+                getString(R.string.update_check_error_unreachable)
+            else -> error
+        }
     }
 
     /**
@@ -1388,7 +1401,10 @@ open class MainActivity : AppCompatActivity() {
                     || "scheduled" == resp.optString("status")
                 if (!ok) {
                     val err = resp.optString("error", getString(R.string.errors_network))
-                    if (err.contains("already in progress", ignoreCase = true)) {
+                    // The daemon tags the install-gate race with a code (its text is
+                    // localized); the English match covers an older daemon.
+                    if (resp.optString("code") == "update_in_progress" ||
+                        err.contains("already in progress", ignoreCase = true)) {
                         // Race: the preflight saw idle just before another
                         // surface scheduled the update. Attach this dialog to
                         // the daemon's existing job instead of presenting the

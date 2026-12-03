@@ -478,7 +478,8 @@ public class UpdateApiHandler {
                 try { updater.close(); } catch (Exception ignored) {}
                 HttpResponse.sendJsonError(out,
                         Messages.get("errors.update_pre_install_failed_with_detail",
-                                e.getMessage() != null ? e.getMessage() : "resolve failed"));
+                                e.getMessage() != null
+                                        ? AppUpdater.userFacingCheckError(e.getMessage()) : "resolve failed"));
                 return;
             }
         } else {
@@ -526,7 +527,8 @@ public class UpdateApiHandler {
                 // Update check errored — release the gate + per-instance executor.
                 AppUpdater.endInstall();
                 try { updater.close(); } catch (Exception ignored) {}
-                HttpResponse.sendJsonError(out, Messages.get("errors.update_pre_install_failed_with_detail", err[0]));
+                HttpResponse.sendJsonError(out, Messages.get("errors.update_pre_install_failed_with_detail",
+                        AppUpdater.userFacingCheckError(err[0])));
                 return;
             }
             if (!available[0]) {
@@ -596,7 +598,7 @@ public class UpdateApiHandler {
                         else if (m.contains("Stopping daemons")) phase = "stopping_daemons";
                         else if (m.contains("Installing")) phase = "installing";
                         else if (m.contains("installed")) phase = "installing";
-                        writeProgress(phase, -1, m, null);
+                        writeProgress(phase, -1, UpdateProgress.stepMessage(phase, m), null);
                     }
                     @Override public void onDownloadProgress(int percent) {
                         // Coalesce: AppUpdater fires this on every percent

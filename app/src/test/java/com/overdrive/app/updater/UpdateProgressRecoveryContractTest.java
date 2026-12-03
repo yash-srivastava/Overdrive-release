@@ -53,10 +53,13 @@ public class UpdateProgressRecoveryContractTest {
                 "/** Handle for the active update progress poll loop", install);
         assertTrue(install >= 0 && pollHandle > install);
         String body = main.substring(install, pollHandle);
+        // The daemon's error text is localized, so the race is matched on its code.
+        assertTrue(read("app/src/main/java/com/overdrive/app/server/SurveillanceIpcServer.java")
+                .contains("response.put(\"code\", \"update_in_progress\");"));
         assertTrue(body.contains(
                 "err.contains(\"already in progress\", ignoreCase = true)"));
         int race = body.indexOf(
-                "if (err.contains(\"already in progress\", ignoreCase = true))");
+                "if (resp.optString(\"code\") == \"update_in_progress\" ||");
         int genericError = body.indexOf(
                 "progress.showError(getString(R.string.update_error_start_failed", race);
         assertTrue(race >= 0 && genericError > race);

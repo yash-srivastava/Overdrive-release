@@ -727,6 +727,9 @@
     <string name="toast_checking_for_updates">Checking for updates…</string>
     <string name="toast_app_up_to_date">App is up to date (%1$s)</string>
     <string name="toast_update_check_failed">Update check failed: %1$s</string>
+    <string name="update_check_error_github_http">GitHub API error: HTTP %1$d</string>
+    <string name="update_check_error_no_apk">No APK found in release</string>
+    <string name="update_check_error_unreachable">Couldn\'t reach GitHub. Check the internet connection and try again.</string>
 
     <!-- Update dialog + version picker -->
     <string name="update_dialog_available_title">Update available</string>

@@ -495,6 +495,9 @@
     <string name="toast_checking_for_updates">Recherche de mises à jour...</string>
     <string name="toast_app_up_to_date">L\'application est à jour (%1$s)</string>
     <string name="toast_update_check_failed">Échec de la vérification des mises à jour : %1$s</string>
+    <string name="update_check_error_github_http">Erreur de l\'API GitHub : HTTP %1$d</string>
+    <string name="update_check_error_no_apk">Aucun APK trouvé dans la version publiée</string>
+    <string name="update_check_error_unreachable">Impossible de joindre GitHub. Vérifiez la connexion internet et réessayez.</string>
     <!-- Update dialog + version picker -->
     <string name="update_dialog_available_title">Mise à jour disponible</string>
     <string name="update_dialog_subtitle">Une nouvelle version est prête à être installée</string>
