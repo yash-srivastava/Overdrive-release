@@ -73,6 +73,7 @@ public class QualitySettingsApiHandler {
                 case "/api/settings/recording-layout": sendLayoutSettings(out, false); break;
                 case "/api/settings/surveillance-layout": sendLayoutSettings(out, true); break;
                 case "/api/settings/range-display": sendRangeDisplay(out); break;
+                case "/api/settings/door-vent": sendDoorVent(out); break;
                 case "/api/settings/appearance": sendAppearance(out); break;
                 case "/api/settings/status-overlay": sendStatusOverlaySettings(out); break;
                 case "/api/settings/telegram-status": sendTelegramStatus(out); break;
@@ -91,6 +92,7 @@ public class QualitySettingsApiHandler {
                 case "/api/settings/recording-layout": handleLayoutPost(out, body, false); break;
                 case "/api/settings/surveillance-layout": handleLayoutPost(out, body, true); break;
                 case "/api/settings/range-display": handleRangeDisplayPost(out, body); break;
+                case "/api/settings/door-vent": handleDoorVentPost(out, body); break;
                 case "/api/settings/appearance": handleAppearancePost(out, body); break;
                 case "/api/settings/status-overlay": handleStatusOverlayPost(out, body); break;
                 default: return false;
@@ -127,6 +129,36 @@ public class QualitySettingsApiHandler {
         // present AND owner paired). Surface as a single field so the UI
         // doesn\'t have to re-compute the same logic.
         response.put("enabled", configured && paired);
+        HttpResponse.sendJson(out, response.toString());
+    }
+
+    /** GET /api/settings/door-vent: lower a window while its door is open (off by default). */
+    private static void sendDoorVent(OutputStream out) throws Exception {
+        JSONObject response = com.overdrive.app.byd.DoorWindowVent.settings().toJson();
+        response.put("success", true);
+        HttpResponse.sendJson(out, response.toString());
+    }
+
+    /** POST /api/settings/door-vent: enabled, percent, doors and closeDelayMs, all required. */
+    private static void handleDoorVentPost(OutputStream out, String body) throws Exception {
+        JSONObject patch;
+        try {
+            patch = com.overdrive.app.byd.DoorWindowVentPolicy.Settings.patchFrom(
+                    new JSONObject(body == null ? "{}" : body));
+        } catch (Exception e) {
+            patch = null;
+        }
+        if (patch == null) {
+            HttpResponse.sendJsonError(out, "Invalid door vent settings");
+            return;
+        }
+        if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_settings"), out)) return;
+        if (!com.overdrive.app.config.UnifiedConfigManager.updateSection("vehicle", patch)) {
+            HttpResponse.sendJsonError(out, "Could not save door vent settings");
+            return;
+        }
+        JSONObject response = com.overdrive.app.byd.DoorWindowVent.settings().toJson();
+        response.put("success", true);
         HttpResponse.sendJson(out, response.toString());
     }
 

@@ -421,6 +421,8 @@
     "tyre_wheel_pressure": "{0} ({1})",
     "door_opened": "{0} door opened",
     "door_closed": "{0} door closed",
+    "window_left_open": "{0} window did not close",
+    "window_left_open_body": "It was lowered when the door opened. Check it before you leave the car.",
     "login_success_title": "New sign-in to OverDrive",
     "login_success_body": "{0} signed in from {1}",
     "login_unknown_browser": "A browser",

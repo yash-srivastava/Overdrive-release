@@ -155,7 +155,8 @@ public final class DoorEventNotifier {
         }
     }
 
-    private static String areaLabel(int area) {
+    /** Localised name of a door area, front axis by the configured drive side. */
+    public static String areaLabel(int area) {
         switch (area) {
             case BodyworkConstants.AREA_FRONT_DRIVER: return Messages.get(isRhd()
                     ? "notifications.area_front_right"
