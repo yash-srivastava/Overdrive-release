@@ -437,8 +437,8 @@ public class ModelsApiHandler {
             if (!Double.isFinite(requestedNominalKwh)
                     || requestedNominalKwh < floor
                     || requestedNominalKwh > 120.0) {
-                HttpResponse.sendJsonError(
-                    out, "nominalKwh must be between " + (int) floor + " and 120");
+                HttpResponse.sendJsonError(out,
+                    Messages.get("errors.models_nominal_kwh_range_with_floor", String.valueOf((int) floor)));
                 return;
             }
             patch.put("nominalKwh", requestedNominalKwh);

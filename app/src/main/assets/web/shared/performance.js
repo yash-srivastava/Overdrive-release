@@ -852,9 +852,10 @@ BYD.performance = {
             rows.textContent = '';
             const empty = document.createElement('div');
             empty.className = 'process-empty';
-            empty.textContent = error || ((BYD.i18n && BYD.i18n.t)
+            empty.textContent = (BYD.i18n && BYD.i18n.t)
                 ? BYD.i18n.t('performance.process_unavailable')
-                : 'Process data unavailable');
+                : 'Process data unavailable';
+            if (error) empty.title = error;
             rows.appendChild(empty);
         }
     },
@@ -867,26 +868,38 @@ BYD.performance = {
             tasks.running != null && tasks.total != null
                 ? tasks.running + ' / ' + tasks.total
                 : '--');
-        this._setText(
-            'topTasksDetail',
-            tasks.sleeping != null
-                ? tasks.sleeping + ' sleeping'
-                    + (tasks.zombie ? ' · ' + tasks.zombie + ' zombie' : '')
-                : '--');
+        let tasksDetail = '--';
+        if (tasks.sleeping != null) {
+            tasksDetail = (BYD.i18n && BYD.i18n.t)
+                ? BYD.i18n.t('performance.tasks_sleeping', { n: tasks.sleeping })
+                : tasks.sleeping + ' sleeping';
+            if (tasks.zombie) {
+                // plural() returns the key itself when the active catalog lacks it.
+                const zombie = (BYD.i18n && BYD.i18n.plural)
+                    ? BYD.i18n.plural('performance.tasks_zombie', tasks.zombie)
+                    : null;
+                tasksDetail += ' · ' + (zombie && zombie !== 'performance.tasks_zombie'
+                    ? zombie
+                    : tasks.zombie + ' zombie');
+            }
+        }
+        this._setText('topTasksDetail', tasksDetail);
         this._setText(
             'topSwap',
             swap.usedBytes != null ? this.formatBytes(swap.usedBytes) : '--');
         this._setText(
             'topSwapDetail',
             swap.totalBytes != null
-                ? this.formatBytes(swap.totalBytes) + ' total'
+                ? ((BYD.i18n && BYD.i18n.t)
+                    ? BYD.i18n.t('performance.swap_total', { size: this.formatBytes(swap.totalBytes) })
+                    : this.formatBytes(swap.totalBytes) + ' total')
                 : '--');
         this._setText('topSource', data.source || 'top -b -n 1');
 
         const sampledAt = Number(data.timestamp);
         const duration = Number(data.durationMs);
         let updated = isFinite(sampledAt)
-            ? new Date(sampledAt).toLocaleTimeString()
+            ? new Date(sampledAt).toLocaleTimeString((BYD.i18n && BYD.i18n.getLang) ? BYD.i18n.getLang() : [])
             : ((BYD.i18n && BYD.i18n.t) ? BYD.i18n.t('performance.meta_updated') : 'Updated');
         if (isFinite(duration)) updated += ' · ' + Math.round(duration) + ' ms';
         this._setText('topUpdated', updated);
@@ -1449,8 +1462,9 @@ BYD.performance = {
 
     _historyTimeLabel(timestamp) {
         const date = new Date(timestamp);
-        const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        const day = date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+        const lang = BYD.i18n.getLang();
+        const time = BYD.clock.time(date, lang);
+        const day = date.toLocaleDateString(lang, { month: 'short', day: 'numeric' });
         return day + ' ' + time;
     },
 
@@ -1907,7 +1921,8 @@ BYD.performance = {
             ['socCurrent', 'evSocValue'].forEach(function (id) {
                 const el = document.getElementById(id);
                 if (el && el.textContent && el.textContent.indexOf('\u2022') === -1) {
-                    el.textContent = el.textContent + ' \u2022 stale';
+                    el.textContent = el.textContent + ' \u2022 '
+                        + ((BYD.i18n && BYD.i18n.t && BYD.i18n.t('performance.soc_stale_suffix')) || 'stale');
                 }
             });
         }
@@ -2258,7 +2273,7 @@ BYD.performance = {
                 text = date.getHours().toString().padStart(2, '0') + ':00';
             } else {
                 // Show day/month
-                text = (date.getMonth() + 1) + '/' + date.getDate();
+                text = date.toLocaleDateString(BYD.i18n.getLang(), { day: 'numeric', month: 'numeric' });
             }
             
             labels.push({ time, text });
@@ -2385,7 +2400,13 @@ BYD.performance = {
         const status = c.thermalStatus || '--';
         const statusEl = document.getElementById('thermalStatus');
         if (statusEl) {
-            statusEl.textContent = status;
+            // thermalStatus is a code: translate it for display only.
+            const statusKey = {
+                NORMAL: 'performance.thermal_normal',
+                WARNING: 'performance.thermal_warning',
+                CRITICAL: 'performance.thermal_critical'
+            }[status];
+            statusEl.textContent = statusKey ? BYD.i18n.t(statusKey) : status;
             statusEl.style.color = status === 'CRITICAL' ? 'var(--danger)' : status === 'WARNING' ? 'var(--warning)' : status === 'NORMAL' ? 'var(--success)' : 'var(--text-muted)';
         }
     },
@@ -2732,7 +2753,8 @@ BYD.performance = {
             }
         }
         if (sourceEl) {
-            sourceEl.textContent = data.nominalSource ? '(' + data.nominalSource + ')' : '';
+            var sourceKey = { user: 'soh.nominal_source_user', auto: 'soh.nominal_source_auto' }[data.nominalSource];
+            sourceEl.textContent = sourceKey ? '(' + BYD.i18n.t(sourceKey) + ')' : '';
         }
 
         // Metadata
@@ -2740,7 +2762,8 @@ BYD.performance = {
 
         if (data.lastUpdated && data.lastUpdated > 0) {
             var d = new Date(data.lastUpdated);
-            setEl('sohDetailUpdated', d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}));
+            var lang = BYD.i18n.getLang();
+            setEl('sohDetailUpdated', d.toLocaleDateString(lang) + ' ' + BYD.clock.time(d, lang));
         } else {
             setEl('sohDetailUpdated', '--');
         }
