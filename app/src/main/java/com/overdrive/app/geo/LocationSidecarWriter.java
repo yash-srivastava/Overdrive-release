@@ -120,8 +120,9 @@ public final class LocationSidecarWriter {
             String layout = readRecordingLayout();
             org.json.JSONObject lens = com.overdrive.app.surveillance.LensTag.forFile(mp4File);
             org.json.JSONObject grid = com.overdrive.app.surveillance.LensTag.gridForFile(mp4File);
-            // A lens- or grid-tagged clip is a 2x2 grid whatever the layout setting says now.
-            boolean dashcam = "dashcam".equals(layout) && lens == null && grid == null;
+            // Lens/grid-tagged clips are a 2x2 grid; else what the recorder composed, else the setting.
+            boolean dashcam = com.overdrive.app.surveillance.LensTag.stampsDashcam(
+                    mp4File, "dashcam".equals(layout), lens, grid);
 
             // Geo is writable only when the per-flow toggle is on AND we have
             // a usable fix. When it isn't, we used to skip the sidecar
@@ -135,7 +136,7 @@ public final class LocationSidecarWriter {
             // ---- JSON sidecar (v3-compatible subset) ----
             JSONObject root = new JSONObject();
             root.put("version", 3);
-            if (dashcam) root.put("layout", layout);
+            if (dashcam) root.put("layout", "dashcam");
             if (lens != null) root.put("lens", lens);
             if (grid != null) root.put(com.overdrive.app.surveillance.LensTag.GRID, grid);
             // durationMs unknown to this writer — the recorder owns it.

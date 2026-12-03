@@ -1103,18 +1103,17 @@ public class EventTimelineCollector {
                 grid = com.overdrive.app.surveillance.LensTag.gridForFile(mp4File);
                 if (grid != null) root.put(com.overdrive.app.surveillance.LensTag.GRID, grid);
             } catch (Throwable ignored) { /* no lens tag */ }
-            // A lens- or grid-tagged clip is a 2x2 grid whatever the layout setting says now.
-            if (lens == null && grid == null) {
-                try {
-                    String survLayout = com.overdrive.app.config.UnifiedConfigManager
-                            .getSurveillance().optString("recordingLayout",
-                                com.overdrive.app.config.UnifiedConfigManager
-                                    .getRecording().optString("recordingLayout", "standard"));
-                    if ("dashcam".equals(survLayout)) {
-                        root.put("layout", "dashcam");
-                    }
-                } catch (Throwable ignored) { /* default standard */ }
-            }
+            // Lens/grid-tagged clips are a 2x2 grid; else what the recorder composed, else the setting.
+            try {
+                String survLayout = com.overdrive.app.config.UnifiedConfigManager
+                        .getSurveillance().optString("recordingLayout",
+                            com.overdrive.app.config.UnifiedConfigManager
+                                .getRecording().optString("recordingLayout", "standard"));
+                if (com.overdrive.app.surveillance.LensTag.stampsDashcam(
+                        mp4File, "dashcam".equals(survLayout), lens, grid)) {
+                    root.put("layout", "dashcam");
+                }
+            } catch (Throwable ignored) { /* default standard */ }
 
             JSONArray eventsArray = new JSONArray();
             int motionN = 0, personN = 0, carN = 0, bikeN = 0, animalN = 0;

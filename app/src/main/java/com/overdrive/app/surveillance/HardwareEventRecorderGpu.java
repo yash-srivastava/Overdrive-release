@@ -3616,6 +3616,13 @@ public class HardwareEventRecorderGpu {
         gridTagSupplier = supplier;
     }
 
+    // Whether the recorder is drawing the dashcam composition; null = unknown (writers use the setting).
+    private volatile java.util.function.BooleanSupplier dashcamTagSupplier;
+
+    public void setDashcamTagSupplier(java.util.function.BooleanSupplier supplier) {
+        dashcamTagSupplier = supplier;
+    }
+
     // Lens state of a queued CPU frame. STRIP: raw, with the overlay band burned opaque.
     static final int LENS_OTHER = 0;
     static final int LENS_RAW = 1;
@@ -3713,6 +3720,12 @@ public class HardwareEventRecorderGpu {
             if (grid != null) LensTag.finishGrid(grid, tag);
         }
         LensTag.rememberGrid(new File(finalPath), grid);
+        Boolean dashcam = null;
+        java.util.function.BooleanSupplier d = dashcamTagSupplier;
+        if (d != null) {
+            try { dashcam = d.getAsBoolean(); } catch (Throwable ignored) {}
+        }
+        LensTag.rememberDashcam(new File(finalPath), dashcam);
     }
 
     /** True when this encoder takes YUV buffers instead of an input surface. */

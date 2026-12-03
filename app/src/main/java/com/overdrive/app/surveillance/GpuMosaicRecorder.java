@@ -700,6 +700,7 @@ public class GpuMosaicRecorder {
         cpuEngine = encoder.isCpuInput();
         encoder.setLensTagSupplier(() -> LensTag.build(this));
         encoder.setGridTagSupplier(since -> LensTag.buildGrid(this, since));
+        encoder.setDashcamTagSupplier(this::recordsDashcam);
         if (cpuEngine) {
             initCpuEngine();
             return;
@@ -1738,6 +1739,14 @@ public class GpuMosaicRecorder {
     /** True while frames are the 4-camera 2x2 grid: TL front, TR right, BL rear, BR left. */
     boolean recordsGrid() {
         return cameraLayout == 0 && recordLayout == 0;
+    }
+
+    /**
+     * True while frames are the dashcam composition. uApaMode is cameraLayout, and any value
+     * above 0.5 takes an earlier shader branch, so the uRecordLayout branch only runs at 0.
+     */
+    boolean recordsDashcam() {
+        return cameraLayout == 0 && recordLayout == 1;
     }
 
     /** True when the grid has been the composition since {@code wallMs} without a change. */
