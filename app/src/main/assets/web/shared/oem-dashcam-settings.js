@@ -30,12 +30,17 @@ BYD.oemDashcamSettings = {
         if (status) {
             if (errored) {
                 const message = data.lastWriteError || data.lastStartError || '';
-                // Keep the dynamic error suffix when the language changes.
+                // The daemon's reason is internal English: it goes to the log, the card shows catalog text.
+                const reasonKey = writeErr ? 'oem_dashcam.write_error_disk'
+                    : data.lastStartErrorCode === 'id_panoramic' ? 'oem_dashcam.start_error_id_panoramic'
+                    : 'oem_dashcam.start_error_internal';
+                // Keep the composed text when the language changes.
                 status.removeAttribute('data-i18n');
                 status.textContent = BYD.i18n.t(writeErr
-                    ? 'oem_dashcam.write_error_prefix' : 'oem_dashcam.start_error_prefix') + message;
+                    ? 'oem_dashcam.write_error_prefix' : 'oem_dashcam.start_error_prefix') + BYD.i18n.t(reasonKey);
                 if (message !== page._lastShownOemError) {
                     page._lastShownOemError = message;
+                    console.warn('[OEM dashcam] ' + (writeErr ? 'write' : 'start') + ' error: ' + message);
                     if (BYD.utils && BYD.utils.toast) BYD.utils.toast(status.textContent, 'error');
                 }
             } else {

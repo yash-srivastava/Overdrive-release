@@ -934,7 +934,8 @@ BYD.storagePage = {
             this._toast(msg, 'error');
             if (btn) btn.innerHTML = origHtml;
         } else if (rejected) {
-            const fields = rejected.map(r => r.field).join(', ');
+            const labels = { storageType: 'trip.settings.storage_location', storageLimitMb: 'trip.settings.storage_limit' };
+            const fields = rejected.map(r => labels[r.field] ? this._tr(labels[r.field], null, r.field) : r.field).join(', ');
             this._toast(this._tr('trip.values_rejected', { fields: fields }, 'Some values rejected: ' + fields), 'warning');
             if (btn) btn.innerHTML = origHtml;
         } else {
@@ -996,17 +997,26 @@ BYD.storagePage = {
 
     /** Already inside the Apply queue; don't enqueue a second write here. */
     async _postStorageSection(section, url, body, errorPrefix) {
-        const resp = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body)
-        });
+        let resp;
+        try {
+            resp = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            });
+        } catch (e) {
+            // No reply: the WebView's error text is English, show catalog text instead.
+            console.warn('[Storage] ' + url + ' got no reply:', e);
+            throw new Error(this._tr('offline.car_unreachable', null,
+                "Can't reach the car. The command may not have been delivered."));
+        }
         let data = null;
         try { data = await resp.json(); } catch (e) { data = null; }
         // A rejected storage type commits nothing: restore the baseline.
         if (!resp.ok || !data || data.success !== true) {
             this._revert(section);
-            throw new Error((data && data.error) || (errorPrefix + resp.status));
+            if (!(data && data.error)) console.warn('[Storage] ' + errorPrefix + resp.status);
+            throw new Error((data && data.error) || this._tr('errors.generic', null, 'Something went wrong'));
         }
         return data;
     },

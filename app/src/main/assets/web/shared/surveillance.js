@@ -174,12 +174,24 @@ BYD.surveillance = {
         return next;
     },
 
+    /** POST JSON. With no reply at all, rejects with catalog text instead of the WebView's English error. */
+    async _postRequest(url, body) {
+        try {
+            return await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body || {})
+            });
+        } catch (e) {
+            if (e && e.name === 'AbortError') throw e;
+            console.warn('POST ' + url + ' got no reply:', e);
+            throw new Error(this._survT('offline.car_unreachable',
+                "Can't reach the car. The command may not have been delivered."));
+        }
+    },
+
     async _fetchJson(url, body) {
-        const resp = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body || {})
-        });
+        const resp = await this._postRequest(url, body);
         const data = await this._readJsonReply(resp);
         if (!resp.ok || !data || data.success !== true) {
             throw new Error(data && data.error
@@ -229,6 +241,12 @@ BYD.surveillance = {
     _survT(key, fallback, vars) {
         const v = BYD.i18n && BYD.i18n.t ? BYD.i18n.t(key, vars) : null;
         return (v && v !== key) ? v : fallback;
+    },
+
+    /** The reply's own error text, else catalog text; the HTTP status goes to the log only. */
+    _replyErrorText(resp, data) {
+        if (resp && !resp.ok) console.warn('Surveillance settings save: HTTP ' + resp.status);
+        return (data && data.error) ? data.error : this._survT('surveillance.request_rejected', 'Request rejected');
     },
 
     _writeJson(url, body) {
@@ -702,6 +720,7 @@ BYD.surveillance = {
                     data.surveillanceCameraFps || data.cameraFps || 15;
                 this.config.cameraFpsActual = data.cameraFpsActual || null;
                 this.config.cameraFpsClampNote = data.cameraFpsClampNote || null;
+                this.config.cameraFpsRequested = data.cameraFpsRequested || null;
                 // Pull tier + render data so the picker can show live
                 // size estimates without waiting for the next reload.
                 if (data.surveillanceQuality) {
@@ -1259,8 +1278,10 @@ BYD.surveillance = {
                 row.style.display = 'none';
             } else {
                 row.style.display = '';
-                fpsEl.textContent = this.config.cameraFpsClampNote
-                    ? this.config.cameraFpsClampNote
+                const requested = this.config.cameraFpsRequested;
+                fpsEl.textContent = requested
+                    ? this._survT('recording.fps_clamp_note', this.config.cameraFpsClampNote,
+                        { actual: Math.round(actual), requested: requested })
                     : (actual + ' fps');
             }
         }
@@ -3517,7 +3538,12 @@ BYD.surveillance = {
                         if (rejected.indexOf(k) === -1) committed[k] = true;
                     });
                     if (rejected.length) {
-                        throw new Error('Quality fields rejected: ' + rejected.join(', '));
+                        console.warn('Quality fields rejected: ' + rejected.join(', '));
+                        // Name the settings as this page labels them.
+                        const labels = { surveillanceQuality: 'surveillance.recording_quality',
+                            recordingCodec: 'recording.codec', surveillanceCameraFps: 'surveillance.camera_fps',
+                            segmentDurationMinutes: 'recording.clip_duration' };
+                        throw new Error(rejected.map(f => labels[f] ? this._survT(labels[f], f) : f).join(', '));
                     }
                 } catch (e) {
                     firstError = e;
@@ -3587,13 +3613,9 @@ BYD.surveillance = {
                     }
                     partial[key] = this.config[key];
                 }
-                let configResp = await fetch('/api/surveillance/config', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(partial)
-                });
-                if (!configResp.ok) throw new Error('Config save failed: ' + configResp.status);
-                let configData = await configResp.json();
+                let configResp = await this._postRequest('/api/surveillance/config', partial);
+                let configData = await this._readJsonReply(configResp);
+                if (!configResp.ok) throw new Error(this._replyErrorText(configResp, configData));
                 // Daemon guard: a save whose RESULT would disable every object
                 // class is rejected with code=all_classes_off (HTTP 200,
                 // success:false). Ask the user to confirm via the themed
@@ -3621,16 +3643,12 @@ BYD.surveillance = {
                         throw new Error(configData.error || 'all object classes would be disabled');
                     }
                     partial.confirmDisableAllClasses = true;
-                    configResp = await fetch('/api/surveillance/config', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(partial)
-                    });
-                    if (!configResp.ok) throw new Error('Config save failed: ' + configResp.status);
-                    configData = await configResp.json();
+                    configResp = await this._postRequest('/api/surveillance/config', partial);
+                    configData = await this._readJsonReply(configResp);
+                    if (!configResp.ok) throw new Error(this._replyErrorText(configResp, configData));
                 }
                 if (!configData || configData.success !== true) {
-                    throw new Error((configData && configData.error) || 'config save rejected');
+                    throw new Error(this._replyErrorText(configResp, configData));
                 }
             }
 
@@ -4545,7 +4563,7 @@ BYD.surveillance = {
     downloadAndSetTheme: function(url, filename, btn) {
         var origText = btn.innerHTML;
         btn.disabled = true;
-        btn.innerHTML = '<span data-i18n="surveillance.downloading">Downloading...</span>';
+        btn.textContent = this._survT('surveillance.downloading', 'Downloading...');
 
         var self = this;
         fetch(url)
@@ -4556,7 +4574,7 @@ BYD.surveillance = {
             .then(function(blob) {
                 var file = new File([blob], filename, { type: blob.type || 'image/gif' });
                 self.uploadScreenDeterrentImage(file);
-                btn.innerHTML = '<span data-i18n="surveillance.applied">Applied!</span>';
+                btn.textContent = self._survT('surveillance.applied', 'Applied!');
                 setTimeout(function() {
                     btn.innerHTML = origText;
                     btn.disabled = false;
@@ -4564,7 +4582,7 @@ BYD.surveillance = {
             })
             .catch(function(err) {
                 console.error('[deterrent] theme download failed:', err);
-                btn.innerHTML = '<span data-i18n="surveillance.failed">Failed</span>';
+                btn.textContent = self._survT('surveillance.failed', 'Failed');
                 setTimeout(function() {
                     btn.innerHTML = origText;
                     btn.disabled = false;

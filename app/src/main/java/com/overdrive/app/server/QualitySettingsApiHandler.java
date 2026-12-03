@@ -411,7 +411,7 @@ public class QualitySettingsApiHandler {
             // instead of believing the change persisted (HTTP 200 = "persisted").
             if (storageTypeError != null) {
                 CameraDaemon.log("Storage settings POST rejected: " + storageTypeError);
-                HttpResponse.sendJsonError(out, storageTypeError);
+                HttpResponse.sendJsonError(out, Messages.get("errors.quality_storage_unavailable"));
                 return;
             }
             
@@ -714,7 +714,8 @@ public class QualitySettingsApiHandler {
                 ok = com.overdrive.app.config.UnifiedConfigManager.updateSection(section, data);
             }
             if (!ok) {
-                HttpResponse.sendJsonError(out, "updateSection returned false");
+                CameraDaemon.log("Config section " + section + " not saved: updateSection returned false");
+                HttpResponse.sendJsonError(out, Messages.get("errors.quality_config_section_save_failed"));
                 return;
             }
 
@@ -1204,6 +1205,8 @@ public class QualitySettingsApiHandler {
                 int requested = pipeline.getCamera().getTargetFps();
                 if (requested <= 0) requested = currentFps;
                 if (Math.abs(measured - requested) > 1.5f) {
+                    // The web formats the note from these numbers; the sentence is its English fallback.
+                    response.put("cameraFpsRequested", requested);
                     response.put("cameraFpsClampNote",
                         "HAL emitting at ~" + Math.round(measured)
                             + " fps (requested " + requested + ")");

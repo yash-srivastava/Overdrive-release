@@ -791,6 +791,7 @@ public class OemDashcamApiHandler {
         try {
             JSONObject clearErr = new JSONObject();
             clearErr.put("lastStartError", JSONObject.NULL);
+            clearErr.put("lastStartErrorCode", JSONObject.NULL);
             clearErr.put("lastStartErrorAt", 0);
             // Wipe any prior writer-abort marker too so the OEM card on the
             // surveillance page transitions from "errored" back to "armed"
@@ -956,6 +957,11 @@ public class OemDashcamApiHandler {
                 JSONObject rb = new JSONObject();
                 rb.put("lastStartError",
                     t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
+                // Stable code for the web card; the message above stays English for diagnostics.
+                rb.put("lastStartErrorCode",
+                    t instanceof com.overdrive.app.camera.OemDashcamPipeline.StartRefusedException
+                        ? ((com.overdrive.app.camera.OemDashcamPipeline.StartRefusedException) t).code
+                        : "start_failed");
                 rb.put("lastStartErrorAt", java.lang.System.currentTimeMillis());
                 com.overdrive.app.config.UnifiedConfigManager.setOemDashcam(rb);
             } catch (Throwable ignored) {}
@@ -1162,6 +1168,7 @@ public class OemDashcamApiHandler {
         response.put("disableNativeDvr", oem.optBoolean("disableNativeDvr", false));
         if (oem.has("lastStartError") && !oem.isNull("lastStartError")) {
             response.put("lastStartError", oem.optString("lastStartError", ""));
+            response.put("lastStartErrorCode", oem.optString("lastStartErrorCode", ""));
             response.put("lastStartErrorAt", oem.optLong("lastStartErrorAt", 0));
         }
         // Disk-writer aborts (SD unmount / full volume) flow into UCM via

@@ -448,6 +448,16 @@ public class OemDashcamPipeline {
         this.streamScalerForOemPublish = scaler;
     }
 
+    /** A start refusal the settings page explains; {@link #code} is stored as UCM lastStartErrorCode. */
+    public static final class StartRefusedException extends IllegalStateException {
+        public final String code;
+
+        StartRefusedException(String code, String message) {
+            super(message);
+            this.code = code;
+        }
+    }
+
     /**
      * Start the pipeline. Reads UCM for the resolved OEM dashcam id and
      * recording quality. Throws if the id is unset (OEM dashcam unconfigured)
@@ -500,7 +510,7 @@ public class OemDashcamPipeline {
             // against a bad oemDashcamCameraId pointing at the AVM strip.
             if (!validateHalDimsOrReject()) {
                 running.set(false);
-                throw new IllegalStateException(
+                throw new StartRefusedException("id_panoramic",
                     "OEM dashcam id " + oemDashcamCameraId + " reports panoramic-strip dims; refusing");
             }
 

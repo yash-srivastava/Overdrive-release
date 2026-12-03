@@ -71,6 +71,8 @@
     "reset_recording_in_progress": "Enregistrement en cours - arrêtez d'enregistrer d'abord",
     "reset_surveillance_in_progress": "Surveillance en cours - attendez qu'elle s'arrête",
     "quality_missing_section_or_data": "« section » ou « data » manquant dans la requête",
+    "quality_storage_unavailable": "Le stockage sélectionné n'est pas disponible pour le moment",
+    "quality_config_section_save_failed": "Impossible d'enregistrer les paramètres",
     "recordings_invalid_filename": "Nom de fichier invalide",
     "recordings_thumbnail_not_found_with_filename": "Miniature introuvable : {0}",
     "recordings_video_not_found_with_filename": "Vidéo introuvable : {0}",

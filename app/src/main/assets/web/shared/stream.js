@@ -1120,7 +1120,11 @@ BYD.stream = {
             if (requestId !== this._qualityRequestId) return;
             if (data.success) {
                 if (data.fps) this.activeFps = data.fps;
-                const displayName = data.displayName || quality;
+                // Same catalog names as the quality menu; the server's English name is the fallback.
+                const nameKey = 'stream.quality_' + String(data.quality || quality).toLowerCase();
+                const localizedName = BYD.i18n.t(nameKey);
+                const displayName = (localizedName && localizedName !== nameKey)
+                    ? localizedName : (data.displayName || quality);
                 if (BYD.utils && BYD.utils.toast) {
                     // {name}-templated so locales that need a different
                     // separator/word-order can encode it inline rather
