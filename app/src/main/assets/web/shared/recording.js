@@ -2057,10 +2057,11 @@ BYD.recording = {
         var recordingLive = (isRecording && !wedged) || deferredActive;
 
         // shouldBeRecording mirrors StatusOverlayService.shouldRecordingBeActive:
-        // CONTINUOUS records whenever ACC is on; DRIVE_MODE records in a driving
-        // gear (D/R/S/M/N, not P). Used only to paint the RED fault state when a
-        // continuous-style mode should be writing but isn't (wedged / stuck).
-        var driving = (gear === 'D' || gear === 'R' || gear === 'S' || gear === 'M' || gear === 'N');
+        // CONTINUOUS records whenever ACC is on; DRIVE_MODE records in D/S/M/N.
+        // R never starts drive recording (#1802), so R without a recording is
+        // waiting for the next gear, not a fault. Used only to paint the RED
+        // fault state when a continuous-style mode should be writing but isn't.
+        var driving = (gear === 'D' || gear === 'S' || gear === 'M' || gear === 'N');
         var shouldBeRecording = accOn && (mode === 'CONTINUOUS'
             || (mode === 'DRIVE_MODE' && driving));
 
