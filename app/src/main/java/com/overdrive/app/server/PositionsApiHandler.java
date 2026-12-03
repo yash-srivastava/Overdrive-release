@@ -85,8 +85,7 @@ public final class PositionsApiHandler {
     private static String storeFault() {
         try {
             if (!PositionStore.getInstance().isReadable()) {
-                return "the saved-positions file could not be read; nothing was changed. "
-                        + "Its last good copy is kept alongside it as seat_positions.json.bak";
+                return Messages.get("errors.seatpos_store_unreadable");
             }
         } catch (Throwable ignored) { }
         return null;
@@ -293,8 +292,10 @@ public final class PositionsApiHandler {
         // (source="captured"). Freely-named entries are the separate user-created profiles.
         String[] ps = readProfileSlot(ctx, slot);   // [nickName, slotName]
         String profile = ps[0];
-        String slotName = (ps[1] != null) ? ps[1] : ("Posisjon " + slot);
-        String name = (profile != null ? profile : "default") + " - " + slotName;
+        // The name is stored, so the fallback stays English; with no known profile there is
+        // no "<nickName> - " prefix rather than a raw "default".
+        String slotName = (ps[1] != null) ? ps[1] : ("Position " + slot);
+        String name = profile != null ? profile + " - " + slotName : slotName;
         long now = System.currentTimeMillis();
         // A captured entry mirrors the car, so it takes the ambient state too — the whole
         // point of storing it here is that the car's own slots carry geometry ONLY, so an
@@ -396,7 +397,7 @@ public final class PositionsApiHandler {
         if (parts.geometry && geometry == null) return true;   // readLive already answered
         JSONObject ambient = parts.ambient ? readLiveAmbient() : null;
         if (parts.ambient && ambient == null) {
-            HttpResponse.sendJsonError(out, "read of live ambient state returned nothing");
+            HttpResponse.sendJsonError(out, Messages.get("errors.seatpos_ambient_unreadable"));
             return true;
         }
         JSONObject entry = PositionStore.getInstance().createUser(name, geometry, ambient, System.currentTimeMillis());
@@ -419,7 +420,7 @@ public final class PositionsApiHandler {
         if (parts.geometry && geometry == null) return true;
         JSONObject ambient = parts.ambient ? readLiveAmbient() : null;
         if (parts.ambient && ambient == null) {
-            HttpResponse.sendJsonError(out, "read of live ambient state returned nothing");
+            HttpResponse.sendJsonError(out, Messages.get("errors.seatpos_ambient_unreadable"));
             return true;
         }
         JSONObject entry = PositionStore.getInstance().updateParts(id, geometry, ambient, System.currentTimeMillis());
@@ -506,7 +507,7 @@ public final class PositionsApiHandler {
         if (pos == null) { sendStoreOrOwnError(out, "no position with id=" + id); return true; }
         JSONObject ambient = pos.optJSONObject("ambient");
         if (ambient == null || ambient.length() == 0) {
-            HttpResponse.sendJsonError(out, "this position stores no ambient light to change");
+            HttpResponse.sendJsonError(out, Messages.get("errors.seatpos_no_ambient_stored"));
             return true;
         }
         int max = 30;
@@ -613,13 +614,14 @@ public final class PositionsApiHandler {
     private static BodyworkSeatProbe.PositionSnapshot readLive(OutputStream out) throws Exception {
         Context ctx = resolveContext();
         if (ctx == null) {
-            HttpResponse.sendJson(out, 503, new JSONObject().put("error", "Daemon Context unavailable").toString());
+            HttpResponse.sendJson(out, 503, new JSONObject()
+                    .put("error", Messages.get("errors.seatpos_context_unavailable")).toString());
             return null;
         }
         BodyworkSeatProbe.PositionSnapshot geometry = BodyworkSeatProbe.readPositionSnapshot(ctx);
         JSONObject axes = geometry.axes;
         if (axes.length() == 0) {
-            HttpResponse.sendJsonError(out, "read of live geometry returned nothing (bodywork device unavailable?)");
+            HttpResponse.sendJsonError(out, Messages.get("errors.seatpos_geometry_unreadable"));
             return null;
         }
         // readFullBundle fills unreadable axes with the sentinel, so it is never empty once the
@@ -627,8 +629,7 @@ public final class PositionsApiHandler {
         // Storing that would produce a position that applies cleanly and moves nothing.
         if (allSentinel(axes)) {
             JSONObject err = new JSONObject().put("success", false)
-                    .put("error", "the car reported no seat geometry (every axis read back "
-                            + "as unavailable); nothing was saved");
+                    .put("error", Messages.get("errors.seatpos_geometry_all_unavailable"));
             // Lets the page tell a car without seat memory from a read that failed.
             if (BodyworkSeatProbe.seatPositionUnsupported(ctx)) err.put("seatUnsupported", true);
             HttpResponse.sendJson(out, err.toString());
@@ -644,13 +645,14 @@ public final class PositionsApiHandler {
         if (pos == null) { sendStoreOrOwnError(out, "no position with id=" + id); return true; }
         Context ctx = resolveContext();
         if (ctx == null) {
-            HttpResponse.sendJson(out, 503, new JSONObject().put("error", "Daemon Context unavailable").toString());
+            HttpResponse.sendJson(out, 503, new JSONObject()
+                    .put("error", Messages.get("errors.seatpos_context_unavailable")).toString());
             return true;
         }
         boolean hasGeometry = PositionStore.hasGeometry(pos);
         boolean hasAmbient = PositionStore.hasAmbient(pos);
         if (!hasGeometry && !hasAmbient) {
-            HttpResponse.sendJsonError(out, "position stores nothing to apply");
+            HttpResponse.sendJsonError(out, Messages.get("errors.seatpos_nothing_to_apply"));
             return true;
         }
         if (hasGeometry && (BodyworkSeatProbe.positionGeometryReadOnly()
@@ -709,6 +711,7 @@ public final class PositionsApiHandler {
                 overrides.put(k, (float) axes.optDouble(k, Double.NaN));
             }
             res = BodyworkSeatProbe.applyFull(ctx, overrides);
+            localizeApplyRefusal(res);
         }
 
         // Ambient, when the position carries it. Independent of the geometry write: a
@@ -756,9 +759,36 @@ public final class PositionsApiHandler {
         }
         log("apply " + id + " model=" + model + " geometry=" + hasGeometry + " ambient=" + hasAmbient
                 + " -> batch1=" + res.optJSONObject("batch1") + " batch2=" + res.optJSONObject("batch2")
-                + " ambientRes=" + res.optJSONObject("ambient"));
+                + " ambientRes=" + res.optJSONObject("ambient")
+                + " detail=" + res.optString("detail", res.optString("reason", "")));
         HttpResponse.sendJson(out, res.toString());
         return true;
+    }
+
+    /**
+     * The probe's skipped/error text is an English diagnostic the page would show as is. Keep it
+     * ({@code reason}, or {@code detail} for an error) and put a catalog message in {@code error},
+     * chosen from the structured fields rather than from that text.
+     */
+    static void localizeApplyRefusal(JSONObject res) throws org.json.JSONException {
+        if (!res.has("skipped") && !res.has("error")) return;
+        String key;
+        if (res.optBoolean("inert", false)) {
+            key = "errors.seatpos_car_off";
+        } else if (res.optBoolean("movementBlocked", false)
+                || batchBlocked(res, "batch1") || batchBlocked(res, "batch2")) {
+            key = "errors.seatpos_apply_blocked";
+        } else {
+            key = "errors.seatpos_seat_write_unconfirmed";
+        }
+        String raw = res.optString("error", "");
+        if (!raw.isEmpty()) res.put("detail", raw);
+        res.put("error", Messages.get(key));
+    }
+
+    private static boolean batchBlocked(JSONObject res, String batch) {
+        JSONObject b = res.optJSONObject(batch);
+        return b != null && b.optBoolean("movementBlocked", false);
     }
 
     private static boolean handleDelete(OutputStream out, Map<String, String> q, String body) throws Exception {

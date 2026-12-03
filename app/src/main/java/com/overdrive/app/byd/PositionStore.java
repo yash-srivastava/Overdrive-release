@@ -255,7 +255,7 @@ public final class PositionStore {
             JSONObject entry = new JSONObject();
             try {
                 entry.put("id", id);
-                entry.put("name", name != null ? name : (prof + " - Posisjon " + slot));
+                entry.put("name", name != null ? name : (prof + " - Position " + slot));
                 if (priorAlias != null) entry.put("alias", priorAlias);
                 entry.put("profile", prof);
                 entry.put("slot", slot);
