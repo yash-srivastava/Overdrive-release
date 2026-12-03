@@ -1,13 +1,19 @@
 package com.overdrive.app.server;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
+import com.overdrive.app.byd.cloud.BydCloudClient;
+
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Map;
 
+import org.json.JSONObject;
 import org.junit.Test;
 
 /** Ensures a cloud-account lifecycle cannot leave a prior remote HVAC session visible. */
@@ -43,6 +49,32 @@ public class BydCloudApiHandlerContractTest {
         assertTrue(body.contains("JSONObject delta = new JSONObject();"));
         assertTrue(body.contains("if (!persisted)"));
         assertTrue(body.contains("Messages.get(\"errors.bydcloud_settings_save_failed\")"));
+    }
+
+    @Test
+    public void signInFailuresShowCatalogTextInsteadOfTheExceptionText() throws Exception {
+        Messages.invalidate();
+        Field field = Messages.class.getDeclaredField("CATALOGS");
+        field.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Map<String, JSONObject> catalogs = (Map<String, JSONObject>) field.get(null);
+        synchronized (Messages.class) {
+            catalogs.put("en", new JSONObject(readRepositoryFile("app/src/main/assets/server-i18n/en.json")));
+        }
+        try {
+            assertEquals("Couldn't sign in to BYD cloud (code 1005). Check the email, password and country.",
+                    signInText(new BydCloudClient.ReplyCodeException("Login failed: code=1005 message=x", "1005")));
+            assertEquals("BYD cloud is temporarily unavailable. Try again in a few minutes.", signInText(
+                    new BydCloudClient.ReplyCodeException("BYD cloud temporarily unavailable (1009)", "1009")));
+            assertEquals("Couldn't sign in to BYD cloud. Check the connection and try again.",
+                    signInText(new IOException("HTTP 502 /app/account/login")));
+        } finally {
+            Messages.invalidate();
+        }
+    }
+
+    private static String signInText(Exception e) {
+        return Messages.withLocale("en", () -> BydCloudApiHandler.signInErrorText(e));
     }
 
     private static String readRepositoryFile(String relativePath) throws IOException {

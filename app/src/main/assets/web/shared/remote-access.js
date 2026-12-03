@@ -186,7 +186,17 @@ var RemoteAccess = (function () {
                     throw failure;
                 }
                 return data;
+            }, function () {
+                // A reply without JSON: never show the browser's parse error.
+                var failure = new Error(tr('request_failed', 'Request failed ({status})', { status: response.status }));
+                failure.status = response.status;
+                throw failure;
             });
+        }, function () {
+            // A dropped link rejects fetch() with the browser's own English text.
+            var text = window.BYD && BYD.i18n ? BYD.i18n.t('offline.car_unreachable') : null;
+            throw new Error(typeof text === 'string' && text && text !== 'offline.car_unreachable' ? text :
+                "Can't reach the car. The command may not have been delivered.");
         });
     }
     function api(path, body) { return requestJson(API + path, body); }
@@ -1126,7 +1136,7 @@ var RemoteAccess = (function () {
             '0x' + view.fob.lastMask.toString(16).toUpperCase() : '—');
         text('raKeyFobAge', eventAgeText(view.age));
         text('raKeyFobSource', view.active ? tr('keyfob_source_can', 'Vehicle CAN · 0x180') : view.fob.sourceStatus ?
-            String(view.fob.sourceStatus).replace(/_/g, ' ') : '—');
+            view.label : '—');
         var lockDraft = el('raKeyFobEnabled').checked && el('raKeyFobLockEnabled').checked;
         el('raKeyFobDepartureRow').hidden = !lockDraft;
         var presence = view.fob.presence || {};

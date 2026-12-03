@@ -277,7 +277,12 @@ public class BydCloudApiHandler {
             } catch (Exception e) {
                 logger.warn("  Step 2/3: FAILED to fetch vehicles: " + e.getMessage());
                 response.put("success", false);
-                response.put("error", Messages.get("errors.bydcloud_login_no_vehicles_with_detail", e.getMessage()));
+                response.put("error", e instanceof BydCloudClient.NoVehicleException
+                        ? Messages.get("errors.bydcloud_login_no_vehicles")
+                        : e instanceof BydCloudClient.ReplyCodeException
+                                && "1009".equals(((BydCloudClient.ReplyCodeException) e).code)
+                        ? Messages.get("errors.bydcloud_temporarily_unavailable")
+                        : Messages.get("errors.bydcloud_vehicle_list_failed"));
                 HttpResponse.sendJson(out, response.toString());
                 return;
             }
@@ -290,7 +295,9 @@ public class BydCloudApiHandler {
             } catch (Exception e) {
                 logger.warn("  Step 3/3: FAILED to verify PIN: " + e.getMessage());
                 response.put("success", false);
-                response.put("error", Messages.get("errors.bydcloud_login_pin_verify_failed_with_detail", e.getMessage()));
+                response.put("error", e instanceof BydCloudClient.ReplyCodeException
+                        && !"1009".equals(((BydCloudClient.ReplyCodeException) e).code)
+                        ? Messages.get("errors.bydcloud_login_pin_rejected") : signInErrorText(e));
                 HttpResponse.sendJson(out, response.toString());
                 return;
             }
@@ -324,10 +331,20 @@ public class BydCloudApiHandler {
         } catch (Exception e) {
             logger.warn("BYD Cloud setup failed: " + e.getMessage());
             response.put("success", false);
-            response.put("error", e.getMessage());
+            response.put("error", signInErrorText(e));
         }
 
         HttpResponse.sendJson(out, response.toString());
+    }
+
+    /** What the BYD Cloud card shows for a failed sign-in; the English exception text stays in the log. */
+    static String signInErrorText(Exception e) {
+        if (e instanceof BydCloudClient.ReplyCodeException) {
+            String code = ((BydCloudClient.ReplyCodeException) e).code;
+            return "1009".equals(code) ? Messages.get("errors.bydcloud_temporarily_unavailable")
+                    : Messages.get("errors.bydcloud_login_failed", code);
+        }
+        return Messages.get("errors.bydcloud_signin_failed");
     }
 
     /**
@@ -429,7 +446,7 @@ public class BydCloudApiHandler {
         } catch (Exception e) {
             logger.warn("Sign in again failed: " + e.getMessage());
             response.put("success", false);
-            response.put("error", Messages.get("errors.bydcloud_signin_again_failed", e.getMessage()));
+            response.put("error", signInErrorText(e));
         }
         HttpResponse.sendJson(out, response.toString());
     }

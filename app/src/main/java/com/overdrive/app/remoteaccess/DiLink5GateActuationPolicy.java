@@ -370,7 +370,7 @@ public final class DiLink5GateActuationPolicy {
     /** Response {@code path} labels of the dashboard Lock/Unlock (the router's {@code pathString()} words). */
     public static final String MANUAL_PATH_LOCAL = "local";
     public static final String MANUAL_PATH_LOCAL_THEN_CLOUD = "local-then-cloud";
-    /** Confirmation suffixes appended to the i18n base text (J11: no new i18n keys; English). */
+    /** English confirmation suffixes; the response shows {@link DoorLockVerdict#suffixKey} instead. */
     public static final String MANUAL_SUFFIX_CONFIRMED = " · confirmed by the car";
     public static final String MANUAL_SUFFIX_UNCONFIRMED = " · not confirmed by the car";
     public static final String MANUAL_SUFFIX_CLOUD_ACKNOWLEDGED = " · cloud acknowledged; not confirmed by the car";
@@ -395,19 +395,24 @@ public final class DiLink5GateActuationPolicy {
         public final String baseKey;
         /** English suffix appended to the base text ({@code " · …"}); {@code ""} for none. */
         public final String suffix;
+        /** Key under {@code vehicle_control.} of {@link #suffix} without its {@code " · "}; null for none. */
+        public final String suffixKey;
         /** True ONLY when a LOCAL readback confirmed the target (never from rc=0 / router SUCCESS). */
         public final boolean success;
 
-        DoorLockVerdict(String outcome, String path, String baseKey, String suffix, boolean success) {
+        DoorLockVerdict(String outcome, String path, String baseKey, String suffix, String suffixKey,
+                        boolean success) {
             this.outcome = outcome;
             this.path = path;
             this.baseKey = baseKey;
             this.suffix = suffix == null ? "" : suffix;
+            this.suffixKey = suffixKey;
             this.success = success;
         }
 
         static DoorLockVerdict passThrough(String routerOutcomeName) {
-            return new DoorLockVerdict(routerOutcomeName.toLowerCase(java.util.Locale.ROOT), null, null, "", false);
+            return new DoorLockVerdict(routerOutcomeName.toLowerCase(java.util.Locale.ROOT), null, null, "", null,
+                    false);
         }
 
         /** The handler reports the producing leg's router result as today (path, message, latency). */
@@ -450,30 +455,33 @@ public final class DiLink5GateActuationPolicy {
         boolean sdkAccepted = "SUCCESS".equals(sdkOutcomeName);
         // A LOCAL readback at the target is the only success, and it wins over every label.
         if (sdkAccepted && firstLocal == Confirmation.CONFIRMED) {
-            return new DoorLockVerdict("success", MANUAL_PATH_LOCAL, "local_sent", MANUAL_SUFFIX_CONFIRMED, true);
+            return new DoorLockVerdict("success", MANUAL_PATH_LOCAL, "local_sent", MANUAL_SUFFIX_CONFIRMED,
+                    "door_lock_confirmed", true);
         }
         if ("SUCCESS".equals(cloudOutcomeName)) {
             if (secondLocal == Confirmation.CONFIRMED) {
                 return new DoorLockVerdict("success", MANUAL_PATH_LOCAL_THEN_CLOUD, "local_unavailable_used_cloud",
-                        MANUAL_SUFFIX_CONFIRMED, true);
+                        MANUAL_SUFFIX_CONFIRMED, "door_lock_confirmed", true);
             }
             return new DoorLockVerdict("cloud_acknowledged", MANUAL_PATH_LOCAL_THEN_CLOUD, "cloud_sent",
-                    MANUAL_SUFFIX_CLOUD_ACKNOWLEDGED, false);
+                    MANUAL_SUFFIX_CLOUD_ACKNOWLEDGED, "door_lock_cloud_acknowledged", false);
         }
         if (!sdkAccepted && manualPassThrough(sdkOutcomeName)) return DoorLockVerdict.passThrough(sdkOutcomeName);
         if (cloudOutcomeName == null) {
             // Cloud leg not run: the switch is off (the only reason after an accepted leg), or nothing
             // more could be done after a refused one.
-            if (!sdkAccepted) return new DoorLockVerdict("failed", MANUAL_PATH_LOCAL, "local_failed", "", false);
+            if (!sdkAccepted) return new DoorLockVerdict("failed", MANUAL_PATH_LOCAL, "local_failed", "", null, false);
             return new DoorLockVerdict("unconfirmed", MANUAL_PATH_LOCAL, "local_sent",
                     cloudFallbackOn ? MANUAL_SUFFIX_UNCONFIRMED + "; cloud command not sent" : MANUAL_SUFFIX_UNCONFIRMED,
-                    false);
+                    cloudFallbackOn ? "door_lock_unconfirmed_cloud_not_sent" : "door_lock_unconfirmed", false);
         }
         if ("AUTH_REQUIRED".equals(cloudOutcomeName) || "NOT_SUPPORTED".equals(cloudOutcomeName)) {
             // Nothing was sent (J7: a skipped leg, not a failure).
-            if (!sdkAccepted) return new DoorLockVerdict("failed", MANUAL_PATH_LOCAL, "local_failed", "", false);
+            if (!sdkAccepted) return new DoorLockVerdict("failed", MANUAL_PATH_LOCAL, "local_failed", "", null, false);
             return new DoorLockVerdict("unconfirmed", MANUAL_PATH_LOCAL, "local_sent",
-                    MANUAL_SUFFIX_UNCONFIRMED + "; " + cloudLegSummary(cloudOutcomeName, null, false, null), false);
+                    MANUAL_SUFFIX_UNCONFIRMED + "; " + cloudLegSummary(cloudOutcomeName, null, false, null),
+                    "AUTH_REQUIRED".equals(cloudOutcomeName) ? "door_lock_unconfirmed_cloud_not_configured"
+                            : "door_lock_unconfirmed_cloud_not_available", false);
         }
         if (manualPassThrough(cloudOutcomeName)) return DoorLockVerdict.passThrough(cloudOutcomeName);
         // FAILED / VEHICLE_UNREACHABLE / anything else: the cloud command went out and failed. The base
@@ -483,6 +491,11 @@ public final class DiLink5GateActuationPolicy {
         String detail = summary.startsWith("unreachable: ") ? "" : summary;
         String suffix = sdkAccepted ? MANUAL_SUFFIX_UNCONFIRMED + (detail.isEmpty() ? "" : "; " + detail)
                 : detail.isEmpty() ? "" : " · " + detail;
-        return new DoorLockVerdict("failed", MANUAL_PATH_LOCAL_THEN_CLOUD, "cloud_failed", suffix, false);
+        // Same branches as cloudLegSummary for these outcomes: timeout, then the cloud's offline label.
+        String suffixKey = cloudTimedOut ? (sdkAccepted ? "door_lock_unconfirmed_timeout" : "door_lock_timeout")
+                : "offline".equals(cloudOnlineState)
+                        ? (sdkAccepted ? "door_lock_unconfirmed_car_offline" : "door_lock_car_offline")
+                        : sdkAccepted ? "door_lock_unconfirmed" : null;
+        return new DoorLockVerdict("failed", MANUAL_PATH_LOCAL_THEN_CLOUD, "cloud_failed", suffix, suffixKey, false);
     }
 }

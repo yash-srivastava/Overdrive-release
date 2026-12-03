@@ -5802,7 +5802,8 @@ window.BydCloud = {
                 // The server might still be processing — wait and check
                 await new Promise(function(r) { setTimeout(r, 5000); });
             } else {
-                this.showStatus('\u2717 ' + BYD.i18n.t('vehicle.network_error_msg', {message: e.message}), 'error');
+                console.warn('BYD Cloud save failed:', e);
+                this.showStatus('\u2717 ' + BYD.i18n.t('offline.car_unreachable'), 'error');
             }
         } finally {
             saveBtn.disabled = false;
@@ -5835,7 +5836,8 @@ window.BydCloud = {
                 this.showStatus('\u2717 ' + ((data && data.error) || ''), 'error');
             }
         } catch (e) {
-            this.showStatus('\u2717 ' + BYD.i18n.t('vehicle.network_error_msg', {message: e.message}), 'error');
+            console.warn('BYD Cloud sign-in failed:', e);
+            this.showStatus('\u2717 ' + BYD.i18n.t('offline.car_unreachable'), 'error');
         } finally {
             if (btn) btn.disabled = false;
             await this.loadStatus();
@@ -5869,7 +5871,8 @@ window.BydCloud = {
             if (e.name === 'AbortError') {
                 this.showStatus(BYD.i18n.t('surveillance.byd_test_check_car'), 'info');
             } else {
-                this.showStatus('\u2717 ' + e.message, 'error');
+                console.warn('BYD Cloud test failed:', e);
+                this.showStatus('\u2717 ' + BYD.i18n.t('offline.car_unreachable'), 'error');
             }
         } finally {
             testBtn.disabled = false;
@@ -5907,7 +5910,8 @@ window.BydCloud = {
             }
             await this.loadStatus();
         } catch (e) {
-            this.showStatus('\u2717 ' + e.message, 'error');
+            console.warn('BYD Cloud clear failed:', e);
+            this.showStatus('\u2717 ' + BYD.i18n.t('offline.car_unreachable'), 'error');
         }
     },
 

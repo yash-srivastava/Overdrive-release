@@ -8,6 +8,12 @@ import static org.junit.Assert.assertTrue;
 import com.overdrive.app.byd.BydDataCollector;
 import com.overdrive.app.byd.DiLink5LockRail;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+
+import org.json.JSONObject;
 import org.junit.Test;
 
 /**
@@ -406,7 +412,8 @@ public class DiLink5GateActuationPolicyCloudFallbackTest {
     }
 
     @Test
-    public void manualDoorLockVerdictSuccessIsExactlyALocalConfirmationAcrossTheWholeTable() {
+    public void manualDoorLockVerdictSuccessIsExactlyALocalConfirmationAcrossTheWholeTable() throws Exception {
+        JSONObject vehicleControl = serverEnglishCatalog().getJSONObject("vehicle_control");
         String[] sdkOutcomes = {"SUCCESS", "FAILED", "NOT_SUPPORTED", "RATE_LIMITED", "BLOCKED_DRIVING"};
         String[] cloudOutcomes = {null, "SUCCESS", "FAILED", "VEHICLE_UNREACHABLE", "AUTH_REQUIRED",
                 "NOT_SUPPORTED", "RATE_LIMITED", "BLOCKED_DRIVING"};
@@ -438,6 +445,23 @@ public class DiLink5GateActuationPolicyCloudFallbackTest {
                             assertTrue(key, v.outcome.matches("success|unconfirmed|cloud_acknowledged|failed|rate_limited|blocked_driving"));
                             assertFalse(key, v.suffix.matches(".*\\d.*"));
                             assertTrue(key, v.suffix.isEmpty() || v.suffix.startsWith(" · "));
+                            // The response shows the catalog text of suffixKey: same English as suffix.
+                            assertEquals(key, v.suffix,
+                                    v.suffixKey == null ? "" : " · " + vehicleControl.getString(v.suffixKey));
                         }
+    }
+
+    private static JSONObject serverEnglishCatalog() throws Exception {
+        String relative = "src/main/assets/server-i18n/en.json";
+        Path current = Paths.get(System.getProperty("user.dir")).toAbsolutePath();
+        while (current != null) {
+            for (Path candidate : new Path[] {current.resolve(relative), current.resolve("app").resolve(relative)}) {
+                if (Files.isRegularFile(candidate)) {
+                    return new JSONObject(new String(Files.readAllBytes(candidate), StandardCharsets.UTF_8));
+                }
+            }
+            current = current.getParent();
+        }
+        throw new AssertionError("Could not locate " + relative);
     }
 }

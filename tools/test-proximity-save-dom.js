@@ -177,7 +177,8 @@ async function refresh(page) {
 
         await page.evaluate(() => { window.__saveFixture.failure = { network: true, message: 'Connection lost' }; });
         await submit(page);
-        await page.waitForFunction(() => document.getElementById('raSaveError').textContent === 'Connection lost');
+        await page.waitForFunction(() => document.getElementById('raSaveError').textContent
+            === "Can't reach the car. The command may not have been delivered.");
         result = await feedback(page);
         assert(result.checked && !result.saved && result.toasts.length === 0);
         checks.push('Network rejection keeps a visible actionable failure and the unsaved draft');

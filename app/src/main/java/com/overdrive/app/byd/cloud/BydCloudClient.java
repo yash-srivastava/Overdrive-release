@@ -112,9 +112,9 @@ public final class BydCloudClient {
             // Don't throw a hard error — the session will be retried on next command
             if ("1009".equals(code)) {
                 logger.warn("Login got server error 1009 — BYD cloud temporarily unavailable");
-                throw new IOException("BYD cloud temporarily unavailable (1009)");
+                throw new ReplyCodeException("BYD cloud temporarily unavailable (1009)", code);
             }
-            throw new IOException("Login failed: code=" + code + " message=" + msg);
+            throw new ReplyCodeException("Login failed: code=" + code + " message=" + msg, code);
         }
 
         String respondData = response.optString("respondData", "");
@@ -181,6 +181,26 @@ public final class BydCloudClient {
     }
 
     /**
+     * The cloud refused a login, vehicle list or PIN check with a non-zero code.
+     * The message is the English log text.
+     */
+    public static final class ReplyCodeException extends IOException {
+        public final String code;
+
+        public ReplyCodeException(String message, String code) {
+            super(message);
+            this.code = code;
+        }
+    }
+
+    /** The account lists no vehicle with a VIN. The message is the English log text. */
+    public static final class NoVehicleException extends IOException {
+        public NoVehicleException(String message) {
+            super(message);
+        }
+    }
+
+    /**
      * Ensure we have a valid session, re-authenticating if needed.
      * Retries login once with a short backoff on transient server errors (1009).
      * Synchronized so the check-then-login is atomic — without this two
@@ -243,7 +263,7 @@ public final class BydCloudClient {
             }
         }
 
-        throw new IOException("No vehicle with VIN found");
+        throw new NoVehicleException("No vehicle with VIN found");
     }
 
     private JSONArray fetchVehicleList() throws IOException {
@@ -262,7 +282,7 @@ public final class BydCloudClient {
 
         String code = response.optString("code", "");
         if (!"0".equals(code)) {
-            throw new IOException("Vehicle list failed: code=" + code);
+            throw new ReplyCodeException("Vehicle list failed: code=" + code, code);
         }
 
         String respondDataHex = response.optString("respondData", "");
@@ -286,7 +306,7 @@ public final class BydCloudClient {
         }
 
         if (list == null || list.length() == 0) {
-            throw new IOException("No vehicles found on account");
+            throw new NoVehicleException("No vehicles found on account");
         }
 
         seedSharedVins(s, list);
@@ -493,7 +513,7 @@ public final class BydCloudClient {
         String code = response.optString("code", "");
         if (!"0".equals(code)) {
             String msg = response.optString("message", "");
-            throw new IOException("Control PIN verification failed: code=" + code + " " + msg);
+            throw new ReplyCodeException("Control PIN verification failed: code=" + code + " " + msg, code);
         }
 
         commandsVerified = true;
