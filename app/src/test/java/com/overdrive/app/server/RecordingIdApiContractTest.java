@@ -67,6 +67,7 @@ public class RecordingIdApiContractTest {
         String source = readRepositoryFile(
                 "app/src/main/java/com/overdrive/app/server/RecordingsIndex.java");
         String mark = methodBody(source, "public synchronized boolean markWatched(");
+        assertBefore(mark, "watchHistory.save(", "save.executeUpdate()");
         assertBefore(mark, "save.executeUpdate()", "sync.execute(\"CHECKPOINT SYNC\")");
         assertBefore(mark, "sync.execute(\"CHECKPOINT SYNC\")", "return Boolean.TRUE");
     }

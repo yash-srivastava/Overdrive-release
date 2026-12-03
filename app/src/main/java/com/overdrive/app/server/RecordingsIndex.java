@@ -301,7 +301,17 @@ public final class RecordingsIndex {
     private final AtomicInteger warmupTotal = new AtomicInteger(0);
     private final AtomicInteger warmupDone = new AtomicInteger(0);
 
+    private final RecordingWatchHistory watchHistory;
+    private boolean watchHistoryReady;
+
     private RecordingsIndex() {
+        this(new RecordingWatchHistory("jdbc:h2:file:"
+                + com.overdrive.app.util.ScratchRoot.path("overdrive_recordings_watch_history_h2")
+                + ";FILE_LOCK=FS;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE;WRITE_DELAY=0"));
+    }
+
+    RecordingsIndex(RecordingWatchHistory watchHistory) {
+        this.watchHistory = watchHistory;
         reconcileRequests = new CoalescingTaskRunner(command -> {
             Thread thread = new Thread(command, "RecordingsIndexReconcile");
             thread.setDaemon(true);
@@ -356,7 +366,7 @@ public final class RecordingsIndex {
                 }
                 storeOpened = true;
                 createSchema();
-                restoreCarriedWatched();
+                restoreWatchedHistory();
                 initialized = true;
                 everInitialized = true;
                 logger.info("RecordingsIndex initialized (schema v" + SCHEMA_VERSION + ")");
@@ -400,8 +410,13 @@ public final class RecordingsIndex {
                     logger.error("Index DB " + (corruptErr ? "corrupted" : "schema migration failed")
                             + " (attempt " + attempt + "/" + maxRetries
                             + "), wiping store to rebuild from filesystem: " + msg, e);
-                    // The watched badges are user state, not derived from disk: best effort before any wipe.
-                    if (storeOpened && (carriedWatchedIds == null || carriedWatchedIds.isEmpty())) carryWatched();
+                    // Salvage any index-only history before the derived store is wiped.
+                    if (storeOpened) {
+                        try { watchHistory.importLegacy(connection); }
+                        catch (Exception historyError) {
+                            logger.warn("Could not salvage legacy watched history: " + historyError.getMessage());
+                        }
+                    }
                     // A partially-opened connection can hold an OS handle on the
                     // file — close it before deleting so the unlink actually frees
                     // the inode and the reopen sees a clean directory.
@@ -540,6 +555,7 @@ public final class RecordingsIndex {
             // missing table. createSchema() is idempotent — it is already run
             // on every normal open.
             createSchema();
+            restoreWatchedHistory();
             initialized = true;
             // Fresh connection + asserted schema: clear the unhealthy latch so
             // the next statement is trusted again. If the store is still
@@ -637,46 +653,15 @@ public final class RecordingsIndex {
     }
 
     private long timelineFailLogAtMs;
-    private List<long[]> carriedWatchedNums;
-    private List<String> carriedWatchedIds;
-
-    private void carryWatched() {
-        List<String> ids = new ArrayList<>();
-        List<long[]> nums = new ArrayList<>();
-        try (Statement st = connection.createStatement();
-             ResultSet rs = st.executeQuery("SELECT recording_id, size_bytes, mp4_mtime, watched_at"
-                     + " FROM recordings_watched")) {
-            while (rs.next() && ids.size() < 200_000) {
-                ids.add(rs.getString(1));
-                nums.add(new long[]{rs.getLong(2), rs.getLong(3), rs.getLong(4)});
-            }
-        } catch (Throwable ignored) {
-            // A torn store may not give them back; the rebuild still runs.
-        }
-        carriedWatchedIds = ids;
-        carriedWatchedNums = nums;
-    }
-
-    private void restoreCarriedWatched() {
-        List<String> ids = carriedWatchedIds;
-        List<long[]> nums = carriedWatchedNums;
-        carriedWatchedIds = null;
-        carriedWatchedNums = null;
-        if (ids == null || ids.isEmpty()) return;
-        try (PreparedStatement ps = connection.prepareStatement("MERGE INTO recordings_watched"
-                + " (recording_id, size_bytes, mp4_mtime, watched_at) KEY(recording_id) VALUES (?, ?, ?, ?)")) {
-            for (int i = 0; i < ids.size(); i++) {
-                ps.setString(1, ids.get(i));
-                ps.setLong(2, nums.get(i)[0]);
-                ps.setLong(3, nums.get(i)[1]);
-                ps.setLong(4, nums.get(i)[2]);
-                ps.addBatch();
-                if (i % 500 == 499) ps.executeBatch();
-            }
-            ps.executeBatch();
-            logger.info("Watched state carried across the index rebuild: " + ids.size());
-        } catch (Throwable t) {
-            logger.warn("Watched state not restored after rebuild: " + t.getMessage());
+    // Called on every index open, including after corruption recovery. A history
+    // failure must not trigger deletion of the otherwise healthy media index.
+    void restoreWatchedHistory() {
+        watchHistoryReady = false;
+        try {
+            watchHistory.restore(connection);
+            watchHistoryReady = true;
+        } catch (Exception e) {
+            logger.warn("Could not restore watched history: " + e.getMessage());
         }
     }
 
@@ -805,8 +790,8 @@ public final class RecordingsIndex {
      * Delete every H2 store artifact for a corrupt recordings index so the
      * next {@link DriverManager#getConnection} call creates a fresh empty DB.
      * The index is a derived cache of the filesystem — warmupAsync() rebuilds
-     * every row by walking the recording dirs — so wiping it loses no
-     * authoritative data, only the pre-parsed metadata cache.
+     * every row by walking the recording dirs. Watched history is restored
+     * from its separate store, which is never deleted by this recovery.
      *
      * <p>MVStore uses {@code <path>.mv.db}; older PageStore builds and the
      * trace/lock siblings are removed too so no half-written companion file
@@ -857,7 +842,6 @@ public final class RecordingsIndex {
         } catch (Throwable t) {
             // A store that died under the timeline DDL is the index's own failure (at start-up init() wipes it).
             if (t instanceof Exception && isClosedStoreError((Exception) t)) {
-                if (!everInitialized) carryWatched();
                 throw (Exception) t;
             }
             logger.warn("Timeline schema unavailable: " + t.getMessage());
@@ -2221,6 +2205,17 @@ public final class RecordingsIndex {
                     if (!rs.next()) return Boolean.FALSE;
                 }
             }
+            if (!watchHistoryReady) restoreWatchedHistory();
+            if (!watchHistoryReady) return Boolean.FALSE;
+            long watchedAt = System.currentTimeMillis();
+            // Persist user state before updating the disposable query projection.
+            try {
+                watchHistory.save(recordingId, sizeBytes, mp4Mtime, watchedAt);
+            } catch (Exception e) {
+                watchHistoryReady = false;
+                logger.warn("Could not save watched history: " + e.getMessage());
+                return Boolean.FALSE;
+            }
             try (PreparedStatement save = connection.prepareStatement(
                     "MERGE INTO recordings_watched"
                             + " (recording_id, size_bytes, mp4_mtime, watched_at)"
@@ -2228,7 +2223,7 @@ public final class RecordingsIndex {
                 save.setString(1, recordingId);
                 save.setLong(2, sizeBytes);
                 save.setLong(3, mp4Mtime);
-                save.setLong(4, System.currentTimeMillis());
+                save.setLong(4, watchedAt);
                 save.executeUpdate();
             }
             // Unlike the derived index, watch history cannot be rebuilt from

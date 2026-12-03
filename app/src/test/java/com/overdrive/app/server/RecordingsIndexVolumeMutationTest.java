@@ -8,9 +8,10 @@ import static org.junit.Assert.assertTrue;
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Test;
+import org.junit.Rule;
+import org.junit.rules.TemporaryFolder;
 
 import java.io.File;
-import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -26,6 +27,7 @@ import java.util.List;
 
 public class RecordingsIndexVolumeMutationTest {
     private Connection connection;
+    @Rule public TemporaryFolder temp = new TemporaryFolder();
 
     @After
     public void closeConnection() throws Exception {
@@ -122,6 +124,64 @@ public class RecordingsIndexVolumeMutationTest {
     }
 
     @Test
+    public void watchedHistorySurvivesFreshIndexAndDaemonInstance() throws Exception {
+        String historyUrl = "jdbc:h2:file:" + temp.getRoot().toPath().resolve("watch-history");
+        RecordingsIndex index = newIndex("before-rebuild", new RecordingWatchHistory(historyUrl));
+        File file = write(temp.getRoot().toPath().resolve("event_20260810_120000.mp4"));
+        File legacy = write(temp.getRoot().toPath().resolve("event_20260810_120001.mp4"));
+        assertTrue(index.upsert(file));
+        assertTrue(index.upsert(legacy));
+        RecordingsIndex.Filter filter = new RecordingsIndex.Filter();
+        List<JSONObject> rows = index.queryRecordings(filter, 10, 0);
+        JSONObject clip = rows.get(1);
+        JSONObject oldClip = rows.get(0);
+        String id = clip.getString("id");
+        long size = clip.getLong("size");
+        long mtime = clip.getLong("mp4Mtime");
+        assertTrue(index.markWatched(id, size, mtime));
+
+        // Pre-upgrade history has no separate store row and may be very old.
+        try (PreparedStatement insert = connection.prepareStatement(
+                "INSERT INTO recordings_watched VALUES (?, ?, ?, ?)")) {
+            insert.setString(1, oldClip.getString("id"));
+            insert.setLong(2, oldClip.getLong("size"));
+            insert.setLong(3, oldClip.getLong("mp4Mtime"));
+            insert.setLong(4, 1L);
+            insert.executeUpdate();
+        }
+        index.restoreWatchedHistory();
+        index.close();
+
+        // A different index database and history object simulate a wiped index
+        // and a daemon restart, without depending on the production scratch path.
+        index = newIndex("after-rebuild", new RecordingWatchHistory(historyUrl));
+        assertTrue(index.upsert(file));
+        assertTrue(index.upsert(legacy));
+        for (JSONObject row : index.queryRecordings(filter, 10, 0)) {
+            assertTrue(row.getBoolean("watched"));
+        }
+        assertEquals(RecordingsIndex.AdjacentResult.Status.END, index.queryPlaylistRecording(
+                filter, null, -1, true, false, Collections.emptySet()).status);
+
+        Files.write(file.toPath(), "replacement video".getBytes(StandardCharsets.UTF_8));
+        assertTrue(index.upsert(file));
+        JSONObject replacement = index.queryRecordings(filter, 10, 0).get(1);
+        assertFalse(replacement.getBoolean("watched"));
+        assertFalse(index.markWatched(id, size, mtime));
+        assertTrue(index.markWatched(id, replacement.getLong("size"), replacement.getLong("mp4Mtime")));
+        // A stale projection must not overwrite the newly persisted fingerprint.
+        try (PreparedStatement update = connection.prepareStatement(
+                "UPDATE recordings_watched SET size_bytes=?, mp4_mtime=? WHERE recording_id=?")) {
+            update.setLong(1, size);
+            update.setLong(2, mtime);
+            update.setString(3, id);
+            update.executeUpdate();
+        }
+        index.restoreWatchedHistory();
+        assertTrue(index.queryRecordings(filter, 10, 0).get(1).getBoolean("watched"));
+    }
+
+    @Test
     public void playlistSeeksAcrossSkippedRowsAndResumesFromUnwatchedEdge() throws Exception {
         RecordingsIndex index = newIndex("playlist");
         Path dir = Files.createTempDirectory("recordings-playlist");
@@ -208,17 +268,21 @@ public class RecordingsIndexVolumeMutationTest {
     }
 
     private RecordingsIndex newIndex(String name) throws Exception {
+        return newIndex(name, new RecordingWatchHistory("jdbc:h2:file:"
+                + temp.getRoot().toPath().resolve("watch-history")));
+    }
+
+    private RecordingsIndex newIndex(String name, RecordingWatchHistory history) throws Exception {
         Class.forName("org.h2.Driver");
         connection = DriverManager.getConnection(
                 "jdbc:h2:mem:volume_" + name + ";DB_CLOSE_DELAY=-1", "sa", "");
         RecordingsIndexSchema.ensure(connection);
 
-        Constructor<RecordingsIndex> constructor = RecordingsIndex.class.getDeclaredConstructor();
-        constructor.setAccessible(true);
-        RecordingsIndex index = constructor.newInstance();
+        RecordingsIndex index = new RecordingsIndex(history);
         setField(index, "connection", connection);
         setField(index, "initialized", true);
         setField(index, "everInitialized", true);
+        index.restoreWatchedHistory();
         return index;
     }
 
