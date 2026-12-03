@@ -364,6 +364,7 @@ public class AccSentryDaemon {
      */
     private static boolean setSpecialConfig(int configId, int value) {
         if (isDilink5CameraMode() && !isVerifiedDilink5RailCapability()) return false;
+        if (SPECIAL_CONFIG_REJECTIONS.shouldSkip(configId)) return false;
         Object device = getSpecialDevice();
         if (device == null) {
             log("Cannot set Special Config - device unavailable");
@@ -403,6 +404,11 @@ public class AccSentryDaemon {
             if (!success) {
                 log("Special Config [" + configId + "] <- " + value
                     + " REJECTED by HAL (rc=" + rc + ")");
+                if (SPECIAL_CONFIG_REJECTIONS.recordRejection(configId,
+                        SpecialConfigRejections.isBestEffort(configId))) {
+                    log("Special Config [" + configId + "] unsupported on this head unit;"
+                        + " not re-sending it until the daemon restarts");
+                }
             } else {
                 log("Special Config [" + configId + "] set to: " + value
                     + " (rc=" + rc + ")");
@@ -1349,8 +1355,14 @@ public class AccSentryDaemon {
     // trims. setSpecialConfig is best-effort, so an unsupported key on a given
     // trim is a logged no-op; this is safe additive coverage for legacy too.
     // 0x4090103E = 1083183166, 0x4090103C = 1083183164.
-    private static final int SENTRY_ISP_NEED_409_SET   = 0x4090103E;
-    private static final int SENTRY_ISP_WORK_STATE_SET = 0x4090103C;
+    private static final int SENTRY_ISP_NEED_409_SET   = SpecialConfigRejections.SENTRY_ISP_NEED_409_SET;
+    private static final int SENTRY_ISP_WORK_STATE_SET = SpecialConfigRejections.SENTRY_ISP_WORK_STATE_SET;
+
+    // Best-effort keys a HAL rejection marks unsupported for the rest of the daemon
+    // process (#1786): D50F rejects both ISP keys every few minutes, and two HAL
+    // deaths followed such a rejected write by ~20 s. Functional keys are retried.
+    private static final SpecialConfigRejections SPECIAL_CONFIG_REJECTIONS =
+            new SpecialConfigRejections();
 
     /**
      * Get current MCU status.

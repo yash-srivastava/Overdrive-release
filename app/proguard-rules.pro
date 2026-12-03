@@ -34,6 +34,12 @@
 # the override would compile against the renamed type, stop overriding the platform method, and the
 # HAL would dispatch to the platform's no-op base — callback silently never fires, in release only.
 -keep class android.hardware.IBYDAutoEvent { *; }
+# Bundled AIDL stubs for the BYD camera service. BydCameraCoordinator reflects
+# Class.forName("android.hardware.IBYDCameraService$Stub").asInterface; without a
+# keep rule R8 renames both, and release builds log "Reflection proxy setup failed:
+# b.b.asInterface" (#1786). The binder descriptors must also stay intact.
+-keep class android.hardware.IBYDCameraService** { *; }
+-keep class android.hardware.IBYDCameraUser** { *; }
 # Belt-and-suspenders: never rename a method that OVERRIDES a kept BYD HAL
 # listener method (e.g. onExternalChargingPowerChanged). Overrides normally keep
 # their name because the superclass is kept, but make it explicit for the

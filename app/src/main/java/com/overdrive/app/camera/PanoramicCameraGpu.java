@@ -6887,10 +6887,9 @@ public class PanoramicCameraGpu {
         //
         // The latch machine ALWAYS ended at System.nanoTime() anyway — the BYD
         // PRIVATE-ImageReader HAL never honors the timestamp contract on this
-        // fleet. The sibling oem SurfaceTexture path (renderLoop, search
-        // "oem-parity") already stamps System.nanoTime() from frame 0 and its
-        // comment documents that nanoTime "is the right answer either way."
-        // Using it from the first frame here too eliminates the domain
+        // fleet. (The OEM dashcam SurfaceTexture path instead matches its HAL
+        // stamps with CaptureClock, which stays on the nanoTime clock.)
+        // Using nanoTime from the first frame here eliminates the domain
         // transition entirely — there is exactly one clock domain for the whole
         // session, so no rebase can ever see a cross-epoch jump. The muxer-level
         // re-anchor guard in HardwareEventRecorderGpu.writeRebased remains as a
