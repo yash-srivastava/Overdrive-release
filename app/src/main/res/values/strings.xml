@@ -787,6 +787,7 @@
     <string name="toast_failed_with_message_x">Failed: %1$s</string>
     <string name="toast_soh_reset_success">SOH estimation reset — will recalculate from next data</string>
     <string name="toast_soh_reset_failed_no_daemon">Reset failed — daemon not responding and file not writable</string>
+    <string name="toast_soh_reset_failed_daemon_unreachable">Reset failed — the OverDrive daemon is not responding</string>
     <string name="toast_soh_reset_failed_with_message">Reset failed: %1$s</string>
     <string name="toast_select_at_least_one_category">Select at least one category</string>
     <string name="toast_reset_failed_with_error">Reset failed: %1$s</string>
@@ -811,6 +812,8 @@
     <string name="dialog_reset_following_title">Reset the following?</string>
     <string name="dialog_reset_following_message">This cannot be undone.\n\n%1$s</string>
     <string name="dialog_reset_complete_title">Reset complete</string>
+    <string name="dialog_reset_partial_title">Reset finished with errors</string>
+    <string name="reset_category_failed">failed</string>
 
     <string name="dialog_traffic_cannot_check_title">Cannot Check Status</string>
     <string name="dialog_traffic_cannot_check_message">ADB connection is not ready yet.\n\nThe app needs ADB access to manage system packages. Please ensure:\n\n• USB Debugging is enabled in Developer Options\n• The ADB authorization prompt has been accepted\n\nThe status will update automatically once connected.</string>

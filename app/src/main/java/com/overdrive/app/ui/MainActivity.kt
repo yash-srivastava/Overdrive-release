@@ -4684,42 +4684,46 @@ open class MainActivity : AppCompatActivity() {
     }
     
     /**
-     * Perform the actual SOH reset by deleting the properties file.
-     * The daemon's SohEstimator will detect the missing file and re-seed.
+     * Ask the daemon to reset the SOH estimate. The daemon owns the estimate file and its
+     * durability, so only its reply decides the toast: it answers HTTP 200 for its own failures
+     * too, and a slow reset is not a failure until the read timeout.
      */
     private fun performSohReset() {
         actionIoExecutor.execute {
-            try {
-                // Use daemon API (daemon owns the file, has write permissions)
+            var connected = false
+            var daemonUnreachable = false
+            val failure: String? = try {
                 val conn = com.overdrive.app.util.DaemonHttpClient.open(
-                    "/api/performance/soh/reset", "POST", 3000, 3000)
-                conn.doOutput = true
-                conn.outputStream.use { it.write("{}".toByteArray()) }
-                val responseCode = conn.responseCode
-                conn.disconnect()
-                
-                if (responseCode == 200) {
-                    runOnUiThread {
-                        if (isFinishing || isDestroyed) return@runOnUiThread
-                        Toast.makeText(this, getString(R.string.toast_soh_reset_success), Toast.LENGTH_LONG).show()
-                    }
-                } else {
-                    // Fallback: try direct file delete (works if app has permissions)
-                    val sohFile = java.io.File(com.overdrive.app.util.ScratchRoot.path("abrp_soh_estimate.properties"))
-                    val deleted = if (sohFile.exists()) sohFile.delete() else true
-                    runOnUiThread {
-                        if (isFinishing || isDestroyed) return@runOnUiThread
-                        if (deleted) {
-                            Toast.makeText(this, getString(R.string.toast_soh_reset_success), Toast.LENGTH_LONG).show()
-                        } else {
-                            Toast.makeText(this, getString(R.string.toast_soh_reset_failed_no_daemon), Toast.LENGTH_SHORT).show()
-                        }
-                    }
+                    "/api/performance/soh/reset", "POST", 5000, 15000)
+                try {
+                    conn.doOutput = true
+                    conn.setRequestProperty("Content-Type", "application/json")
+                    conn.connect()
+                    connected = true
+                    conn.outputStream.use { it.write("{}".toByteArray()) }
+                    val code = conn.responseCode
+                    val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                        ?.bufferedReader()?.use { it.readText() }
+                    DaemonActionReply.failureReason(code, body)
+                } finally {
+                    conn.disconnect()
                 }
             } catch (e: Exception) {
-                runOnUiThread {
-                    if (isFinishing || isDestroyed) return@runOnUiThread
-                    Toast.makeText(this, getString(R.string.toast_soh_reset_failed_with_message, e.message ?: ""), Toast.LENGTH_SHORT).show()
+                // Refused or timed out before the daemon accepted the connection.
+                daemonUnreachable = !connected && e is java.io.IOException
+                e.message ?: e.javaClass.simpleName
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                when {
+                    failure == null -> Toast.makeText(this,
+                        getString(R.string.toast_soh_reset_success), Toast.LENGTH_LONG).show()
+                    daemonUnreachable -> Toast.makeText(this,
+                        getString(R.string.toast_soh_reset_failed_daemon_unreachable),
+                        Toast.LENGTH_LONG).show()
+                    else -> Toast.makeText(this,
+                        getString(R.string.toast_soh_reset_failed_with_message, failure),
+                        Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -4829,9 +4833,10 @@ open class MainActivity : AppCompatActivity() {
                 val data = try { org.json.JSONObject(body) } catch (e: Exception) { null }
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
-                    if (data != null && data.optBoolean("success", false)) {
+                    if (data != null && code in 200..299 && data.optBoolean("success", false)) {
                         val results = data.optJSONObject("results")
                         val lines = StringBuilder()
+                        var anyFailed = false
                         for (cat in categories) {
                             val r = results?.optJSONObject(cat)
                             val label = labels[cat] ?: cat
@@ -4843,18 +4848,22 @@ open class MainActivity : AppCompatActivity() {
                                 }
                                 lines.append("• ").append(label).append(detail).append("\n")
                             } else {
-                                val err = r?.optString("error", "failed") ?: "failed"
+                                anyFailed = true
+                                val err = r?.let { DaemonActionReply.errorText(it) }
+                                    ?: getString(R.string.reset_category_failed)
                                 lines.append("• ").append(label).append(" — ").append(err).append("\n")
                             }
                         }
+                        // A failed category must not read as a completed reset.
                         com.google.android.material.dialog.MaterialAlertDialogBuilder(this, R.style.Theme_Overdrive_M3_Dialog)
-                            .setIcon(R.drawable.ic_check_circle)
-                            .setTitle(getString(R.string.dialog_reset_complete_title))
+                            .setIcon(if (anyFailed) R.drawable.ic_warning else R.drawable.ic_check_circle)
+                            .setTitle(getString(if (anyFailed) R.string.dialog_reset_partial_title
+                                else R.string.dialog_reset_complete_title))
                             .setMessage(lines.toString().trim())
                             .setPositiveButton(getString(R.string.dialog_ok), null)
                             .show()
                     } else {
-                        val err = data?.optString("error") ?: "HTTP $code"
+                        val err = DaemonActionReply.failureReason(code, body) ?: "HTTP $code"
                         Toast.makeText(this, getString(R.string.toast_reset_failed_with_error, err), Toast.LENGTH_LONG).show()
                     }
                 }
