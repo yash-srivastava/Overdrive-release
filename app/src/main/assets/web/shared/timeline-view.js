@@ -306,7 +306,7 @@
         if (m.seg.type === 'replay') return tr('savedReplay');
         if (m.classes.length >= 2) {
             var b = tr(KIND_KEY[m.classes[1]]);
-            if (/^en/i.test(lang())) b = b.toLowerCase();
+            if (!/^de/i.test(lang())) b = b.toLowerCase(); // German capitalises nouns
             return tr('kindAnd', { a: tr(KIND_KEY[m.classes[0]]), b: b });
         }
         if (m.classes.length === 1) return tr(KIND_KEY[m.classes[0]]);

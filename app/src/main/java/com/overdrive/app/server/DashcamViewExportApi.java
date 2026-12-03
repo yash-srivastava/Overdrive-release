@@ -121,7 +121,8 @@ public final class DashcamViewExportApi {
      * written) is allowed.
      */
     static String busyReason() {
-        if (!CameraDaemon.isRunning() || CameraDaemon.isProcessRestartPending()) return "busy";
+        // Not "busy": the web page reads that code as "an export is already running".
+        if (!CameraDaemon.isRunning() || CameraDaemon.isProcessRestartPending()) return "camera_busy";
         if (!CameraDaemon.isAccOffAdmitted()) return "acc_on";
         com.overdrive.app.surveillance.GpuSurveillancePipeline pano = CameraDaemon.getGpuPipeline();
         if (pano != null) {
