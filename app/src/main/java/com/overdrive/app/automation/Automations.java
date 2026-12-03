@@ -1365,12 +1365,24 @@ public class Automations {
                 String nm = e.getValue().getName();
                 if (nm.isEmpty()) {
                     String k = e.getKey();
-                    nm = "Automation " + (k.length() > 8 ? k.substring(0, 8) : k);
-                }
+                    nm = Messages.get("automation.unnamed_name", k.length() > 8 ? k.substring(0, 8) : k);
+                } else nm = shownName(nm);
                 arr.put(new JSONObject().put("id", e.getKey()).put("name", nm));
             }
         } catch (Exception ignored) {}
         return arr;
+    }
+
+    // The scheduled AI insights automation is saved with an English name
+    // (GenAiInsights.scheduleName); show it in the app language. The stored name stays English.
+    private static final java.util.regex.Pattern INSIGHTS_SCHEDULE_NAME =
+            java.util.regex.Pattern.compile("AI Insights \u00b7 (Daily|Weekly) (\\d{2}:\\d{2})");
+
+    private static String shownName(String nm) {
+        java.util.regex.Matcher m = INSIGHTS_SCHEDULE_NAME.matcher(nm);
+        if (!m.matches()) return nm;
+        return Messages.get("Weekly".equals(m.group(1))
+                ? "automation.insights_schedule_weekly" : "automation.insights_schedule_daily", m.group(2));
     }
 
     /**
@@ -1386,8 +1398,8 @@ public class Automations {
                 String nm = a.getName();
                 if (nm.isEmpty()) {
                     String k = e.getKey();
-                    nm = "Automation " + (k.length() > 8 ? k.substring(0, 8) : k);
-                }
+                    nm = Messages.get("automation.unnamed_name", k.length() > 8 ? k.substring(0, 8) : k);
+                } else nm = shownName(nm);
                 rows.add(new JSONObject().put("id", e.getKey()).put("name", nm)
                         .put("mode", a.getMode()).put("glyph", glyphOrBolt(a.getActions())));
             }

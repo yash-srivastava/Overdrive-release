@@ -1366,6 +1366,8 @@
     "name_placeholder": "par ex. Activer la surveillance la nuit",
     "stats_runs": "Exécutée {n} fois",
     "stats_last": "dernière {when}",
+    "insights_schedule_daily": "Analyses IA · tous les jours à {time}",
+    "insights_schedule_weekly": "Analyses IA · chaque semaine à {time}",
     "stats_never": "jamais",
     "stats_just_now": "à l'instant",
     "stats_minutes_ago": "il y a {n} min",
@@ -1384,7 +1386,10 @@
     "group_name": "Nom",
     "group_name_placeholder": "par exemple Arrivée à la maison",
     "group_actions": "Actions dans ce groupe",
-    "group_action_count": "{n} actions",
+    "group_action_count": {
+      "one": "{n} action",
+      "other": "{n} actions"
+    },
     "group_needs_name": "Donnez un nom au groupe.",
     "group_needs_action": "Ajoutez au moins une action.",
     "confirm_delete_group_body": "Supprimer le groupe d'actions \"{name}\" ? Les automatisations qui l'exécutent ne feront rien.",
@@ -1493,7 +1498,10 @@
     "backup_import": "Importer",
     "backup_exported": "Automatisations exportées",
     "backup_export_failed": "Impossible d'exporter les automatisations",
-    "backup_imported": "{0} automatisations importées",
+    "backup_imported": {
+      "one": "{0} automatisation importée",
+      "other": "{0} automatisations importées"
+    },
     "backup_import_failed": "Impossible d'importer les automatisations",
     "backup_import_invalid": "Ce fichier n'est pas une sauvegarde d'automatisations valide",
     "option_invalid_here": "— non valide pour ce signal, choisissez une autre valeur",
@@ -1530,7 +1538,10 @@
     "groups_backup_export_failed": "Impossible d'exporter les groupes d'actions",
     "groups_backup_import_failed": "Impossible d'importer les groupes d'actions",
     "groups_backup_import_invalid": "Ce fichier n'est pas une sauvegarde de groupes d'actions valide",
-    "groups_backup_imported": "{0} groupes d'actions importés",
+    "groups_backup_imported": {
+      "one": "{0} groupe d'actions importé",
+      "other": "{0} groupes d'actions importés"
+    },
     "tab_safety": "Sécurité",
     "copy_group": "Copier le groupe",
     "edit_group": "Modifier le groupe",

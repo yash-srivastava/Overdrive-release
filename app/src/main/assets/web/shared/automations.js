@@ -126,6 +126,21 @@ function escapeHtml(value) {
         .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
+// The scheduled AI insights automation is saved with an English name
+// (GenAiInsights.scheduleName); show it in the page language.
+function automationDisplayName(name) {
+    const m = /^AI Insights \u00b7 (Daily|Weekly) (\d{2}:\d{2})$/.exec(name || '');
+    if (!m) return name;
+    return BYD.i18n.t(m[1] === 'Weekly' ? 'automation.insights_schedule_weekly'
+        : 'automation.insights_schedule_daily', { time: m[2] });
+}
+
+// BYD.i18n.plural has no English fallback for a key the active catalog lacks; t() has one.
+function countText(key, n, vars) {
+    const text = BYD.i18n.plural(key, n, vars);
+    return (text && text !== key) ? text : BYD.i18n.t(key, vars);
+}
+
 // ── List sort ──────────────────────────────────────────────────────────────
 // Persisted sort order for the local automation list (automations.html). Pure
 // client-side reordering of what /api/automations/list returned — 'default'
@@ -448,7 +463,7 @@ BYD.automations = {
             .then(data => {
                 if (data && data.success) {
                     this.loadAutomations();
-                    this.toast(BYD.i18n.t('automation.backup_imported').replace('{0}', String(data.imported)), 'success');
+                    this.toast(countText('automation.backup_imported', data.imported, { 0: String(data.imported) }), 'success');
                 } else {
                     this.toast((data && data.error) ? data.error : BYD.i18n.t('automation.backup_import_failed'), 'error');
                 }
@@ -816,7 +831,7 @@ BYD.automations = {
             // optional metadata — absent on older automations, so the card reads
             // exactly as before for them.
             if (automation.name) {
-                result += '<strong class="automation-name">' + escapeHtml(automation.name) + '</strong><br>';
+                result += '<strong class="automation-name">' + escapeHtml(automationDisplayName(automation.name)) + '</strong><br>';
             }
             const runs = automation.triggerCount || 0;
             if (runs > 0) {
@@ -3692,7 +3707,7 @@ BYD.automations = {
     createAutomationRefInput(data, defaultValue, eventListener) {
         return this.createAsyncPicker(data, defaultValue, eventListener, {
             cssClass: 'automation-ref', load: () => this.loadAutomationRefs(),
-            value: a => a.id, label: a => a.name
+            value: a => a.id, label: a => automationDisplayName(a.name)
         });
     },
 
@@ -4034,8 +4049,8 @@ BYD.automations = {
                     // Refreshes the group list AND re-renders the automation cards, so an
                     // "Action Group" action shows the imported group's name, not its UUID.
                     this.loadGroups();
-                    this.toast(BYD.i18n.t('automation.groups_backup_imported')
-                        .replace('{0}', String(data.imported)), 'success');
+                    this.toast(countText('automation.groups_backup_imported', data.imported,
+                        { 0: String(data.imported) }), 'success');
                 } else {
                     this.toast((data && data.error) ? data.error : BYD.i18n.t('automation.groups_backup_import_failed'), 'error');
                 }
@@ -4074,7 +4089,7 @@ BYD.automations = {
         const acts = Array.isArray(g.actions) ? g.actions : [];
         let html = '<strong class="automation-name">' + escapeHtml(g.name) + '</strong><br>'
             + '<span class="automation-stats">'
-            + escapeHtml(BYD.i18n.t('automation.group_action_count').replace('{n}', acts.length))
+            + escapeHtml(countText('automation.group_action_count', acts.length, { n: acts.length }))
             + '</span><br>';
         if (this.schemaSections().length) {
             html += this.buildAutomationText({ actions: acts }, { recipe: true, sections: ['actions'] });

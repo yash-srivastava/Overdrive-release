@@ -39,7 +39,7 @@ object CommunityWidgetsApiHandler {
     private const val MAX_PAGE_SIZE = 50
     private const val MAX_BODY_CHARS = 4 * CustomWidgetStore.MAX_BYTES
     private const val MAX_OWN_ROWS = 64
-    private const val LINK_FAILED = "Couldn't link the widget — try again"
+    private val LINK_FAILED: String get() = Messages.get("errors.community_widgets_link_failed")
 
     private val CATEGORIES = setOf("battery", "charging", "driving", "trip", "tyres", "road", "other")
     private val SORTS = setOf("updated", "created", "downloads", "rating")
@@ -293,11 +293,11 @@ object CommunityWidgetsApiHandler {
         try {
             CustomWidgetStore.put(localId, canonical, CustomWidgetStore.SOURCE_COMMUNITY, rowId)
         } catch (e: CustomWidgetStore.Full) {
-            throw Rejected(409, e.message ?: "Too many widgets")
+            throw Rejected(409, e.message ?: Messages.get("errors.widgets_too_many"))
         } catch (e: CustomWidgetStore.TooLarge) {
-            throw Rejected(413, e.message ?: "This widget is too big to save")
+            throw Rejected(413, e.message ?: Messages.get("errors.widgets_too_big"))
         } catch (e: CustomWidgetStore.Unavailable) {
-            throw Rejected(503, e.message ?: "Try again")
+            throw Rejected(503, e.message ?: Messages.get("errors.widgets_try_again"))
         }
     }
 

@@ -26,6 +26,8 @@ public class GenAiInsightsTest {
         Automation automation =
                 GenAiInsights.buildScheduledAutomation(config);
         assertFalse(automation.isDisabled());
+        // Stored in English: the Automations page and the picker lists match this name to show it translated.
+        assertEquals("AI Insights · Weekly 20:45", automation.getName());
         assertEquals(2, automation.getConditions().size());
 
         AutomationCondition time = automation.getConditions().get(0);
