@@ -129,6 +129,29 @@ public class DoorWindowVentPolicyTest {
     }
 
     @Test
+    public void movesTheWindowBesideTheDoorOnARightHandDriveCar() {
+        car.rhd = true;
+        policy.onDoor(car, 1, OPEN);
+        policy.onDoor(car, 2, OPEN);
+        assertEquals(List.of("2@10", "1@10"), car.lowered);
+
+        car.percent[2] = 10;
+        car.rhd = false;
+        policy.onDoor(car, 1, CLOSED);
+        car.runPending(1);
+        assertEquals(List.of(2), car.raised);
+        car.percent[2] = 0;
+        car.runPending(1);
+        assertTrue(car.notified.isEmpty());
+
+        car.percent[1] = 10;
+        car.percent[2] = 40;
+        policy.onDoor(car, 2, CLOSED);
+        car.runPending(2);
+        assertEquals(List.of(2, 1), car.raised);
+    }
+
+    @Test
     public void settingsPatchNeedsEveryFieldInRange() throws Exception {
         JSONObject ok = new JSONObject().put("enabled", true).put("percent", 15)
                 .put("doors", "all").put("closeDelayMs", 2_000);
@@ -152,6 +175,8 @@ public class DoorWindowVentPolicyTest {
     private static final class FakeCar implements DoorWindowVentPolicy.Port {
         DoorWindowVentPolicy.Settings settings = new DoorWindowVentPolicy.Settings(true, 10, "front", 1_000);
         String movement;
+        boolean rhd;
+        /** By physical window area; door N is window N while {@link #rhd} is false. */
         final int[] percent = new int[5];
         final List<String> lowered = new ArrayList<>();
         final List<Integer> raised = new ArrayList<>();
@@ -168,7 +193,8 @@ public class DoorWindowVentPolicyTest {
 
         public DoorWindowVentPolicy.Settings settings() { return settings; }
         public String movementBlockReason() { return movement; }
-        public int windowPercent(int area) { return percent[area]; }
+        public boolean rightHandDrive() { return rhd; }
+        public int windowPercent(int window) { return percent[window]; }
 
         public boolean lower(int area, int target) {
             lowered.add(area + "@" + target);

@@ -180,7 +180,7 @@ public final class DoorEventNotifier {
      * cache so a flip on the web page takes effect on the very next door
      * edge without a daemon restart. Default "rhd" matches getVehicle().
      */
-    private static boolean isRhd() {
+    public static boolean isRhd() {
         try {
             com.overdrive.app.config.UnifiedConfigManager.forceReload();
         } catch (Throwable ignored) {}

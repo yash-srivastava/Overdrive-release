@@ -18539,7 +18539,10 @@ public class BydDataCollector {
         return allSideWindowExecutor;
     }
 
-    /** Side window 1..4 position now, else the latest snapshot reading; -1 when neither has one. */
+    /**
+     * Window 1..4 (physical: front left, front right, rear left, rear right) position now, else
+     * the latest snapshot reading; -1 when neither has one.
+     */
     public int readWindowPercentNow(int area) {
         if (area < 1 || area > 4) return -1;
         int live = bodyworkDevice != null ? readWindowPercent(area) : -1;

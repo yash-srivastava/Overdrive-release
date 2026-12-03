@@ -71,14 +71,17 @@ public final class DoorWindowVent {
             }
         }
 
-        public int windowPercent(int area) { return collector.readWindowPercentNow(area); }
+        public boolean rightHandDrive() { return DoorEventNotifier.isRhd(); }
 
-        public boolean lower(int area, int percent) {
-            return run(new VehicleCommandRouter.WindowMoveCommand(area, 0, percent));
+        public int windowPercent(int window) { return collector.readWindowPercentNow(window); }
+
+        public boolean lower(int window, int percent) {
+            return run(new VehicleCommandRouter.WindowMoveCommand(window, 0, percent));
         }
 
-        public boolean raise(int area) {
-            return run(new VehicleCommandRouter.WindowMoveCommand(area, 2, null));
+        /** The car's own close command (2), not the stepped percent move, so a tight seal cannot stall it. */
+        public boolean raise(int window) {
+            return run(new VehicleCommandRouter.WindowMoveCommand(window, 2, null));
         }
 
         private static boolean run(VehicleCommandRouter.VehicleCommand command) {
@@ -91,26 +94,27 @@ public final class DoorWindowVent {
             }
         }
 
-        public void schedule(int area, long delayMs, Runnable task) {
-            cancel(area);
-            PENDING[area] = SCHEDULER.schedule(task, delayMs, TimeUnit.MILLISECONDS);
+        public void schedule(int door, long delayMs, Runnable task) {
+            cancel(door);
+            PENDING[door] = SCHEDULER.schedule(task, delayMs, TimeUnit.MILLISECONDS);
         }
 
-        public void cancel(int area) {
-            ScheduledFuture<?> pending = PENDING[area];
+        public void cancel(int door) {
+            ScheduledFuture<?> pending = PENDING[door];
             if (pending != null) pending.cancel(false);
-            PENDING[area] = null;
+            PENDING[door] = null;
         }
 
-        public void notifyLeftOpen(int area) {
+        /** Named by the door area, which {@link DoorEventNotifier#areaLabel} maps to its side. */
+        public void notifyLeftOpen(int door) {
             try {
-                JSONObject data = new JSONObject().put("area", area);
+                JSONObject data = new JSONObject().put("area", door);
                 NotificationBus.get().publish(new NotificationEvent(
                         "vehicle.security.window.left_open",
                         NotificationEvent.Severity.WARN,
-                        Messages.get("notifications.window_left_open", DoorEventNotifier.areaLabel(area)),
+                        Messages.get("notifications.window_left_open", DoorEventNotifier.areaLabel(door)),
                         Messages.get("notifications.window_left_open_body"),
-                        "door-vent-" + area,
+                        "door-vent-" + door,
                         null,
                         data));
             } catch (Throwable t) {
