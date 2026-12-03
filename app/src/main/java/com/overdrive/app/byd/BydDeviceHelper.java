@@ -101,7 +101,7 @@ public final class BydDeviceHelper {
                 && callGetter(manager, adapterGetter) != null;
     }
 
-    static boolean isDiLink5BinderServiceAlive(Object adapter) {
+    public static boolean isDiLink5BinderServiceAlive(Object adapter) {
         if (adapter == null) return false;
         try {
             Field serviceField = findDeclaredField(adapter.getClass(), "mService");

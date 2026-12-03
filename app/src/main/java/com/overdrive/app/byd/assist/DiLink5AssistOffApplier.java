@@ -287,8 +287,10 @@ public final class DiLink5AssistOffApplier {
                 status.readinessObserved(System.currentTimeMillis());
                 publish(statusFile, status);
             }
-            double speed = currentSpeedKmh(collector);
-            int gear = currentGearMode(collector);
+            DiLink5AssistOffStationaryReader.Reading reading =
+                    resolveMotionEvidence(context, collector);
+            double speed = reading.speedKmh;
+            int gear = reading.gearMode;
             Motion motion = DiLink5AssistOffPlan.motion(speed, gear);
             String evidence = DiLink5AssistOffPlan.describeMotion(speed, gear);
             if (motion == Motion.MOVING) {
@@ -579,14 +581,23 @@ public final class DiLink5AssistOffApplier {
     private static boolean stationary(
             BydDataCollector collector, DiLink5AssistOffStatus status, File statusFile,
             String where) {
-        double speed = currentSpeedKmh(collector);
-        int gear = currentGearMode(collector);
+        DiLink5AssistOffStationaryReader.Reading reading =
+                resolveMotionEvidence(collector.getRuntimeContext(), collector);
+        double speed = reading.speedKmh;
+        int gear = reading.gearMode;
         if (DiLink5AssistOffPlan.motion(speed, gear) != Motion.STATIONARY) {
             endRun(status, statusFile, DiLink5AssistOffPlan.describeMotion(speed, gear)
                     + " at " + where + "; no further writes this cycle");
             return false;
         }
         return true;
+    }
+
+    private static DiLink5AssistOffStationaryReader.Reading resolveMotionEvidence(
+            Context context, BydDataCollector collector) {
+        Context appContext = context != null ? context : collector.getRuntimeContext();
+        return DiLink5AssistOffStationaryReader.resolve(
+                appContext, currentSpeedKmh(collector), currentGearMode(collector));
     }
 
     /** Snapshot speed; NaN when unknown (no snapshot, cleared driving fields, non-finite). */
