@@ -619,9 +619,14 @@ public class BydDataCollector {
             }
             if (appContext != null
                     && com.overdrive.app.byd.dilink5.Dilink5SdkInjector.ensure(appContext)) {
-                Boolean accOn =
-                        com.overdrive.app.monitor.AccMonitor.probeDiLink5AccOn(appContext);
-                collector.setAccState(accOn == null || accOn);
+                boolean needsAccSeed = !collector.diLink5ProducerActive;
+                Boolean probedAccOn = null;
+                if (needsAccSeed) {
+                    probedAccOn =
+                            com.overdrive.app.monitor.AccMonitor.probeDiLink5AccOn(appContext);
+                    diLink5ProducerAccSync.seedOnFreshStart(
+                            probedAccOn, collector.diLink5ProducerAccSink);
+                }
                 collector.init(appContext);
                 boolean retryStartup = collector.availableDevices.isEmpty()
                         || (freshStart && !collector.unavailableDevices.isEmpty());
@@ -629,6 +634,12 @@ public class BydDataCollector {
                     if (collector.availableDevices.isEmpty()) {
                         logger.warn("DI5 telemetry initialized without SDK devices");
                     }
+                    // Only seed/reconcile on a fresh producer start so routine telemetry syncs
+                    // can never race an authoritative ACC OFF and synthesize a false ON edge.
+                    Boolean accOn = needsAccSeed
+                            ? diLink5ProducerAccSync.finishFreshStart(
+                                    probedAccOn, collector.diLink5ProducerAccSink)
+                            : null;
                     // Boot with ACC already on produces no edge in setAccState: give the opt-in
                     // assist-off profile its once-per-cycle run here (idempotent per cycle).
                     if (Boolean.TRUE.equals(accOn) && collector.isDiLink5ProducerActive()) {
@@ -649,13 +660,62 @@ public class BydDataCollector {
         logger.warn("DI5 telemetry SDK unavailable in app process");
     }
 
+    private static final com.overdrive.app.byd.assist.DiLink5ProducerAccSync.AppState
+            diLink5ProducerAccSync =
+                    new com.overdrive.app.byd.assist.DiLink5ProducerAccSync.AppState();
+
+    private final com.overdrive.app.byd.assist.DiLink5ProducerAccSync.ProducerSink
+            diLink5ProducerAccSink =
+                    new com.overdrive.app.byd.assist.DiLink5ProducerAccSync.ProducerSink() {
+                        @Override
+                        public boolean isProducerActive() {
+                            return isDiLink5ProducerActive();
+                        }
+
+                        @Override
+                        public boolean isAccOn() {
+                            return accIsOn;
+                        }
+
+                        @Override
+                        public void setAccState(boolean accOn) {
+                            BydDataCollector.this.setAccState(accOn);
+                        }
+                    };
+
     public static void updateDiLink5ProducerAccState(boolean accOn) {
         if (isDiLink5ProducerProcess() && instance != null) {
             instance.setAccState(accOn);
         }
     }
 
+    /**
+     * Apply an authoritative ACC state pushed by the daemon (via {@code DILINK5_HELLO} or
+     * {@code DaemonKeepaliveService.ACTION_DI5_ACC_SYNC}). Also caches the state so a producer
+     * still starting up can use it when the app-process ACC probe returns {@code null}.
+     */
+    public static void syncDiLink5ProducerAuthoritativeAccState(boolean accOn) {
+        BydDataCollector collector = isDiLink5ProducerProcess() ? instance : null;
+        boolean offerStartupPass = diLink5ProducerAccSync.onAuthoritativeAccState(
+                accOn, collector != null ? collector.diLink5ProducerAccSink : null);
+        if (offerStartupPass && collector != null) {
+            Context appCtx = collector.context;
+            if (appCtx != null) {
+                // Producer started while the app-process ACC probe was unknown (defaulted
+                // accIsOn=true without triggering onProducerStarted). Offer the idempotent
+                // per-cycle startup pass now that the daemon has confirmed ACC ON.
+                com.overdrive.app.byd.assist.DiLink5AssistOffApplier
+                        .onProducerStarted(appCtx);
+                if (com.overdrive.app.byd.assist.D50fDmsOffApplier.isD50fPlatform()) {
+                    com.overdrive.app.byd.assist.D50fDmsOffApplier
+                            .onProducerStarted(appCtx);
+                }
+            }
+        }
+    }
+
     public static void stopDiLink5Producer() {
+        diLink5ProducerAccSync.reset();
         if (instance != null && instance.diLink5ProducerActive
                 && isMainAppProcess()) {
             instance.stop();
@@ -5218,6 +5278,23 @@ public class BydDataCollector {
     /** ACC cluster lamp: 1 lit, 0 off, or UNAVAILABLE. */
     public int readAccLampNow() {
         return normalizeInstrumentLamp(readLegacyInt(instrumentDevice, "getACCIndicateLightState", 0, 15));
+    }
+
+    /**
+     * Either cruise lamp, for the ADAS report's cruise check: 1 while the ACC lamp or the plain cruise-control lamp is
+     * lit, 0 while neither is and one of them reads off, else UNAVAILABLE. Plain cruise lights only its own lamp. A
+     * change to what this reports must raise CruiseLampProof.READER_VERSION, so every car proves its lamps again.
+     */
+    public int readCruiseLampsNow() {
+        return eitherLamp(readAccLampNow(), this::readCruiseLampNow);
+    }
+
+    /** {@link #readCruiseLampsNow}'s rule. The second lamp is read only while the first is not lit. */
+    static int eitherLamp(int first, IntSupplier second) {
+        if (first == 1) return 1;
+        int other = second.getAsInt();
+        if (other == 1) return 1;
+        return first == 0 || other == 0 ? 0 : BydVehicleData.UNAVAILABLE;
     }
 
     /** Electric parking brake lamp: 1 lit, 0 off, or UNAVAILABLE (DiLink 3 reads 1 while applied). */
@@ -10947,6 +11024,10 @@ public class BydDataCollector {
         return computeIsPhev();
     }
 
+    private static final int DRIVETRAIN_VERDICT_BEV = 0;
+    private static final int DRIVETRAIN_VERDICT_PHEV = 1;
+    private static final int DRIVETRAIN_VERDICT_PROBE = 2;
+
     private boolean computeIsPhev() {
         // The cache check and the establishment write are one transaction. Without this lock, two
         // startup callers can both pass the UNKNOWN check, perform the same sentinel-only probe,
@@ -10954,27 +11035,60 @@ public class BydDataCollector {
         // independent confirmation. Keep this off the collector monitor: engine callbacks can
         // probe while holding chargingEdgePublishLock, whereas collectAll takes the collector
         // monitor before that lock.
+        //
+        // drivetrainProbeLock is a leaf: never call outside this class while holding it.
+        // SohEstimator calls back into isPhev while it holds its own lock (auto-detect → capacity
+        // snapshot), so reading its nominal under this lock closed a lock-order cycle that hung
+        // daemon startup: main held SohEstimator's lock and waited here, while SocHistoryDB held
+        // this lock and waited for SohEstimator's. A fresh or throttled verdict needs no outside
+        // input; a due probe reads the nominal first and decides under the lock.
         synchronized (drivetrainProbeLock) {
-            return computeIsPhevLocked();
+            int quick = quickDrivetrainVerdictLocked(System.currentTimeMillis());
+            if (quick != DRIVETRAIN_VERDICT_PROBE) return quick == DRIVETRAIN_VERDICT_PHEV;
+        }
+        double knownNominal = readKnownNominalKwh();
+        synchronized (drivetrainProbeLock) {
+            long now = System.currentTimeMillis();
+            // Another caller may have probed while this one read the nominal.
+            int quick = quickDrivetrainVerdictLocked(now);
+            if (quick != DRIVETRAIN_VERDICT_PROBE) return quick == DRIVETRAIN_VERDICT_PHEV;
+            return probeDrivetrainLocked(now, knownNominal);
         }
     }
 
-    private boolean computeIsPhevLocked() {
-        long now = System.currentTimeMillis();
+    /**
+     * Under {@code drivetrainProbeLock}: the cached or throttled verdict, or
+     * {@link #DRIVETRAIN_VERDICT_PROBE} when a probe is due.
+     */
+    private int quickDrivetrainVerdictLocked(long now) {
         if (cachedDrivetrain != DRIVETRAIN_UNKNOWN
                 && (now - lastDrivetrainProbeMs) < DRIVETRAIN_REPROBE_MS) {
             if (cachedDrivetrain == DRIVETRAIN_PHEV) {
                 establishedDrivetrain = DRIVETRAIN_PHEV;
             }
-            return cachedDrivetrain == DRIVETRAIN_PHEV;
+            return cachedDrivetrain == DRIVETRAIN_PHEV
+                    ? DRIVETRAIN_VERDICT_PHEV : DRIVETRAIN_VERDICT_BEV;
         }
         if (shouldThrottleDiLink5AmbiguousDrivetrainProbe(
                 com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected(),
                 now,
                 lastDiLink5AmbiguousDrivetrainProbeMs)) {
-            return false;
+            return DRIVETRAIN_VERDICT_BEV;
         }
+        return DRIVETRAIN_VERDICT_PROBE;
+    }
 
+    /** SohEstimator's known nominal pack size in kWh, or 0. Never call it under drivetrainProbeLock. */
+    private static double readKnownNominalKwh() {
+        try {
+            com.overdrive.app.abrp.SohEstimator sohEst =
+                com.overdrive.app.monitor.SocHistoryDatabase.getInstance().getSohEstimator();
+            if (sohEst != null) return sohEst.getNominalCapacityKwh();
+        } catch (Exception ignored) {}
+        return 0;
+    }
+
+    private boolean probeDrivetrainLocked(long now, double knownNominal) {
         // ── Pre-probe: capacity-based PHEV gate ────────────────────────────
         // If the daemon has already locked in a known small (<30 kWh) nominal
         // pack — typically because the user picked a Sealion 6 / Song / Tang
@@ -10990,12 +11104,7 @@ public class BydDataCollector {
         // Inverse risk (BEV with <30 kWh nominal) is ~zero — the smallest BYD
         // BEV is the Atto 3 at 49.9 kWh. Capacity sub-30 kWh uniquely names a
         // PHEV pack across the catalog.
-        double knownNominal = 0;
-        try {
-            com.overdrive.app.abrp.SohEstimator sohEst =
-                com.overdrive.app.monitor.SocHistoryDatabase.getInstance().getSohEstimator();
-            if (sohEst != null) knownNominal = sohEst.getNominalCapacityKwh();
-        } catch (Exception ignored) {}
+        // knownNominal was read before this lock was taken (see computeIsPhev).
         if (knownNominal > 0 && knownNominal < 30.0) {
             cachedDrivetrain = DRIVETRAIN_PHEV;
             establishedDrivetrain = DRIVETRAIN_PHEV;
@@ -23204,6 +23313,43 @@ public class BydDataCollector {
         return configured;
     }
 
+    // Definite answers only (null = not known yet), so an asleep car never greys a control out.
+    private final Boolean[] seatHeatSupport = new Boolean[2];
+    private volatile Boolean steeringHeatSupport;
+
+    /** Whether seat 1/2 has a heater, or null when unknown. Only decided on BYD100F for now. */
+    public Boolean getSeatHeatingSupport(int position) {
+        if (position < 1 || position > 2 || settingDevice == null
+                || !com.overdrive.app.camera.DiLink100Platform.isByd100f()) return null;
+        Boolean known = seatHeatSupport[position - 1];
+        if (known != null) return known;
+        Object raw = BydDeviceHelper.callGetter(settingDevice, "getSeatHeatingState", position);
+        if (!(raw instanceof Number)) return null;
+        Boolean read = seatHeatSupportFromRead(((Number) raw).intValue(),
+                com.overdrive.app.monitor.AccMonitor.isAccStateAuthoritative()
+                        && com.overdrive.app.monitor.AccMonitor.isAccOn());
+        if (read != null) seatHeatSupport[position - 1] = read;
+        return read;
+    }
+
+    /** A real level proves the heater; the 65535 not-available rail only counts with the car on. */
+    static Boolean seatHeatSupportFromRead(int value, boolean accOn) {
+        if (value >= 1 && value <= 3) return Boolean.TRUE;
+        if (value == 65535 && accOn) return Boolean.FALSE;
+        return null;
+    }
+
+    /** Whether the steering wheel has a heater, or null when unknown. Only decided on BYD100F for now. */
+    public Boolean getSteeringWheelHeatSupport() {
+        if (!com.overdrive.app.camera.DiLink100Platform.isByd100f()) return null;
+        Boolean known = steeringHeatSupport;
+        if (known != null) return known;
+        int probe = probeFeatureState(settingDevice, "SteeringWheelHeatingState");
+        if (probe == FEATURE_INDETERMINATE) return null;
+        steeringHeatSupport = probe == FEATURE_SUPPORTED;
+        return steeringHeatSupport;
+    }
+
     private boolean isLegacySeatVentilationSupported() {
         if (!seatVentFeatureProbed) {
             int probe = probeFeatureState(settingDevice, "SEAT_VENTILATING");
@@ -25692,7 +25838,7 @@ public class BydDataCollector {
         if (isMainAppProcess()) return;
         AdasCanMonitor monitor = adasCanMonitor;
         if (monitor == null) {
-            monitor = AdasCanMonitor.create(this::readAccLampNow, new AdasCaptureEgo());
+            monitor = AdasCanMonitor.create(this::readCruiseLampsNow, new AdasCaptureEgo());
             adasCanMonitor = monitor;
         }
         monitor.open(context);
@@ -25726,6 +25872,16 @@ public class BydDataCollector {
     /** The ADAS CAN report monitor on legacy units, or null on DiLink 5 and before init. */
     public AdasCanMonitor adasCan() {
         return adasCanMonitor;
+    }
+
+    /**
+     * Whether this car's cruise lamps have proven themselves: lit with the ADAS report's cruise, kept across ignitions on
+     * the same firmware (CruiseLampProof). Only then does a 0 from the cruise registers say cruise is off. False on
+     * DiLink 5 and before init.
+     */
+    public boolean cruiseLampsProven() {
+        AdasCanMonitor monitor = adasCanMonitor;
+        return monitor != null && monitor.cruiseLampsProven();
     }
 
     /** The fresh ADAS CAN fields; {@link AdasCanSnapshot#EMPTY} while the reports are off or unavailable. */

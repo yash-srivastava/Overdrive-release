@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="recording_library_loading">Đang tải bản ghi</string>
+    <string name="recording_library_refreshing">Đang làm mới danh sách bản ghi</string>
+    <string name="recording_library_loading_more">Đang tải thêm bản ghi</string>
+    <string name="recording_library_page_error">Không thể tải thêm bản ghi.</string>
+    <string name="recording_library_page_unavailable">Tạm thời không thể tải thêm bản ghi.</string>
+    <string name="recording_library_refresh_error">Không thể làm mới. Đang hiển thị các bản ghi đã tải.</string>
+    <string name="recording_library_fatal_title">Không thể mở bản ghi</string>
+    <string name="recording_library_fatal_body">Kiểm tra dịch vụ ghi hình và bộ nhớ lưu trữ, sau đó thử lại.</string>
+    <string name="recording_library_select">Chọn bản ghi</string>
+    <string name="recording_library_open_filters">Lọc bản ghi</string>
+    <string name="recording_library_clear_search">Xóa nội dung tìm kiếm địa điểm</string>
+    <string name="recording_preview_details">Chi tiết bản ghi</string>
+    <string name="cd_expand_recording_details">Hiện chi tiết bản ghi</string>
+    <string name="cd_collapse_recording_details">Ẩn chi tiết bản ghi</string>
+    <string name="recording_item_description">%1$s, %2$s, %3$s. Mở bản ghi.</string>
+    <string name="recording_item_selection_description">%1$s, %2$s, %3$s. %4$s</string>
+    <string name="recording_item_selected_action">Đã chọn. Nhấn đúp để bỏ chọn.</string>
+    <string name="recording_item_not_selected_action">Chưa chọn. Nhấn đúp để chọn.</string>
+    <string name="recording_item_select">Chọn %1$s</string>
+    <string name="recording_item_deselect">Bỏ chọn %1$s</string>
+    <string name="cd_pause">Tạm dừng</string>
+    <string name="cd_player_unmute">Bật âm thanh</string>
+    <string name="cd_player_mute_audio">Tắt âm thanh</string>
+    <string name="video_player_buffering">Đang tải video</string>
+    <string name="video_player_error_title">Không thể phát bản ghi này</string>
+    <string name="video_player_error_body">Tệp có thể không còn khả dụng hoặc thiết bị lưu trữ đã bị ngắt kết nối.</string>
+    <string name="video_player_retry">Thử lại</string>
+    <string name="video_player_next">Bản ghi kế tiếp</string>
+    <string name="video_timeline_empty">Dòng thời gian sự kiện. Không phát hiện sự kiện nào.</string>
+    <string name="video_timeline_events">Dòng thời gian sự kiện. Đã phát hiện %1$d sự kiện. Nhấn để tua đến sự kiện gần nhất.</string>
+    <string name="video_timeline_selected">Sự kiện %1$s lúc %2$s</string>
+</resources>

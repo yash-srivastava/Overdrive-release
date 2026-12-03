@@ -1,8 +1,11 @@
 package com.overdrive.app.launcher.dilink5.cluster
 
 import com.overdrive.app.launcher.dilink5.cluster.CarPlayClusterArbiter.Action
+import com.overdrive.app.launcher.dilink5.cluster.CarPlayClusterArbiter.Observation
+import com.overdrive.app.monitor.BoundedShell
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -11,6 +14,29 @@ import java.io.File
 class CarPlayClusterArbiterTest {
 
     private fun CarPlayClusterArbiter.Decider.feed(vararg values: Int?) = values.map { onFocus(it) }
+
+    @Test
+    fun readsFocusThroughTheBoundedSettingsCommandAndParsesItsOutput() {
+        assertEquals(2, CarPlayClusterArbiter.readFocus { command, deadlineMs ->
+            assertEquals("exec /system/bin/settings get global moet_extension_navi_focus_map", command)
+            assertEquals(BoundedShell.DEFAULT_DEADLINE_MS, deadlineMs)
+            " 2\n"
+        })
+        assertEquals(0, CarPlayClusterArbiter.readFocus { _, _ -> "0" })
+        for (unreadable in listOf(null, "null", "", "  ", "permission denied", "2\nerror")) {
+            assertNull(CarPlayClusterArbiter.readFocus { _, _ -> unreadable })
+        }
+    }
+
+    @Test
+    fun fullModeNoticeRequiresAConfirmedFullSelectionButDoesNotInferVisibilityFromFocus() {
+        assertTrue(Observation(focus = 2, savedMode = 4).savedFull)
+        assertTrue(Observation(focus = 1, savedMode = 4).savedFull)
+        assertTrue(Observation(focus = null, savedMode = 4).savedFull)
+        assertFalse(Observation(focus = 2, savedMode = 1).savedFull)
+        assertFalse(Observation(focus = 2, savedMode = -1).savedFull)
+        assertFalse(Observation(focus = 2, savedMode = null).savedFull)
+    }
 
     @Test
     fun yieldsOnASustainedTwoAndReclaimsWhenItLeaves() {
@@ -33,10 +59,13 @@ class CarPlayClusterArbiterTest {
     }
 
     @Test
-    fun unreadableValuesAreIgnored() {
+    fun unreadableValuesBreakTheStreakWithoutChangingArbitration() {
         val d = CarPlayClusterArbiter.Decider()
         assertEquals(listOf(Action.NONE, Action.NONE, Action.NONE), d.feed(null, 2, null))
-        assertEquals(Action.YIELD, d.onFocus(2))
+        assertEquals(listOf(Action.NONE, Action.YIELD), d.feed(2, 2))
+        assertEquals(listOf(Action.NONE, Action.NONE, Action.NONE), d.feed(1, null, 1))
+        assertTrue(d.yielded)
+        assertEquals(Action.RECLAIM, d.onFocus(1))
     }
 
     @Test
@@ -44,7 +73,7 @@ class CarPlayClusterArbiterTest {
         val d = CarPlayClusterArbiter.Decider()
         d.feed(2, 2)
         assertTrue(d.yielded)
-        assertEquals(Action.RECLAIM, d.onManualReclaim())
+        d.onManualReclaim(2)
         assertFalse(d.yielded)
         // CarPlay left the setting at 2 after the route: don't yield again on the stale value.
         assertEquals(listOf(Action.NONE, Action.NONE, Action.NONE), d.feed(2, 2, 2))
@@ -55,11 +84,21 @@ class CarPlayClusterArbiterTest {
     }
 
     @Test
+    fun manualReclaimWithUnreadableFocusKeepsTheLastKnownYieldFromImmediatelyReturning() {
+        val d = CarPlayClusterArbiter.Decider()
+        d.feed(2, 2, null)
+        d.onManualReclaim(null)
+        assertEquals(listOf(Action.NONE, Action.NONE), d.feed(2, 2))
+        d.feed(1, 1)
+        assertEquals(listOf(Action.NONE, Action.YIELD), d.feed(2, 2))
+    }
+
+    @Test
     fun wiringIsScopedToTheSealion7HostedCastAndTheReclaimRoute() {
         val cast = read("app/src/main/java/com/overdrive/app/launcher/DiLink5ClusterCast.kt")
-        assertTrue(cast.contains("if (live.sealion7Hdmi) {\n                com.overdrive.app.launcher.dilink5.cluster.CarPlayClusterArbiter.start("))
+        assertTrue(cast.contains("if (live.sealion7Hdmi) {\n                CarPlayClusterArbiter.start("))
         assertTrue(cast.contains(".reassert(context, expectedGeneration)"))
-        assertTrue(cast.contains("fun reclaimFromCarPlay(): Boolean"))
+        assertTrue(cast.contains("CarPlayClusterArbiter.reclaimNow(it.generation)"))
         val server = read("app/src/main/java/com/overdrive/app/server/HttpServer.java")
         assertTrue(server.contains("return ClusterReclaimApiHandler.handle(method, path, out);"))
         assertTrue(server.contains("if (clean.equals(\"/api/cluster/reclaim\")) return true;"))

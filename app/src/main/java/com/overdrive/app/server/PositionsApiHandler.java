@@ -626,8 +626,12 @@ public final class PositionsApiHandler {
         // device handle resolves — the length check above cannot catch a wholly failed read.
         // Storing that would produce a position that applies cleanly and moves nothing.
         if (allSentinel(axes)) {
-            HttpResponse.sendJsonError(out, "the car reported no seat geometry (every axis read back "
-                    + "as unavailable); nothing was saved");
+            JSONObject err = new JSONObject().put("success", false)
+                    .put("error", "the car reported no seat geometry (every axis read back "
+                            + "as unavailable); nothing was saved");
+            // Lets the page tell a car without seat memory from a read that failed.
+            if (BodyworkSeatProbe.seatPositionUnsupported(ctx)) err.put("seatUnsupported", true);
+            HttpResponse.sendJson(out, err.toString());
             return null;
         }
         return geometry;

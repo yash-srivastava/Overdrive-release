@@ -15,7 +15,7 @@
     <script src="../shared/skeleton.js?v=4"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=3">
-    <link rel="stylesheet" href="../shared/seat-positions.css?v=9">
+    <link rel="stylesheet" href="../shared/seat-positions.css?v=12">
 </head>
 <body class="r-settings">
     <div class="app-layout">
@@ -45,6 +45,7 @@
                         <div class="sk sp-sk-art" data-sk-group="seatCurrent"></div>
                         <div class="sp-now-main">
                             <div class="sp-now-eyebrow" data-i18n="seatpos.current">Current position</div>
+                            <div id="spUnsupported" class="sp-unsupported" role="alert" data-i18n="seatpos.unsupported" hidden>This car does not report its seat position. Seat Positions needs a seat with memory, so positions cannot be saved or applied.</div>
                             <div class="sp-match" id="spCurrentMatch" data-sk-real="seatCurrent"></div>
                             <div id="spCurrentAxes" data-sk-real="seatCurrent"></div>
                             <div class="sp-sk-main" data-sk-group="seatCurrent">
@@ -104,7 +105,7 @@
     <script src="../shared/pwa-init.js?v=index1"></script>
     <script src="../shared/core.js?v=31"></script>
     <script src="../shared/update-flow.js?v=7"></script>
-    <script src="../shared/seat-positions.js?v=10"></script>
+    <script src="../shared/seat-positions.js?v=11"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

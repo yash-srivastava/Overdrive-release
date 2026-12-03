@@ -130,7 +130,42 @@ public final class RemoteAccessSettings {
             "staleMs", "cooldownMs", "keyFobLockWindowMs", RELOCK_GRACE_MS_KEY, POST_LOCK_QUIET_MS_KEY,
             KEY_FOB_LOCK_SAMPLES_KEY
     };
+    /** Forced off on BYD100F, where no automatic lock or unlock is safe. */
+    private static final String[] LOCKED_OFF_KEYS = {
+            "unlockEnabled", "lockEnabled", "keyFobLockEnabled", PHONE_PRIORITY_KEY,
+            LOCK_WITH_KEY_INSIDE_KEY, "restrictLockToOutsideSafeZones", "restrictUnlockToOutsideSafeZones",
+            "parkedBluetoothSafeZoneEnabled", "notifyPush", "notifyTelegram"
+    };
     private RemoteAccessSettings() {}
+
+    /** BYD100F: detection only; the page shows the lock and unlock settings off and locked. */
+    public static boolean actionsLocked() {
+        return com.overdrive.app.camera.DiLink100Platform.isByd100f();
+    }
+
+    /** Presence for automations; never with locked actions, where a user rule could lock or unlock. */
+    public static boolean publishesPresence(JSONObject settings) {
+        return publishesPresence(settings, actionsLocked());
+    }
+
+    static boolean publishesPresence(JSONObject settings, boolean actionsLocked) {
+        return !actionsLocked && settings.optBoolean("enabled") && settings.optBoolean("keepBluetoothOn");
+    }
+
+    /** Detection only. cloudFallback stays as saved: the dashboard lock and unlock buttons share it. */
+    static JSONObject lockActions(JSONObject settings) throws Exception {
+        JSONObject result = new JSONObject(settings.toString());
+        for (String key : LOCKED_OFF_KEYS) result.put(key, false);
+        return result;
+    }
+
+    /** A save request with the locked settings held at their locked values. */
+    public static JSONObject lockedPatch(JSONObject patch) throws Exception {
+        JSONObject result = new JSONObject(patch.toString());
+        for (String key : LOCKED_OFF_KEYS) if (result.has(key)) result.put(key, false);
+        result.remove(CLOUD_FALLBACK_KEY);
+        return result;
+    }
 
     public static JSONObject defaults() {
         try {
@@ -302,8 +337,9 @@ public final class RemoteAccessSettings {
     public static JSONObject read() {
         try {
             JSONObject all = UnifiedConfigManager.loadConfig();
-            return fromPersisted(all.optJSONObject(SECTION))
+            JSONObject settings = fromPersisted(all.optJSONObject(SECTION))
                     .put("keepBluetoothOn", BluetoothKeepAlivePolicy.enabled(all));
+            return actionsLocked() ? lockActions(settings) : settings;
         } catch (Exception malformed) {
             return defaults();
         }

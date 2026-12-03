@@ -116,6 +116,9 @@ class OverdriveApplication : Application() {
         // values the daemon already has. Same idiom as BydDataCollector.
         if (packageName == android.app.Application.getProcessName()) {
             com.overdrive.app.launcher.adb.AdbRecoveryManager.start(this)
+            // BYD100F: the proximity monitors reflect on hidden Bluetooth and BYD APIs. After a cold
+            // start (e.g. a quickboot restart) nothing else may have enabled the exemption yet.
+            if (com.overdrive.app.camera.DiLink100Platform.isByd100f()) try { com.overdrive.app.shell.HiddenApiBypass.bypass() } catch (ignored: Throwable) { }
             com.overdrive.app.remoteaccess.SharedBluetoothKeepAliveController.resume(this)
             com.overdrive.app.remoteaccess.KeyFobAccessMonitor.resumeIfEnabled(this)
             com.overdrive.app.remoteaccess.BluetoothAccessMonitor.resumeIfEnabled(this)

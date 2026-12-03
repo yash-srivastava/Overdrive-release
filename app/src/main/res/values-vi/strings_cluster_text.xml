@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cluster_text_title">Nhập văn bản trên cụm đồng hồ</string>
+    <string name="cluster_text_service_label">Nhập văn bản trên cụm đồng hồ bằng OverDrive</string>
+    <string name="cluster_text_service_description">Cho phép nhập văn bản từ màn hình trung tâm vào trường đang được chọn trong ứng dụng trình chiếu lên cụm đồng hồ DiLink 5. Không áp dụng cho trường mật khẩu. Chỉ bật lời nhắc tự động nếu bạn muốn hộp thoại bàn phím mở khi chọn trường văn bản trên cụm đồng hồ.</string>
+    <string name="cluster_text_hint">Văn bản cho ứng dụng trên cụm đồng hồ</string>
+    <string name="cluster_text_auto_prompt">Tự động mở khi chọn trường văn bản trên cụm đồng hồ</string>
+    <string name="cluster_text_send">Gửi văn bản</string>
+    <string name="cluster_text_send_submit">Gửi văn bản và nhấn Enter</string>
+    <string name="cluster_text_retry">Kiểm tra trường đang được chọn</string>
+    <string name="cluster_text_enable_service">Cài đặt trợ năng</string>
+    <string name="cluster_text_enable_hint">Bật “Nhập văn bản trên cụm đồng hồ bằng OverDrive” trong Cài đặt trợ năng, sau đó chọn trường văn bản trong ứng dụng đang trình chiếu và kiểm tra lại.</string>
+    <string name="cluster_text_checking">Đang kiểm tra trường văn bản trên cụm đồng hồ…</string>
+    <string name="cluster_text_target">Trường văn bản trong %1$s</string>
+    <string name="cluster_text_requires_android11">Tính năng nhập văn bản trên cụm đồng hồ yêu cầu DiLink 5 chạy Android 11 trở lên và quyền truy cập các cửa sổ trợ năng của cụm đồng hồ. Firmware này không thể xác định trường văn bản thuộc màn hình nào.</string>
+    <string name="cluster_text_requires_cast">Bắt đầu trình chiếu ứng dụng DiLink 5 trước khi nhập văn bản.</string>
+    <string name="cluster_text_no_field">Không tìm thấy trường văn bản đang được chọn và có thể truy cập trên cụm đồng hồ. Chọn trường trong ứng dụng đang trình chiếu và kiểm tra lại. Không áp dụng cho trường mật khẩu.</string>
+    <string name="cluster_text_field_changed">Phiên trình chiếu hoặc trường đang được chọn đã thay đổi. Kiểm tra lại trường trước khi gửi.</string>
+    <string name="cluster_text_unavailable">Không thể xác minh trường văn bản trên cụm đồng hồ. Kiểm tra trình chiếu và kết nối trợ năng, rồi thử lại.</string>
+    <string name="cluster_text_rejected">Ứng dụng chưa xác nhận văn bản. Kiểm tra trường trên cụm đồng hồ trước khi thử lại.</string>
+    <string name="cluster_text_submit_rejected">Đã gửi văn bản nhưng ứng dụng không chấp nhận phím Enter. Hãy gửi trực tiếp từ ứng dụng trên cụm đồng hồ.</string>
+</resources>

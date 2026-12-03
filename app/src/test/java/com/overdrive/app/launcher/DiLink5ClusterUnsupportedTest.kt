@@ -37,6 +37,6 @@ class DiLink5ClusterUnsupportedTest {
             dir = dir?.parentFile
         }
         val projection = JSONObject(requireNotNull(text)).getJSONObject("projection")
-        assertTrue(projection.getString("cluster_cast_unsupported_d50f").contains("Seal D50F"))
+        assertTrue(projection.getString("cluster_cast_unsupported_d50f").contains("(D50F)"))
     }
 }

@@ -574,6 +574,18 @@ public final class VehicleControlCatalog {
     }
 
     // ── factories ───────────────────────────────────────────────────────
+    /** The same entity, advertised only while [avail] holds (equipment the car may lack). */
+    static ControlEntity withAvailable(ControlEntity e, AvailableFn avail) {
+        return new ControlEntity(e.key, e.platform, e.name, e.icon, e.category, e.sensitive,
+                e.stateKey, e.min, e.max, e.step, e.unit, e.options, e.deviceClass, e.onVal,
+                e.offVal, e.cmd, avail, e.stateValueTemplate, e.state, e.selectState);
+    }
+
+    private static boolean seatMemoryMissing() {
+        android.content.Context ctx = BydDataCollector.getInstance().getRuntimeContext();
+        return ctx != null && com.overdrive.app.byd.BodyworkSeatProbe.seatPositionUnsupported(ctx);
+    }
+
     static ControlEntity sw(String key, String name, String icon, String category, String stateKey,
                             String onVal, String offVal, CommandFn cmd) {
         return new ControlEntity(key, "switch", name, icon, category, false, stateKey,
@@ -981,7 +993,7 @@ public final class VehicleControlCatalog {
         }));
 
         // ── Seat heating (driver/passenger) — select off/low/high ───────
-        register(select("seat_heat_driver", "Driver Seat Heating", "mdi:car-seat-heater", null,
+        register(withAvailable(select("seat_heat_driver", "Driver Seat Heating", "mdi:car-seat-heater", null,
                 "seat_heat_driver", SEAT_LEVELS, (sub, payload, snap) -> {
             int lvl = seatLevel(payload);
             boolean fresh = hasCurrentCompleteSeatState(snap);
@@ -989,8 +1001,9 @@ public final class VehicleControlCatalog {
                     lvl, seatCool(snap, 0), seatHeat(snap, 1), seatCool(snap, 1),
                     true, seatSnapshotAtMs(snap, fresh));
             return ControlAction.echo(c, "seat_heat_driver", SEAT_LEVELS.get(lvl));
-        }));
-        register(select("seat_heat_passenger", "Passenger Seat Heating", "mdi:car-seat-heater", null,
+        }), snap -> !Boolean.FALSE.equals(
+                BydDataCollector.getInstance().getSeatHeatingSupport(1))));
+        register(withAvailable(select("seat_heat_passenger", "Passenger Seat Heating", "mdi:car-seat-heater", null,
                 "seat_heat_passenger", SEAT_LEVELS, (sub, payload, snap) -> {
             int lvl = seatLevel(payload);
             boolean fresh = hasCurrentCompleteSeatState(snap);
@@ -998,7 +1011,8 @@ public final class VehicleControlCatalog {
                     seatHeat(snap, 0), seatCool(snap, 0), lvl, seatCool(snap, 1),
                     true, seatSnapshotAtMs(snap, fresh));
             return ControlAction.echo(c, "seat_heat_passenger", SEAT_LEVELS.get(lvl));
-        }));
+        }), snap -> !Boolean.FALSE.equals(
+                BydDataCollector.getInstance().getSeatHeatingSupport(2))));
 
         // ── Seat ventilation (driver/passenger) — select ────────────────
         register(select("seat_vent_driver", "Driver Seat Ventilation", "mdi:car-seat-cooler", null,
@@ -1030,7 +1044,7 @@ public final class VehicleControlCatalog {
         // ALSO echoes optimistically so a cloud-executed press on a trim with no local
         // readback still updates HA instantly. The StateFn makes "toggle" flip the live
         // state where the getter answers.
-        register(sw("steering_heat", "Steering Wheel Heating", "mdi:steering", null,
+        register(withAvailable(sw("steering_heat", "Steering Wheel Heating", "mdi:steering", null,
                 "steering_wheel_heat", "1", "0",
                 (sub, payload, snap) -> ControlAction.echo(
                         new VehicleCommandRouter.SteeringWheelHeatCommand(truthy(payload)),
@@ -1041,12 +1055,14 @@ public final class VehicleControlCatalog {
                     if (snap.steeringWheelHeat == 2) return Boolean.TRUE;
                     if (snap.steeringWheelHeat == 1) return Boolean.FALSE;
                     return null;
-                }));
+                }), snap -> !Boolean.FALSE.equals(
+                BydDataCollector.getInstance().getSteeringWheelHeatSupport())));
 
         // ── Seat memory recall — buttons ────────────────────────────────
         register(new ControlEntity("seat_memory_driver", "button", "Recall Driver Seat", "mdi:seat-recline-extra",
                 null, false, null, 0, 0, 0, null, null, null, null, null,
-                (sub, payload, snap) -> ControlAction.of(new VehicleCommandRouter.SeatMemoryCommand(1)), null));
+                (sub, payload, snap) -> ControlAction.of(new VehicleCommandRouter.SeatMemoryCommand(1)),
+                snap -> !seatMemoryMissing()));
 
         // ── Daytime running lights — switch (real state, toggle-capable) ─
         register(sw("drl", "Daytime Running Lights", "mdi:car-light-dimmed", null, "light_drl", "1", "0",

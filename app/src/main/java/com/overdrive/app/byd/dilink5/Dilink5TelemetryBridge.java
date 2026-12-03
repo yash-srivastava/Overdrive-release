@@ -372,6 +372,10 @@ public final class Dilink5TelemetryBridge {
         if (!isLifecycleActive(generation)) {
             throw new IllegalStateException("bridge stopped");
         }
+        if (response.optBoolean("accAuthoritative", false) && response.has("accOn")) {
+            com.overdrive.app.byd.BydDataCollector
+                    .syncDiLink5ProducerAuthoritativeAccState(response.optBoolean("accOn"));
+        }
         connected.setSoTimeout(0);
     }
 

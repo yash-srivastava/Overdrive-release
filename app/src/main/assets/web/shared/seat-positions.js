@@ -171,6 +171,7 @@ const SeatPositions = {
             const j = await r.json();
             this.current = (j && j.axes) ? j.axes : null;
             this.currentAmbient = (j && j.ambient) ? j.ambient : null;
+            this.seatUnsupported = !!(j && j.seatUnsupported);
             if (typeof j.acc === 'boolean') this.acc = j.acc;
             if (typeof j.movementBlocked === 'boolean') {
                 this.movementBlocked = j.movementBlocked;
@@ -189,6 +190,7 @@ const SeatPositions = {
         } catch (e) {
             this.current = null;
             this.currentAmbient = null;
+            this.seatUnsupported = false;
             this.movementBlocked = true;
             this.movementBlockReason = 'state_unknown';
             this.positioningBlocked = true;
@@ -350,8 +352,12 @@ const SeatPositions = {
         // rather than reserving space for a seat shape that would be invented.
         glyphEl.innerHTML = this.current ? this.glyph(this.current) : '';
         axesEl.innerHTML = this.current ? this.axesHtml(this.current, 'current') : '';
+        const unsupportedEl = document.getElementById('spUnsupported');
+        if (unsupportedEl) unsupportedEl.hidden = !this.seatUnsupported;
         if (!this.current) {
-            matchEl.textContent = this.t('seatpos.current_unavailable', 'Could not read the seat');
+            // The red alert already says why; no second, vaguer line under it.
+            matchEl.textContent = this.seatUnsupported ? ''
+                : this.t('seatpos.current_unavailable', 'Could not read the seat');
         } else {
             const m = this.sameAs(this.current);
             matchEl.innerHTML = m

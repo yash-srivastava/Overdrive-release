@@ -493,37 +493,35 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 The latest release in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
 
-### v66.3: Smarter Custom Layouts Traffic, Sealion 7 Fixes, Lighter DiLink 3 Recording & 80+ Improvements
+### v66.4: Smoother DiLink 3 Recording, CarPlay on the Sealion 7 Cluster, Vietnamese & 30+ Improvements
 
 #### ✨ New
 
-- **Custom Layouts traffic** — Surrounding cars are tracked more smoothly and placed in the right lane, and trucks, riders and pedestrians now have their own models.
-- **Sealion 7** — Custom Layouts shows the car's own speedometer reading and updates about ten times faster, and the HDMI cluster works on the 2608/2609 firmware and gives way to CarPlay's map.
-- **One-tap iPhone pre-heat** — A revocable Shortcut token that can only start climate, without putting your access code in the Shortcut.
-- **Recordings** — "Show in timeline" in the List's menu in portrait.
-- **Remote access** — Set the Cloudflared tunnel token from the web Daemons page, see the WireGuard tunnel addresses on the web page, and a keyfob-only proximity setup.
-- **Automations** — A "Turn Driver Monitoring Off" action for the Seal D50F.
-- **Currency** — The Kazakhstani tenge (₸ KZT).
+- **Vietnamese** — OverDrive is now available in Vietnamese, with over 3,600 new strings across the app, web pages and server messages.
+- **Sealion 7** — Driver-assist switch-off now starts at every ignition, and Navigator puts CarPlay's screen on the cluster instead of the head unit.
+- **BYD100F (DiLink 100)** — Phone and key-fob detection work. Automatic lock and unlock stay off on this car, with an explanation on the Proximity page.
+- **Seal U DM-i** — Defaults to the DiLink 3.0 panoramic camera, so the cameras start without changing settings.
+- **Automations** — A "Set Front Vent Direction" action.
+- **Trip widget** — Efficiency is rated against your car's usual consumption.
 
 #### ⚡ Optimizations
 
-- **Lighter recording on DiLink 3** — Grid recording hands frames straight to the encoder, saving about 8 points of a core in the encoder while recording, with the same picture.
-- **Faster Custom Layouts start** — The cluster comes up about 1–2 s sooner on each start.
-- **Lighter Sentry** — Motion detection skips work on confirmed blocks and copies less per AI detection.
-- **Cleaner code** — Dozens of changes remove duplicated and unused code, with no change in behaviour.
+- **Smoother DiLink 3 recording** — Clips below 30 fps no longer judder: frames are paced by capture time instead of being dropped unevenly by the head unit.
+- **Faster cluster start** — The cluster carrier builds in seconds and keeps its build across restarts, instead of up to 4 minutes on some firmware.
+- **Cleaner code** — More duplicated and unused code removed, with no change in behaviour.
 
 #### 🛠️ Fixes
 
-- **Custom Layouts** — The EV/HEV mode matches the car's cluster on plug-in hybrids, the music player stays on screen when an alert takes its slot, the cruise chip and speed-limit sign are clear at every cluster size, and Navigator opens CarPlay on the cluster instead of the head unit.
-- **Blind spot** — A located side no longer shows "blind spot unknown" next to it.
-- **D50F** — Driver monitoring and the speed-limit warning stay off after a remote pre-heat wakes the car.
-- **Performance page** — CPU, GPU and memory readings stay correct when a system counter can't be read.
-- **Network and WireGuard** — Hotspot and WireGuard settings no longer lose your edits during saves and refreshes, and the zrok link stays on the dashboard while the tunnel runs.
-- **Security** — The proxy server credentials are no longer in the public code.
-- **And more** — Recordings on removable storage refresh when their info file is removed, the factory dashcam keeps its fixed frame rate, and Hebrew is filled in.
+- **Custom Layouts traffic** — As responsive and accurate as in v66.2 again, and a blind-spot warning alone now draws the car beside you.
+- **SafeKeep** — OneDrive uploads work again, and destinations on the home network wait for Wi-Fi instead of failing over mobile data.
+- **SD card** — The watchdog backs off once the card has left the bus.
+- **DiLink 5** — A weak ignition reading no longer keeps Sentry on after start, door-lock reads back off where unsupported, and parked power control recovers after a slow start.
+- **ATTO 3 EVO** — OverDrive no longer takes the camera back while the factory camera view is open.
+- **And more** — The cruise chip and speed-limit sign follow the car more closely, the D50F explains why cluster cast isn't supported, and French is updated.
 
 ### Earlier releases
 
+- **v66.3** — Smarter Custom Layouts Traffic, Sealion 7 Fixes, Lighter DiLink 3 Recording & 80+ Improvements
 - **v66.2** — Parked Impact Recording, Editable Climate Presets, Lighter Sentry & 50+ Improvements
 - **v66.1** — CarPlay & Android Auto on the Cluster, Live ADAS on Custom Layouts, Blind Spot per Side & 130+ Improvements
 - **v66.0** — Rebuilt Voice Assistant, Sealion 7 HDMI Projection, Dashcam View on the Timeline, Lower CPU Use & 160+ Improvements

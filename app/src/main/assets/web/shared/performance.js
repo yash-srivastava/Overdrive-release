@@ -3191,6 +3191,7 @@ BYD.performance = {
 
             // Build a per-category summary from the response
             const lines = [];
+            let anyFailed = false;
             for (const cat of categories) {
                 const r = (data.results || {})[cat] || {};
                 const label = labelLookup[cat] || cat;
@@ -3200,12 +3201,15 @@ BYD.performance = {
                     else if (r.filesDeleted !== undefined) detail = ' ' + BYD.i18n.t('performance.files_paren', {n: r.filesDeleted});
                     lines.push('✓ ' + label + detail);
                 } else {
+                    anyFailed = true;
                     lines.push('✗ ' + label + ': ' + (r.error || BYD.i18n.t('performance.failed')));
                 }
             }
 
+            // A failed category must not read as a completed reset.
             if (BYD.utils && BYD.utils.toast) {
-                BYD.utils.toast(BYD.i18n.t('performance.reset_complete'), 'success');
+                if (anyFailed) BYD.utils.toast(BYD.i18n.t('performance.reset_partial'), 'warning');
+                else BYD.utils.toast(BYD.i18n.t('performance.reset_complete'), 'success');
             }
             alert(lines.join('\n'));
 

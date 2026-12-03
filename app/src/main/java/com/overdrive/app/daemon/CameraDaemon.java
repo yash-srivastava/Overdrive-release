@@ -2737,6 +2737,7 @@ public class CameraDaemon {
 
     private static boolean parkTerminate(long expectedGeneration) {
         log("onOnly parkTerminate — planting parked-shutdown marker + graceful shutdown");
+        com.overdrive.app.server.SurveillanceIpcServer.awaitPendingDiLink5AccSync(3_000L);
         // Run any automation already triggered by this ACC-off edge (notably a "when power turns
         // off" rule) BEFORE killing the process. The queue's worker is a daemon thread, so without
         // this the trigger fires and the actions are lost to the exit. Twelve seconds covers one
@@ -8469,6 +8470,8 @@ public class CameraDaemon {
             // protected by a monitor held across external IPC; a newer generation
             // can run immediately, and the post-call currency check re-drives it.
             com.overdrive.app.monitor.AccMonitor.setAccState(!accIsOff);
+            com.overdrive.app.server.SurveillanceIpcServer
+                    .notifyDiLink5ProducerAccState(!accIsOff);
             if (!accIsOff) {
                 try {
                     com.overdrive.app.launcher.ClusterAppDensity.recoverWhenAccOn();

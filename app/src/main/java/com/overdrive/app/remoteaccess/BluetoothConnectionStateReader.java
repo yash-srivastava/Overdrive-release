@@ -178,6 +178,18 @@ public final class BluetoothConnectionStateReader {
 
     private static Object trustedPeer(Object value, Class<?> deviceType,
             String address, Environment environment) throws Exception {
+        // Android 14 delivers getBondedDevices as a List through the result receiver.
+        if (value instanceof java.util.List) {
+            java.util.List<?> list = (java.util.List<?>) value;
+            Object array = Array.newInstance(deviceType, list.size());
+            for (int i = 0; i < list.size(); i++) {
+                Object device = list.get(i);
+                if (device != null && !deviceType.isInstance(device))
+                    throw new IllegalStateException("Bonded inventory unavailable");
+                Array.set(array, i, device);
+            }
+            value = array;
+        }
         if (value == null || value.getClass() != Array.newInstance(deviceType, 0).getClass())
             throw new IllegalStateException("Bonded inventory unavailable");
         Object peer = null;

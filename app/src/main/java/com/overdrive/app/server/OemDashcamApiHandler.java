@@ -656,7 +656,15 @@ public class OemDashcamApiHandler {
         boolean recordingDesired = false;
         if ("continuous".equals(rec)  &&  accOn) recordingDesired = true;
         if ("continuous".equals(surv) && !accOn && !survSuppressed) recordingDesired = true;
-        if ("smart".equals(rec) && isPanoDashcamRecording()) recordingDesired = true;
+        // rec=smart mirrors pano recordings while driving. Parked, it mirrors only a
+        // Proximity Guard recording (an explicit, prompt mirror hook). A sentry event
+        // belongs to the surveillance axis: before #1786, rec=smart+surv=off still
+        // cold-opened the OEM camera on sentry events via the 30 s self-heal tick, so
+        // dvr clips started up to 30 s late or not at all, never with pre-record.
+        if (smartRecordingMirrorDesired(rec, accOn, isPanoDashcamRecording(),
+                com.overdrive.app.recording.OemDashcamMirror.isProximityMirrorActive())) {
+            recordingDesired = true;
+        }
 
         // DIAGNOSTIC (root-cause confirm for "dvr_ clips while the OEM Dashcam
         // UI shows Off"): the dvr_*.mp4 writer is reached ONLY when an OEM axis
@@ -690,6 +698,12 @@ public class OemDashcamApiHandler {
             || streamingDesired;
 
         applyTriggerLifecycle(recordingDesired, keepWarm, expectedRevision);
+    }
+
+    /** Whether recordingMode=smart wants the OEM mirror now (#1786). */
+    static boolean smartRecordingMirrorDesired(String rec, boolean accOn,
+            boolean panoRecording, boolean proximityMirror) {
+        return "smart".equals(rec) && panoRecording && (accOn || proximityMirror);
     }
 
     private static boolean isLifecycleRevisionCurrent(long expectedRevision) {

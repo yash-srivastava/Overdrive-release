@@ -157,7 +157,7 @@ public class ProximityGuardController implements ProximityRadarMonitor.TriggerCa
         if (currentState == State.RECORDING || currentState == State.POST_RECORD) {
             cancelPostRecordTimer();
             recordingHandler.stopRecording();
-            com.overdrive.app.recording.OemDashcamMirror.onPanoRecordingStopped();
+            com.overdrive.app.recording.OemDashcamMirror.onProximityRecordingStopped();
         }
 
         transitionTo(State.IDLE);
@@ -265,7 +265,7 @@ public class ProximityGuardController implements ProximityRadarMonitor.TriggerCa
                 // Start new recording. (RED-tracking handled at method top.)
                 transitionTo(State.RECORDING);
                 recordingHandler.startRecording(level);
-                com.overdrive.app.recording.OemDashcamMirror.onPanoRecordingStarted();
+                com.overdrive.app.recording.OemDashcamMirror.onProximityRecordingStarted();
                 break;
 
             case POST_RECORD:
@@ -324,7 +324,7 @@ public class ProximityGuardController implements ProximityRadarMonitor.TriggerCa
             case MONITORING:
                 transitionTo(State.RECORDING);
                 recordingHandler.startBlindSpotRecording();
-                com.overdrive.app.recording.OemDashcamMirror.onPanoRecordingStarted();
+                com.overdrive.app.recording.OemDashcamMirror.onProximityRecordingStarted();
                 break;
 
             case POST_RECORD:
@@ -673,7 +673,7 @@ public class ProximityGuardController implements ProximityRadarMonitor.TriggerCa
                     logger.info("Post-record timer expired (after " + countdownSeconds
                             + "s) - stopping recording");
                     recordingHandler.stopRecording();
-                    com.overdrive.app.recording.OemDashcamMirror.onPanoRecordingStopped();
+                    com.overdrive.app.recording.OemDashcamMirror.onProximityRecordingStopped();
                     transitionTo(State.MONITORING);
                 }
             }

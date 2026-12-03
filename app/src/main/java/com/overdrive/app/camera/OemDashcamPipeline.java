@@ -289,29 +289,20 @@ public class OemDashcamPipeline {
     // Heartbeat updated at the top of every renderLoop iteration; read by the
     // watchdog Thread to detect a wedged GL thread.
     private volatile long lastRenderHeartbeat = 0L;
-    // Monotonic PTS state. The BYD AVMCamera HAL doesn't honor the
-    // SurfaceTexture timestamp contract — `getTimestamp()` either returns
-    // the same nanosecond value frame-after-frame or advances by sub-µs
-    // increments. Pano (PanoramicCameraGpu) detects this and falls back to
-    // System.nanoTime(); OEM does the same here. Without it, the encoder's
-    // input PTSs are non-monotonic, MediaMuxer rejects every frame after
-    // the first keyframe, and we end up with a 168 KB single-frame .mp4.
-    // Detection: 10 frames of <1 ms advance → latch to System.nanoTime().
-    private long firstHalPtsNs = 0L;
-    private int halPtsStuckCount = 0;
-    private boolean useSystemNanoForPts = false;
+    // Frame PTS. The BYD AVMCamera HAL stamps frames in milliseconds since boot on
+    // D50F (#1786), not the nanoseconds SurfaceTexture promises, and on other units
+    // repeats or micro-advances the stamp. CaptureClock matches the stamp unit
+    // (ms/us/ns) against pickup time and falls back to pickup time
+    // (System.nanoTime(), the same clock) when a stamp doesn't fit, so every frame
+    // stays in one clock domain and the pre-record ring never sees an epoch jump.
+    // GL thread only.
+    private final CaptureClock captureClock = new CaptureClock();
+    private int captureClockLoggedState = -1;
     private long lastPtsNs = 0L;
-    private static final int HAL_PTS_STUCK_THRESHOLD = 10;
-    private static final long HAL_PTS_MIN_ADVANCE_NS = 1_000_000L;  // 1ms
-    // Active clock domain for the current PTS run. Used to detect
-    // HW→NANO transitions and re-anchor without triggering the
-    // monotonic +1ns clamp (which would otherwise pin PTS forever
-    // across the clock-epoch jump). Mirrors PanoramicCameraGpu's
-    // ptsDomain field (PanoramicCameraGpu:~1417).
-    private static final int PTS_DOMAIN_NONE = 0;
-    private static final int PTS_DOMAIN_HW = 1;
-    private static final int PTS_DOMAIN_NANO = 2;
-    private int ptsDomain = PTS_DOMAIN_NONE;
+    // Follow mode: admits frames by capture time at the encode rate (#1786). A
+    // loop-iteration stride halved the already-coalesced frames when the GL loop
+    // fell behind (7.7 fps instead of 15 with the 360 recorder running). GL thread only.
+    private final RecorderFramePacer followPacer = new RecorderFramePacer();
     private Thread watchdogThread;
     // Tracks the most recent OemDvr-EncoderStop thread when its bounded
     // join times out. Static so that a subsequent restart-cfg storm
@@ -1946,8 +1937,20 @@ public class OemDashcamPipeline {
         int stride = clipDrawStride;
         return stride <= 1 ? fps : Math.max(1, Math.round((float) fps / stride));
     }
-    // GL-thread-confined stride counter (never touched off the render loop).
+    // GL-thread-confined stride counter for the parked-idle throttle.
     private int renderStridePhase = 0;
+
+    /**
+     * GL thread: whether this frame feeds the encoder. Above the clip stride
+     * (parked-idle throttle) a counter keeps every Nth frame. At the follow clip
+     * stride frames are admitted by capture time, so coalesced frames under GL load
+     * are not halved again. Otherwise every frame.
+     */
+    private boolean admitRecorderFrame(int stride, int clipStride, long ptsNs) {
+        if (stride > clipStride) return (renderStridePhase++ % stride) == 0;
+        if (clipStride > 1) return followPacer.admit(ptsNs, encodeFps());
+        return true;
+    }
     // GL-thread-confined: last time we forced an IDR while parked-idle. At the
     // strided-down encode rate the frame-count GOP stretches past the pre-record
     // window, so we pulse a sync-frame here (inline in the render loop — glHandler
@@ -2051,72 +2054,21 @@ public class OemDashcamPipeline {
                     }
                 }
 
-                // Resolve a strictly-monotonic PTS. If we already detected
-                // the HAL is stuck, use System.nanoTime() unconditionally;
-                // otherwise watch for advance < 1ms over 10 frames and
-                // latch on detection. Final clamp guarantees > lastPtsNs
-                // even if both sources misbehave (clock skew, sleep, etc.).
-                // PTS resolution. Mirrors PanoramicCameraGpu.nextFrameTimestampNs
-                // (PanoramicCameraGpu:1722). Pre-fix: the stuck-detection loop
-                // kept feeding `halTs` to swapBuffersWithTimestamp for the
-                // first 9 stuck frames then suddenly latched to System.nanoTime,
-                // which produced a giant PTS jump across the clock-domain
-                // boundary. The encoder muxer recorded that jump as real
-                // playback time → 2-min clips reported as 30-40 min in
-                // players. Two corrections:
-                //   1. Substitute System.nanoTime IMMEDIATELY on every
-                //      stuck frame (not at the latch boundary), so we
-                //      never queue a sub-ms-spaced HAL value.
-                //   2. Track the active clock domain and re-anchor cleanly
-                //      on transition — the +1ns monotonic clamp would
-                //      otherwise pin PTS at the old-epoch value forever
-                //      because System.nanoTime values are larger than HAL
-                //      μs values by ~1000×.
-                long ptsNs;
-                int candidateDomain;
-                if (useSystemNanoForPts) {
-                    ptsNs = System.nanoTime();
-                    candidateDomain = PTS_DOMAIN_NANO;
-                } else {
-                    long advance = halTs - firstHalPtsNs;
-                    boolean firstSeed = (firstHalPtsNs == 0L && halTs > 0L);
-                    boolean realAdvance = advance >= HAL_PTS_MIN_ADVANCE_NS;
-                    if (firstSeed || realAdvance) {
-                        firstHalPtsNs = halTs;
-                        halPtsStuckCount = 0;
-                        ptsNs = halTs;
-                        candidateDomain = PTS_DOMAIN_HW;
-                    } else {
-                        halPtsStuckCount++;
-                        if (halPtsStuckCount >= HAL_PTS_STUCK_THRESHOLD) {
-                            logger.warn("HAL timestamp stuck near " + firstHalPtsNs
-                                + "ns (advance=" + advance + "ns < "
-                                + HAL_PTS_MIN_ADVANCE_NS + "ns/frame) for "
-                                + halPtsStuckCount
-                                + " frames — latching to System.nanoTime() for the rest of the session");
-                            useSystemNanoForPts = true;
-                        }
-                        ptsNs = System.nanoTime();
-                        candidateDomain = PTS_DOMAIN_NANO;
-                    }
+                // Capture-time PTS on the System.nanoTime() clock (pickup time when
+                // the HAL stamp doesn't fit), then a strict monotonic clamp.
+                long ptsNs = captureClock.frameTimeNs(halTs, System.nanoTime());
+                int clockState = captureClock.state();
+                if (clockState != captureClockLoggedState
+                        && clockState != CaptureClock.UNDECIDED) {
+                    captureClockLoggedState = clockState;
+                    logger.info(clockState == CaptureClock.ON
+                        ? "OEM PTS source: HAL capture stamps (unit " + captureClock.unitNs()
+                            + " ns, first raw " + halTs + ")"
+                        : "OEM PTS source: pickup time (HAL stamps don't fit, last raw "
+                            + halTs + ")");
                 }
-                if (candidateDomain != ptsDomain) {
-                    // Cross-domain transition — re-anchor without applying
-                    // the same-domain monotonic clamp. Pano's same fix:
-                    // PanoramicCameraGpu:1765-1779.
-                    if (ptsDomain != PTS_DOMAIN_NONE) {
-                        logger.info("OEM PTS domain transition: "
-                            + (ptsDomain == PTS_DOMAIN_HW ? "HW" : "NANO")
-                            + " → "
-                            + (candidateDomain == PTS_DOMAIN_HW ? "HW" : "NANO")
-                            + " (re-anchoring at " + ptsNs + "ns)");
-                    }
-                    ptsDomain = candidateDomain;
-                    lastPtsNs = ptsNs;
-                } else {
-                    if (ptsNs <= lastPtsNs) ptsNs = lastPtsNs + 1_000L;
-                    lastPtsNs = ptsNs;
-                }
+                if (ptsNs <= lastPtsNs) ptsNs = lastPtsNs + 1_000L;
+                lastPtsNs = ptsNs;
 
                 // Parked-idle throttle: only draw+swap (i.e. feed the encoder)
                 // every Nth iteration. updateTexImage + PTS resolution above ran
@@ -2125,7 +2077,7 @@ public class OemDashcamPipeline {
                 // PTS — playback speed is unchanged, only the encode rate drops.
                 // stride==1 (default / event / not-idle) → byte-identical to today.
                 final int stride = recorderDrawStride;
-                if (stride <= 1 || (renderStridePhase++ % stride) == 0) {
+                if (admitRecorderFrame(stride, clipDrawStride, ptsNs)) {
                     drawPassthrough();
 
                     eglCore.swapBuffersWithTimestamp(encoderEglSurface, ptsNs);

@@ -80,6 +80,18 @@ final class BluetoothNativeCall {
     }
 
     static Class<?> frameworkReceiverType() {
+        // BYD100F ships both the plain and the relocated class, and only the relocated one
+        // matches the methods, so take the type from the binder signatures.
+        if (com.overdrive.app.camera.DiLink100Platform.isByd100f()) for (String binder : new String[]{"android.bluetooth.IBluetoothGatt", "android.bluetooth.IBluetooth"}) {
+            try {
+                ClassLoader loader = BluetoothNativeCall.class.getClassLoader();
+                for (Method method : Class.forName(binder, false, loader).getMethods())
+                    for (Class<?> type : method.getParameterTypes())
+                        if (type.getName().endsWith(".SynchronousResultReceiver")) return type;
+            } catch (ClassNotFoundException | LinkageError absent) {
+                // Fall back to the known names below.
+            }
+        }
         for (String name : new String[]{
                 "com.android.modules.utils.SynchronousResultReceiver",
                 "com.android.bluetooth.x.com.android.modules.utils.SynchronousResultReceiver",

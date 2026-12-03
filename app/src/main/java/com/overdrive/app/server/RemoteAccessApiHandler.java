@@ -378,6 +378,7 @@ public final class RemoteAccessApiHandler {
     private static void saveConfig(String body, OutputStream out) throws Exception {
         synchronized (MUTATION) {
             JSONObject patch = new JSONObject(body);
+            if (RemoteAccessSettings.actionsLocked()) patch = RemoteAccessSettings.lockedPatch(patch);
             JSONObject current = RemoteAccessSettings.read();
             JSONObject next = RemoteAccessSettings.merge(current, patch);
             if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_proximity_settings"), out)) return;
@@ -487,6 +488,14 @@ public final class RemoteAccessApiHandler {
         if ("remoteAccessPowerRequest".equals(sample.optString("command"))
                 || "remoteAccessBodyworkPowerRequest".equals(sample.optString("command"))) {
             relayPower(authenticated, out);
+            return;
+        }
+        if ("remoteAccessKeyFobReceiverRequest".equals(sample.optString("command"))) {
+            relayKeyFobReceiver(authenticated, out);
+            return;
+        }
+        if ("remoteAccessKeyFobSearchRequest".equals(sample.optString("command"))) {
+            relayKeyFobSearch(authenticated, out);
             return;
         }
         if ("remoteAccessKeyFobObservation".equals(sample.optString("command"))) {
@@ -823,11 +832,97 @@ public final class RemoteAccessApiHandler {
                     && config.optLong("revision") == revision;
         }
         if (!valid) power = BydVehicleData.UNAVAILABLE;
+        int driverLock = valid && bodywork && com.overdrive.app.camera.DiLink100Platform.isByd100f()
+                ? readDriverLockNow() : -1;
         JSONObject response = new JSONObject().put("success", valid)
                 .put("command", bodywork ? "remoteAccessBodyworkPowerResponse"
                         : "remoteAccessPowerResponse").put("requestId", requestId)
                 .put("modeGeneration", generation).put("revision", revision)
                 .put("power", power).put("observedAtElapsedMs", observed);
+        if (driverLock != -1) response.put("driverLock", driverLock);
+        HttpResponse.sendJson(out, RemoteDevViewBridgeAuth.sign(response));
+    }
+
+    /** Driver door lock (1 unlocked, 2 locked) for app processes the BYD service refuses. */
+    private static int readDriverLockNow() {
+        try {
+            Object manager = com.overdrive.app.daemon.CameraDaemon.getAppContext().getSystemService("auto");
+            int feature = Class.forName("android.hardware.bydauto.BYDAutoFeatureIds")
+                    .getField("OTA_LF_DOOR_LOCK").getInt(null);
+            Object value = manager.getClass().getMethod("getInt", int.class, int.class)
+                    .invoke(manager, 1032, feature);
+            return value instanceof Integer && ((Integer) value == 1 || (Integer) value == 2)
+                    ? (Integer) value : -1;
+        } catch (Throwable unavailable) {
+            return -1;
+        }
+    }
+
+    /**
+     * BYD100F delivers CAN 384 only to the shell daemon, so the app's fob worker
+     * leases this daemon receiver. Releasing is always allowed; renewing needs live consent.
+     */
+    private static void relayKeyFobReceiver(RemoteDevViewBridgeAuth.AuthenticatedRequest authenticated,
+                                            OutputStream out) throws Exception {
+        JSONObject request = authenticated.request;
+        String requestId = request.getString("requestId");
+        long revision = request.getLong("revision");
+        boolean wanted = request.getBoolean("wanted");
+        if (requestId.isEmpty() || requestId.length() > 128)
+            throw new IllegalArgumentException("Invalid key fob receiver request");
+        boolean allowed;
+        synchronized (STATE) {
+            rememberNonce(authenticated.nonce, authenticated.timestampMs);
+            refreshSettings();
+            allowed = effectiveConfig.optBoolean("enabled") && effectiveConfig.optBoolean("keyFobEnabled")
+                    && effectiveConfig.optLong("revision") == revision
+                    && !com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity")
+                    && com.overdrive.app.camera.DiLink100Platform.isByd100f();
+        }
+        // The BYD registration runs outside STATE, like every other SDK call here.
+        JSONObject receiver = com.overdrive.app.remoteaccess.KeyFobDaemonReceiver.renew(
+                com.overdrive.app.daemon.CameraDaemon.getAppContext(), wanted && allowed,
+                request.optLong("receiverGeneration", -1L), request.optLong("afterSequence", 0L));
+        JSONObject response = new JSONObject().put("success", allowed || !wanted)
+                .put("command", "remoteAccessKeyFobReceiverResponse").put("requestId", requestId)
+                .put("revision", revision).put("receiver", receiver)
+                .put("observedAtElapsedMs", SystemClock.elapsedRealtime());
+        HttpResponse.sendJson(out, RemoteDevViewBridgeAuth.sign(response));
+    }
+
+    /**
+     * BYD100F refuses the instrument key search to the app UID, so the app's fob worker
+     * ticks this daemon-side search. Stopping is always allowed; searching needs live lock consent.
+     */
+    private static void relayKeyFobSearch(RemoteDevViewBridgeAuth.AuthenticatedRequest authenticated,
+                                          OutputStream out) throws Exception {
+        JSONObject request = authenticated.request;
+        String requestId = request.getString("requestId");
+        long revision = request.getLong("revision");
+        boolean wanted = request.getBoolean("allowed");
+        long intervalMs = request.getLong("intervalMs");
+        if (requestId.isEmpty() || requestId.length() > 128
+                || (intervalMs != KeyFobPresenceEvaluator.POLL_INTERVAL_MS
+                    && intervalMs != KeyFobPresenceEvaluator.FAST_POLL_INTERVAL_MS))
+            throw new IllegalArgumentException("Invalid key fob search request");
+        boolean allowed;
+        synchronized (STATE) {
+            rememberNonce(authenticated.nonce, authenticated.timestampMs);
+            refreshSettings();
+            allowed = effectiveConfig.optBoolean("enabled") && effectiveConfig.optBoolean("keyFobEnabled")
+                    && effectiveConfig.optBoolean("keyFobLockEnabled")
+                    && effectiveConfig.optLong("revision") == revision
+                    && !com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity")
+                    && com.overdrive.app.camera.DiLink100Platform.isByd100f();
+        }
+        // The BYD search runs outside STATE, like every other SDK call here.
+        JSONObject search = com.overdrive.app.remoteaccess.KeyFobDaemonSearch.tick(
+                com.overdrive.app.daemon.CameraDaemon.getAppContext(), wanted && allowed,
+                request.optBoolean("parkedLocked"), intervalMs);
+        JSONObject response = new JSONObject().put("success", allowed || !wanted)
+                .put("command", "remoteAccessKeyFobSearchResponse").put("requestId", requestId)
+                .put("revision", revision).put("search", search)
+                .put("observedAtElapsedMs", SystemClock.elapsedRealtime());
         HttpResponse.sendJson(out, RemoteDevViewBridgeAuth.sign(response));
     }
 
@@ -2498,7 +2593,8 @@ public final class RemoteAccessApiHandler {
                         .put("bluetoothReconnect", BluetoothPlatformSupport.reconnectSupported())
                         .put("keyFob", KeyFobAccessMonitor.platformSupported())
                         .put("keyFobLock", KeyFobAccessMonitor.platformSupported())
-                        .put("keyFobUnlockOnly", false).put("maxPhones", 8));
+                        .put("keyFobUnlockOnly", false).put("maxPhones", 8)
+                        .put("actionsLocked", RemoteAccessSettings.actionsLocked()));
     }
 
     /** The same aged snapshot is available to integrations without starting a sampler. */
@@ -2820,7 +2916,7 @@ public final class RemoteAccessApiHandler {
         }
         boolean safe = motionFresh && com.overdrive.app.remoteaccess.ProximityAutomationState.safeForPresence(
                 motion.power, motion.movementBlockReason);
-        boolean enabled = effectiveConfig.optBoolean("enabled") && effectiveConfig.optBoolean("keepBluetoothOn");
+        boolean enabled = RemoteAccessSettings.publishesPresence(effectiveConfig);
         // An unconfirmed gate read (legacy gear freshness race, GPS gap) is no evidence either
         // way: hold the published state and the visit until it outlasts one evidence lease.
         if (enabled && !safe) {

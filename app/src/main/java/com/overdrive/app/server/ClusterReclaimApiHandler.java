@@ -1,11 +1,12 @@
 package com.overdrive.app.server;
 
+import com.overdrive.app.launcher.DiLink5ClusterCast;
+
 import java.io.OutputStream;
 
 /**
- * {@code POST /api/cluster/reclaim} (#1687): take the Sealion 7 HDMI cluster back from CarPlay's
- * map, which the car often leaves holding the cluster after a route ends. Re-presents OverDrive's
- * own active cast only; it never starts a cast. Behind {@link AuthMiddleware} like every /api/
+ * {@code POST /api/cluster/reclaim} (#1687): request reclaim for the active Sealion 7 HDMI cast.
+ * The response reports whether the open was sent. Behind {@link AuthMiddleware} like every /api/
  * route; the in-process key-mapping action reaches it through the exact-path automation allowlist.
  */
 final class ClusterReclaimApiHandler {
@@ -21,12 +22,7 @@ final class ClusterReclaimApiHandler {
             HttpResponse.sendJsonNoCors(out, 405, "{\"success\":false,\"error\":\"method not allowed\"}");
             return true;
         }
-        boolean sent = com.overdrive.app.launcher.DiLink5ClusterCast.reclaimFromCarPlay();
-        if (sent) {
-            HttpResponse.sendJson(out, "{\"success\":true}");
-        } else {
-            HttpResponse.sendJsonError(out, Messages.get("errors.cluster_reclaim_unavailable"));
-        }
+        HttpResponse.sendJson(out, DiLink5ClusterCast.reclaimFromCarPlay().toString());
         return true;
     }
 }

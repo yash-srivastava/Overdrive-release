@@ -1,8 +1,8 @@
 package com.overdrive.app.launcher.dilink5.cluster
 
-import android.content.Context
-import android.provider.Settings
 import com.overdrive.app.logging.DaemonLogger
+import com.overdrive.app.monitor.BoundedShell
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
@@ -15,8 +15,8 @@ import java.util.concurrent.TimeUnit
  * and CarPlay's own surface takes the HDMI cluster (`local:3`) above OverDrive's hosted window.
  * OverDrive then **yields**: it stops re-asserting its own map focus, so it never fights CarPlay.
  * It **reclaims** (re-sends its Instrument Full open, which asks QNX for map focus 1) when the
- * setting leaves 2. CarPlay often leaves the setting stuck at 2 after a route is cancelled, so the
- * user can also reclaim explicitly (`POST /api/cluster/reclaim`, key-mapping action).
+ * setting leaves 2. The user can also request reclaim if the setting gets stuck at 2. In saved
+ * Full mode a CarPlay window can sit above OverDrive's overlay even after a reclaim is sent.
  */
 internal object CarPlayClusterArbiter {
     const val FOCUS_SETTING = "moet_extension_navi_focus_map"
@@ -26,6 +26,12 @@ internal object CarPlayClusterArbiter {
     private val logger by lazy { DaemonLogger.getInstance("CarPlayClusterArbiter") }
 
     enum class Action { NONE, YIELD, RECLAIM }
+    data class Observation(val focus: Int?, val savedMode: Int?) {
+        val savedFull: Boolean get() = savedMode == DiLink5InstrumentFullSession.FULL
+    }
+
+    data class Status(val observation: Observation, val yielded: Boolean)
+    data class ReclaimResult(val observation: Observation, val sent: Boolean)
 
     /**
      * Pure state machine. A focus value must be seen on two consecutive polls before it counts, so
@@ -39,11 +45,11 @@ internal object CarPlayClusterArbiter {
         private var candidate: Int? = null
         private var streak = 0
 
-        /** @param focus the setting's value, or null when unreadable (ignored). */
+        /** A failed read breaks the streak and leaves arbitration unchanged. */
         fun onFocus(focus: Int?): Action {
-            if (focus == null) return Action.NONE
-            if (focus == candidate) streak++ else { candidate = focus; streak = 1 }
-            if (streak < 2) return Action.NONE
+            streak = if (focus == null) 0 else if (focus == candidate) minOf(streak + 1, 2) else 1
+            candidate = focus
+            if (focus == null || streak < 2) return Action.NONE
             val carPlay = focus == CARPLAY_MAP
             if (!carPlay) armed = true
             return when {
@@ -53,19 +59,31 @@ internal object CarPlayClusterArbiter {
             }
         }
 
-        /** The user asked for the cluster back; stays OverDrive's until the setting leaves 2. */
-        fun onManualReclaim(): Action {
+        /** A successful manual dispatch suppresses a stuck 2 until the setting leaves it. */
+        fun onManualReclaim(focus: Int?) {
+            armed = when (focus) {
+                CARPLAY_MAP -> false
+                null -> armed && !yielded
+                else -> true
+            }
             yielded = false
-            armed = candidate != CARPLAY_MAP
-            return Action.RECLAIM
+            candidate = null
+            streak = 0
         }
     }
 
     private class Watch(
         val generation: Long,
-        val decider: Decider,
-        val future: ScheduledFuture<*>,
-    )
+        val isLive: () -> Boolean,
+        val reclaim: () -> Boolean,
+    ) {
+        // A poll can't act on an observation sampled before a concurrent manual reclaim.
+        val commandLock = Any()
+        val decider = Decider()
+        var focus: Int? = null
+        var savedMode: Int? = null
+        var future: ScheduledFuture<*>? = null
+    }
 
     private val lock = Any()
     private var scheduler: ScheduledExecutorService? = null
@@ -75,30 +93,22 @@ internal object CarPlayClusterArbiter {
      * Starts watching for the active Sealion 7 hosted session [generation]. [isLive] ends the watch
      * when the session is gone; [reclaim] re-presents OverDrive (Instrument Full open).
      */
-    fun start(context: Context, generation: Long, isLive: () -> Boolean, reclaim: () -> Boolean) {
+    fun start(generation: Long, isLive: () -> Boolean, reclaim: () -> Boolean) {
         synchronized(lock) {
+            if (!isLive()) return
             stopLocked()
             val exec = scheduler ?: Executors.newSingleThreadScheduledExecutor { r ->
                 Thread(r, "CarPlayClusterArbiter").apply { isDaemon = true }
             }.also { scheduler = it }
-            val decider = Decider()
-            lateinit var future: ScheduledFuture<*>
-            future = exec.scheduleWithFixedDelay({
+            val current = Watch(generation, isLive, reclaim)
+            watch = current
+            current.future = exec.scheduleWithFixedDelay({
                 try {
-                    if (!isLive()) {
-                        synchronized(lock) { if (watch?.generation == generation) stopLocked() }
-                        return@scheduleWithFixedDelay
-                    }
-                    val action = synchronized(lock) {
-                        if (watch?.generation != generation) return@scheduleWithFixedDelay
-                        decider.onFocus(readFocus(context))
-                    }
-                    apply(action, generation, reclaim, manual = false)
+                    poll(current)
                 } catch (t: Throwable) {
                     logger.warn("CarPlay cluster watch failed: ${t.javaClass.simpleName}")
                 }
             }, POLL_MS, POLL_MS, TimeUnit.MILLISECONDS)
-            watch = Watch(generation, decider, future)
             logger.info("CarPlay cluster watch started generation=$generation")
         }
     }
@@ -107,43 +117,79 @@ internal object CarPlayClusterArbiter {
         synchronized(lock) { if (watch?.generation == generation) stopLocked() }
     }
 
-    /** Explicit reclaim; false when no Sealion 7 hosted session is being watched. */
-    fun reclaimNow(reclaim: (Long) -> Boolean): Boolean {
-        val (generation, action) = synchronized(lock) {
-            val w = watch ?: return false
-            w.generation to w.decider.onManualReclaim()
+    /** Returns null when this Sealion 7 hosted session is no longer live. */
+    fun reclaimNow(generation: Long): ReclaimResult? {
+        val current = synchronized(lock) { watch?.takeIf { it.generation == generation } } ?: return null
+        return synchronized(current.commandLock) {
+            if (!isCurrent(current)) return null
+            val observation = Observation(readFocus(), DiLink5InstrumentFullSession.readDaemonSavedMode())
+            if (!isCurrent(current)) return null
+            val sent = dispatchReclaim(current, manual = true)
+            synchronized(lock) {
+                if (isCurrentLocked(current) && sent) current.decider.onManualReclaim(observation.focus)
+            }
+            ReclaimResult(observation, sent)
         }
-        return apply(action, generation, { reclaim(generation) }, manual = true)
     }
 
-    fun isYielded(): Boolean = synchronized(lock) { watch?.decider?.yielded == true }
+    fun status(generation: Long): Status? = synchronized(lock) {
+        val current = watch?.takeIf { it.generation == generation && it.isLive() } ?: return null
+        Status(Observation(current.focus, current.savedMode), current.decider.yielded)
+    }
 
-    private fun apply(action: Action, generation: Long, reclaim: () -> Boolean, manual: Boolean): Boolean =
-        when (action) {
-            Action.YIELD -> {
-                logger.info("CarPlay took the cluster (focus_map=2) — yielding generation=$generation")
-                true
+    /** Reuse the HDMI panel guardian's saved-mode sample for status. */
+    fun observeSavedMode(generation: Long, mode: Int?) {
+        synchronized(lock) { watch?.takeIf { it.generation == generation }?.savedMode = mode }
+    }
+
+    private fun poll(current: Watch) {
+        synchronized(current.commandLock) {
+            synchronized(lock) {
+                if (watch !== current) return
+                if (!current.isLive()) {
+                    stopLocked()
+                    return
+                }
             }
-            Action.RECLAIM -> {
-                val ok = reclaim()
-                logger.info("Cluster ${if (manual) "reclaimed by the user" else "reclaimed (focus_map left 2)"}" +
-                    " generation=$generation sent=$ok")
-                ok
+            val focus = readFocus()
+            val action = synchronized(lock) {
+                if (!isCurrentLocked(current)) return
+                current.focus = focus
+                current.decider.onFocus(focus)
             }
-            Action.NONE -> true
+            when (action) {
+                Action.YIELD -> logger.info("CarPlay cluster focus observed; yielding generation=${current.generation}")
+                Action.RECLAIM -> dispatchReclaim(current, manual = false)
+                Action.NONE -> Unit
+            }
         }
+    }
+
+    private fun isCurrent(current: Watch): Boolean = synchronized(lock) { isCurrentLocked(current) }
+
+    private fun isCurrentLocked(current: Watch): Boolean = watch === current && current.isLive()
+
+    private fun dispatchReclaim(current: Watch, manual: Boolean): Boolean {
+        val sent = isCurrent(current) && current.reclaim()
+        logger.info("Cluster reclaim request generation=${current.generation} manual=$manual sent=$sent")
+        return sent
+    }
 
     private fun stopLocked() {
         watch?.let {
-            it.future.cancel(false)
+            it.future?.cancel(false)
             logger.info("CarPlay cluster watch stopped generation=${it.generation}")
         }
         watch = null
     }
 
-    private fun readFocus(context: Context): Int? = try {
-        Settings.Global.getString(context.contentResolver, FOCUS_SETTING)?.trim()?.toIntOrNull()
-    } catch (_: Throwable) {
-        null
-    }
+    // The daemon's app_process identity cannot read this setting via Settings.Global.
+    internal fun readFocus(
+        run: (String, Long) -> String? = { command, deadlineMs ->
+            BoundedShell.run(command, deadlineMs).takeIf { it.ok() }?.output
+        },
+    ): Int? = run(
+        "exec /system/bin/settings get global $FOCUS_SETTING",
+        BoundedShell.DEFAULT_DEADLINE_MS,
+    )?.trim()?.toIntOrNull()
 }
