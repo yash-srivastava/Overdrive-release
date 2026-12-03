@@ -1945,7 +1945,8 @@ public class VehicleControlApiHandler {
             resp = routedResponse(lastLeg, action);
         } else {
             resp = new JSONObject();
-            String message = Messages.get("vehicle_control." + verdict.baseKey) + verdict.suffix;
+            String message = Messages.get("vehicle_control." + verdict.baseKey) + (verdict.suffixKey == null
+                    ? "" : " · " + Messages.get("vehicle_control." + verdict.suffixKey));
             try {
                 resp.put("success", verdict.success);
                 resp.put("commandSuccess", verdict.success);

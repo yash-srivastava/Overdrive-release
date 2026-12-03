@@ -165,14 +165,15 @@ public class VehicleControlApiHandlerDoorLockConfirmationTest {
         // Router SUCCESS is only ever used to decide whether a leg/window runs, never as the result.
         assertTrue(helpers.contains("boolean sdkAccepted = sdk.outcome == VehicleCommandRouter.Outcome.SUCCESS;"));
         // Same keys as routedResponse plus confirmation (local | none); error only when not successful;
-        // the message is the i18n base text plus the fixed English suffix (J11).
+        // the message is the i18n base text plus the i18n confirmation suffix.
         for (String key : new String[] {"\"path\"", "\"latencyMs\"", "\"message\"", "\"outcome\"", "\"action\"",
                 "\"error\"", "\"confirmation\""}) {
             assertTrue(key, response.contains("resp.put(" + key + ","));
         }
         assertTrue(response.contains("resp.put(\"confirmation\", verdict.confirmation());"));
         assertTrue(response.contains("if (!verdict.success) resp.put(\"error\", message);"));
-        assertTrue(response.contains("Messages.get(\"vehicle_control.\" + verdict.baseKey) + verdict.suffix"));
+        assertTrue(response.contains("Messages.get(\"vehicle_control.\" + verdict.baseKey) + (verdict.suffixKey == null"));
+        assertTrue(response.contains("\" · \" + Messages.get(\"vehicle_control.\" + verdict.suffixKey)"));
         assertTrue(response.contains("resp.put(\"path\", verdict.path);"));
         assertTrue(response.contains("resp.put(\"outcome\", verdict.outcome);"));
         // Pass-through rows (rate_limited, blocked_driving) report the producing leg exactly as today.
