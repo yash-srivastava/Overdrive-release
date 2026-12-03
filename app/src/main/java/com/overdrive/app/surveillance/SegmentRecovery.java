@@ -10,22 +10,19 @@ import com.overdrive.app.logging.DaemonLogger;
 
 import java.io.BufferedInputStream;
 import java.io.DataInputStream;
-import java.io.EOFException;
 import java.io.File;
 import java.io.IOException;
 import com.overdrive.app.storage.removable.SeekableFileReader;
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
 /**
- * Rebuilds an interrupted video-only {@code .mp4.tmp} from its {@link SegmentJournal}.
- * The platform muxer writes a single-track file's samples straight into one mdat
- * run as 4-byte length-prefixed NAL units; each journaled sample is checked against
- * that layout and the validated prefix is re-muxed into a normal MP4.
+ * Rebuilds an interrupted {@code .mp4.tmp} from its {@link SegmentJournal}: the samples
+ * {@link SegmentJournalWalk} matches in the mdat are re-muxed into a normal MP4, with the
+ * audio track when enough of it matched, otherwise video-only.
  */
 public final class SegmentRecovery {
 
@@ -39,7 +36,6 @@ public final class SegmentRecovery {
     private static final long THROTTLE_BYTES = 1024L * 1024;
     private static final long THROTTLE_SLEEP_MS = 150L;
     private static final long MAX_TMP_BYTES = 4L * 1024 * 1024 * 1024;
-    private static final int MAX_SAMPLE_BYTES = 8 * 1024 * 1024;
 
     private static final Set<String> attempted =
             Collections.synchronizedSet(new HashSet<String>());
@@ -117,77 +113,45 @@ public final class SegmentRecovery {
         return recovered;
     }
 
-    private static final class Journal {
-        String mime;
-        int width;
-        int height;
-        byte[] csd0;
-        byte[] csd1;
-        final List<long[]> samples = new ArrayList<>();  // {flags, size, ptsUs}
-    }
-
-    private static Journal readJournal(File jnl) throws IOException {
-        Journal j = new Journal();
-        try (DataInputStream in = new DataInputStream(
-                new BufferedInputStream(RemovableStorageFs.openInput(jnl), 64 * 1024))) {
-            if (in.readInt() != SegmentJournal.MAGIC) return null;
-            j.mime = in.readUTF();
-            j.width = in.readInt();
-            j.height = in.readInt();
-            j.csd0 = readBuffer(in);
-            j.csd1 = readBuffer(in);
-            if (j.csd0 == null) return null;
-            try {
-                while (true) {
-                    int flags = in.readUnsignedByte();
-                    int size = in.readInt();
-                    long pts = in.readLong();
-                    if (size <= 0 || size > MAX_SAMPLE_BYTES) break;
-                    j.samples.add(new long[]{flags, size, pts});
-                }
-            } catch (EOFException truncatedTail) {
-                // A record cut by the crash is simply not recovered.
-            }
-        }
-        return j;
-    }
-
-    private static byte[] readBuffer(DataInputStream in) throws IOException {
-        int len = in.readInt();
-        if (len < 0) return null;
-        if (len > 64 * 1024) throw new IOException("csd too large: " + len);
-        byte[] b = new byte[len];
-        in.readFully(b);
-        return b;
-    }
-
     /** @return the recovered clip, or null when nothing usable could be rebuilt. */
     static File recover(File tmp, File jnl) throws IOException {
-        Journal j = readJournal(jnl);
+        SegmentJournalWalk.Journal j;
+        try (DataInputStream in = new DataInputStream(
+                new BufferedInputStream(RemovableStorageFs.openInput(jnl), 64 * 1024))) {
+            j = SegmentJournalWalk.read(in);
+        }
         if (j == null) {
             logger.warn("Recovery skipped (unreadable journal): " + tmp.getName());
             return null;
         }
         long len = RemovableStorageFs.length(tmp);
         if (len <= 0 || len > MAX_TMP_BYTES) return null;
-        List<long[]> valid = new ArrayList<>();  // {offset, flags, size, ptsUs}
+        SegmentJournalWalk.Walk w;
         try (SeekableFileReader raf = new SeekableFileReader(tmp)) {
-            long pos = findMdatPayload(raf, len);
-            if (pos < 0) return null;
-            long lastPts = Long.MIN_VALUE;
-            for (long[] s : j.samples) {
-                int size = (int) s[1];
-                if (pos + size > len || s[2] <= lastPts || !isLengthPrefixedSample(raf, pos, size)) {
-                    break;
+            SegmentJournalWalk.Source src = new SegmentJournalWalk.Source() {
+                @Override
+                public long length() {
+                    return len;
                 }
-                valid.add(new long[]{pos, s[0], size, s[2]});
-                lastPts = s[2];
-                pos += size;
-            }
+
+                @Override
+                public void readFully(long pos, byte[] dst, int n) throws IOException {
+                    raf.seek(pos);
+                    raf.readFully(dst, 0, n);
+                }
+            };
+            long payload = SegmentJournalWalk.findMdatPayload(src);
+            if (payload < 0) return null;
+            w = SegmentJournalWalk.walk(j, src, payload);
         }
-        if (valid.size() < 2 || (valid.get(0)[1] & MediaCodec.BUFFER_FLAG_KEY_FRAME) == 0) {
-            logger.warn("Recovery skipped (" + valid.size() + " usable samples): " + tmp.getName());
+        if (!SegmentJournalWalk.videoUsable(w)) {
+            logger.warn("Recovery skipped (" + w.video.size() + " usable samples): " + tmp.getName());
             return null;
+        }
+        String videoOnlyReason = SegmentJournalWalk.audioVerdict(j, w);
+        if (j.hasAudio()) {
+            logger.info("Recovery walk of " + tmp.getName() + " stopped at byte " + w.stopOffset
+                    + " (" + w.stopReason + ")");
         }
         String tmpPath = tmp.getAbsolutePath();
         File target = new File(tmpPath.substring(0, tmpPath.length() - ".tmp".length()));
@@ -199,7 +163,17 @@ public final class SegmentRecovery {
         File staging = new File(target.getAbsolutePath() + ".recovering");
         boolean ok = false;
         try {
-            remux(tmp, j, valid, staging);
+            try {
+                remux(tmp, j, w, videoOnlyReason == null, staging);
+            } catch (IOException | RuntimeException e) {
+                // An interrupted recovery is not an audio failure: stop instead of a second full pass.
+                if (videoOnlyReason != null || Thread.currentThread().isInterrupted()) throw e;
+                logger.warn("Recovery with audio failed (" + e.getMessage() + "), retrying video-only: "
+                        + tmp.getName());
+                RemovableStorageFs.delete(staging);
+                videoOnlyReason = "audio remux failed";
+                remux(tmp, j, w, false, staging);
+            }
             ok = RemovableStorageFs.renameTo(staging, target);
         } finally {
             if (!ok) RemovableStorageFs.delete(staging);
@@ -207,74 +181,61 @@ public final class SegmentRecovery {
         if (!ok) return null;
         RemovableStorageFs.delete(tmp);
         RemovableStorageFs.delete(jnl);
-        long durMs = (valid.get(valid.size() - 1)[3] - valid.get(0)[3]) / 1000L;
-        logger.info("Recovered interrupted clip " + target.getName() + ": " + valid.size()
-                + " of " + j.samples.size() + " journaled frames, " + durMs + " ms");
+        long durMs = (w.video.get(w.video.size() - 1).ptsUs - w.video.get(0).ptsUs) / 1000L;
+        String audio = !j.hasAudio() ? ""
+                : videoOnlyReason == null ? ", audio " + w.audio.size() + " of " + j.audio.size() + " frames"
+                : ", video only (" + videoOnlyReason + ")";
+        logger.info("Recovered interrupted clip " + target.getName() + ": " + w.video.size()
+                + " of " + j.video.size() + " journaled frames" + audio + ", " + durMs + " ms");
         return target;
     }
 
-    private static long findMdatPayload(SeekableFileReader raf, long len) throws IOException {
-        long pos = 0;
-        while (pos + 8 <= len) {
-            raf.seek(pos);
-            long size = raf.readInt() & 0xFFFFFFFFL;
-            int type = raf.readInt();
-            long header = 8;
-            if (size == 1) {
-                size = raf.readLong();
-                header = 16;
-            }
-            if (type == 0x6D646174) return pos + header;  // "mdat": size field is unset mid-write
-            if (size < 8) return -1;
-            pos += size;
-        }
-        return -1;
-    }
-
-    private static boolean isLengthPrefixedSample(SeekableFileReader raf, long start, int size)
-            throws IOException {
-        long end = start + size;
-        long p = start;
-        while (p < end) {
-            if (p + 5 > end) return false;
-            raf.seek(p);
-            long nal = raf.readInt() & 0xFFFFFFFFL;
-            int header = raf.readUnsignedByte();
-            if (nal == 0 || (header & 0x80) != 0 || p + 4 + nal > end) return false;
-            p += 4 + nal;
-        }
-        return p == end;
-    }
-
-    private static void remux(File tmp, Journal j, List<long[]> valid, File staging)
-            throws IOException {
+    private static void remux(File tmp, SegmentJournalWalk.Journal j, SegmentJournalWalk.Walk w,
+            boolean withAudio, File staging) throws IOException {
         MediaFormat format = MediaFormat.createVideoFormat(j.mime, j.width, j.height);
         format.setByteBuffer("csd-0", ByteBuffer.wrap(j.csd0));
         if (j.csd1 != null) format.setByteBuffer("csd-1", ByteBuffer.wrap(j.csd1));
+        List<SegmentJournalWalk.Sample> video = w.video;
+        List<SegmentJournalWalk.Sample> audio = withAudio
+                ? w.audio : Collections.<SegmentJournalWalk.Sample>emptyList();
         int max = 0;
-        for (long[] s : valid) max = Math.max(max, (int) s[2]);
+        for (SegmentJournalWalk.Sample s : video) max = Math.max(max, s.size);
+        for (SegmentJournalWalk.Sample s : audio) max = Math.max(max, s.size);
         byte[] bytes = new byte[max];
         ByteBuffer buf = ByteBuffer.allocateDirect(max);
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         MediaMuxer mux = RemovableStorageFs.newMuxer(new java.io.File(staging.getAbsolutePath()), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
         try (SeekableFileReader raf = new SeekableFileReader(tmp)) {
-            int track = mux.addTrack(format);
+            int videoTrack = mux.addTrack(format);
+            int audioTrack = -1;
+            if (withAudio) {
+                // As the recorder adds it (HardwareEventRecorderGpu.maybeAddAudioTrack).
+                MediaFormat af = MediaFormat.createAudioFormat(j.audioMime, j.sampleRate, j.channels);
+                af.setInteger(MediaFormat.KEY_AAC_PROFILE, j.aacProfile);
+                if (j.bitrate > 0) af.setInteger(MediaFormat.KEY_BIT_RATE, j.bitrate);
+                af.setByteBuffer("csd-0", ByteBuffer.wrap(j.audioCsd0));
+                audioTrack = mux.addTrack(af);
+            }
             mux.start();
-            long origin = valid.get(0)[3];
+            long origin = video.get(0).ptsUs;
             long sinceYield = 0;
-            for (long[] s : valid) {
-                int size = (int) s[2];
-                raf.seek(s[0]);
-                raf.readFully(bytes, 0, size);
-                toAnnexB(bytes, size);
+            int vi = 0;
+            int ai = 0;
+            while (vi < video.size() || ai < audio.size()) {
+                boolean isVideo = ai >= audio.size()
+                        || (vi < video.size() && video.get(vi).ptsUs <= audio.get(ai).ptsUs);
+                SegmentJournalWalk.Sample s = isVideo ? video.get(vi++) : audio.get(ai++);
+                raf.seek(s.offset);
+                raf.readFully(bytes, 0, s.size);
+                if (isVideo) toAnnexB(bytes, s.size);
                 buf.clear();
-                buf.put(bytes, 0, size);
+                buf.put(bytes, 0, s.size);
                 buf.flip();
-                int flags = (s[1] & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
+                int flags = (s.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
                         ? MediaCodec.BUFFER_FLAG_KEY_FRAME : 0;
-                info.set(0, size, s[3] - origin, flags);
-                mux.writeSampleData(track, buf, info);
-                sinceYield += size;
+                info.set(0, s.size, s.ptsUs - origin, flags);
+                mux.writeSampleData(isVideo ? videoTrack : audioTrack, buf, info);
+                sinceYield += s.size;
                 if (sinceYield >= THROTTLE_BYTES) {
                     sinceYield = 0;
                     try {
