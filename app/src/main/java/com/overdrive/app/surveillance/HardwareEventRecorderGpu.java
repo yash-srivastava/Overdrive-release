@@ -410,6 +410,9 @@ public class HardwareEventRecorderGpu {
     private static final long FRESH_FRAME_BARRIER_TTL_MS = 90_000L;
     // Coded-frame count barrier (0 frames = the time-based rule above).
     private volatile long codedFrameCount = 0L;
+    // Encoded-fps log window (drain thread only): shows an encoder falling behind its rate.
+    private long fpsWindowStartMs;
+    private long fpsWindowStartCount;
     private volatile long freshFrameBarrierCodedCount = 0L;
     private volatile int freshFrameBarrierMinFrames = 0;
     private final java.util.concurrent.atomic.AtomicReference<FreshFrameListener>
@@ -3324,6 +3327,22 @@ public class HardwareEventRecorderGpu {
             // A barrier re-armed meanwhile is judged on its own terms.
             if (freshFrameBarrierElapsedMs.compareAndSet(barrier, 0L)) return false;
         }
+    }
+
+    /** Drain thread: logs the encoded frame rate every 30 s. */
+    private void logEncodedFps(long nowMs) {
+        if (fpsWindowStartMs == 0L || nowMs < fpsWindowStartMs) {
+            fpsWindowStartMs = nowMs;
+            fpsWindowStartCount = codedFrameCount;
+            return;
+        }
+        long elapsed = nowMs - fpsWindowStartMs;
+        if (elapsed < 30_000L) return;
+        logger.info(String.format(Locale.US, "Encoded %.1f fps over %d s (%dx%d, %s)",
+                (codedFrameCount - fpsWindowStartCount) * 1000.0 / elapsed, elapsed / 1000,
+                width, height, activeEncoderName != null ? activeEncoderName : codecMimeType));
+        fpsWindowStartMs = nowMs;
+        fpsWindowStartCount = codedFrameCount;
     }
 
     /** Drainer, after each coded frame: run a met fresh-frame listener once. */
@@ -7349,6 +7368,7 @@ public class HardwareEventRecorderGpu {
                     lastEncodedFrameMs = System.currentTimeMillis();
                     lastEncodedFrameElapsedMs = android.os.SystemClock.elapsedRealtime();
                     codedFrameCount++;
+                    logEncodedFps(lastEncodedFrameElapsedMs);
                     dispatchFreshFrameListener();
                     // ALWAYS add to circular buffer (for pre-record) - unless stream-only mode
                     if (usePreRecordBuffer && preRecordBuffer != null) {
