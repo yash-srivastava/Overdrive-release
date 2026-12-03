@@ -25,17 +25,22 @@ import java.util.concurrent.atomic.AtomicReference;
  * DiLink 5 recovery fallback.
  *
  * <p><b>Call only from the dedicated escalation thread, never on the main
- * thread.</b> The descriptors and transaction codes below are UNVERIFIED on our
+ * thread.</b> Stage A's descriptor and transaction code are UNVERIFIED on our
  * firmware — they come from field reports about a reference implementation on a
- * different DiLink 5 build — and are reachable only behind
- * {@link DiLink5AdbFallbackGate}. Each call binds a service, raw-transacts one
- * method, and unbinds; no connection is cached and no exception propagates.
+ * different DiLink 5 build. Both stages are reachable only behind
+ * {@link DiLink5AdbFallbackGate}. Each call binds a service, raw-transacts its
+ * methods, and unbinds; no connection is cached and no exception propagates.
  *
  * <p>Two stages: Stage A asks an OTA test-command Binder to set the
- * Settings-level ADB flag (no adbd restart); Stage B asks a vendor settings
- * property Binder to set the classic ADB TCP port, which restarts adbd. Neither
- * stage touches the wireless-debugging/TLS transport nor any reboot-surviving
- * system property.
+ * Settings-level ADB flag (no adbd restart). Stage B asks the vendor settings
+ * property Binder to switch on BYD's classic (non-TLS) wireless ADB and checks
+ * the result by reading the properties back; see
+ * {@link DiLink5ClassicAdbProperties}. The caller picks the scope; the
+ * automatic escalation uses {@link DiLink5ClassicAdbProperties.Scope#VOLATILE},
+ * which writes nothing that survives a reboot. Stage B's bind action, interface
+ * and transaction codes match BYD's own settings SDK on the Sealion 7
+ * (ts-framework); what the head unit does with the properties is still
+ * unverified. Neither stage touches the TLS wireless-debugging transport.
  */
 public final class DiLink5OemAdbEnableClient {
 
@@ -51,18 +56,20 @@ public final class DiLink5OemAdbEnableClient {
     // be sent from here.
     private static final int OTA_VAL_ADB_ENABLED = 77;
 
-    // Stage B: vendor settings service -> property adapter -> set ADB TCP port.
+    // Stage B: vendor settings service -> property adapter -> classic wireless-ADB properties.
     private static final String TS_SETTINGS_PACKAGE = "com.ts.appservice.settings";
     private static final String TS_SETTINGS_SERVICE = "com.ts.appservice.settings.SettingsService";
+    // Interface token of the root adapter service; also the bind action the service filters on
+    // (BYD's own SettingsAdapterManager binds with it).
     private static final String TS_ADAPTER_DESCRIPTOR = "com.ts.lib.settings.ISettingsAdapterService";
+    // ISettingsAdapterService.getSettingsAdapterService(String) -> IBinder
     private static final int TS_TRANSACTION_GET_ADAPTER = 2;
     private static final String TS_ADAPTER_PROPERTY = "property";
     private static final String TS_PROPERTY_DESCRIPTOR = "com.ts.lib.settings.property.IPropertySettingsService";
+    // IPropertySettingsService.getSystemPersist(String) -> String
+    private static final int TS_TRANSACTION_GET_PROPERTY = 1;
+    // IPropertySettingsService.setSystemPersist(String, String)
     private static final int TS_TRANSACTION_SET_PROPERTY = 10;
-    // A volatile property (not stored across reboot); writing it restarts adbd
-    // and re-opens the classic ADB TCP listener.
-    private static final String ADB_TCP_PORT_PROPERTY = "service.adb.tcp.port";
-    private static final String ADB_TCP_PORT_VALUE = "5555";
 
     // Camera daemon status IPC (read-only; no ADB involved).
     private static final int CAMERA_DAEMON_TCP_PORT = 19876;
@@ -72,6 +79,12 @@ public final class DiLink5OemAdbEnableClient {
     /** Outcome of one stage. */
     public enum Outcome {
         SENT,
+        /** Stage B: every property read back with the wanted value. */
+        VERIFIED,
+        /** Stage B: the service answered, but the read-back did not match (see detail). */
+        NOT_VERIFIED,
+        /** Stage B: the service did not take the trigger's off write, so ADB was not restarted. */
+        TRIGGER_STUCK,
         UNAVAILABLE,
         DENIED,
         TIMEOUT,
@@ -122,42 +135,97 @@ public final class DiLink5OemAdbEnableClient {
     }
 
     /**
-     * Stage B: ask the vendor settings service for its property adapter, then
-     * set the classic ADB TCP port, which restarts adbd. Only reached when the
-     * stage selector allows it and no recording is active.
+     * Stage B: ask the vendor settings service for its property adapter, switch on
+     * BYD's classic wireless ADB through it in {@code scope}, and read the
+     * properties back ({@link DiLink5ClassicAdbProperties}). adbd restarts if the
+     * head unit acts on the trigger. {@link Outcome#VERIFIED} only on an exact
+     * read-back. Blocks for about 4 s. Only reached when the stage selector allows
+     * it and no recording is active.
      */
-    public static StageResult requestAdbTcpPortViaTsSettings(Context ctx, long timeoutMs) {
-        return withService(ctx, TS_SETTINGS_PACKAGE, TS_SETTINGS_SERVICE, null, timeoutMs, binder -> {
-            IBinder property;
+    public static StageResult requestClassicAdbViaTsSettings(
+            Context ctx, long timeoutMs, DiLink5ClassicAdbProperties.Scope scope) {
+        return withService(ctx, TS_SETTINGS_PACKAGE, TS_SETTINGS_SERVICE, TS_ADAPTER_DESCRIPTOR,
+                timeoutMs, binder -> {
+                    IBinder property = propertyAdapter(binder);
+                    if (property == null) {
+                        return new StageResult(Outcome.FAILED, "null property adapter");
+                    }
+                    return toStageResult(DiLink5ClassicAdbProperties.apply(
+                            new TsProperties(property), Thread::sleep, scope));
+                });
+    }
+
+    private static StageResult toStageResult(DiLink5ClassicAdbProperties.Outcome applied) {
+        switch (applied.status) {
+            case VERIFIED:
+                return new StageResult(Outcome.VERIFIED, applied.detail);
+            case TRIGGER_STUCK:
+                return new StageResult(Outcome.TRIGGER_STUCK, applied.detail);
+            default:
+                return new StageResult(Outcome.NOT_VERIFIED, applied.detail);
+        }
+    }
+
+    private static IBinder propertyAdapter(IBinder settings) throws RemoteException {
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(TS_ADAPTER_DESCRIPTOR);
+            data.writeString(TS_ADAPTER_PROPERTY);
+            if (!settings.transact(TS_TRANSACTION_GET_ADAPTER, data, reply, 0)) {
+                throw new RemoteException("adapter transaction not handled");
+            }
+            reply.readException();
+            return reply.readStrongBinder();
+        } finally {
+            reply.recycle();
+            data.recycle();
+        }
+    }
+
+    /** Raw {@code IPropertySettingsService} get/set for {@link DiLink5ClassicAdbProperties}. */
+    private static final class TsProperties implements DiLink5ClassicAdbProperties.Properties {
+        private final IBinder property;
+
+        TsProperties(IBinder property) {
+            this.property = property;
+        }
+
+        @Override
+        public String get(String key) throws RemoteException {
             Parcel data = Parcel.obtain();
             Parcel reply = Parcel.obtain();
             try {
-                data.writeInterfaceToken(TS_ADAPTER_DESCRIPTOR);
-                data.writeString(TS_ADAPTER_PROPERTY);
-                binder.transact(TS_TRANSACTION_GET_ADAPTER, data, reply, 0);
+                data.writeInterfaceToken(TS_PROPERTY_DESCRIPTOR);
+                data.writeString(key);
+                if (!property.transact(TS_TRANSACTION_GET_PROPERTY, data, reply, 0)) {
+                    throw new RemoteException("get transaction not handled");
+                }
                 reply.readException();
-                property = reply.readStrongBinder();
+                return reply.readString();
             } finally {
                 reply.recycle();
                 data.recycle();
             }
-            if (property == null) {
-                return new StageResult(Outcome.FAILED, "null property adapter");
-            }
-            Parcel propertyData = Parcel.obtain();
-            Parcel propertyReply = Parcel.obtain();
+        }
+
+        @Override
+        public void set(String key, String value) throws RemoteException {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
             try {
-                propertyData.writeInterfaceToken(TS_PROPERTY_DESCRIPTOR);
-                propertyData.writeString(ADB_TCP_PORT_PROPERTY);
-                propertyData.writeString(ADB_TCP_PORT_VALUE);
-                property.transact(TS_TRANSACTION_SET_PROPERTY, propertyData, propertyReply, 0);
-                propertyReply.readException();
-                return new StageResult(Outcome.SENT, "port property set");
+                data.writeInterfaceToken(TS_PROPERTY_DESCRIPTOR);
+                data.writeString(key);
+                data.writeString(value);
+                if (!property.transact(TS_TRANSACTION_SET_PROPERTY, data, reply, 0)) {
+                    throw new RemoteException("set transaction not handled");
+                }
+                reply.readException();
             } finally {
-                propertyReply.recycle();
-                propertyData.recycle();
+                reply.recycle();
+                data.recycle();
             }
-        });
+        }
     }
 
     /**
