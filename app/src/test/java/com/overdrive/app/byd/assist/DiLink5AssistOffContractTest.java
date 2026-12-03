@@ -13,7 +13,7 @@ import org.junit.Test;
 
 /**
  * Source-level contract of the opt-in DiLink 5 assist-off profile: the new routes are isolated
- * from every existing lane/CPD/ADAS path, the DMS route can never claim verification, and the
+ * from the lane/CPD/ADAS command paths, the DMS route can never claim verification, and the
  * settings surface stays explicit per control with confirmation.
  */
 public class DiLink5AssistOffContractTest {
@@ -26,20 +26,32 @@ public class DiLink5AssistOffContractTest {
             "app/src/main/java/com/overdrive/app/byd/assist/DiLink5DmsSettingsClient.java";
 
     @Test
-    public void existingDiLink5AdasRejectionsAreUntouched() throws IOException {
+    public void diLink5LaneCommandsUseOnlyTheConfirmedDiPilotOffRoutes() throws IOException {
         String collector = read(COLLECTOR);
-        // The legacy ADAS-device setters stay refused on DiLink 5 — nothing routes them to DiPilot.
         assertTrue(collector.contains(
-                "public boolean setLaneAssistMode(int mode) {\n"
-                        + "        if (refuseDiLink5AdasNoOp(\"setLKSMode\")) return false;"));
+                "return mode == 0 && setDiLink5LaneAssistOff(DiLink5AssistOffControls.LDA);"));
+        assertTrue(collector.contains(
+                "return !enabled && setDiLink5LaneAssistOff(DiLink5AssistOffControls.ELKA);"));
+        assertTrue(collector.contains(
+                "return setAdasFeature(BydFeatureIds.ADAS_ELKA_SWITCH_SET, enabled ? 2 : 1);"));
+        int laneOff = collector.indexOf(
+                "private boolean setDiLink5LaneAssistOff(DiLink5AssistOffControls.Spec spec)");
+        assertTrue(laneOff > 0);
+        String laneOffBody = collector.substring(laneOff, collector.indexOf("\n    }\n", laneOff));
+        int write = laneOffBody.indexOf("BydDeviceHelper.callMethod(dp, spec.setter, spec.offWriteValue)");
+        assertTrue(write > 0);
+        String guards = laneOffBody.substring(0, write);
+        assertTrue(guards.contains("!isDiLink5LaneAssistModelConfirmed()"));
+        assertTrue(guards.contains("!DrivingSafetyGuard.isDiLink5AccOnAndParked()"));
+        assertTrue(guards.contains("!VehicleActuatorBridge.confirmDiLink5WriteSafety()"));
+        assertTrue(laneOffBody.substring(write).contains(
+                "DiLink5AssistOffControls.isOff(spec.control, after, true)"));
+        // The generic ADAS feature-ID write is still refused on DiLink 5.
         int adas = collector.indexOf("private boolean setAdasFeature(int featureId, int value) {");
         assertTrue(adas > 0);
         String adasBody = collector.substring(adas, collector.indexOf("\n    }\n", adas));
         assertTrue(adasBody.contains("if (isDiLink5Vehicle()) {"));
         assertTrue(adasBody.contains("return false;"));
-        assertTrue(collector.contains(
-                "public boolean setEmergencyLaneKeeping(boolean enabled) {\n"
-                        + "        return setAdasFeature(BydFeatureIds.ADAS_ELKA_SWITCH_SET, enabled ? 2 : 1);"));
         // The automation/MQTT CPD path keeps its driving-evidence gate.
         int cpd = collector.indexOf("public boolean setDiLink5ChildPresenceViaDiPilot(");
         assertTrue(cpd > 0);

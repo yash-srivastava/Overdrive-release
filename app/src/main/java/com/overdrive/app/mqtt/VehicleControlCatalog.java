@@ -4,6 +4,7 @@ import com.overdrive.app.byd.BydDataCollector;
 import com.overdrive.app.byd.BydVehicleData;
 import com.overdrive.app.byd.routing.VehicleCommandRouter;
 import com.overdrive.app.byd.routing.VehicleCommandRouter.VehicleCommand;
+import com.overdrive.app.camera.dilink5.DiLink5Platform;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -222,6 +223,11 @@ public final class VehicleControlCatalog {
                 }
 
                 if (payload != null && "toggle".equalsIgnoreCase(payload.trim())) {
+                    // The DiPilot route only supports explicit Off commands on the Sealion 7.
+                    if (DiLink5Platform.isSelected()
+                            && ("lane_assist".equals(key) || "adas_elka".equals(key))) {
+                        return null;
+                    }
                     // Two toggle strategies:
                     //  (a) SWITCH with a live state reader → flip the reported on/off.
                     //  (b) SELECT with a fixed option list but NO telemetry readback
@@ -1184,7 +1190,7 @@ public final class VehicleControlCatalog {
                         "itac", truthy(payload) ? "1" : "0")));
 
         // ── ADAS lane assist — select (Off/LDW/LDP/LDW+LDP), live readback ───
-        // Multi-mode via BYDAutoADASDevice.setLKSMode. The payload IS the app-level
+        // Multi-mode via BYDAutoADASDevice.setLKSMode on legacy cars. The payload IS the app-level
         // mode int ("0".."3"); a "toggle"/cycle press advances to the next option using
         // the live getLaneAssistMode readback (parity with the OEM read-then-flip).
         register(select("lane_assist", "Lane Assist", "mdi:road-variant", "config", null,
