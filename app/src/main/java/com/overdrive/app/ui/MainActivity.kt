@@ -4394,6 +4394,7 @@ open class MainActivity : AppCompatActivity() {
             var samples = "--"
             var lastUpdated = "--"
             var hasEstimate = false
+            var sohValue = 0.0
 
             // Vehicle section state. Populated from /api/performance/soh status JSON.
             // Non-SOH estimator metadata can still fall back to the properties file.
@@ -4449,6 +4450,7 @@ open class MainActivity : AppCompatActivity() {
                     val canonicalSource = json.optString("displaySource", "unavailable")
                     if (canonicalSoh > 0.0 && canonicalSoh <= 100.0 &&
                         canonicalSource != "unavailable") {
+                        sohValue = canonicalSoh
                         sohPercent = String.format("%.1f%%", canonicalSoh)
                         hasEstimate = true
                         source = when (canonicalSource) {
@@ -4491,6 +4493,7 @@ open class MainActivity : AppCompatActivity() {
             } catch (_: Throwable) { /* keep non-SOH metadata fallbacks only */ }
 
             val finalSoh = sohPercent
+            val finalSohValue = sohValue
             val finalSource = source
             val finalMethod = method
             val finalNominal = nominalKwh
@@ -4605,7 +4608,7 @@ open class MainActivity : AppCompatActivity() {
                 // SOH percent color based on health
                 val sohView = dialogView.findViewById<TextView>(R.id.tvSohPercent)
                 if (finalHasEstimate) {
-                    val sohVal = finalSoh.replace("%", "").toDoubleOrNull() ?: 0.0
+                    val sohVal = finalSohValue
                     val colorRes = when {
                         sohVal >= 85 -> R.color.brand_primary   // Good
                         sohVal >= 70 -> R.color.status_starting // Moderate
@@ -4662,8 +4665,9 @@ open class MainActivity : AppCompatActivity() {
                 conn.setRequestProperty("Content-Type", "application/json")
                 // Round to 1 decimal so the persisted value matches the UI's
                 // own precision; the API accepts arbitrary doubles but the
-                // user-visible suggestion is one decimal.
-                val payload = "{\"nominalKwh\":${"%.1f".format(observedKwh)}}"
+                // user-visible suggestion is one decimal. Locale.ROOT keeps a
+                // '.' decimal: a comma locale would send invalid JSON (72,5).
+                val payload = "{\"nominalKwh\":${String.format(java.util.Locale.ROOT, "%.1f", observedKwh)}}"
                 conn.outputStream.use { it.write(payload.toByteArray()) }
                 if (conn.responseCode in 200..299) {
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
