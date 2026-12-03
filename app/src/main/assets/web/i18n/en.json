@@ -4973,6 +4973,7 @@
   },
   "seatpos": {
     "page_title": "Seat Positions",
+    "gate_geometry_read_only": "You can view and save seat and mirror positions. Movement is unavailable.",
     "gate_ready": "Parked and powered — positions can be applied.",
     "state_parked": "Parked",
     "state_moving": "Not in Park",

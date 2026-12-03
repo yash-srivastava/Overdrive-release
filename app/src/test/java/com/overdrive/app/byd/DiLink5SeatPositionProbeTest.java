@@ -73,6 +73,98 @@ public class DiLink5SeatPositionProbeTest {
         public void turnSeatHorizationPercentDriver(int v) { writeCalled = true; }
     }
 
+    public static final class ParkedSealion7CarBodyManager {
+        public float getDriverSeatHorizontalPosition() { return 56; }
+        public float getDriverSeatBackrestPosition() { return 64; }
+        public float getDriverSeatHeightPosition() { return 0; }
+        public float getDriverSeatSitpointPosition() { return 29; }
+        public float getDriverSeatLegholderPosition() { return 86; }
+        public float getRearviewMirrorXLeft() { return 34; }
+        public float getRearviewMirrorYLeft() { return 36; }
+        public float getRearviewMirrorXRight() { return 53; }
+        public float getRearviewMirrorYRight() { return 45; }
+
+        // Even a plausible value from an unverified getter cannot enter the live bundle.
+        public float getDriverSeatHeadrestHorizontalPosition() { return 54; }
+        public float getSteeringWheelY() { return 58; }
+    }
+
+    public static final class PartialCarBodyManager {
+        public float getDriverSeatHorizontalPosition() { return 100; }
+        public float getDriverSeatBackrestPosition() { return 100.5f; }
+        public float getDriverSeatHeightPosition() { return -1; }
+        public float getDriverSeatSitpointPosition() { return Float.POSITIVE_INFINITY; }
+        public float getDriverSeatLegholderPosition() { return 127.5f; }
+        public float getRearviewMirrorXLeft() { return Float.NaN; }
+        public String getRearviewMirrorYLeft() { return "1"; }
+        public float getRearviewMirrorXRight() { throw new IllegalStateException("unavailable"); }
+    }
+
+    @Test
+    public void liveBundleMatchesParkedSealion7AndKeepsZeroHeight() throws Exception {
+        JSONObject axes = BodyworkSeatProbe.readDiLink5PositionAxes(new ParkedSealion7CarBodyManager());
+
+        assertEquals(13, axes.length());
+        assertEquals(56, axes.getDouble("HORIZONTAL"), 0);
+        assertEquals(64, axes.getDouble("BACKREST"), 0);
+        assertEquals(0, axes.getDouble("HEIGHT"), 0);
+        assertEquals(29, axes.getDouble("SITPOINT"), 0);
+        assertEquals(86, axes.getDouble("LEGHOLDER"), 0);
+        assertEquals(34, axes.getDouble("LEFT_H"), 0);
+        assertEquals(36, axes.getDouble("LEFT_V"), 0);
+        assertEquals(53, axes.getDouble("RIGHT_H"), 0);
+        assertEquals(45, axes.getDouble("RIGHT_V"), 0);
+        for (String axis : new String[]{"HEADREST_H", "HEADREST_V", "ST_H", "ST_V"}) {
+            assertEquals(axis, 127.5, axes.getDouble(axis), 0);
+        }
+    }
+
+    @Test
+    public void invalidAndMissingAxisReadingsUseExistingUnavailableFiller() throws Exception {
+        JSONObject axes = BodyworkSeatProbe.readDiLink5PositionAxes(new PartialCarBodyManager());
+
+        assertEquals(100, axes.getDouble("HORIZONTAL"), 0);
+        for (BodyworkSeatProbe.Axis axis : BodyworkSeatProbe.fullAxes()) {
+            if (!"HORIZONTAL".equals(axis.label)) {
+                assertEquals(axis.label, 127.5, axes.getDouble(axis.label), 0);
+            }
+        }
+        assertEquals(0, BodyworkSeatProbe.readDiLink5PositionAxes(null).length());
+    }
+
+    @Test
+    public void persistedGeometryRetainsSourceUntilGeometryIsSavedAgain() throws Exception {
+        JSONObject axes = BodyworkSeatProbe.readDiLink5PositionAxes(new ParkedSealion7CarBodyManager());
+        JSONObject entry = new JSONObject().put("axes", new JSONObject().put("HEIGHT", 20));
+        assertFalse(PositionStore.isGeometryReadOnly(entry));
+
+        BodyworkSeatProbe.PositionSnapshot captured = new BodyworkSeatProbe.PositionSnapshot(axes, true);
+        PositionStore.putGeometry(entry, captured);
+        assertTrue(PositionStore.isGeometryReadOnly(new JSONObject(entry.toString())));
+        assertTrue(captured.toBridgeJson().getBoolean(BodyworkSeatProbe.GEOMETRY_READ_ONLY));
+        assertEquals(0, entry.getJSONObject("axes").getDouble("HEIGHT"), 0);
+
+        PositionStore.putGeometry(entry, new BodyworkSeatProbe.PositionSnapshot(axes, false));
+        assertFalse(PositionStore.isGeometryReadOnly(entry));
+        assertFalse(entry.has(BodyworkSeatProbe.GEOMETRY_READ_ONLY));
+    }
+
+    @Test
+    public void bridgeAcceptsLegacyBundlesOnlyForLegacyReads() throws Exception {
+        JSONObject axes = new JSONObject().put("HEIGHT", 0);
+        BodyworkSeatProbe.PositionSnapshot legacy = new BodyworkSeatProbe.PositionSnapshot(axes, false);
+        assertEquals(0, legacy.toBridgeJson().getDouble("HEIGHT"), 0);
+        assertEquals(0, BodyworkSeatProbe.positionSnapshotFromBridge(axes, false)
+                .axes.getDouble("HEIGHT"), 0);
+        assertEquals(0, BodyworkSeatProbe.positionSnapshotFromBridge(axes, true).axes.length());
+
+        BodyworkSeatProbe.PositionSnapshot current = new BodyworkSeatProbe.PositionSnapshot(axes, true);
+        BodyworkSeatProbe.PositionSnapshot decoded = BodyworkSeatProbe.positionSnapshotFromBridge(
+                new JSONObject(current.toBridgeJson().toString()), false);
+        assertTrue(decoded.geometryReadOnly);
+        assertEquals(0, decoded.axes.getDouble("HEIGHT"), 0);
+    }
+
     @Test
     public void probesBothCarBodyAndSettingAdaptersReadOnly() throws Exception {
         FakeCarBodyManager body = new FakeCarBodyManager();
@@ -135,6 +227,7 @@ public class DiLink5SeatPositionProbeTest {
 
         JSONObject setSteerV = byKey.get("setting:ST_V");
         assertTrue(setSteerV.getBoolean("read"));
+        assertFalse(setSteerV.getBoolean("inRange"));
         assertEquals(127.5, setSteerV.getDouble("value"), 0.001);
     }
 

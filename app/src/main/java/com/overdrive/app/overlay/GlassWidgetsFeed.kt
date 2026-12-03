@@ -1,5 +1,7 @@
 package com.overdrive.app.overlay
 
+import com.overdrive.app.byd.BodyworkSeatProbe
+import com.overdrive.app.byd.PositionStore
 import com.overdrive.app.overlay.glass.GlassBatteryView
 import com.overdrive.app.overlay.glass.GlassChargingView
 import com.overdrive.app.overlay.glass.GlassControlsView
@@ -211,23 +213,34 @@ internal object GlassWidgetsFeed {
     fun seats(o: JSONObject): Seats? {
         if (failed(o)) return null
         val a = o.optJSONArray("positions") ?: return null
+        val geometryReadOnly = o.optBoolean(BodyworkSeatProbe.GEOMETRY_READ_ONLY, false)
         val entries = ArrayList<GlassSeatsView.Entry>(a.length())
+        val readOnly = ArrayList<GlassSeatsView.Entry>()
         for (i in 0 until a.length()) {
             val p = a.optJSONObject(i) ?: continue
             val id = p.optString("id").takeIf { it.isNotEmpty() && !p.isNull("id") } ?: continue
-            entries.add(GlassSeatsView.Entry(id, p.optString("name").trim().ifEmpty { gs(com.overdrive.app.R.string.glass_seats_position_n, entries.size + 1) }))
+            val name = p.optString("name").trim().ifEmpty { gs(com.overdrive.app.R.string.glass_seats_position_n, entries.size + readOnly.size + 1) }
+            val entry = GlassSeatsView.Entry(id, name)
+            if (PositionStore.hasGeometry(p) && (geometryReadOnly || PositionStore.isGeometryReadOnly(p))) {
+                readOnly.add(entry)
+            } else {
+                entries.add(entry)
+            }
         }
         // as the Seat Positions page gates its buttons: the motors are unpowered with the car off, and the
         // positioning guard holds them outside Park
         val off = o.has("acc") && !o.optBoolean("acc", true)
         val guarded = o.optBoolean("positioningBlocked", false)
+        val noApplicablePositions = entries.isEmpty() && (geometryReadOnly || readOnly.isNotEmpty())
         // the guard's own code goes through as it is; the widget words it
         val reason = when {
+            noApplicablePositions -> gs(com.overdrive.app.R.string.glass_seats_geometry_read_only)
             off -> gs(com.overdrive.app.R.string.glass_seats_car_off)
             guarded -> o.optString("movementBlockReason").takeIf { !o.isNull("movementBlockReason") && it.isNotEmpty() }
             else -> null
         }
-        return Seats(entries, off || guarded, reason)
+        return Seats(if (noApplicablePositions) readOnly else entries,
+            noApplicablePositions || off || guarded, reason)
     }
 
     /** A `/api/positions/apply` answer as a short line for the widget; null when the seat moved. */

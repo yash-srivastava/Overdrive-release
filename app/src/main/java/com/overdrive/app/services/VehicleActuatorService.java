@@ -548,9 +548,10 @@ public class VehicleActuatorService extends Service {
 
         if (VehicleActuatorBridge.DILINK5_POSITION_READ.equals(operation)) {
             requireDiLink5ModeCurrent(request);
+            BodyworkSeatProbe.PositionSnapshot snapshot =
+                    BodyworkSeatProbe.readPositionSnapshot(getApplicationContext());
             result.putBoolean("success", true);
-            result.putString("json",
-                    BodyworkSeatProbe.readFullBundle(getApplicationContext()).toString());
+            result.putString("json", snapshot.toBridgeJson().toString());
             return result;
         }
 

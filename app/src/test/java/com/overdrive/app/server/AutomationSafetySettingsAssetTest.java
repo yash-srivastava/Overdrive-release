@@ -187,7 +187,8 @@ public class AutomationSafetySettingsAssetTest {
                 "return DrivingSafetyGuard.GUARD_TRUNK;"));
         assertTrue(positionsScript.contains("!this.positioningBlocked"));
         assertTrue(positionsScript.contains("typeof j.positioningBlocked === 'boolean'"));
-        assertTrue(positionsScript.contains("if (!this.acc || this.positioningBlocked) return;"));
+        assertTrue(positionsScript.contains("this.acc && !this.positioningBlocked && !this.geometryApplyUnavailable(p)"));
+        assertTrue(positionsScript.contains("if (!this.canApply(p)) return;"));
         assertFalse(positionsScript.contains(
                 "if (!this.acc || this.movementBlocked) return;"));
     }

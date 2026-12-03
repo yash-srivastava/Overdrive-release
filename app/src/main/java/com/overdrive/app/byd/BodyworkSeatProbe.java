@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.ContextWrapper;
 
 import com.overdrive.app.byd.routing.DrivingSafetyGuard;
+import com.overdrive.app.camera.dilink5.DiLink5Platform;
+import com.overdrive.app.config.UnifiedConfigManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -12,6 +14,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * READ-ONLY probe for {@code BYDAutoBodyworkDevice} feature-id getters — the
@@ -60,6 +63,12 @@ public final class BodyworkSeatProbe {
     /** Axis values live in 0..127.5; anything else is an error code or a rail, not a position. */
     private static final float AXIS_MAX = 127.5f;
 
+    private static final Set<String> DILINK5_POSITION_AXES = Set.of(
+            "HORIZONTAL", "BACKREST", "HEIGHT", "SITPOINT", "LEGHOLDER",
+            "LEFT_H", "LEFT_V", "RIGHT_H", "RIGHT_V");
+
+    public static final String GEOMETRY_READ_ONLY = "geometryReadOnly";
+
     /** True for a value that is safe to command an axis to. */
     private static boolean inRange(float v) {
         return !Float.isNaN(v) && !Float.isInfinite(v) && v >= 0f && v <= AXIS_MAX;
@@ -68,8 +77,28 @@ public final class BodyworkSeatProbe {
     private BodyworkSeatProbe() {}
 
     private static boolean useDiLink5AppProcessBridge() {
-        return com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+        return DiLink5Platform.isSelected()
                 && !"com.overdrive.app".equals(android.app.Application.getProcessName());
+    }
+
+    /** Sealion 7 position reads are verified in DiLink 5 mode; position writes are unavailable. */
+    public static boolean positionGeometryReadOnly() {
+        return DiLink5Platform.isSelected()
+                && isReadOnlyPositionModel(UnifiedConfigManager.getSelectedVehicleModelId());
+    }
+
+    static boolean isReadOnlyPositionModel(String model) {
+        return "sealion7".equalsIgnoreCase(model);
+    }
+
+    private static JSONObject readOnlyPositionWrite() {
+        JSONObject result = new JSONObject();
+        try {
+            result.put("accepted", false);
+            result.put("skipped", true);
+            result.put("error", "Seat and mirror movement is unavailable on this vehicle.");
+        } catch (org.json.JSONException ignored) {}
+        return result;
     }
 
     /** A labelled feature id to read. */
@@ -243,6 +272,7 @@ public final class BodyworkSeatProbe {
      * MOVES THE MIRROR(S). Parked-gated like the seat write.
      */
     public static JSONObject writeMirror(Context ctx, int[] ids, int[] values) {
+        if (positionGeometryReadOnly()) return readOnlyPositionWrite();
         JSONObject r = new JSONObject();
         try {
             r.put("uid", android.os.Process.myUid());
@@ -303,6 +333,7 @@ public final class BodyworkSeatProbe {
      * @return JSON: the gate decision, the resolved set() method, and the raw SDK result code.
      */
     public static JSONObject writeAxes(Context ctx, int[] ids, float[] values) {
+        if (positionGeometryReadOnly()) return readOnlyPositionWrite();
         if (useDiLink5AppProcessBridge()) {
             return VehicleActuatorBridge.writeDiLink5Position(ctx, ids, values);
         }
@@ -443,17 +474,65 @@ public final class BodyworkSeatProbe {
         return out;
     }
 
-    /**
-     * Read the full driver-position bundle (all {@link #fullAxes()} axes) as a JSON object of
-     * label -> current value (double, bodywork device). Axes that read a valid value are
-     * included; a not-equipped axis that reads NaN is stored as its 127.5 sentinel so a later
-     * apply round-trips faithfully. This is the read side of the capture-on-long-press feature.
-     */
-    public static JSONObject readFullBundle(Context ctx) {
-        if (useDiLink5AppProcessBridge()) {
-            JSONObject bridged = VehicleActuatorBridge.readDiLink5Position(ctx);
-            return bridged.has("error") ? new JSONObject() : bridged;
+    /** A position read with the source capability needed when persisting its geometry. */
+    public static final class PositionSnapshot {
+        public final JSONObject axes;
+        public final boolean geometryReadOnly;
+
+        PositionSnapshot(JSONObject axes, boolean geometryReadOnly) {
+            this.axes = axes;
+            this.geometryReadOnly = geometryReadOnly;
         }
+
+        /** Bridge response containing the axis values and their write capability. */
+        public JSONObject toBridgeJson() throws org.json.JSONException {
+            // Legacy daemon versions take this response as a bare bundle and cannot save
+            // read-only geometry safely. Send an envelope only for that new source.
+            return geometryReadOnly
+                    ? new JSONObject().put("axes", axes).put(GEOMETRY_READ_ONLY, true)
+                    : axes;
+        }
+    }
+
+    /** Read the driver position as axis labels with 127.5 for unavailable values. */
+    public static JSONObject readFullBundle(Context ctx) {
+        return readPositionSnapshot(ctx).axes;
+    }
+
+    /** Read geometry together with the source capability needed for capture and save. */
+    public static PositionSnapshot readPositionSnapshot(Context ctx) {
+        boolean readOnly = positionGeometryReadOnly();
+        if (useDiLink5AppProcessBridge()) {
+            return positionSnapshotFromBridge(
+                    VehicleActuatorBridge.readDiLink5Position(ctx, readOnly), readOnly);
+        }
+        if (readOnly) {
+            Object bodyAdapter = null;
+            try {
+                if (ctx != null) {
+                    bodyAdapter = BydDeviceHelper.awaitDiLink5CarAdapter(
+                            ctx, null, "getCarBodyManager", "body", 10, 100L);
+                }
+            } catch (Throwable ignored) {}
+            return new PositionSnapshot(readDiLink5PositionAxes(bodyAdapter), true);
+        }
+        return new PositionSnapshot(readLegacyPositionAxes(ctx), false);
+    }
+
+    static PositionSnapshot positionSnapshotFromBridge(JSONObject response, boolean readOnly) {
+        JSONObject axes = response.optJSONObject("axes");
+        if (axes != null && response.optBoolean(GEOMETRY_READ_ONLY)) {
+            return new PositionSnapshot(axes, true);
+        }
+        // A legacy app-process reply remains usable for a legacy read. On Sealion 7, a
+        // bare reply cannot establish that the app process read from CarBodyManager.
+        if (readOnly || response.has("error") || axes != null) {
+            return new PositionSnapshot(new JSONObject(), readOnly);
+        }
+        return new PositionSnapshot(response, false);
+    }
+
+    private static JSONObject readLegacyPositionAxes(Context ctx) {
         JSONObject axes = new JSONObject();
         try {
             Context permissive = new PermissiveContext(ctx.getApplicationContext() != null
@@ -469,6 +548,20 @@ public final class BodyworkSeatProbe {
                 axes.put(a.label, inRange((float) d) ? d : (double) SENTINEL);
             }
         } catch (Throwable ignored) {}
+        return axes;
+    }
+
+    static JSONObject readDiLink5PositionAxes(Object bodyAdapter) {
+        JSONObject axes = new JSONObject();
+        if (bodyAdapter == null) return axes;
+        try {
+            for (Axis axis : fullAxes()) axes.put(axis.label, SENTINEL);
+            for (DiLink5Getter getter : diLink5CarBodyGetters()) {
+                if (!DILINK5_POSITION_AXES.contains(getter.label)) continue;
+                JSONObject reading = readDiLink5Getter(bodyAdapter, getter);
+                if (reading.optBoolean("inRange")) axes.put(getter.label, reading.getDouble("value"));
+            }
+        } catch (org.json.JSONException ignored) {}
         return axes;
     }
 
@@ -668,7 +761,7 @@ public final class BodyworkSeatProbe {
                 o.put("returnType", m.getReturnType().getName());
                 if (Double.isFinite(d)) {
                     o.put("value", d);
-                    o.put("inRange", inRange((float) d));
+                    o.put("inRange", d >= 0d && d <= 100d);
                     o.put("read", true);
                 } else {
                     o.put("valueString", String.valueOf(raw));
@@ -732,6 +825,7 @@ public final class BodyworkSeatProbe {
      * @param overrides label -> value (e.g. {"LEFT_H":15}); axes not overridden keep their current read value.
      */
     public static JSONObject applyFull(Context ctx, Map<String, Float> overrides) {
+        if (positionGeometryReadOnly()) return readOnlyPositionWrite();
         if (useDiLink5AppProcessBridge()) {
             return VehicleActuatorBridge.applyDiLink5Position(ctx, overrides);
         }

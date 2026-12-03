@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">OverDrive</string>
+    <string name="glass_seats_geometry_read_only">Seat movement unavailable</string>
 
     <!-- Accessibility Service -->
     <string name="accessibility_service_description">Keeps Overdrive vehicle monitoring active in the background. This service does not read or interact with screen content.</string>
