@@ -61,7 +61,8 @@ data class DashboardChargingSnapshot(
     val plugged: Boolean,
     val full: Boolean,
     val fault: Boolean,
-    val stateName: String?,
+    /** ChargingStatus enum name (READY, SCHEDULED, ...); the English stateName is not shown. */
+    val chargeStatus: String?,
     val powerKw: Double?,
     val powerEstimated: Boolean,
     val timeToFullMinutes: Int?,
@@ -264,16 +265,16 @@ object DashboardStatusParser {
                 || sessionSource == null
                 || !sessionSource.equals("metered_counter", true)
             )
-        val state = (opt("stateName") as? String)
+        val status = (opt("status") as? String)
             ?.trim()
-            ?.takeIf { it.isNotEmpty() && !it.equals("Unavailable", true) }
+            ?.takeIf { it.isNotEmpty() && !it.equals("UNKNOWN", true) }
 
         return DashboardChargingSnapshot(
             charging = charging,
             plugged = plugged,
             full = full,
             fault = fault,
-            stateName = state,
+            chargeStatus = status,
             powerKw = power,
             powerEstimated = power != null && powerIsEstimated,
             timeToFullMinutes = eta,

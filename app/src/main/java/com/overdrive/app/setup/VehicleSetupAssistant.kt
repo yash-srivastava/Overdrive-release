@@ -605,7 +605,8 @@ class VehicleSetupAssistant(private val activity: MainActivity) {
                 val failure = try {
                     ScratchRootDialog.performSwitch(appContext, launcher, true)
                 } catch (t: Throwable) {
-                    t.message ?: t.javaClass.simpleName
+                    Log.w(TAG, "storage switch failed", t)
+                    activity.getString(R.string.error_unknown)
                 }
                 if (failure != null) {
                     return Outcome.Failed(activity.getString(R.string.vehicle_setup_fail_storage, failure))
@@ -906,7 +907,7 @@ class VehicleSetupAssistant(private val activity: MainActivity) {
 
     private class Reply(val json: JSONObject?, val reason: String?)
 
-    /** [postJson] that also says why it failed (HTTP code, daemon error, transport error). */
+    /** [postJson] that also says why it failed (HTTP code or daemon error; transport errors are only logged). */
     private fun postJsonReply(path: String, body: String, readTimeoutMs: Int): Reply = try {
         val conn = DaemonHttpClient.open(path, "POST", 3000, readTimeoutMs)
         try {
@@ -922,7 +923,8 @@ class VehicleSetupAssistant(private val activity: MainActivity) {
             conn.disconnect()
         }
     } catch (t: Throwable) {
-        Reply(null, t.message ?: t.javaClass.simpleName)
+        Log.w(TAG, "POST $path failed: ${t.message}")
+        Reply(null, null)
     }
 
     /** Live camera-daemon pids, matched like DaemonLauncher.processAliveInSnapshot; null on ADB failure. */

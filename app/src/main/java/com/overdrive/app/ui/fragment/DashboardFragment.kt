@@ -1075,7 +1075,12 @@ class DashboardFragment : Fragment() {
             charging.fault -> getString(R.string.dashboard_modern_charge_fault)
             charging.full -> getString(R.string.dashboard_modern_charge_complete)
             charging.charging -> getString(R.string.dashboard_modern_charging)
-            else -> charging.stateName ?: getString(R.string.dashboard_modern_plugged_in)
+            else -> getString(when (charging.chargeStatus) {
+                "SCHEDULED" -> R.string.dashboard_modern_charge_scheduled
+                "TERMINATED" -> R.string.dashboard_modern_charge_stopped
+                "TIMEOUT" -> R.string.dashboard_modern_charge_timed_out
+                else -> R.string.dashboard_modern_plugged_in
+            })
         }
         chargingStateValue.text = state
         val power = charging.powerKw?.let {
@@ -2067,11 +2072,11 @@ class DashboardFragment : Fragment() {
 
                 summarySoh.text = when {
                     finalDisplaySoh > 0 && finalDisplaySource == "oem" ->
-                        String.format("%.1f%% (vehicle)", finalDisplaySoh)
+                        getString(R.string.vehicle_dialog_soh_vehicle, finalDisplaySoh)
                     finalDisplaySoh > 0 && finalDisplaySource == "live" ->
-                        String.format("%.1f%% (live)", finalDisplaySoh)
+                        getString(R.string.vehicle_dialog_soh_live, finalDisplaySoh)
                     finalDisplaySoh > 0 && finalDisplaySource == "calibration" ->
-                        String.format("%.1f%% (from last charge)", finalDisplaySoh)
+                        getString(R.string.vehicle_dialog_soh_last_charge, finalDisplaySoh)
                     finalDisplaySoh > 0 -> String.format("%.1f%%", finalDisplaySoh)
                     else -> getString(R.string.vehicle_dialog_soh_unavailable)
                         .replaceFirstChar { it.uppercase() }
@@ -2232,6 +2237,7 @@ class DashboardFragment : Fragment() {
     ) {
         val executor = metricsExecutor ?: Executors.newSingleThreadExecutor()
             .also { metricsExecutor = it }
+        val networkError = getString(R.string.errors_network)
         executor.execute {
             val error = if (!modelId.isNullOrEmpty()) {
                 postJsonResult(
@@ -2240,12 +2246,14 @@ class DashboardFragment : Fragment() {
                         .put("modelId", modelId)
                         .put("nominalKwh", kwh),
                     "ok",
+                    networkError,
                 )
             } else {
                 postJsonResult(
                     "/api/performance/soh/nominal",
                     org.json.JSONObject().put("nominalKwh", kwh),
                     "success",
+                    networkError,
                 )
             }
 
@@ -2260,6 +2268,7 @@ class DashboardFragment : Fragment() {
         path: String,
         body: org.json.JSONObject,
         successKey: String,
+        networkError: String,
     ): String? {
         var conn: java.net.HttpURLConnection? = null
         return try {
@@ -2282,7 +2291,8 @@ class DashboardFragment : Fragment() {
                     ?: "HTTP $status"
             }
         } catch (t: Throwable) {
-            t.message?.takeIf { it.isNotBlank() } ?: "Network error"
+            android.util.Log.w("DashboardFragment", "POST $path failed: ${t.message}")
+            networkError
         } finally {
             conn?.disconnect()
         }

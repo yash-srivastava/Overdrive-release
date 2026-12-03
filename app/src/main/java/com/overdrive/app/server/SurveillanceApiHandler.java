@@ -1055,8 +1055,9 @@ public class SurveillanceApiHandler {
                         com.overdrive.app.camera.CameraProfiles.PROFILE_AUTO);
                 if (!com.overdrive.app.camera.CameraConfigResolver
                         .saveCameraProfile(requestedProfile)) {
+                    CameraDaemon.log("Failed to save camera profile: " + requestedProfile);
                     HttpResponse.sendJsonError(out,
-                        "Failed to save camera profile: " + requestedProfile);
+                        Messages.get("errors.surveillance_camera_config_persist_failed"));
                     return;
                 }
                 CameraDaemon.log("Camera profile saved: " + requestedProfile);
@@ -1084,7 +1085,8 @@ public class SurveillanceApiHandler {
                 }
                 if (mappingJson.optBoolean("clear", false)) {
                     if (!com.overdrive.app.camera.CameraConfigResolver.clearRoleMapping(role)) {
-                        HttpResponse.sendJsonError(out, "Failed to clear role mapping");
+                        HttpResponse.sendJsonError(out,
+                            Messages.get("errors.surveillance_camera_config_persist_failed"));
                         return;
                     }
                 } else {
@@ -1098,8 +1100,9 @@ public class SurveillanceApiHandler {
                     }
                     if (!com.overdrive.app.camera.CameraConfigResolver
                             .saveRoleMapping(role, source)) {
+                        CameraDaemon.log("Failed to save role mapping for " + role.getKey());
                         HttpResponse.sendJsonError(out,
-                            "Failed to save role mapping for " + role.getKey());
+                            Messages.get("errors.surveillance_camera_config_persist_failed"));
                         return;
                     }
                 }
@@ -1109,7 +1112,7 @@ public class SurveillanceApiHandler {
             if (configJson.optBoolean("clearCameraRoleMappings", false)) {
                 if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
                     HttpResponse.sendJsonError(out,
-                        "Camera role mappings are unavailable in DiLink 5 mode");
+                        Messages.get("errors.surveillance_role_mapping_dilink5"));
                     return;
                 }
                 for (com.overdrive.app.camera.CameraRole role
@@ -1117,7 +1120,7 @@ public class SurveillanceApiHandler {
                     if (!com.overdrive.app.camera.CameraConfigResolver
                             .clearRoleMapping(role)) {
                         HttpResponse.sendJsonError(out,
-                            "Failed to clear camera role mappings");
+                            Messages.get("errors.surveillance_camera_config_persist_failed"));
                         return;
                     }
                 }
@@ -1154,7 +1157,7 @@ public class SurveillanceApiHandler {
                     com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected();
                 if (!dilink5Selected) {
                     HttpResponse.sendJsonError(out,
-                        "DiLink 5 camera mapping is unavailable outside DiLink 5 mode");
+                        Messages.get("errors.surveillance_dilink5_mapping_mode_only"));
                     return;
                 }
                 String requested = configJson.optString(
@@ -1178,7 +1181,7 @@ public class SurveillanceApiHandler {
                 if (!com.overdrive.app.config.UnifiedConfigManager
                         .updateSection("camera", camCfg)) {
                     HttpResponse.sendJsonError(out,
-                        "Could not persist DiLink 5 camera mapping");
+                        Messages.get("errors.surveillance_camera_config_persist_failed"));
                     return;
                 }
                 CameraDaemon.log(normalized.isEmpty()
@@ -2305,8 +2308,7 @@ public class SurveillanceApiHandler {
                     if (!com.overdrive.app.camera.CameraConfigResolver
                             .isManualPanoCameraIdAllowed(camId)) {
                         HttpResponse.sendJsonError(out,
-                            "DiLink 4 uses the panoramic camera ID exposed "
-                                + "by the vehicle HAL");
+                            Messages.get("errors.surveillance_dilink4_manual_id_locked"));
                         return;
                     }
                     com.overdrive.app.camera.ResolvedCameraConfig resolvedCamera =

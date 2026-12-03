@@ -1440,6 +1440,7 @@ public class StatusOverlayService extends Service {
         executor.execute(() -> {
             java.net.Socket socket = null;
             boolean accepted = false;
+            boolean noResponse = false;
             String errorMessage = null;
             try {
                 // Bounded connect timeout. The default Socket(host,port)
@@ -1475,10 +1476,12 @@ public class StatusOverlayService extends Service {
                     }
                 } else {
                     errorMessage = "no daemon response";
+                    noResponse = true;
                 }
             } catch (Exception e) {
                 Log.e(TAG, "applyMode(" + mode + ") failed: " + e.getMessage());
                 errorMessage = e.getMessage();
+                noResponse = true;
             } finally {
                 if (socket != null) {
                     try { socket.close(); } catch (Exception ignored) {}
@@ -1489,7 +1492,9 @@ public class StatusOverlayService extends Service {
             // Also clear the optimistic window early so the next poll
             // immediately reflects the actual daemon mode.
             if (!accepted) {
-                final String hint = errorMessage;
+                // The daemon's reply and Java exception texts are English: log them, show a localized reason.
+                Log.w(TAG, "applyMode(" + mode + ") not applied: " + errorMessage);
+                final boolean daemonUnreachable = noResponse;
                 optimisticModeUntilElapsedMs = 0;
                 handler.post(() -> {
                     // Service may have been torn down between when
@@ -1500,11 +1505,14 @@ public class StatusOverlayService extends Service {
                     // state UX noise.
                     if (!running.get()) return;
                     try {
+                        Context text = com.overdrive.app.util.AppLocaleContext.INSTANCE.of(
+                                StatusOverlayService.this);
                         android.widget.Toast.makeText(
                             StatusOverlayService.this,
-                            hint != null
-                                ? getString(R.string.overlay_recording_mode_failed_fmt, hint)
-                                : getString(R.string.overlay_recording_mode_failed),
+                            daemonUnreachable
+                                ? text.getString(R.string.overlay_recording_mode_failed_fmt,
+                                        text.getString(R.string.overlay_recording_mode_no_response))
+                                : text.getString(R.string.overlay_recording_mode_failed),
                             android.widget.Toast.LENGTH_SHORT).show();
                     } catch (Exception ignored) {}
                     // Kick an immediate poll so the chip reverts to

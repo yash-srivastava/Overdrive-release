@@ -2895,6 +2895,24 @@ open class MainActivity : AppCompatActivity() {
         }.start()
     }
 
+    // The daemon's "label" fields are English; build them from the stable keys instead.
+    private fun cameraRoleLabel(key: String): String? = when (key) {
+        "windshield" -> getString(R.string.camera_role_windshield)
+        "cabin" -> getString(R.string.camera_role_cabin)
+        "panoFront" -> getString(R.string.camera_role_pano_front)
+        "panoRear" -> getString(R.string.camera_role_pano_rear)
+        "panoLeft" -> getString(R.string.camera_role_pano_left)
+        "panoRight" -> getString(R.string.camera_role_pano_right)
+        else -> null
+    }
+
+    private fun cameraCandidateLabel(item: org.json.JSONObject): String? = when (item.optString("kind")) {
+        "direct" -> if (item.has("cameraId")) getString(R.string.camera_candidate_direct, item.optInt("cameraId")) else null
+        "panoramicSlice" -> item.optString("slice").removePrefix("slice").toIntOrNull()
+            ?.let { getString(R.string.camera_candidate_slice, it) }
+        else -> null
+    }
+
     /**
      * Single GET against /api/surveillance/config — server merges the
      * resolved camera summary into the response so the dialog can render
@@ -2926,7 +2944,8 @@ open class MainActivity : AppCompatActivity() {
                 val item = roleArray.optJSONObject(i) ?: continue
                 roles += CameraRoleOption(
                     item.optString("key", ""),
-                    item.optString("label", item.optString("key", "Role"))
+                    cameraRoleLabel(item.optString("key", ""))
+                        ?: item.optString("label", item.optString("key", "Role"))
                 )
             }
 
@@ -2937,7 +2956,8 @@ open class MainActivity : AppCompatActivity() {
                 candidates += CameraPreviewCandidate(
                     id = item.optString("id", "candidate-$i"),
                     kind = item.optString("kind", "panoramicSlice"),
-                    label = item.optString("label", item.optString("id", "Candidate")),
+                    label = cameraCandidateLabel(item)
+                        ?: item.optString("label", item.optString("id", "Candidate")),
                     cameraId = if (item.has("cameraId")) item.optInt("cameraId") else null,
                     slice = if (item.has("slice")) item.optString("slice") else null,
                     view = if (item.has("view")) item.optString("view") else null,
@@ -4099,11 +4119,16 @@ open class MainActivity : AppCompatActivity() {
                         success = true
                     }
                 } else {
-                    message = conn.errorStream?.bufferedReader()?.use { it.readText() }
+                    // Only the daemon's own (localized) reason is shown; null falls back to "Failed to save".
+                    val errorBody = conn.errorStream?.bufferedReader()?.use { it.readText() }
+                    message = try {
+                        org.json.JSONObject(errorBody ?: "").optString("error", "").ifBlank { null }
+                    } catch (_: Exception) { null }
+                    if (message == null) android.util.Log.w("MainActivity", "surveillance config HTTP ${conn.responseCode}: $errorBody")
                 }
             } catch (e: Exception) {
                 success = false
-                message = e.message
+                android.util.Log.w("MainActivity", "surveillance config POST failed: ${e.message}")
             } finally {
                 try { conn?.disconnect() } catch (_: Exception) {}
             }
@@ -4376,7 +4401,7 @@ open class MainActivity : AppCompatActivity() {
 
                     // Shape B: live formula + calibration anchor (separate, not blended).
                     val cal = props.getProperty("calibration_soh")?.toDoubleOrNull()
-                    samples = if (cal != null && cal > 0) String.format("calib %.1f%%", cal) else "—"
+                    samples = if (cal != null && cal > 0) getString(R.string.soh_dialog_samples_calibration, cal) else "—"
 
                     val nominal = props.getProperty("nominal_capacity_kwh")?.toDoubleOrNull()
                     if (nominal != null && nominal > 0) {
@@ -4410,8 +4435,15 @@ open class MainActivity : AppCompatActivity() {
                         canonicalSource != "unavailable") {
                         sohPercent = String.format("%.1f%%", canonicalSoh)
                         hasEstimate = true
-                        source = canonicalSource
-                        method = if (canonicalSource == "oem") "vehicle-reported" else "estimated"
+                        source = when (canonicalSource) {
+                            "oem" -> getString(R.string.soh_dialog_display_source_oem)
+                            "frame_anchor" -> getString(R.string.soh_dialog_display_source_frame_anchor)
+                            "calibration" -> getString(R.string.soh_dialog_display_source_calibration)
+                            "live" -> getString(R.string.soh_dialog_display_source_live)
+                            else -> canonicalSource
+                        }
+                        method = getString(if (canonicalSource == "oem") R.string.soh_dialog_method_vehicle
+                            else R.string.soh_dialog_method_estimated)
                         lastUpdated = java.text.SimpleDateFormat(
                             "yyyy-MM-dd HH:mm", java.util.Locale.getDefault()
                         ).format(java.util.Date())
@@ -4627,7 +4659,8 @@ open class MainActivity : AppCompatActivity() {
                 }
                 conn.disconnect()
             } catch (e: Throwable) {
-                errMsg = e.message ?: e.javaClass.simpleName
+                android.util.Log.w("MainActivity", "SOH nominal POST failed: ${e.message}")
+                errMsg = getString(R.string.errors_network)
             }
 
             runOnUiThread {
@@ -4842,8 +4875,12 @@ open class MainActivity : AppCompatActivity() {
                             val label = labels[cat] ?: cat
                             if (r != null && r.optBoolean("success", false)) {
                                 val detail = when {
-                                    r.has("rowsDeleted") -> " (${r.optLong("rowsDeleted")} rows)"
-                                    r.has("filesDeleted") -> " (${r.optLong("filesDeleted")} files)"
+                                    r.has("rowsDeleted") -> r.optLong("rowsDeleted").let {
+                                        " " + resources.getQuantityString(R.plurals.reset_result_rows, it.toInt(), it)
+                                    }
+                                    r.has("filesDeleted") -> r.optLong("filesDeleted").let {
+                                        " " + resources.getQuantityString(R.plurals.reset_result_files, it.toInt(), it)
+                                    }
                                     else -> ""
                                 }
                                 lines.append("• ").append(label).append(detail).append("\n")
@@ -5030,7 +5067,11 @@ open class MainActivity : AppCompatActivity() {
                         }
                         trafficMonitorEnabled?.let { updateTrafficMonitorMenuItem(it) }
                         Toast.makeText(this@MainActivity,
-                            getString(R.string.toast_failed_with_message_x, verified),
+                            getString(when (verified) {
+                                TrafficMonitorPolicy.STATE_ENABLED -> R.string.toast_traffic_monitor_still_enabled
+                                TrafficMonitorPolicy.STATE_DISABLED -> R.string.toast_traffic_monitor_still_disabled
+                                else -> R.string.toast_traffic_monitor_state_unknown
+                            }),
                             Toast.LENGTH_LONG).show()
                     }
                     return
