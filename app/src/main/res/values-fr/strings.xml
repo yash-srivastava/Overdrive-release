@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">OverDrive</string>
+    <string name="glass_seats_geometry_read_only">Mouvement du siège indisponible</string>
     <!-- Accessibility Service -->
     <string name="accessibility_service_description">Maintient la surveillance du véhicule d\'Overdrive active en arrière-plan. Ce service ne lit pas le contenu de l\'écran et n\'interagit pas avec lui.</string>
     <!-- Recording Mode Labels -->
@@ -346,7 +347,7 @@
     <string name="webview_start_camera_daemon">Démarrez le service Caméra à partir de l\'écran Services pour accéder à cette page.</string>
     <!-- dialog_roi_drawing -->
     <!-- dialog_zrok_token -->
-    <string name="zrok_enable_token_hint">Activer le jeton</string>
+    <string name="zrok_enable_token_hint">Jeton d\'activation</string>
     <string name="zrok_token_storage_note">Le jeton est stocké en toute sécurité et partagé entre les processus de l\'application et du service.</string>
     <string name="zrok_reset_environment">Réinitialiser l\'environnement Zrok</string>
     <string name="zrok_reset_environment_desc">Supprime l\'environnement et le jeton. Vous devrez le réactiver avec votre jeton (utilise un emplacement d\'appareil).</string>
@@ -584,6 +585,7 @@
     <string name="toast_failed_with_message_x">Échec : %1$s</string>
     <string name="toast_soh_reset_success">L\'estimation SoH a été réinitialisée et sera recalculée à partir des prochaines données</string>
     <string name="toast_soh_reset_failed_no_daemon">La réinitialisation a échoué — le service ne répond pas et le fichier n\'est pas accessible en écriture</string>
+    <string name="toast_soh_reset_failed_daemon_unreachable">La réinitialisation a échoué — le service OverDrive ne répond pas</string>
     <string name="toast_soh_reset_failed_with_message">Échec de la réinitialisation : %1$s</string>
     <string name="toast_select_at_least_one_category">Sélectionnez au moins une catégorie</string>
     <string name="toast_reset_failed_with_error">Échec de la réinitialisation : %1$s</string>
@@ -604,6 +606,8 @@
     <string name="dialog_reset_following_title">Réinitialiser ce qui suit ?</string>
     <string name="dialog_reset_following_message">Cette opération ne peut pas être annulée.\n\n%1$s</string>
     <string name="dialog_reset_complete_title">Réinitialisation terminée</string>
+    <string name="dialog_reset_partial_title">Réinitialisation terminée avec des erreurs</string>
+    <string name="reset_category_failed">échec</string>
     <plurals name="reset_result_rows">
         <item quantity="one">(%d ligne)</item>
         <item quantity="other">(%d lignes)</item>
@@ -718,7 +722,7 @@
     <string name="logs_send_upload">Envoyer et obtenir un code</string>
     <string name="logs_send_upload_desc">Nous envoie le journal et vous donne un code court. Le plus simple pour l\'assistance.</string>
     <string name="logs_send_share">Partager le fichier…</string>
-    <string name="logs_send_share_desc">Enregistrez ou envoyez vous-même le journal via la feuille de partage.</string>
+    <string name="logs_send_share_desc">Enregistrez ou envoyez vous-même le journal via le menu de partage.</string>
     <string name="logs_uploading_title">Envoi du journal…</string>
     <string name="logs_uploading_subtitle">Masquage des secrets et envoi sécurisé</string>
     <string name="logs_uploaded_title">Journal envoyé</string>
@@ -1494,6 +1498,21 @@
     <string name="settings_dilink5_adb_recover_confirm_title">Autoriser une tentative de récupération ADB ?</string>
     <string name="settings_dilink5_adb_recovery_not_needed">ADB authentifié est déjà disponible. L\'autorisation et l\'état de l\'assistant ont été vérifiés séparément.</string>
     <string name="settings_dilink5_adb_recovery_restored">ADB authentifié a été restauré et le démarrage de l\'assistant a été demandé.</string>
+    <string name="settings_dilink5_adb_classic_restart">Redémarrer ADB en mode classique</string>
+    <string name="settings_dilink5_adb_classic_description">DiLink 5 : quand ADB ne revient pas, demande au service des paramètres BYD d\'activer ADB sans fil classique sur le port 5555, puis se reconnecte. Ne nécessite pas de Wi-Fi.</string>
+    <string name="settings_dilink5_adb_classic_confirm_title">Redémarrer ADB en mode classique ?</string>
+    <string name="settings_dilink5_adb_classic_confirm_body">OverDrive va demander au service des paramètres BYD d\'activer ADB sans fil classique sur le port 5555, puis redémarrer ADB et se reconnecter. Le réglage reste activé après le redémarrage de la voiture. Le port 5555 peut être accessible par d\'autres appareils du réseau du véhicule ; l\'authentification par clé ADB reste active. D\'autres applications ADB peuvent être brièvement déconnectées.</string>
+    <string name="settings_dilink5_adb_classic_restored">ADB classique est de retour et OverDrive s\'est reconnecté. Le démarrage de l\'assistant a été demandé.</string>
+    <string name="settings_dilink5_adb_classic_port_open">Le port 5555 est ouvert, mais OverDrive n\'a pas encore pu se connecter. Si Android demande d\'autoriser le débogage, choisissez Toujours autoriser.</string>
+    <string name="settings_dilink5_adb_classic_port_closed">BYD a conservé les réglages, mais le port 5555 ne s\'est pas ouvert. Cette version logicielle ne prend peut-être pas en charge ADB classique.</string>
+    <string name="settings_dilink5_adb_classic_not_verified">Le service des paramètres BYD n\'a pas conservé les réglages ADB (%1$s).</string>
+    <string name="settings_dilink5_adb_classic_unavailable">Le service des paramètres BYD n\'est pas disponible sur cette voiture.</string>
+    <string name="settings_dilink5_adb_classic_denied">Le service des paramètres BYD a refusé la demande.</string>
+    <string name="settings_dilink5_adb_classic_failed">La demande a échoué (%1$s).</string>
+    <string name="settings_dilink5_adb_classic_not_needed">ADB est déjà accessible, donc rien n\'a été modifié. Si Android demande d\'autoriser le débogage, choisissez Toujours autoriser.</string>
+    <string name="settings_dilink5_adb_classic_recording">Un enregistrement est en cours. Réessayez une fois qu\'il sera terminé.</string>
+    <string name="settings_dilink5_adb_classic_busy">Une autre récupération ADB est en cours ou en attente d\'annulation. Laissez-la se terminer ou annulez-la, puis réessayez.</string>
+    <string name="settings_dilink5_adb_classic_not_restarted">BYD a conservé les réglages, mais son interrupteur de redémarrage ADB n\'a pas répondu : ADB n\'a donc pas été redémarré.</string>
     <string name="settings_dilink5_adb_recovery_helper_unhealthy">ADB authentifié a été restauré, mais l\'état de l\'assistant n\'a pas été confirmé.</string>
     <string name="settings_dilink5_adb_recovery_needs_dialog">Le débogage sans fil doit encore être autorisé. Confirmez-le manuellement ou activez séparément la gestion de la boîte de dialogue.</string>
     <string name="settings_dilink5_adb_recovery_missing_permission">La récupération nécessite une autorisation secure-settings vérifiée au préalable pendant qu\'ADB classique est disponible.</string>
