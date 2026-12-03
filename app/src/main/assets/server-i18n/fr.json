@@ -159,6 +159,7 @@
     "seatpos_seat_write_unconfirmed": "le véhicule n'a pas confirmé l'écriture du siège",
     "seatpos_car_off": "la voiture est éteinte ou son état d'alimentation n'a pas pu être confirmé : le siège n'a pas bougé",
     "seatpos_apply_blocked": "le mouvement du siège est bloqué tant que la voiture n'est pas confirmée en P : le siège n'a pas bougé",
+    "seatpos_apply_expired": "la demande a expiré ou l'état de la voiture a changé avant que le siège ne bouge. Réessayez.",
     "seatpos_nothing_to_apply": "cette position ne contient rien à appliquer",
     "seatpos_no_ambient_stored": "cette position ne contient aucun éclairage d'ambiance à modifier",
     "seatpos_ambient_unreadable": "la lecture de l'éclairage d'ambiance actuel n'a rien renvoyé",

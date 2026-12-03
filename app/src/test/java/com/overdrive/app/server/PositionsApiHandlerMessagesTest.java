@@ -49,6 +49,18 @@ public class PositionsApiHandlerMessagesTest {
     }
 
     @Test
+    public void expiredDiLink5RequestHasItsOwnMessage() throws Exception {
+        JSONObject skipped = refused("{\"skipped\":true,\"movementBlocked\":true,\"requestExpired\":true,"
+                + "\"reason\":\"movement gate blocked\"}");
+        assertEquals(fr("seatpos_apply_expired"), skipped.getString("error"));
+
+        JSONObject atBatch = refused("{\"accepted\":false,\"movementBlocked\":false,"
+                + "\"batch2\":{\"movementBlocked\":true,\"requestExpired\":true},"
+                + "\"error\":\"movement gate became active at the seat batch boundary\"}");
+        assertEquals(fr("seatpos_apply_expired"), atBatch.getString("error"));
+    }
+
+    @Test
     public void movementGateRefusalsAreShownInTheAppLanguage() throws Exception {
         JSONObject skipped = refused("{\"skipped\":true,\"movementBlocked\":true,"
                 + "\"reason\":\"movement gate blocked\"}");

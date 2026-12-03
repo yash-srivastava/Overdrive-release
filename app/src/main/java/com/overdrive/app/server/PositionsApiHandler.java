@@ -775,6 +775,10 @@ public final class PositionsApiHandler {
         String key;
         if (res.optBoolean("inert", false)) {
             key = "errors.seatpos_car_off";
+        } else if (res.optBoolean("requestExpired", false)
+                || batchFlag(res, "batch1", "requestExpired") || batchFlag(res, "batch2", "requestExpired")) {
+            // DiLink 5: the request outlived its window or the car's mode changed; not a gear problem.
+            key = "errors.seatpos_apply_expired";
         } else if (res.optBoolean("movementBlocked", false)
                 || batchBlocked(res, "batch1") || batchBlocked(res, "batch2")) {
             key = "errors.seatpos_apply_blocked";
@@ -787,8 +791,12 @@ public final class PositionsApiHandler {
     }
 
     private static boolean batchBlocked(JSONObject res, String batch) {
+        return batchFlag(res, batch, "movementBlocked");
+    }
+
+    private static boolean batchFlag(JSONObject res, String batch, String flag) {
         JSONObject b = res.optJSONObject(batch);
-        return b != null && b.optBoolean("movementBlocked", false);
+        return b != null && b.optBoolean(flag, false);
     }
 
     private static boolean handleDelete(OutputStream out, Map<String, String> q, String body) throws Exception {

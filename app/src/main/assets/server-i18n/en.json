@@ -191,6 +191,7 @@
     "seatpos_seat_write_unconfirmed": "the car did not confirm the seat write",
     "seatpos_car_off": "the car is off or its power state could not be confirmed, so the seat did not move",
     "seatpos_apply_blocked": "seat movement is blocked until the car is confirmed in P, so the seat did not move",
+    "seatpos_apply_expired": "the request expired or the car's state changed before the seat could move. Try again.",
     "seatpos_nothing_to_apply": "position stores nothing to apply",
     "seatpos_no_ambient_stored": "this position stores no ambient light to change",
     "seatpos_ambient_unreadable": "read of live ambient state returned nothing",
