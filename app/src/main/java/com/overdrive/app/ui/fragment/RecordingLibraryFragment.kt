@@ -1641,7 +1641,7 @@ class RecordingLibraryFragment : Fragment() {
                     appToast?.show(
                         getString(
                             R.string.toast_evidence_pack_failed,
-                            result.error ?: getString(R.string.error_unknown)
+                            result.error ?: getString(result.errorRes ?: R.string.error_unknown)
                         ),
                         AppToast.Kind.ERROR
                     )
@@ -2015,10 +2015,7 @@ class RecordingLibraryFragment : Fragment() {
                     val msg = when (result.error) {
                         "no_destination" -> getString(R.string.toast_safekeep_no_storage)
                         "lock_quota", "lock_full" -> getString(R.string.toast_safekeep_lock_full)
-                        else -> getString(
-                            R.string.toast_safekeep_action_failed,
-                            result.message ?: result.error ?: getString(R.string.error_unknown)
-                        )
+                        else -> getString(R.string.toast_safekeep_action_failed, safeKeepFailureText(result))
                     }
                     appToast?.show(msg, AppToast.Kind.ERROR)
                 }
@@ -2026,6 +2023,15 @@ class RecordingLibraryFragment : Fragment() {
                 mainHandler.postDelayed(safeKeepPoll, SAFEKEEP_ACTION_REFRESH_MS)
             }
         }
+    }
+
+    /** Clip codes come back with the code as message, and app-side codes have none: never show a raw code. */
+    private fun safeKeepFailureText(result: SafeKeepClipClient.ActionResult): String = when (result.error) {
+        "unreachable" -> getString(R.string.safekeep_error_unreachable)
+        "not_found" -> getString(R.string.safekeep_error_clip_not_found)
+        "unsupported" -> getString(R.string.safekeep_error_unsupported)
+        "save_failed" -> getString(R.string.safekeep_error_save_failed)
+        else -> result.message?.takeIf { it != result.error } ?: getString(R.string.error_unknown)
     }
 
     override fun onDestroyView() {

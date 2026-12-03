@@ -54,7 +54,14 @@ class RecordingSectionHeaderDecoration(
         today = context.getString(R.string.recording_lib_date_today),
         yesterday = context.getString(R.string.recording_lib_date_yesterday)
     )
-    private val multiDayDateFmt = SimpleDateFormat("EEE, MMM d", Locale.getDefault())
+    private val multiDayDateFmt = SimpleDateFormat(
+        android.text.format.DateFormat.getBestDateTimePattern(Locale.getDefault(), "EEEMMMd"), Locale.getDefault()
+    )
+    // The daemon's bucketLabel is English; its dates are shown with the year, as it sends them.
+    private val bucketDateFmt = SimpleDateFormat(
+        android.text.format.DateFormat.getBestDateTimePattern(Locale.getDefault(), "yMMMd"), Locale.getDefault()
+    )
+    private val bucketDateLabels = HashMap<String, String>()
 
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = TypedValue.applyDimension(
@@ -185,9 +192,16 @@ class RecordingSectionHeaderDecoration(
         // grouping and skip the in-process date math. The direct-FS
         // fallback path (daemon unreachable) leaves bucketLabel null,
         // so we keep the original logic for that case.
-        rec.bucketLabel?.let { return it }
+        rec.bucketLabel?.let { return localizedBucketLabel(it, rec.timestamp) }
         return if (singleDayMode) timeOfDayLabel(rec.timestamp)
         else dateLabel(rec.timestamp)
+    }
+
+    /** Same bucket as the daemon's English label, in the app language (cached: runs on every frame). */
+    private fun localizedBucketLabel(label: String, ts: Long): String = when (label) {
+        "Today" -> labelStrings.today
+        "Yesterday" -> labelStrings.yesterday
+        else -> bucketDateLabels.getOrPut(label) { bucketDateFmt.format(Date(ts)) }
     }
 
     private fun timeOfDayLabel(ts: Long): String {

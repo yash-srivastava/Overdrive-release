@@ -1700,6 +1700,10 @@
     <string name="toast_safekeep_unlocked">Déverrouillé</string>
     <string name="toast_safekeep_lock_full">L’espace des clips verrouillés est plein — déverrouillez un clip ou augmentez la limite dans SafeKeep.</string>
     <string name="toast_safekeep_action_failed">SafeKeep n’a pas pu effectuer l’action : %1$s</string>
+    <string name="safekeep_error_unreachable">Le service OverDrive ne répond pas</string>
+    <string name="safekeep_error_clip_not_found">Clip introuvable</string>
+    <string name="safekeep_error_unsupported">Ce type de fichier ne peut pas être envoyé</string>
+    <string name="safekeep_error_save_failed">La modification n’a pas pu être enregistrée</string>
     <string name="toast_safekeep_open_failed">Aucune application ne peut ouvrir ce lien</string>
     <string name="daemons_wifi_auto_enable_title">Wi&#8209;Fi</string>
     <string name="daemons_wifi_auto_enable_subtitle">Active ou désactive le Wi&#8209;Fi maintenant. S’il est désactivé, les services de surveillance d’OverDrive ne le réactiveront pas.</string>
@@ -1778,6 +1782,10 @@
     <string name="toast_evidence_pack_ready">Dossier de preuves prêt</string>
     <string name="toast_evidence_pack_unavailable">Cet enregistrement n’est pas encore indexé</string>
     <string name="toast_evidence_pack_failed">Impossible de créer le dossier de preuves : %1$s</string>
+    <string name="evidence_pack_error_create">Le service OverDrive n’a pas répondu correctement</string>
+    <string name="evidence_pack_error_download">Le téléchargement depuis le service OverDrive a échoué</string>
+    <string name="evidence_pack_error_invalid">Le fichier téléchargé n’est pas valide</string>
+    <string name="evidence_pack_error_storage">Le fichier n’a pas pu être enregistré sur l’écran multimédia</string>
     <string name="error_unknown">Erreur inconnue</string>
     <string name="nav_page_remote_access">Proximité</string>
     <string name="nav_page_notifications">Notifications</string>
