@@ -183,7 +183,12 @@
                         return;
                     }
                     self.selectedMode = mode;
-                    var prompt = this.getAttribute('data-prompt') || '';
+                    // Prompt in the page language; half sentences keep their trailing space.
+                    var fallback = this.getAttribute('data-prompt') || '';
+                    var promptKey = (this.getAttribute('data-i18n') || '') + '_prompt';
+                    var prompt = t(promptKey);
+                    if (prompt === promptKey) prompt = fallback;
+                    else if (/\s$/.test(fallback)) prompt = prompt.replace(/\s*$/, ' ');
                     if (input) {
                         input.value = prompt;
                         input.focus();
@@ -2511,7 +2516,14 @@
                     title.textContent = item.isDc ? t('genai.history_dc_charging')
                         : t('genai.history_charging');
                 } else {
-                    title.textContent = item.type
+                    var typeKey = {
+                        sentry: 'genai.history_event_sentry',
+                        proximity: 'genai.history_event_proximity',
+                        replay: 'genai.history_event_replay',
+                        normal: 'genai.history_event_normal',
+                        oemDashcam: 'genai.history_event_oem_dashcam'
+                    }[String(item.type)];
+                    title.textContent = typeKey ? t(typeKey) : item.type
                         ? t('genai.history_event', { type: String(item.type) })
                         : t('genai.history_recording_event');
                 }
@@ -2563,11 +2575,19 @@
                     }
                 } else {
                     if (item.peakSeverity) {
-                        detailParts.push(String(item.peakSeverity));
+                        var severityKey = 'events.severity_'
+                            + String(item.peakSeverity).toLowerCase();
+                        var severity = t(severityKey);
+                        detailParts.push(severity !== severityKey
+                            ? severity : String(item.peakSeverity));
                     }
-                    if (item.peakProximity) {
-                        detailParts.push(String(item.peakProximity)
-                            .replace(/_/g, ' '));
+                    if (item.peakProximity
+                            && String(item.peakProximity).toUpperCase() !== 'UNKNOWN') {
+                        var proximityKey = 'events.proximity_'
+                            + String(item.peakProximity).toLowerCase();
+                        var proximity = t(proximityKey);
+                        detailParts.push(proximity !== proximityKey ? proximity
+                            : String(item.peakProximity).replace(/_/g, ' '));
                     }
                     var actors = Number(item.personCount || 0)
                         + Number(item.vehicleCount || 0)

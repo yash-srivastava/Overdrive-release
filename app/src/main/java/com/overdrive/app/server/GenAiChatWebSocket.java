@@ -114,7 +114,7 @@ public final class GenAiChatWebSocket {
                     sendClose(1000, "Complete");
                 } catch (GenAiAction.ValidationException e) {
                     sendFailure("invalid_action_proposal",
-                            e.getMessage());
+                            e.userMessage());
                 } catch (GenAiRuntime.GenAiException e) {
                     if (!cancellation.isCancelled()
                             || !"request_cancelled".equals(e.code)) {

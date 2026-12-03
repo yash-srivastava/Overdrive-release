@@ -134,7 +134,11 @@ public class LogsApiHandler {
             r.put("daemon", daemon);
             HttpResponse.sendJson(out, r.toString());
         } else {
-            HttpResponse.sendJsonError(out, res.error != null ? res.error : "upload failed");
+            // The English detail goes to the log; the toast gets the reason in the app language.
+            CameraDaemon.log("Log upload failed (" + res.reason + "): " + res.error);
+            HttpResponse.sendJsonError(out, res.reason != null
+                    ? Messages.get("errors.logs_upload_" + res.reason)
+                    : res.error != null ? res.error : "upload failed");
         }
     }
 
