@@ -771,9 +771,20 @@ public class VehicleControlApiHandler {
                 response.put("reason", reason);
                 String detail = com.overdrive.app.launcher.ClusterCast.getLastStartFailure();
                 if (!diLink5 && (detail == null || detail.isEmpty())) {
-                    detail = com.overdrive.app.surveillance
+                    // The verdict detail is diagnostic English: log it, show the verdict's reason.
+                    String verdictDetail = com.overdrive.app.surveillance
                             .ClusterProjectionController
                             .legacyProtocolVerdictDetail();
+                    if (verdictDetail != null && !verdictDetail.isEmpty()) {
+                        logger.warn("cluster-cast legacy verdict: " + verdictDetail);
+                    }
+                    detail = "cluster_service_unavailable".equals(reason)
+                            ? Messages.get("projection.legacy_service_unavailable")
+                            : "legacy_protocol_rejected".equals(reason)
+                                ? Messages.get("projection.legacy_unsupported")
+                                : "recovery_lockout".equals(reason)
+                                    ? Messages.get("projection.legacy_command_pending")
+                                    : "";
                 }
                 response.put("error", !installed
                         ? "app is not installed"
