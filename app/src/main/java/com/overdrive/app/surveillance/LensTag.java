@@ -42,7 +42,46 @@ public final class LensTag {
             }
         };
 
+    // Whether the recorder composed the dashcam layout for a clip (absent: no recorder said).
+    private static final Map<String, Boolean> DASHCAM_BY_PATH =
+        new LinkedHashMap<String, Boolean>(64, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                return size() > MAX_ENTRIES;
+            }
+        };
+
     private LensTag() {}
+
+    /** Records whether the recorder composed the dashcam layout for a clip (null: unknown). */
+    public static void rememberDashcam(File finalMp4, Boolean drawn) {
+        if (finalMp4 == null) return;
+        synchronized (DASHCAM_BY_PATH) {
+            if (drawn == null) DASHCAM_BY_PATH.remove(finalMp4.getAbsolutePath());
+            else DASHCAM_BY_PATH.put(finalMp4.getAbsolutePath(), drawn);
+        }
+    }
+
+    /** Whether the recorder composed the dashcam layout for this clip, or null when unknown. */
+    public static Boolean dashcamForFile(File mp4) {
+        if (mp4 == null) return null;
+        synchronized (DASHCAM_BY_PATH) {
+            return DASHCAM_BY_PATH.get(mp4.getAbsolutePath());
+        }
+    }
+
+    /**
+     * Whether a sidecar should carry {@code "layout":"dashcam"}: a lens- or grid-tagged clip is a
+     * 2x2 grid; otherwise what the recorder composed, falling back to the setting when unknown.
+     */
+    public static boolean stampsDashcam(File mp4, boolean settingDashcam, JSONObject lens, JSONObject grid) {
+        return stampsDashcam(settingDashcam, dashcamForFile(mp4), lens != null || grid != null);
+    }
+
+    static boolean stampsDashcam(boolean settingDashcam, Boolean drawn, boolean gridTagged) {
+        if (gridTagged) return false;
+        return drawn != null ? drawn : settingDashcam;
+    }
 
     /** Records the grid block (or its absence) for a clip whose identity was just captured. */
     public static void rememberGrid(File finalMp4, JSONObject grid) {
