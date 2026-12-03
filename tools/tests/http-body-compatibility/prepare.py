@@ -61,6 +61,7 @@ public class HttpServer {
  static String routedBody;
  static int routedCalls;
  boolean serveStaticFile(OutputStream out,String path,String... headers) { throw new AssertionError("Unexpected static route"); }
+ boolean serveManifest(OutputStream out) { throw new AssertionError("Unexpected static route"); }
  boolean routeToHandlers(String method,String path,String body,String range,String etag,OutputStream out)throws Exception {
    routedBody=body; routedCalls++; HttpResponse.sendJson(out,"{\\"fixtureAccepted\\":true}"); return true;
  }

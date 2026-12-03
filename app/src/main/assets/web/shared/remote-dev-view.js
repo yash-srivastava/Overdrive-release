@@ -169,6 +169,31 @@
         else enterFullscreen();
     }
 
+    function requestError(response, data) {
+        var error = new Error(data.error || data.detail || data.pixelCopyResult || ('HTTP ' + response.status));
+        // Step-up and sign-in replies bring their own localized message.
+        var fromApi = !data.message;
+        error.sessionInvalid = response.status === 403;
+        error.sessionExpired = error.sessionInvalid && fromApi;
+        error.remoteLocked = data.pixelCopyResult === 'LOCKED' || data.reason === 'locked';
+        error.bridgeUnavailable = response.status === 503 && fromApi && !data.pixelCopyResult;
+        error.reason = data.reason || '';
+        return error;
+    }
+
+    // Server details stay English for logs; known cases get the page's own text.
+    function errorText(error) {
+        if (error.remoteLocked) return t('remote_dev.unlock_resume', 'Unlock the physical Overdrive UI to resume.');
+        if (error.reason === 'compat_display') {
+            return t('remote_dev.compat_display', "This Android build blocks Remote Dev View's private display. " +
+                'Open and unlock Overdrive on the head unit, then retry.');
+        }
+        if (error.reason === 'no_activity') return t('remote_dev.no_activity', 'No Overdrive activity is ready.');
+        if (error.bridgeUnavailable) return t('remote_dev.bridge_unavailable', 'App-process bridge is unavailable.');
+        if (error.sessionExpired) return t('remote_dev.session_expired', 'Developer-view session expired.');
+        return error.message;
+    }
+
     function jsonRequest(path, method, payload) {
         return BYDAuth.fetch(path, {
             method: method,
@@ -176,11 +201,7 @@
             body: JSON.stringify(payload || {})
         }).then(function (response) {
             return response.json().then(function (data) {
-                if (!response.ok || data.success === false) {
-                    var error = new Error(data.error || data.detail || ('HTTP ' + response.status));
-                    error.sessionInvalid = response.status === 403;
-                    throw error;
-                }
+                if (!response.ok || data.success === false) throw requestError(response, data);
                 return data;
             });
         });
@@ -207,7 +228,7 @@
             .catch(function (error) {
                 session = null;
                 setRunning(false);
-                setMessage(error.message, true);
+                setMessage(errorText(error), true);
             });
     }
 
@@ -235,7 +256,7 @@
     function openFrameStream() {
         if (stopped || !session || document.hidden) return;
         if (typeof WebSocket === 'undefined' || !BYDAuth.getToken()) {
-            startPollingFallback('Live stream is unavailable; using compatibility mode.');
+            startPollingFallback(t('remote_dev.compat_unavailable', 'Live stream is unavailable; using compatibility mode.'));
             return;
         }
 
@@ -250,7 +271,7 @@
             // developer capability travels as a subprotocol, never in the URL.
             socket = new WebSocket(streamUrl(), ['overdrive-dev-view', token]);
         } catch (error) {
-            startPollingFallback('Live stream could not start; using compatibility mode.');
+            startPollingFallback(t('remote_dev.compat_start_failed', 'Live stream could not start; using compatibility mode.'));
             return;
         }
         frameSocket = socket;
@@ -295,7 +316,7 @@
                 reconnectTimer = window.setTimeout(openFrameStream,
                     Math.min(1500, reconnectAttempts * 350));
             } else {
-                startPollingFallback('Live stream disconnected; using compatibility mode.');
+                startPollingFallback(t('remote_dev.compat_disconnected', 'Live stream disconnected; using compatibility mode.'));
             }
         };
     }
@@ -314,8 +335,7 @@
             if (data.pixelCopyResult === 'LOCKED') {
                 clearFrame(t('remote_dev.unlock_resume', 'Unlock the physical Overdrive UI to resume.'));
                 connectionState.textContent = t('remote_dev.locked', 'Locked');
-                setMessage(data.detail ||
-                    'Unlock the physical Overdrive UI to resume.', true);
+                setMessage(t('remote_dev.unlock_resume', 'Unlock the physical Overdrive UI to resume.'), true);
                 return;
             }
             if (!currentObjectUrl) {
@@ -422,10 +442,7 @@
         }).then(function (response) {
             if (!response.ok) {
                 return response.json().then(function (data) {
-                    var error = new Error(data.error || data.detail || data.pixelCopyResult || ('HTTP ' + response.status));
-                    error.sessionInvalid = response.status === 403;
-                    error.remoteLocked = data.pixelCopyResult === 'LOCKED';
-                    throw error;
+                    throw requestError(response, data);
                 });
             }
             dimensions.textContent = response.headers.get('X-Overdrive-Width') + ' × ' +
@@ -453,8 +470,8 @@
             if (error.remoteLocked) {
                 clearFrame(t('remote_dev.unlock_resume', 'Unlock the physical Overdrive UI to resume.'));
                 connectionState.textContent = t('remote_dev.locked', 'Locked');
-                setMessage(error.message, true);
-            } else if (error.sessionInvalid) setMessage(error.message + '.', true);
+                setMessage(errorText(error), true);
+            } else if (error.sessionInvalid) setMessage(errorText(error), true);
             else {
                 connectionState.textContent = currentObjectUrl
                     ? t('remote_dev.holding_last_frame', 'Connected - holding last frame')
@@ -492,7 +509,7 @@
                 session = null;
                 setRunning(false);
             }
-            setMessage(error.message, true);
+            setMessage(errorText(error), true);
         });
         return inputChain;
     }
@@ -588,10 +605,7 @@
         }).then(function (response) {
             if (!response.ok) {
                 return response.json().then(function (data) {
-                    var error = new Error(data.error || data.detail ||
-                        data.pixelCopyResult || ('HTTP ' + response.status));
-                    error.sessionInvalid = response.status === 403;
-                    throw error;
+                    throw requestError(response, data);
                 });
             }
             return response.blob();
@@ -613,7 +627,7 @@
                 session = null;
                 setRunning(false);
             }
-            setMessage(t('remote_dev.screenshot_failed', 'Screenshot failed: {error}', {error: error.message}), true);
+            setMessage(t('remote_dev.screenshot_failed', 'Screenshot failed: {error}', {error: errorText(error)}), true);
         }).then(function () {
             setScreenshotBusy(false);
         });
@@ -722,7 +736,7 @@
             .then(function () {
                 if (!silent) setMessage(t('remote_dev.session_ended', 'Developer-view session ended.'), false);
             }).catch(function (error) {
-                if (!silent) setMessage(error.message, true);
+                if (!silent) setMessage(errorText(error), true);
             });
     }
 

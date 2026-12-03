@@ -63,6 +63,26 @@ public final class WireGuardConfig {
         }
     }
 
+    /**
+     * A rejected config. getMessage() stays English for logs; the server shows
+     * errors.wireguard_cfg_&lt;code&gt; with the same arguments.
+     */
+    public static final class ParseError extends IllegalArgumentException {
+        public final String code;
+        /** Line at fault, or 0 when the error is about the whole config. */
+        public final int line;
+        private final Object[] args;
+
+        ParseError(String code, int line, String english, Object[] args) {
+            super(english);
+            this.code = code;
+            this.line = line;
+            this.args = args;
+        }
+
+        public Object[] args() { return args.clone(); }
+    }
+
     private static final class Peer {
         boolean hasPublicKey;
         String endpoint;
@@ -72,16 +92,16 @@ public final class WireGuardConfig {
     /**
      * Parse and validate a config.
      *
-     * @throws IllegalArgumentException with a short message for the user, which
+     * @throws ParseError with a short message for the user, which
      *         carries the line number when a single line is at fault
      */
     public static Summary parse(String text) {
-        if (text == null) throw new IllegalArgumentException("Config is empty");
+        if (text == null) throw err("empty", "Config is empty");
         if (text.startsWith("﻿")) text = text.substring(1);
         if (text.getBytes(StandardCharsets.UTF_8).length > MAX_INPUT_BYTES) {
-            throw new IllegalArgumentException("Config is too large (max 16 KB)");
+            throw err("too_large", "Config is too large (max 16 KB)");
         }
-        if (trimWs(text.replace("\r", "").replace("\n", "")).isEmpty()) throw new IllegalArgumentException("Config is empty");
+        if (trimWs(text.replace("\r", "").replace("\n", "")).isEmpty()) throw err("empty", "Config is empty");
 
         boolean hasPrivateKey = false;
         List<String> addresses = new ArrayList<>();
@@ -99,7 +119,7 @@ public final class WireGuardConfig {
             if (c >= 0) line = line.substring(0, c);
             line = trimWs(line);
             if (line.isEmpty()) continue;
-            if (!isPlainAscii(line)) throw fail(lineNo, "invalid character");
+            if (!isPlainAscii(line)) throw fail(lineNo, err("invalid_character", "invalid character"));
 
             if (line.startsWith("[") && line.endsWith("]")) {
                 section = trimWs(line.substring(1, line.length() - 1)).toLowerCase(Locale.ROOT);
@@ -107,13 +127,14 @@ public final class WireGuardConfig {
                     peer = new Peer();
                     peers.add(peer);
                 } else if (!section.equals("interface")) {
-                    throw fail(lineNo, "unknown section [" + shown(section) + "]");
+                    throw fail(lineNo, err("unknown_section",
+                            "unknown section [" + shown(section) + "]", shown(section)));
                 }
                 continue;
             }
 
             int eq = line.indexOf('=');
-            if (eq < 0) throw fail(lineNo, "expected key = value");
+            if (eq < 0) throw fail(lineNo, err("expected_key_value", "expected key = value"));
             String rawKey = trimWs(line.substring(0, eq));
             String key = rawKey.toLowerCase(Locale.ROOT);
             String val = trimWs(line.substring(eq + 1));
@@ -131,7 +152,7 @@ public final class WireGuardConfig {
                         case "dns":
                             for (String s : splitList(val)) {
                                 if (s.indexOf('%') >= 0) {
-                                    throw new IllegalArgumentException("DNS: zone identifiers are not supported");
+                                    throw err("dns_zone", "DNS: zone identifiers are not supported");
                                 }
                                 // Non-IP entries are search domains, irrelevant here.
                                 if (parseAddr(s) != null) dns.add(s);
@@ -144,7 +165,8 @@ public final class WireGuardConfig {
                         case "preup": case "postup": case "predown": case "postdown":
                             break; // kernel / wg-quick only
                         default:
-                            throw new IllegalArgumentException("unknown Interface key \"" + shownKey(rawKey) + "\"");
+                            throw err("unknown_interface_key",
+                                    "unknown Interface key \"" + shownKey(rawKey) + "\"", shownKey(rawKey));
                     }
                 } else if (section.equals("peer")) {
                     switch (key) {
@@ -166,27 +188,29 @@ public final class WireGuardConfig {
                             checkKeepalive(val);
                             break;
                         default:
-                            throw new IllegalArgumentException("unknown Peer key \"" + shownKey(rawKey) + "\"");
+                            throw err("unknown_peer_key",
+                                    "unknown Peer key \"" + shownKey(rawKey) + "\"", shownKey(rawKey));
                     }
                 } else {
-                    throw new IllegalArgumentException(shownKey(rawKey) + " is outside of a section");
+                    throw err("outside_section", shownKey(rawKey) + " is outside of a section", shownKey(rawKey));
                 }
             } catch (IllegalArgumentException e) {
-                throw fail(lineNo, e.getMessage());
+                throw fail(lineNo, e);
             }
         }
 
-        if (!hasPrivateKey) throw new IllegalArgumentException("[Interface] PrivateKey is missing");
-        if (addresses.isEmpty()) throw new IllegalArgumentException("[Interface] Address is missing");
-        if (peers.isEmpty()) throw new IllegalArgumentException("No [Peer] section");
+        if (!hasPrivateKey) throw err("private_key_missing", "[Interface] PrivateKey is missing");
+        if (addresses.isEmpty()) throw err("address_missing", "[Interface] Address is missing");
+        if (peers.isEmpty()) throw err("no_peer", "No [Peer] section");
 
         boolean hasEndpoint = false;
         Set<String> routes = new LinkedHashSet<>();
         Set<String> endpoints = new LinkedHashSet<>();
         for (int i = 0; i < peers.size(); i++) {
             Peer p = peers.get(i);
-            if (!p.hasPublicKey) throw new IllegalArgumentException("Peer " + (i + 1) + ": PublicKey is missing");
-            if (p.allowedIps.isEmpty()) throw new IllegalArgumentException("Peer " + (i + 1) + ": AllowedIPs is missing");
+            String n = String.valueOf(i + 1);
+            if (!p.hasPublicKey) throw err("peer_public_key_missing", "Peer " + n + ": PublicKey is missing", n);
+            if (p.allowedIps.isEmpty()) throw err("peer_allowed_ips_missing", "Peer " + n + ": AllowedIPs is missing", n);
             if (p.endpoint != null) {
                 hasEndpoint = true;
                 endpoints.add(p.endpoint);
@@ -194,14 +218,21 @@ public final class WireGuardConfig {
             routes.addAll(p.allowedIps);
         }
         if (!hasEndpoint) {
-            throw new IllegalArgumentException(
+            throw err("no_endpoint",
                     "No peer has an Endpoint. The car dials out, so the peer needs Endpoint = host:port");
         }
         return new Summary(addresses, new ArrayList<>(endpoints), new ArrayList<>(routes), dns, peers.size());
     }
 
-    private static IllegalArgumentException fail(int lineNo, String msg) {
-        return new IllegalArgumentException("line " + lineNo + ": " + msg);
+    private static ParseError err(String code, String english, Object... args) {
+        return new ParseError(code, 0, english, args);
+    }
+
+    private static IllegalArgumentException fail(int lineNo, IllegalArgumentException e) {
+        String msg = "line " + lineNo + ": " + e.getMessage();
+        if (!(e instanceof ParseError)) return new IllegalArgumentException(msg);
+        ParseError p = (ParseError) e;
+        return new ParseError(p.code, lineNo, msg, p.args);
     }
 
     private static int indexOfComment(String line) {
@@ -251,8 +282,7 @@ public final class WireGuardConfig {
 
     private static void checkKey(String val, String name) {
         if (!KEY.matcher(val).matches()) {
-            throw new IllegalArgumentException(
-                    name + " is not a WireGuard key (expected 44 characters of base64)");
+            throw err("bad_key", name + " is not a WireGuard key (expected 44 characters of base64)", name);
         }
     }
 
@@ -262,7 +292,7 @@ public final class WireGuardConfig {
             int n = Integer.parseInt(val);
             if (n >= 576 && n <= 9000) return;
         }
-        throw new IllegalArgumentException("MTU: invalid value \"" + shown(val) + "\"");
+        throw err("invalid_value", "MTU: invalid value \"" + shown(val) + "\"", "MTU", shown(val));
     }
 
     private static void checkKeepalive(String val) {
@@ -271,7 +301,8 @@ public final class WireGuardConfig {
             int n = Integer.parseInt(val);
             if (n <= 65535) return;
         }
-        throw new IllegalArgumentException("PersistentKeepalive: invalid value \"" + shown(val) + "\"");
+        throw err("invalid_value", "PersistentKeepalive: invalid value \"" + shown(val) + "\"",
+                "PersistentKeepalive", shown(val));
     }
 
     /** host:port or [v6]:port; the host is not resolved. */
@@ -292,8 +323,7 @@ public final class WireGuardConfig {
             host = val.substring(0, colon);
             port = val.substring(colon + 1);
             if (host.indexOf(':') >= 0 || host.indexOf('[') >= 0 || host.indexOf(']') >= 0) {
-                throw new IllegalArgumentException(
-                        "Endpoint: an IPv6 address needs brackets, like [2001:db8::1]:51820");
+                throw err("endpoint_brackets", "Endpoint: an IPv6 address needs brackets, like [2001:db8::1]:51820");
             }
         }
         if (host.isEmpty()) throw badEndpoint();
@@ -301,12 +331,12 @@ public final class WireGuardConfig {
             if (Character.isWhitespace(host.charAt(i))) throw badEndpoint();
         }
         if (!port.matches("[1-9][0-9]{0,4}") || Integer.parseInt(port) > 65535) {
-            throw new IllegalArgumentException("Endpoint: invalid port \"" + shown(port) + "\"");
+            throw err("endpoint_port", "Endpoint: invalid port \"" + shown(port) + "\"", shown(port));
         }
     }
 
     private static IllegalArgumentException badEndpoint() {
-        return new IllegalArgumentException("Endpoint: expected host:port, like vpn.example.org:51820");
+        return err("endpoint_format", "Endpoint: expected host:port, like vpn.example.org:51820");
     }
 
     /**
@@ -321,16 +351,16 @@ public final class WireGuardConfig {
             addrPart = s.substring(0, slash);
             String b = s.substring(slash + 1);
             if (!b.matches("[0-9]{1,3}") || (b.length() > 1 && b.charAt(0) == '0')) {
-                throw new IllegalArgumentException(name + ": invalid prefix \"" + shown(s) + "\"");
+                throw err("invalid_prefix", name + ": invalid prefix \"" + shown(s) + "\"", name, shown(s));
             }
             bits = Integer.parseInt(b);
         }
         int[] a = parseAddr(addrPart);
-        if (a == null) throw new IllegalArgumentException(name + ": invalid address \"" + shown(s) + "\"");
+        if (a == null) throw err("invalid_address", name + ": invalid address \"" + shown(s) + "\"", name, shown(s));
         boolean v4 = a.length == 4;
         int max = v4 ? 32 : 128;
         if (bits < 0) bits = max;
-        if (bits > max) throw new IllegalArgumentException(name + ": invalid prefix \"" + shown(s) + "\"");
+        if (bits > max) throw err("invalid_prefix", name + ": invalid prefix \"" + shown(s) + "\"", name, shown(s));
         if (mask) {
             int unit = v4 ? 8 : 16;
             for (int i = 0; i < a.length; i++) {

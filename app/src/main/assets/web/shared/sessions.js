@@ -24,9 +24,8 @@
     function when(sec) {
         if (!sec) return '—';
         try {
-            return new Date(sec * 1000).toLocaleString(undefined, {
-                day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
-            });
+            var opts = { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' };
+            return new Date(sec * 1000).toLocaleString(BYD.i18n.getLang(), BYD.clock ? BYD.clock.options(opts) : opts);
         } catch (e) {
             return new Date(sec * 1000).toLocaleString();
         }
