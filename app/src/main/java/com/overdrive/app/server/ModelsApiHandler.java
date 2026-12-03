@@ -87,7 +87,8 @@ public class ModelsApiHandler {
         volatile String state = "idle";        // idle | downloading | done | error
         volatile long bytesDownloaded = 0;
         volatile long totalBytes = 0;
-        volatile String error = null;
+        volatile String error = null;          // English, for logs
+        volatile String errorCode = null;      // storage | http | corrupt | network | failed (web maps it)
 
         JSONObject toJson() throws Exception {
             JSONObject j = new JSONObject();
@@ -97,6 +98,7 @@ public class ModelsApiHandler {
             int pct = totalBytes > 0 ? (int) ((bytesDownloaded * 100) / totalBytes) : 0;
             j.put("percent", pct);
             if (error != null) j.put("error", error);
+            if (errorCode != null) j.put("errorCode", errorCode);
             return j;
         }
     }
@@ -815,6 +817,7 @@ public class ModelsApiHandler {
                                    String expectedSha, DownloadState ds) {
         File modelsDir = new File(MODELS_DIR);
         if (!modelsDir.exists() && !modelsDir.mkdirs()) {
+            ds.errorCode = "storage";
             ds.state = "error";
             ds.error = "Cannot create " + MODELS_DIR;
             logger.warn(TAG + ": mkdir failed for " + MODELS_DIR);
@@ -829,6 +832,7 @@ public class ModelsApiHandler {
             // Follow GitHub's redirect (releases hand off to objects.githubusercontent.com).
             conn = openWithRedirects(url, 5);
             if (conn.getResponseCode() / 100 != 2) {
+                ds.errorCode = "http";
                 ds.state = "error";
                 ds.error = "HTTP " + conn.getResponseCode();
                 return;
@@ -853,6 +857,7 @@ public class ModelsApiHandler {
             // Verify size + hash before promoting the tmp file. Either failure is treated
             // as a corrupted download — the partial file is dropped and the user can retry.
             if (expectedSize > 0 && tmp.length() != expectedSize) {
+                ds.errorCode = "corrupt";
                 ds.state = "error";
                 ds.error = "Size mismatch (got " + tmp.length() + ", expected " + expectedSize + ")";
                 tmp.delete();
@@ -861,6 +866,7 @@ public class ModelsApiHandler {
             if (expectedSha != null && !expectedSha.isEmpty()) {
                 String actualSha = bytesToHex(md.digest());
                 if (!actualSha.equalsIgnoreCase(expectedSha)) {
+                    ds.errorCode = "corrupt";
                     ds.state = "error";
                     ds.error = "SHA-256 mismatch";
                     logger.warn(TAG + ": hash mismatch for " + id + ": got=" + actualSha + " want=" + expectedSha);
@@ -871,6 +877,7 @@ public class ModelsApiHandler {
 
             if (dest.exists()) dest.delete();
             if (!tmp.renameTo(dest)) {
+                ds.errorCode = "storage";
                 ds.state = "error";
                 ds.error = "Rename failed";
                 tmp.delete();
@@ -881,6 +888,7 @@ public class ModelsApiHandler {
             ds.state = "done";
             logger.info(TAG + ": downloaded " + id + " -> " + dest.getAbsolutePath() + " (" + dest.length() + " bytes)");
         } catch (Exception e) {
+            ds.errorCode = downloadErrorCode(e);
             ds.state = "error";
             ds.error = e.getClass().getSimpleName() + ": " + e.getMessage();
             logger.warn(TAG + ": download failed for " + id + ": " + e.getMessage());
@@ -888,6 +896,14 @@ public class ModelsApiHandler {
         } finally {
             if (conn != null) conn.disconnect();
         }
+    }
+
+    /** "network" when the connection itself failed, else "failed". */
+    static String downloadErrorCode(Exception e) {
+        return (e instanceof java.net.SocketException
+                || e instanceof java.net.SocketTimeoutException
+                || e instanceof java.net.UnknownHostException
+                || e instanceof javax.net.ssl.SSLException) ? "network" : "failed";
     }
 
     private static HttpURLConnection openWithRedirects(String urlStr, int maxRedirects) throws Exception {

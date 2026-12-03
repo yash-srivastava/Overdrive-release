@@ -1141,8 +1141,9 @@ var CHARGING = {
         var completedAt = Date.now() + mins * 60000;
         var clock = '';
         try {
+            var lang = (window.BYD && BYD.i18n && BYD.i18n.getLang) ? BYD.i18n.getLang() : undefined;
             clock = BYD.clock.time(
-                new Date(completedAt), [], { hour: 'numeric', minute: '2-digit' });
+                new Date(completedAt), lang, { hour: 'numeric', minute: '2-digit' });
         } catch (e) {
             var d = new Date(completedAt);
             clock = d.getHours() + ':'
@@ -4341,15 +4342,17 @@ var CHARGING = {
         if (!ts) return '';
         try {
             var d = new Date(ts);
-            return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' +
-                   BYD.clock.time(d);
+            var lang = (window.BYD && BYD.i18n && BYD.i18n.getLang) ? BYD.i18n.getLang() : undefined;
+            return d.toLocaleDateString(lang, { month: 'short', day: 'numeric' }) + ' ' +
+                   BYD.clock.time(d, lang);
         } catch (e) { return ''; }
     },
 
     _fmtClock: function (ts) {
         try {
             var d = new Date(ts);
-            return BYD.clock.time(d);
+            var lang = (window.BYD && BYD.i18n && BYD.i18n.getLang) ? BYD.i18n.getLang() : undefined;
+            return BYD.clock.time(d, lang);
         } catch (e) { return ''; }
     },
 
@@ -4371,7 +4374,8 @@ var CHARGING = {
     _fmtDay: function (ts) {
         if (!ts) return '';
         try {
-            return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+            var lang = (window.BYD && BYD.i18n && BYD.i18n.getLang) ? BYD.i18n.getLang() : undefined;
+            return new Date(ts).toLocaleDateString(lang, { month: 'short', day: 'numeric' });
         } catch (e) { return ''; }
     },
 

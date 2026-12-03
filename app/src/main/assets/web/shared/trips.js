@@ -1238,7 +1238,12 @@ const TRIPS = {
             await this.loadStorageSettings();
 
             if (rejected && BYD.utils && BYD.utils.toast) {
-                const fields = rejected.map(function (r) { return r.field; }).join(', ');
+                // Field ids are API names; show the setting labels instead.
+                const labels = { storageType: 'trip.settings.storage_location', storageLimitMb: 'trip.settings.storage_limit' };
+                const fields = rejected.map(function (r) {
+                    const v = labels[r.field] ? BYD.i18n.t(labels[r.field]) : null;
+                    return v && v !== labels[r.field] ? v : r.field;
+                }).join(', ');
                 BYD.utils.toast(
                     BYD.i18n.t('trip.values_rejected', {fields: fields})
                         || ('Some values rejected: ' + fields),
@@ -1421,8 +1426,14 @@ const TRIPS = {
         };
         const fromLabel = BYD.i18n.t('trip.daterange.from');
         const toLabel = BYD.i18n.t('trip.daterange.to');
-        if (fromTxt) fromTxt.textContent = this._calFromKey ? (fromLabel + ': ' + fmt(this._calFromKey)) : fromLabel;
-        if (toTxt) toTxt.textContent = this._calToKey ? (toLabel + ': ' + fmt(this._calToKey)) : toLabel;
+        if (fromTxt) fromTxt.textContent = this._calFromKey ? this._labelValue(fromLabel, fmt(this._calFromKey)) : fromLabel;
+        if (toTxt) toTxt.textContent = this._calToKey ? this._labelValue(toLabel, fmt(this._calToKey)) : toLabel;
+    },
+
+    // "Label: value" from the catalog, so each language sets its own spacing ("Vitesse : 50 km/h").
+    _labelValue(label, value) {
+        const v = BYD.i18n && BYD.i18n.t ? BYD.i18n.t('trip.label_value', { label: label, value: value }) : null;
+        return v && v !== 'trip.label_value' ? v : label + ': ' + value;
     },
 
     // Overlay "has-trips" dots on the currently rendered month (best-effort).
@@ -1839,10 +1850,24 @@ const TRIPS = {
         if (token !== this._parkingGapToken || sessions.length === 0) return;
         const fmtDur = ms => {
             const mins = Math.max(0, Math.floor(ms / 60000)), h = Math.floor(mins / 60), m = mins % 60;
-            if (h >= 48) return Math.floor(h / 24) + ' d ' + (h % 24) + ' h';
+            if (h >= 48) {
+                const dl = BYD.i18n.t('vehicle.day_compact');
+                return Math.floor(h / 24) + ' ' + (dl && dl !== 'vehicle.day_compact' ? dl : 'd') + ' ' + (h % 24) + BYD.units.hourSuffix(false);
+            }
             var s = BYD.units.minuteSuffix(true, false);
             var hs = BYD.units.hourSuffix(false);
             return h > 0 ? h + hs + ' ' + (m < 10 ? '0' : '') + m + s : m + s;
+        };
+        // Built from level / zone / bay like the "Parked" push; stored values stay English ("Level 2", "Roof", "B2").
+        const signageLabel = sig => {
+            const tr = (k, v) => { const r = BYD.i18n.t(k, v); return r && r !== k ? r : null; };
+            const parts = [], lv = sig.level || '', m = /^Level (\d+)$/.exec(lv);
+            if (m) parts.push(tr('parking.signage_level', { n: m[1] }) || lv);
+            else if (lv === 'Roof') parts.push(tr('parking.signage_roof') || lv);
+            else if (lv) parts.push(lv);
+            if (sig.zone) parts.push(tr('parking.signage_zone', { zone: sig.zone }) || 'Zone ' + sig.zone);
+            if (sig.bay) parts.push(tr('parking.signage_bay', { bay: sig.bay }) || 'Bay ' + sig.bay);
+            return parts.length ? parts.join(' · ') : (sig.label || '');
         };
         const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         container.querySelectorAll('.trip-card[data-trip-end]').forEach(card => {
@@ -1853,7 +1878,7 @@ const TRIPS = {
             const s = sessions.find(x => x.startedMs >= end - 5 * 60000 && x.startedMs <= end + 20 * 60000);
             if (!s) return;
             const place = s.safeZone || (s.place && (s.place.short || s.place.displayName)) || '';
-            const level = s.signage && s.signage.found ? s.signage.label : '';
+            const level = s.signage && s.signage.found ? signageLabel(s.signage) : '';
             const dur = s.open ? BYD.i18n.t('parking.now_parked') : fmtDur((s.endedMs || Date.now()) - s.startedMs);
             const a = document.createElement('a');
             a.className = 'trip-park-gap';
@@ -2077,7 +2102,7 @@ const TRIPS = {
         const noScoreTitle = this.esc(recovered
             ? tRC('trip.recovered.badge_title', 'Recovered from telemetry — no driving score available')
             : tRC('trip.no_score_badge_title', 'Driving score unavailable for this trip'));
-        const scoreTitle = this.esc(tRC('trip.card.driver_score', 'Driver Score') + ': ' + avgScore);
+        const scoreTitle = this.esc(this._labelValue(tRC('trip.card.driver_score', 'Driver Score'), avgScore));
         const scoreBadge = noScore
             ? '<div class="trip-score-badge recovered" role="img" title="' + noScoreTitle + '" aria-label="' + noScoreTitle + '">' +
                 '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:18px;height:18px;" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></div>'
@@ -4822,16 +4847,16 @@ const TRIPS = {
             // user's unit — printing the raw value under an "mph" label disagreed
             // with the HUD above by ~61% for the same sample.
             const tl = (k, fb) => { const v = BYD.i18n && BYD.i18n.t ? BYD.i18n.t(k) : null; return v && v !== k ? v : fb; };
-            ctx.fillText(tl('trip.timeline.speed', 'Speed') + ': '
-                    + Math.round(BYD.units.speedVal(s.s || 0))
-                    + ' ' + BYD.units.speedLabel(), tx + 8, ty + 15);
-            ctx.fillText(tl('trip.timeline.accel', 'Accel') + ': ' + (s.a || 0) + '%', tx + 8, ty + 30);
-            ctx.fillText(tl('trip.timeline.brake', 'Brake') + ': ' + (s.b || 0) + '%', tx + 8, ty + 45);
+            ctx.fillText(this._labelValue(tl('trip.timeline.speed', 'Speed'),
+                    Math.round(BYD.units.speedVal(s.s || 0))
+                    + ' ' + BYD.units.speedLabel()), tx + 8, ty + 15);
+            ctx.fillText(this._labelValue(tl('trip.timeline.accel', 'Accel'), (s.a || 0) + '%'), tx + 8, ty + 30);
+            ctx.fillText(this._labelValue(tl('trip.timeline.brake', 'Brake'), (s.b || 0) + '%'), tx + 8, ty + 45);
             // SoC the car reported at this row
             const socAtPoint = socTrack ? socTrack.at[highlightIdx] : NaN;
             if (isFinite(socAtPoint)) {
                 ctx.fillStyle = 'rgba(245,158,11,0.8)';
-                ctx.fillText(tl('trip.timeline.soc', 'SoC') + ': ' + socAtPoint.toFixed(1) + '%', tx + 8, ty + 60);
+                ctx.fillText(this._labelValue(tl('trip.timeline.soc', 'SoC'), socAtPoint.toFixed(1) + '%'), tx + 8, ty + 60);
             }
         }
         if (!reused || highlightIdx === undefined) {
@@ -5304,7 +5329,7 @@ const TRIPS = {
 
         // Create map and SET VIEW before adding any layers
         this.leafletMap = L.map(container, {
-            zoomControl: true,
+            zoomControl: false,
             attributionControl: false,
             scrollWheelZoom: false,
             dragging: true,
@@ -5312,6 +5337,10 @@ const TRIPS = {
             touchZoom: true,
             bounceAtZoomLimits: false
         });
+        // Own zoom control: Leaflet's default +/- titles and aria-labels are English.
+        const zt = (k, fb) => { const v = BYD.i18n && BYD.i18n.t ? BYD.i18n.t(k) : null; return v && v !== k ? v : fb; };
+        L.control.zoom({ zoomInTitle: zt('map.zoom_in', 'Zoom in'), zoomOutTitle: zt('map.zoom_out', 'Zoom out') })
+            .addTo(this.leafletMap);
 
         if (isFinite(minLat) && isFinite(maxLat) && isFinite(minLon) && isFinite(maxLon) &&
             maxLat > minLat && maxLon > minLon) {
