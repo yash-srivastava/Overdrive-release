@@ -23285,9 +23285,10 @@ public class BydDataCollector {
     private final Boolean[] seatHeatSupport = new Boolean[2];
     private volatile Boolean steeringHeatSupport;
 
-    /** Whether seat 1/2 has a heater, or null when unknown. Not used on DiLink 5. */
+    /** Whether seat 1/2 has a heater, or null when unknown. Only decided on BYD100F for now. */
     public Boolean getSeatHeatingSupport(int position) {
-        if (position < 1 || position > 2 || isDiLink5Vehicle() || settingDevice == null) return null;
+        if (position < 1 || position > 2 || settingDevice == null
+                || !com.overdrive.app.camera.DiLink100Platform.isByd100f()) return null;
         Boolean known = seatHeatSupport[position - 1];
         if (known != null) return known;
         Object raw = BydDeviceHelper.callGetter(settingDevice, "getSeatHeatingState", position);
@@ -23306,9 +23307,9 @@ public class BydDataCollector {
         return null;
     }
 
-    /** Whether the steering wheel has a heater, or null when the car did not say. */
+    /** Whether the steering wheel has a heater, or null when unknown. Only decided on BYD100F for now. */
     public Boolean getSteeringWheelHeatSupport() {
-        if (isDiLink5Vehicle()) return null;
+        if (!com.overdrive.app.camera.DiLink100Platform.isByd100f()) return null;
         Boolean known = steeringHeatSupport;
         if (known != null) return known;
         int probe = probeFeatureState(settingDevice, "SteeringWheelHeatingState");

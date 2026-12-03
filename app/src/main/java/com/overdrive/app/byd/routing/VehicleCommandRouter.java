@@ -2430,10 +2430,6 @@ public final class VehicleCommandRouter {
     }
 
     /**
-     * Safety net behind the HTTP gates: with the Face ID / fingerprint lock on, a remote request that
-     * reaches a gated command without an approval on its thread is refused.
-     */
-    /**
      * Refuses seat heat, wheel heat and seat memory on a car that has said it lacks them, for
      * every surface (voice, keys, automations, HA). Their writes can be accepted and do nothing.
      */
@@ -2461,6 +2457,10 @@ public final class VehicleCommandRouter {
         return CommandResult.notSupported(msg("not_equipped"));
     }
 
+    /**
+     * Safety net behind the HTTP gates: with the Face ID / fingerprint lock on, a remote request that
+     * reaches a gated command without an approval on its thread is refused.
+     */
     private static CommandResult stepUpRefusal(VehicleCommand cmd) {
         String action = null;
         if (cmd instanceof UnlockCommand) action = com.overdrive.app.server.StepUpGate.UNLOCK;
