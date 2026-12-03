@@ -647,7 +647,7 @@ window.SK = (function () {
                 + '<span class="safe-zone-indicator ' + (ok ? 'is-enabled' : 'is-disabled') + '" aria-hidden="true"></span>'
                 + '<div class="safe-zone-info"><div class="safe-zone-name">' + esc(d.name) + '</div>'
                 + '<div class="safe-zone-meta">' + esc(meta.join(' · ')) + '</div>'
-                + (st.lastError && !ok ? '<div class="sk-queue-err">' + esc(destErrorText(st.lastError)) + '</div>' : '') + '</div>'
+                + (st.lastError && !ok ? '<div class="sk-queue-err">' + esc(destErrorText(st, d)) + '</div>' : '') + '</div>'
                 + '<div class="safe-zone-actions">'
                 + (st.state === 'needs_auth' && (CONSUMER[d.type] || (d.params && d.params.mode === 'nextcloud'))
                     ? '<button class="btn btn-primary" data-sk="reconnect" data-a="' + esc(d.id) + '">' + esc(t('safekeep.reconnect', 'Reconnect')) + '</button>' : '')
@@ -659,10 +659,15 @@ window.SK = (function () {
         list.innerHTML = h;
     }
 
-    function destErrorText(e) {
+    function destErrorText(st, d) {
+        var e = st.lastError;
         if (e === 'google_testing_expired') {
             return t('safekeep.google_testing_expired', 'Google signed the car out because your Google Cloud project is still in Testing. In the console go to Audience → Publish app, then tap Reconnect.');
         }
+        // lastError is the provider's English detail: show the state in the page language.
+        // S3/SFTP sign-in errors are already in the app language and say what to check.
+        if (st.state === 'needs_auth' && !(d && (d.type === 's3' || d.type === 'sftp'))) return t('safekeep.r_needs_auth', 'Sign-in expired — reconnect the storage');
+        if (st.state === 'quota_full') return t('safekeep.r_quota_full', 'Storage is full');
         return e;
     }
 
@@ -929,7 +934,25 @@ window.SK = (function () {
             return '<div class="sk-wait"><span class="sk-ok">✓</span><span>' + esc(t('safekeep.test_ok', 'Works — test file written and removed.')) + '</span></div>'
                 + '<div class="sk-result">' + esc(parts.join(' · ')) + '</div>';
         }
-        return '<p class="sk-queue-err">' + esc((r && (r.message || r.error)) || t('safekeep.err_generic', 'Something went wrong')) + '</p>';
+        // Headline from the error code in the page language; the server's text follows as detail.
+        var code = String((r && r.error) || '');
+        var detail = r && r.message ? destErrorText({ lastError: r.message }) : '';
+        return '<p class="sk-queue-err">' + esc(testFailText(code)) + '</p>'
+            + (detail && detail !== code ? '<div class="sk-muted">' + esc(detail) + '</div>' : '');
+    }
+
+    function testFailText(code) {
+        var m = {
+            network: t('safekeep.test_failed_network', 'Could not reach the storage.'),
+            timeout: t('safekeep.test_failed_timeout', 'The storage did not answer in time.'),
+            auth_expired: t('safekeep.r_needs_auth', 'Sign-in expired — reconnect the storage'),
+            quota_full: t('safekeep.r_quota_full', 'Storage is full'),
+            rate_limited: t('safekeep.test_failed_rate_limited', 'The storage asked to slow down. Try again in a few minutes.'),
+            permanent: t('safekeep.test_failed_refused', 'The storage refused the test file.'),
+            clock_skew: t('safekeep.test_failed_clock', 'The car clock is wrong, so the storage refused the request.'),
+            destination_unavailable: t('safekeep.r_dest_unavailable', 'Storage settings need attention')
+        };
+        return m[code] || t('safekeep.test_failed', 'The test failed.');
     }
 
     function isTlsError(msg) {

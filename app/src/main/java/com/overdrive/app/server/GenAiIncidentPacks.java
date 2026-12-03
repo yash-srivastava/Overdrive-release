@@ -1903,6 +1903,7 @@ public final class GenAiIncidentPacks {
     private static String modeWords(String code) {
         switch (code) {
             case "evidence_only": return tr("incident_report_mode_evidence_only", "evidence only");
+            case "genai": return tr("incident_report_mode_genai", "genai");
             case "genai_unavailable":
                 return tr("incident_report_reason_genai_unavailable", "genai unavailable");
             case "invalid_structured_response":
@@ -1926,6 +1927,17 @@ public final class GenAiIncidentPacks {
             case "provider_response_too_large":
                 return tr("incident_report_reason_provider_response_too_large",
                         "provider response too large");
+            case "genai_disabled":
+                return tr("incident_report_reason_genai_disabled", "genai disabled");
+            case "invalid_request":
+                return tr("incident_report_reason_invalid_request", "invalid request");
+            case "request_cancelled":
+                return tr("incident_report_reason_request_cancelled", "request cancelled");
+            case "response_build_failed":
+                return tr("incident_report_reason_response_build_failed",
+                        "response build failed");
+            case "invalid_schema":
+                return tr("incident_report_reason_invalid_schema", "invalid schema");
             default: return code.replace('_', ' ');
         }
     }
@@ -1983,10 +1995,14 @@ public final class GenAiIncidentPacks {
         for (int i = 0; i < items.length(); i++) {
             JSONObject item = items.optJSONObject(i);
             if (item == null) continue;
+            String confidence = clean(item.optString(
+                    "confidence", "unknown"), 16);
+            String tag = confidence.toUpperCase(Locale.US);
+            if (bodyLocalized()) {
+                tag = tr("incident_report_confidence_" + confidence, tag);
+            }
             text.append("- [")
-                    .append(clean(item.optString(
-                            "confidence", "unknown"), 16)
-                            .toUpperCase(Locale.US))
+                    .append(tag)
                     .append("] ")
                     .append(clean(item.optString("text", ""), 500))
                     .append(refs(item.optJSONArray("evidenceRefs")))

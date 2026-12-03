@@ -53,12 +53,14 @@ public final class LogUploader {
     public static final class Result {
         public final boolean ok;
         public final String code;   // e.g. "7F3K-9QX2" on success
-        public final String error;  // non-null on failure
-        private Result(boolean ok, String code, String error) {
-            this.ok = ok; this.code = code; this.error = error;
+        public final String error;  // non-null on failure, English (logs, IPC)
+        /** Stable failure code: unavailable, read_failed, empty, rejected, no_code, network. */
+        public final String reason;
+        private Result(boolean ok, String code, String error, String reason) {
+            this.ok = ok; this.code = code; this.error = error; this.reason = reason;
         }
-        static Result success(String code) { return new Result(true, code, null); }
-        static Result failure(String error) { return new Result(false, null, error); }
+        static Result success(String code) { return new Result(true, code, null, null); }
+        static Result failure(String reason, String error) { return new Result(false, null, error, reason); }
     }
 
     /**
@@ -70,16 +72,16 @@ public final class LogUploader {
      */
     public static Result upload(String logFilePath, String daemonLabel, String appVersion) {
         if (!isUploadConfigured()) {
-            return Result.failure("Upload not configured in this build");
+            return Result.failure("unavailable", "Upload not configured in this build");
         }
         String content;
         try {
             content = readTail(logFilePath, MAX_TAIL_BYTES);
         } catch (Exception e) {
-            return Result.failure("Could not read log: " + e.getMessage());
+            return Result.failure("read_failed", "Could not read log: " + e.getMessage());
         }
         if (content == null || content.trim().isEmpty()) {
-            return Result.failure("Log is empty or missing");
+            return Result.failure("empty", "Log is empty or missing");
         }
         content = redact(content);
 
@@ -87,7 +89,7 @@ public final class LogUploader {
             return doUpload(content, daemonLabel, appVersion);
         } catch (Exception e) {
             Log.w(TAG, "Upload failed: " + e.getMessage());
-            return Result.failure(e.getMessage() != null ? e.getMessage() : "upload failed");
+            return Result.failure("network", e.getMessage() != null ? e.getMessage() : "upload failed");
         }
     }
 
@@ -243,10 +245,10 @@ public final class LogUploader {
                 } catch (Exception ignored) {}
                 // Non-2xx is a definitive server verdict, not a transport
                 // failure — don't trigger the direct-retry for it.
-                return Result.failure(err);
+                return Result.failure("rejected", err);
             }
             String code = new JSONObject(body).optString("code", "");
-            if (code.isEmpty()) return Result.failure("No code returned");
+            if (code.isEmpty()) return Result.failure("no_code", "No code returned");
             return Result.success(code);
         }
     }

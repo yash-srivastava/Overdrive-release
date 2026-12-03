@@ -3,7 +3,14 @@ package com.overdrive.app.genai;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.json.JSONObject;
 import org.junit.Test;
 
@@ -79,5 +86,45 @@ public class GenAiActionTest {
                                 .toString());
 
         assertTrue(proposal.needsInput);
+    }
+
+    @Test
+    public void shownTextHasCatalogKeysAndKeepsEnglishForTheModel()
+            throws Exception {
+        GenAiAction.Proposal proposal = GenAiAction.parseToolArguments(
+                new JSONObject()
+                        .put("actionType", "climate_temperature")
+                        .put("temperatureC", 21.5)
+                        .put("zone", 0));
+        assertEquals("Ready to set the cabin temperature to 21.5 °C. "
+                + "Confirm below to run it.", proposal.reply);
+        try {
+            GenAiAction.parseToolArguments(new JSONObject()
+                    .put("actionType", "sunshade")
+                    .put("operation", "tilt"));
+            fail("an unknown sunshade operation must be rejected");
+        } catch (GenAiAction.ValidationException e) {
+            assertEquals("Choose whether to open or close the sunshade.",
+                    e.getMessage());
+            assertEquals(e.getMessage(), e.userMessage());
+        }
+        String source = read("src/main/java/com/overdrive/app/genai/GenAiAction.java");
+        JSONObject genai = new JSONObject(read("src/main/assets/server-i18n/en.json"))
+                .getJSONObject("genai");
+        Matcher key = Pattern.compile(
+                "(?:ValidationException\\(\"|\"genai\\.)(action_[a-z_]+)\"")
+                .matcher(source);
+        int keys = 0;
+        for (; key.find(); keys++) {
+            assertTrue(key.group(1), genai.has(key.group(1)));
+        }
+        assertTrue("keys found: " + keys, keys >= 15);
+    }
+
+    private static String read(String relativePath) throws Exception {
+        Path direct = Paths.get("").toAbsolutePath().resolve(relativePath);
+        Path file = Files.exists(direct)
+                ? direct : Paths.get("app").toAbsolutePath().resolve(relativePath);
+        return new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
     }
 }

@@ -469,7 +469,7 @@ public final class GenAiApiHandler {
                 HttpResponse.sendJsonNoCors(out, response.toString());
             } catch (GenAiAction.ValidationException e) {
                 sendError(out, 422, "invalid_action_proposal",
-                        e.getMessage());
+                        e.userMessage());
             } catch (GenAiRuntime.GenAiException e) {
                 sendError(out, e.status, e.code, e.userMessage());
             }
@@ -523,7 +523,7 @@ public final class GenAiApiHandler {
             action = GenAiAction.validateClientAction(
                     input.optJSONObject("action"));
         } catch (GenAiAction.ValidationException e) {
-            sendError(out, 400, "invalid_action", e.getMessage());
+            sendError(out, 400, "invalid_action", e.userMessage());
             return;
         }
 
