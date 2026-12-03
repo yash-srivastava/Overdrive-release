@@ -57,6 +57,9 @@
             .events-container { padding: 12px 16px 24px; }
             .events-container > * + * { margin-top: 12px; }
         }
+        /* Same 1440px cap as the shared .page-header/.page-body, so on wide screens the sticky header
+           covers the whole list instead of stopping short of its right edge. */
+        html:not([data-android-embed="1"]) .main-content > .events-container { max-width: 1440px; }
 
         body.events-page {
             --events-sticky-top: calc(var(--page-header-h, 64px) + 8px);
