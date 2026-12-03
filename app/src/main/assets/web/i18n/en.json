@@ -2220,12 +2220,17 @@
     "groups_backup_export_failed": "Could not export action groups",
     "groups_backup_import_failed": "Could not import action groups",
     "groups_backup_import_invalid": "That file isn't a valid action groups backup",
-    "groups_backup_imported": "Imported {0} action groups",
+    "groups_backup_imported": {
+      "one": "Imported {0} action group",
+      "other": "Imported {0} action groups"
+    },
     "option_unavailable": "(unavailable on this device)",
     "option_invalid_here": "— not valid for this signal, please re-pick",
     "cloud_required_warning": "This automation uses lock, unlock, flash, or find-car — these need BYD Cloud, which isn't configured. Set it up in Settings or the rule won't take effect.",
     "stats_runs": "Run {n} times",
     "stats_last": "last {when}",
+    "insights_schedule_daily": "AI Insights · Daily {time}",
+    "insights_schedule_weekly": "AI Insights · Weekly {time}",
     "stats_never": "never",
     "stats_just_now": "just now",
     "stats_minutes_ago": "{n} min ago",
@@ -2245,7 +2250,10 @@
     "group_name": "Name",
     "group_name_placeholder": "e.g. Arrive home",
     "group_actions": "Actions in this group",
-    "group_action_count": "{n} actions",
+    "group_action_count": {
+      "one": "{n} action",
+      "other": "{n} actions"
+    },
     "group_needs_name": "Give the group a name.",
     "group_needs_action": "Add at least one action.",
     "confirm_delete_group_body": "Delete the action group \"{name}\"? Automations that run it will do nothing.",
@@ -2378,7 +2386,10 @@
     "backup_import": "Import",
     "backup_exported": "Automations exported",
     "backup_export_failed": "Could not export automations",
-    "backup_imported": "Imported {0} automations",
+    "backup_imported": {
+      "one": "Imported {0} automation",
+      "other": "Imported {0} automations"
+    },
     "backup_import_failed": "Could not import automations",
     "backup_import_invalid": "That file isn't a valid automations backup",
     "zone_none": "none — outside every zone",

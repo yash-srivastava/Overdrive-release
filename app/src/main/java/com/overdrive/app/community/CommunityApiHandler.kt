@@ -8,6 +8,7 @@ import com.overdrive.app.community.sync.CommunitySyncProvider
 import com.overdrive.app.logging.DaemonLogger
 import com.overdrive.app.mqtt.VehicleControlCatalog
 import com.overdrive.app.server.HttpResponse
+import com.overdrive.app.server.Messages
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.OutputStream
@@ -268,7 +269,7 @@ object CommunityApiHandler {
         if (parsed == null) { safeError(out, 400, "automation does not match the schema"); return null }
         val canonical = parsed.toJson()
         if (containsShellAction(canonical)) {
-            safeError(out, 403, "shell automations cannot be shared to the community catalog")
+            safeError(out, 403, Messages.get("errors.community_shell_share"))
             return null
         }
 
@@ -331,7 +332,7 @@ object CommunityApiHandler {
             // object with an "actions" array — wrap it).
             val wrapper = JSONObject().put("actions", canonActions)
             if (containsShellAction(wrapper)) {
-                safeError(out, 403, "an action group cannot contain a shell action")
+                safeError(out, 403, Messages.get("errors.community_group_shell"))
                 return null
             }
             result.put(id, JSONObject().put("name", gName).put("actions", canonActions))
@@ -399,11 +400,11 @@ object CommunityApiHandler {
         if (!res.ok || res.body == null) { forward(res, out); return true }
         val automation = res.body.optJSONObject("automation")
         val rules = automation?.optJSONObject("rules")
-        if (rules == null) { safeError(out, 502, "shared automation had no rules"); return true }
+        if (rules == null) { safeError(out, 502, Messages.get("errors.community_no_rules")); return true }
 
         // Never import a shell automation, regardless of the local shell gate.
         if (containsShellAction(rules)) {
-            safeError(out, 403, "this automation contains a shell action and cannot be imported")
+            safeError(out, 403, Messages.get("errors.community_shell_import"))
             return true
         }
 
@@ -461,7 +462,7 @@ object CommunityApiHandler {
         rules.remove("lastTriggered")
         // Reuse the exact create path the automations API uses (validates + saves + mints UUID).
         if (!Automations.updateAutomation(null, rules)) {
-            safeError(out, 400, "shared automation does not match this app's schema")
+            safeError(out, 400, Messages.get("errors.community_import_schema"))
             return true
         }
 
@@ -599,8 +600,18 @@ object CommunityApiHandler {
             return
         }
         // Map a transport failure (httpCode 0) to 502; otherwise pass the Worker's status.
+        // A transport failure's error is the raw exception text (logged by the provider), and a 5xx
+        // error is Worker/proxy text ("HTTP 503"), so both show a localized line.
         val code = if (res.httpCode in 400..599) res.httpCode else 502
-        val err = JSONObject().put("success", false).put("error", res.error ?: "community backend error")
+        val message = when (res.httpCode) {
+            in 400..499 -> res.error
+            in 500..599 -> {
+                logger.warn("community server error ${res.httpCode}: ${res.error}")
+                Messages.get("errors.community_widgets_server_error")
+            }
+            else -> null
+        }
+        val err = JSONObject().put("success", false).put("error", message ?: Messages.get("errors.community_unreachable"))
         HttpResponse.sendJson(out, code, err.toString())
     }
 

@@ -1,6 +1,7 @@
 package com.overdrive.app.community;
 
 import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.app.server.Messages;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.BeforeClass;
@@ -40,14 +41,14 @@ public class CommunitySubmissionValidationTest {
     public void shellActionsAreRejectedByBothRoutes() throws Exception {
         JSONObject request = submission();
         request.getJSONObject("rules").put("actions", new JSONArray().put(shellAction()));
-        assertRejectedByBoth(request, 403, "shell automations cannot be shared to the community catalog");
+        assertRejectedByBoth(request, 403, Messages.get("errors.community_shell_share"));
     }
 
     @Test
     public void bundledShellActionsAreRejectedByBothRoutes() throws Exception {
         JSONObject request = submission().put("actionGroups", new JSONObject().put("group",
                 new JSONObject().put("name", "Group").put("actions", new JSONArray().put(shellAction()))));
-        assertRejectedByBoth(request, 403, "an action group cannot contain a shell action");
+        assertRejectedByBoth(request, 403, Messages.get("errors.community_group_shell"));
     }
 
     private static JSONObject shellAction() throws Exception {
