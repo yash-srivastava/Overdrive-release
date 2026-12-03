@@ -131,6 +131,15 @@
       "note": "Fires when any door, hood, or trunk is closed while parked (ACC OFF)"
     },
     {
+      "id": "vehicle.security.window.left_open",
+      "label": "Window left open",
+      "group": "Security",
+      "defaultEnabled": true,
+      "severity": "warn",
+      "defaultClickUrl": "/vehicle-control.html",
+      "note": "A window lowered when its door opened did not close again"
+    },
+    {
       "id": "vehicle.charging.started",
       "label": "Charging started",
       "group": "Charging",

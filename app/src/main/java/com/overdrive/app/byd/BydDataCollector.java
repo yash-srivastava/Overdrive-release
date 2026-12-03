@@ -3183,6 +3183,7 @@ public class BydDataCollector {
             activateCallbackPublication();
             com.overdrive.app.notifications.DoorEventNotifier.start();
             com.overdrive.app.notifications.ChargingEventNotifier.start();
+            DoorWindowVent.start(this);
             reconcilePersistedDaemonEnergyState();
             logger.info("=== BYD Data Collector Ready (DI5 bridge consumer) ===");
             return;
@@ -3278,6 +3279,7 @@ public class BydDataCollector {
         if (!isDiLink5ProducerActive()) {
             com.overdrive.app.notifications.DoorEventNotifier.start();
             com.overdrive.app.notifications.ChargingEventNotifier.start();
+            DoorWindowVent.start(this);
         }
 
         // Callbacks are active before the final charging read. A FINISHED edge delivered while
@@ -18535,6 +18537,20 @@ public class BydDataCollector {
                     new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
         }
         return allSideWindowExecutor;
+    }
+
+    /**
+     * Window 1..4 (physical: front left, front right, rear left, rear right) position now, else
+     * the latest snapshot reading; -1 when neither has one.
+     */
+    public int readWindowPercentNow(int area) {
+        if (area < 1 || area > 4) return -1;
+        int live = bodyworkDevice != null ? readWindowPercent(area) : -1;
+        if (live >= 0) return live;
+        BydVehicleData data = getData();
+        int[] windows = data != null ? data.windowOpenPercent : null;
+        int reading = windows != null && windows.length >= area ? windows[area - 1] : -1;
+        return reading >= 0 && reading <= 100 ? reading : -1;
     }
 
     private int readWindowPercent(int area) {

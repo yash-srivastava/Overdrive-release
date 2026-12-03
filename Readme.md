@@ -79,6 +79,7 @@ Enable your preferred tunnel (Zrok, Cloudflared or Tailscale).
 - **Real-time Performance Monitor** — CPU, GPU, memory usage, and battery voltage dashboard
 - **Tyre telemetry** — Dashboard shows each wheel's pressure in the selected unit and temperature in °C when available.
 - **Climate preconditioning presets** — Create named dashboard Quick Controls for a target cabin temperature, airflow direction, fan speed and run time, with optional driver and passenger seat heating. Edit saved climate presets in Key Mapping without deleting the dashboard button.
+- **Door window vent**: optional and off by default. When a side door opens with its window fully up, the window drops a little, then closes again once the door is shut, so a door with a tight seal closes easily. Choose how far it drops, front or all doors, and the delay before it closes under **Vehicle Control → Windows**. Works only while the car is parked; if a window does not close again you get a "Window left open" notification.
 - **ISP Blocklist Bypass** — Browse via BYD's built-in SIM card without a dedicated hotspot
 - **ADB Shell Runner** — Built-in terminal for running commands, checking processes, and viewing logs
 - **Telegram Notifications** — Instant alerts for motion detection, recording events, and low battery

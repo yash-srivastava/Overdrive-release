@@ -179,6 +179,7 @@ var VC = {
         this.bindSafetyControls();
         this.bindStepUpControls();
         this.bindRemoteKeyDiagControls();
+        this.bindDoorVentControls();
         // Read once at boot so the Safety tab dot shows a switched-off guard before it is opened.
         this.fetchSafetySettings();
         this.startStateSync();
@@ -2238,6 +2239,9 @@ var VC = {
         }
         if (panelId === 'panelRemoteKeyDiag') {
             this.fetchRemoteKeyDiag();
+        }
+        if (panelId === 'panelWindows') {
+            this.fetchDoorVent();
         }
         if (panelId === 'panelCharging') {
             this.fetchChargingSchedule();
@@ -5301,6 +5305,97 @@ var VC = {
             self.toast(self.translatedText('common.settings_save_failed',
                 'Failed to save settings'), 'error');
             return self.fetchRemoteKeyDiag();
+        });
+    },
+
+    // Door vent (Windows panel). Backed by /api/settings/door-vent: one write at a time and a
+    // repaint from the saved response, like the diagnostics panel.
+    _doorVentSaving: false,
+    _doorVentIds: ['vcDoorVentEnabled', 'vcDoorVentPercent', 'vcDoorVentDoors', 'vcDoorVentDelay'],
+
+    bindDoorVentControls: function() {
+        var self = this;
+        this._doorVentIds.forEach(function(id) {
+            var el = document.getElementById(id);
+            if (el && !el._vcBound) {
+                el._vcBound = true;
+                el.addEventListener('change', function() { self.saveDoorVent(); });
+            }
+        });
+    },
+
+    setDoorVentDisabled: function(disabled) {
+        this._doorVentIds.forEach(function(id) {
+            var el = document.getElementById(id);
+            if (el) el.disabled = disabled;
+        });
+    },
+
+    /** Paints verified values; returns false (painting nothing) if the response is malformed. */
+    applyDoorVent: function(data) {
+        if (!data || typeof data.enabled !== 'boolean' || typeof data.percent !== 'number'
+                || typeof data.doors !== 'string' || typeof data.closeDelayMs !== 'number') {
+            return false;
+        }
+        var values = [data.enabled, String(data.percent), data.doors, String(data.closeDelayMs)];
+        this._doorVentIds.forEach(function(id, i) {
+            var el = document.getElementById(id);
+            if (!el) return;
+            if (el.type === 'checkbox') el.checked = values[i];
+            else el.value = values[i];
+        });
+        return true;
+    },
+
+    fetchDoorVent: function() {
+        var self = this;
+        if (this._doorVentSaving) return Promise.resolve();
+        this.setDoorVentDisabled(true);
+        var status = document.getElementById('vcDoorVentStatus');
+        return fetch('/api/settings/door-vent', { cache: 'no-store' }).then(function(resp) {
+            return resp.json().then(function(data) {
+                if (!resp.ok || !data || data.success !== true || !self.applyDoorVent(data)) {
+                    throw new Error('invalid door vent response');
+                }
+                if (status) status.style.display = 'none';
+                self.setDoorVentDisabled(false);
+            });
+        }).catch(function(e) {
+            if (status) status.style.display = '';
+            console.warn('[VC] Failed to load door vent settings:', e);
+        });
+    },
+
+    saveDoorVent: function() {
+        var self = this;
+        var get = function(id) { return document.getElementById(id); };
+        var payload = {
+            enabled: !!(get('vcDoorVentEnabled') && get('vcDoorVentEnabled').checked),
+            percent: parseInt(get('vcDoorVentPercent').value, 10),
+            doors: get('vcDoorVentDoors').value === 'all' ? 'all' : 'front',
+            closeDelayMs: parseInt(get('vcDoorVentDelay').value, 10)
+        };
+        this._doorVentSaving = true;
+        this.setDoorVentDisabled(true);
+        return fetch('/api/settings/door-vent', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        }).then(function(resp) {
+            return resp.json().then(function(data) {
+                if (!resp.ok || !data || data.success !== true || !self.applyDoorVent(data)) {
+                    throw new Error('door vent settings were not saved');
+                }
+            });
+        }).then(function() {
+            self._doorVentSaving = false;
+            self.setDoorVentDisabled(false);
+        }, function(e) {
+            console.warn('[VC] Failed to save door vent settings:', e);
+            self._doorVentSaving = false;
+            self.toast(self.translatedText('common.settings_save_failed',
+                'Failed to save settings'), 'error');
+            return self.fetchDoorVent();
         });
     },
 

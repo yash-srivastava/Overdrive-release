@@ -155,7 +155,8 @@ public final class DoorEventNotifier {
         }
     }
 
-    private static String areaLabel(int area) {
+    /** Localised name of a door area, front axis by the configured drive side. */
+    public static String areaLabel(int area) {
         switch (area) {
             case BodyworkConstants.AREA_FRONT_DRIVER: return Messages.get(isRhd()
                     ? "notifications.area_front_right"
@@ -179,7 +180,7 @@ public final class DoorEventNotifier {
      * cache so a flip on the web page takes effect on the very next door
      * edge without a daemon restart. Default "rhd" matches getVehicle().
      */
-    private static boolean isRhd() {
+    public static boolean isRhd() {
         try {
             com.overdrive.app.config.UnifiedConfigManager.forceReload();
         } catch (Throwable ignored) {}

@@ -505,6 +505,41 @@
                                     <button class="vc-preset" data-preset="100" title="Fully open" data-i18n-attr="title:vehicle.win_preset_full">100%</button>
                                 </div>
                             </div>
+                            <!-- Door vent: lower a window while its door is open (DoorWindowVent). -->
+                            <div class="vc-window-row vc-window-row-wide" id="vcDoorVent">
+                                <div class="vc-safety-status is-error" id="vcDoorVentStatus" role="alert" data-i18n="vehicle.door_vent_unavailable" style="display:none;">Door vent settings are unavailable. Reload this page to try again.</div>
+                                <div class="vc-safety-row">
+                                    <div class="vc-safety-info">
+                                        <span class="vc-safety-name" id="vcDoorVentName" data-i18n="vehicle.door_vent">Lower window when a door opens</span>
+                                        <span class="vc-safety-desc" id="vcDoorVentDesc" data-i18n="vehicle.door_vent_desc">When a side door opens with its window fully up, the window goes down a little, then closes again once the door is shut, so a door with a tight seal closes easily. Only while the car is parked.</span>
+                                    </div>
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" role="switch" id="vcDoorVentEnabled" disabled aria-labelledby="vcDoorVentName" aria-describedby="vcDoorVentDesc">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="vc-rkdiag-row">
+                                    <span class="vc-safety-name" id="vcDoorVentPercentLabel" data-i18n="vehicle.door_vent_amount">How far down</span>
+                                    <select class="vc-rkdiag-select" id="vcDoorVentPercent" disabled aria-labelledby="vcDoorVentPercentLabel">
+                                        <option value="8">8%</option><option value="10">10%</option><option value="15">15%</option>
+                                        <option value="20">20%</option><option value="25">25%</option><option value="30">30%</option>
+                                    </select>
+                                </div>
+                                <div class="vc-rkdiag-row">
+                                    <span class="vc-safety-name" id="vcDoorVentDoorsLabel" data-i18n="vehicle.door_vent_doors">Doors</span>
+                                    <select class="vc-rkdiag-select" id="vcDoorVentDoors" disabled aria-labelledby="vcDoorVentDoorsLabel">
+                                        <option value="front" data-i18n="vehicle.door_vent_doors_front">Front doors</option>
+                                        <option value="all" data-i18n="vehicle.door_vent_doors_all">All doors</option>
+                                    </select>
+                                </div>
+                                <div class="vc-rkdiag-row">
+                                    <span class="vc-safety-name" id="vcDoorVentDelayLabel" data-i18n="vehicle.door_vent_delay">Close after the door shuts</span>
+                                    <select class="vc-rkdiag-select" id="vcDoorVentDelay" disabled aria-labelledby="vcDoorVentDelayLabel">
+                                        <option value="500">0.5 s</option><option value="1000">1 s</option><option value="2000">2 s</option>
+                                        <option value="3000">3 s</option><option value="5000">5 s</option>
+                                    </select>
+                                </div>
+                            </div>
                         </div>
                         <!-- Lights controls -->
                         <div class="vc-panel-row vc-stack-grid" id="panelLights" style="display:none;">
@@ -958,7 +993,7 @@
                 '../shared/vendor/gsap.min.js?v=12'
             ];
             var chain = window.VC_LITE ? [] : window.VC_VENDOR_CHAIN.slice();
-            chain.push('../shared/vehicle-control.js?v=vclite52');
+            chain.push('../shared/vehicle-control.js?v=vclite53');
             for (var i = 0; i < chain.length; i++) {
                 var s = document.createElement('script');
                 s.src = chain[i];
