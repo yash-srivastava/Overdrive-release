@@ -4557,8 +4557,8 @@ object DiLink5ClusterCast {
         }
         if (!canDispatchDiLink5ContainerEnable(preEnableCandidate?.displayId ?: -1)) {
             diLink5UnresolvedTargetFailureKey(topology, Build.MODEL)?.let { throw ProjectionFailure(it) }
-            throw ProjectionFailure(
-                "internal_state_failed",
+            // Kept as plain English: Custom Layouts matches this text to retry the start.
+            throw IllegalStateException(
                 "DI5 projection target was not resolved before container enable"
             )
         }
