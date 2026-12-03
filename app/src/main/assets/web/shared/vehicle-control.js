@@ -3497,7 +3497,7 @@ var VC = {
             // second begin() before end() would orphan the first hold timer, which
             // then fires a spurious onHold (save) after release. Ignore any press
             // that arrives while one is already active.
-            if (active) return;
+            if (active || el.disabled) return;
             active = true; held = false;
             startX = x; startY = y;
             // reflow so the fill animation restarts each press
@@ -3561,6 +3561,8 @@ var VC = {
         // de-duplicate via a 500ms guard so only one fire per real interaction.
         var lastFire = 0;
         function fire(e) {
+            // Touch events still reach a disabled button on the head unit's WebView.
+            if (el.disabled) return;
             var now = Date.now();
             if (now - lastFire < 500) return;
             lastFire = now;
@@ -3896,28 +3898,31 @@ var VC = {
                 self.vehicleState.steeringHeat = data.seats.steeringHeat;
             }
             if (data.seats) {
-                var seatSupport = data.seats.ventilatedSupportedBySeat;
+                var seats = data.seats;
+                var coolSupport = seats.ventilatedSupportedBySeat;
+                var heatSupport = seats.heatSupportedBySeat;
                 for (var ci = 0; ci < 2; ci++) {
-                    var coolBtn = document.getElementById('btnSeatCool' + (ci + 1));
-                    if (!coolBtn) continue;
-                    var unsupported = Array.isArray(seatSupport)
-                        ? seatSupport[ci] === false
-                        : data.seats.ventilatedSupported === false;
-                    if (unsupported) {
-                        coolBtn.setAttribute('disabled', 'true');
-                        coolBtn.classList.add('disabled');
-                        // data-i18n-attr keeps the tooltip right across a live locale switch.
-                        coolBtn.setAttribute('data-i18n-attr', 'title:vehicle.seat_cool_unavailable');
-                        coolBtn.title = self.translatedText('vehicle.seat_cool_unavailable',
-                            'Ventilated seat not available on this trim');
-                    } else {
-                        coolBtn.removeAttribute('disabled');
-                        coolBtn.classList.remove('disabled');
-                        var coolKey = ci === 0 ? 'vehicle.driver_cool' : 'vehicle.passenger_cool';
-                        coolBtn.setAttribute('data-i18n-attr', 'title:' + coolKey);
-                        coolBtn.title = self.translatedText(coolKey,
-                            ci === 0 ? 'Driver Seat Cool' : 'Passenger Seat Cool');
-                    }
+                    var coolMissing = Array.isArray(coolSupport)
+                        ? coolSupport[ci] === false
+                        : seats.ventilatedSupported === false;
+                    self.setTileSupported('btnSeatCool' + (ci + 1), !coolMissing,
+                        'vehicle.seat_cool_unavailable', 'Ventilated seat not available on this trim',
+                        ci === 0 ? 'vehicle.driver_cool' : 'vehicle.passenger_cool',
+                        ci === 0 ? 'Driver Seat Cool' : 'Passenger Seat Cool');
+                    self.setTileSupported('btnSeatHeat' + (ci + 1),
+                        !(Array.isArray(heatSupport) && heatSupport[ci] === false),
+                        'vehicle.seat_heat_unavailable', 'Heated seat not available on this car',
+                        ci === 0 ? 'vehicle.driver_heat' : 'vehicle.passenger_heat',
+                        ci === 0 ? 'Left seat heat' : 'Right seat heat');
+                }
+                self.setTileSupported('btnSteeringHeat', seats.steeringHeatSupported !== false,
+                    'vehicle.steering_heat_unavailable', 'Heated steering wheel not available on this car',
+                    'vehicle.steering_heat', 'Steering wheel heater');
+                for (var mi = 1; mi <= 2; mi++) {
+                    self.setTileSupported('btnSeatMemory' + mi, seats.memorySupported !== false,
+                        'vehicle.seat_memory_unavailable', 'Seat memory not available on this car',
+                        'vehicle.seat_pos_' + mi + '_title',
+                        'Position ' + mi + ' — tap to recall, hold to save');
                 }
             }
 
@@ -5618,6 +5623,23 @@ var VC = {
             this.removeStateGlow('ac');
             this.stopAcSonar();
         }
+    },
+
+    /** Disable a tile the car does not have, with a tooltip that says so; re-enable otherwise. */
+    setTileSupported: function(id, supported, missingKey, missingText, titleKey, titleText) {
+        var btn = document.getElementById(id);
+        if (!btn) return;
+        var key = supported ? titleKey : missingKey;
+        if (supported) {
+            btn.removeAttribute('disabled');
+            btn.classList.remove('disabled');
+        } else {
+            btn.setAttribute('disabled', 'true');
+            btn.classList.add('disabled');
+        }
+        // data-i18n-attr keeps the tooltip right across a live locale switch.
+        btn.setAttribute('data-i18n-attr', 'title:' + key);
+        btn.title = this.translatedText(key, supported ? titleText : missingText);
     },
 
     updateSeatUI: function() {

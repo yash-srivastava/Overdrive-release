@@ -23313,6 +23313,43 @@ public class BydDataCollector {
         return configured;
     }
 
+    // Definite answers only (null = not known yet), so an asleep car never greys a control out.
+    private final Boolean[] seatHeatSupport = new Boolean[2];
+    private volatile Boolean steeringHeatSupport;
+
+    /** Whether seat 1/2 has a heater, or null when unknown. Only decided on BYD100F for now. */
+    public Boolean getSeatHeatingSupport(int position) {
+        if (position < 1 || position > 2 || settingDevice == null
+                || !com.overdrive.app.camera.DiLink100Platform.isByd100f()) return null;
+        Boolean known = seatHeatSupport[position - 1];
+        if (known != null) return known;
+        Object raw = BydDeviceHelper.callGetter(settingDevice, "getSeatHeatingState", position);
+        if (!(raw instanceof Number)) return null;
+        Boolean read = seatHeatSupportFromRead(((Number) raw).intValue(),
+                com.overdrive.app.monitor.AccMonitor.isAccStateAuthoritative()
+                        && com.overdrive.app.monitor.AccMonitor.isAccOn());
+        if (read != null) seatHeatSupport[position - 1] = read;
+        return read;
+    }
+
+    /** A real level proves the heater; the 65535 not-available rail only counts with the car on. */
+    static Boolean seatHeatSupportFromRead(int value, boolean accOn) {
+        if (value >= 1 && value <= 3) return Boolean.TRUE;
+        if (value == 65535 && accOn) return Boolean.FALSE;
+        return null;
+    }
+
+    /** Whether the steering wheel has a heater, or null when unknown. Only decided on BYD100F for now. */
+    public Boolean getSteeringWheelHeatSupport() {
+        if (!com.overdrive.app.camera.DiLink100Platform.isByd100f()) return null;
+        Boolean known = steeringHeatSupport;
+        if (known != null) return known;
+        int probe = probeFeatureState(settingDevice, "SteeringWheelHeatingState");
+        if (probe == FEATURE_INDETERMINATE) return null;
+        steeringHeatSupport = probe == FEATURE_SUPPORTED;
+        return steeringHeatSupport;
+    }
+
     private boolean isLegacySeatVentilationSupported() {
         if (!seatVentFeatureProbed) {
             int probe = probeFeatureState(settingDevice, "SEAT_VENTILATING");

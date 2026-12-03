@@ -870,6 +870,7 @@
     "both_legs_failed": "Both the direct connection and the cloud failed to send the command",
     "rate_limited": "A command is still in progress — wait a few seconds",
     "not_supported": "This control isn't available right now",
+    "not_equipped": "This car doesn't have this feature",
     "find_car_label": "Find car",
     "battery_heat_label": "Battery heat",
     "close_all_windows_label": "Close all windows",
