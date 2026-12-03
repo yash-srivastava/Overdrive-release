@@ -247,9 +247,13 @@ internal object DiLink5AdbRecoveryEscalator {
             }
             claimLease(ctx)
 
-            val stageB = DiLink5OemAdbEnableClient.requestAdbTcpPortViaTsSettings(ctx, OEM_BIND_TIMEOUT_MS)
+            // Volatile scope only: an operator who enabled this fallback agreed to a change that
+            // resets at reboot. Persistent properties are written only by an owner-confirmed action.
+            val stageB = DiLink5OemAdbEnableClient.requestClassicAdbViaTsSettings(
+                ctx, OEM_BIND_TIMEOUT_MS, DiLink5ClassicAdbProperties.Scope.VOLATILE
+            )
             record("tsport", "${stageB.outcome} ${stageB.detail}")
-            logger.warn(TAG, "ADB recovery Stage B (tcp port): ${stageB.outcome} ${stageB.detail}")
+            logger.warn(TAG, "ADB recovery Stage B (classic properties): ${stageB.outcome} ${stageB.detail}")
 
             when (settlePoll()) {
                 SettleOutcome.ABORTED -> record("tsport", "aborted-after-tcpport")
