@@ -11024,6 +11024,10 @@ public class BydDataCollector {
         return computeIsPhev();
     }
 
+    private static final int DRIVETRAIN_VERDICT_BEV = 0;
+    private static final int DRIVETRAIN_VERDICT_PHEV = 1;
+    private static final int DRIVETRAIN_VERDICT_PROBE = 2;
+
     private boolean computeIsPhev() {
         // The cache check and the establishment write are one transaction. Without this lock, two
         // startup callers can both pass the UNKNOWN check, perform the same sentinel-only probe,
@@ -11031,27 +11035,60 @@ public class BydDataCollector {
         // independent confirmation. Keep this off the collector monitor: engine callbacks can
         // probe while holding chargingEdgePublishLock, whereas collectAll takes the collector
         // monitor before that lock.
+        //
+        // drivetrainProbeLock is a leaf: never call outside this class while holding it.
+        // SohEstimator calls back into isPhev while it holds its own lock (auto-detect → capacity
+        // snapshot), so reading its nominal under this lock closed a lock-order cycle that hung
+        // daemon startup: main held SohEstimator's lock and waited here, while SocHistoryDB held
+        // this lock and waited for SohEstimator's. A fresh or throttled verdict needs no outside
+        // input; a due probe reads the nominal first and decides under the lock.
         synchronized (drivetrainProbeLock) {
-            return computeIsPhevLocked();
+            int quick = quickDrivetrainVerdictLocked(System.currentTimeMillis());
+            if (quick != DRIVETRAIN_VERDICT_PROBE) return quick == DRIVETRAIN_VERDICT_PHEV;
+        }
+        double knownNominal = readKnownNominalKwh();
+        synchronized (drivetrainProbeLock) {
+            long now = System.currentTimeMillis();
+            // Another caller may have probed while this one read the nominal.
+            int quick = quickDrivetrainVerdictLocked(now);
+            if (quick != DRIVETRAIN_VERDICT_PROBE) return quick == DRIVETRAIN_VERDICT_PHEV;
+            return probeDrivetrainLocked(now, knownNominal);
         }
     }
 
-    private boolean computeIsPhevLocked() {
-        long now = System.currentTimeMillis();
+    /**
+     * Under {@code drivetrainProbeLock}: the cached or throttled verdict, or
+     * {@link #DRIVETRAIN_VERDICT_PROBE} when a probe is due.
+     */
+    private int quickDrivetrainVerdictLocked(long now) {
         if (cachedDrivetrain != DRIVETRAIN_UNKNOWN
                 && (now - lastDrivetrainProbeMs) < DRIVETRAIN_REPROBE_MS) {
             if (cachedDrivetrain == DRIVETRAIN_PHEV) {
                 establishedDrivetrain = DRIVETRAIN_PHEV;
             }
-            return cachedDrivetrain == DRIVETRAIN_PHEV;
+            return cachedDrivetrain == DRIVETRAIN_PHEV
+                    ? DRIVETRAIN_VERDICT_PHEV : DRIVETRAIN_VERDICT_BEV;
         }
         if (shouldThrottleDiLink5AmbiguousDrivetrainProbe(
                 com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected(),
                 now,
                 lastDiLink5AmbiguousDrivetrainProbeMs)) {
-            return false;
+            return DRIVETRAIN_VERDICT_BEV;
         }
+        return DRIVETRAIN_VERDICT_PROBE;
+    }
 
+    /** SohEstimator's known nominal pack size in kWh, or 0. Never call it under drivetrainProbeLock. */
+    private static double readKnownNominalKwh() {
+        try {
+            com.overdrive.app.abrp.SohEstimator sohEst =
+                com.overdrive.app.monitor.SocHistoryDatabase.getInstance().getSohEstimator();
+            if (sohEst != null) return sohEst.getNominalCapacityKwh();
+        } catch (Exception ignored) {}
+        return 0;
+    }
+
+    private boolean probeDrivetrainLocked(long now, double knownNominal) {
         // ── Pre-probe: capacity-based PHEV gate ────────────────────────────
         // If the daemon has already locked in a known small (<30 kWh) nominal
         // pack — typically because the user picked a Sealion 6 / Song / Tang
@@ -11067,12 +11104,7 @@ public class BydDataCollector {
         // Inverse risk (BEV with <30 kWh nominal) is ~zero — the smallest BYD
         // BEV is the Atto 3 at 49.9 kWh. Capacity sub-30 kWh uniquely names a
         // PHEV pack across the catalog.
-        double knownNominal = 0;
-        try {
-            com.overdrive.app.abrp.SohEstimator sohEst =
-                com.overdrive.app.monitor.SocHistoryDatabase.getInstance().getSohEstimator();
-            if (sohEst != null) knownNominal = sohEst.getNominalCapacityKwh();
-        } catch (Exception ignored) {}
+        // knownNominal was read before this lock was taken (see computeIsPhev).
         if (knownNominal > 0 && knownNominal < 30.0) {
             cachedDrivetrain = DRIVETRAIN_PHEV;
             establishedDrivetrain = DRIVETRAIN_PHEV;
