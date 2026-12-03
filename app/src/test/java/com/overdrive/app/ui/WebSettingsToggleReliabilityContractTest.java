@@ -30,7 +30,7 @@ public class WebSettingsToggleReliabilityContractTest {
         for (String page : new String[]{"recording.html", "surveillance.html", "byd-cloud.html",
                 "live-view.html", "notifications.html"}) {
             String html = read("app/src/main/assets/web/local/" + page);
-            int shared = html.indexOf("oem-dashcam-settings.js?v=2");
+            int shared = html.indexOf("oem-dashcam-settings.js?v=3");
             int controller = html.indexOf(page.equals("recording.html") ? "recording.js?v=" : "surveillance.js?v=");
             assertTrue(page, shared >= 0 && controller > shared);
         }
