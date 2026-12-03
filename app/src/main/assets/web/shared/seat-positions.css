@@ -12,6 +12,17 @@
     color: var(--on-surface-variant);
 }
 
+/* Red alert under the Current position header, for a car that reports no seat position at all. */
+.sp-unsupported {
+    background: var(--error-container);
+    color: var(--on-error-container);
+    padding: 14px 18px;
+    border-radius: var(--radius-md);
+    margin-top: 8px;
+    font-size: 13px;
+}
+.sp-unsupported[hidden] { display: none; }
+
 /* ── One-line gate status ──────────────────────────────────────────────────────
  * The footer of the card whose buttons it governs, not a banner stacked above the
  * page: readiness only means anything next to Save and Apply.
@@ -563,6 +574,9 @@
         -webkit-flex-wrap: wrap;
         flex-wrap: wrap;
     }
+    /* A zero basis let the text share a line with the full-width button and collapse under it.
+       80px leaves room for the 64px seat glyph and its gap. */
+    .sp-now-main { -webkit-flex-basis: calc(100% - 80px); flex-basis: calc(100% - 80px); }
     .sp-now-actions {
         width: 100%;
         margin-top: 14px;

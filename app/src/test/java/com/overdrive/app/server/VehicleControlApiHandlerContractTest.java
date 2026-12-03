@@ -113,8 +113,8 @@ public class VehicleControlApiHandlerContractTest {
         String vehicleControl = readRepositoryFile(
                 "app/src/main/assets/web/shared/vehicle-control.js");
         assertTrue(vehicleControl.contains(
-                "var seatSupport = data.seats.ventilatedSupportedBySeat"));
-        assertTrue(vehicleControl.contains("seatSupport[ci] === false"));
+                "var coolSupport = seats.ventilatedSupportedBySeat"));
+        assertTrue(vehicleControl.contains("coolSupport[ci] === false"));
 
         String vehicleData = readRepositoryFile(
                 "app/src/main/java/com/overdrive/app/byd/BydVehicleData.java");

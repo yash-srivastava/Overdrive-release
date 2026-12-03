@@ -2433,6 +2433,34 @@ public final class VehicleCommandRouter {
      * Safety net behind the HTTP gates: with the Face ID / fingerprint lock on, a remote request that
      * reaches a gated command without an approval on its thread is refused.
      */
+    /**
+     * Refuses seat heat, wheel heat and seat memory on a car that has said it lacks them, for
+     * every surface (voice, keys, automations, HA). Their writes can be accepted and do nothing.
+     */
+    private static CommandResult missingEquipmentRefusal(VehicleCommand cmd) {
+        boolean missing;
+        try {
+            BydDataCollector collector = BydDataCollector.getInstance();
+            if (cmd instanceof SeatHeatCommand) {
+                missing = Boolean.FALSE.equals(
+                        collector.getSeatHeatingSupport(((SeatHeatCommand) cmd).position));
+            } else if (cmd instanceof SteeringWheelHeatCommand) {
+                missing = Boolean.FALSE.equals(collector.getSteeringWheelHeatSupport());
+            } else if (cmd instanceof SeatMemoryCommand) {
+                android.content.Context ctx = collector.getRuntimeContext();
+                missing = ctx != null
+                        && com.overdrive.app.byd.BodyworkSeatProbe.seatPositionUnsupported(ctx);
+            } else {
+                return null;
+            }
+        } catch (Throwable t) {
+            return null;
+        }
+        if (!missing) return null;
+        logger.info("Refused " + cmd.name() + ": this car does not have it");
+        return CommandResult.notSupported(msg("not_equipped"));
+    }
+
     private static CommandResult stepUpRefusal(VehicleCommand cmd) {
         String action = null;
         if (cmd instanceof UnlockCommand) action = com.overdrive.app.server.StepUpGate.UNLOCK;
@@ -2462,6 +2490,8 @@ public final class VehicleCommandRouter {
         // a still-earlier message-ingress snapshot, so an already-queued open cannot overtake
         // a STOP while its per-connection worker is busy.
         long tailgateOpenStopGeneration = tailgateOpenStopGeneration(cmd);
+        CommandResult missing = missingEquipmentRefusal(cmd);
+        if (missing != null) return missing;
         CommandResult stepUp = stepUpRefusal(cmd);
         if (stepUp != null) return stepUp;
         cmd.beginLocalAttempt();
@@ -2905,6 +2935,8 @@ public final class VehicleCommandRouter {
         // See execute(): this must happen before checkDrivingSafety() in the
         // unserialized helper so STOP invalidates an already-entered request.
         long tailgateOpenStopGeneration = tailgateOpenStopGeneration(cmd);
+        CommandResult missing = missingEquipmentRefusal(cmd);
+        if (missing != null) return missing;
         CommandResult stepUp = stepUpRefusal(cmd);
         if (stepUp != null) return stepUp;
         cmd.beginLocalAttempt();
@@ -3043,6 +3075,8 @@ public final class VehicleCommandRouter {
         if (cmd instanceof NativeVehicleCommand) {
             return CommandResult.notSupported("Manual native vehicle commands require owner action");
         }
+        CommandResult missing = missingEquipmentRefusal(cmd);
+        if (missing != null) return missing;
         CommandResult stepUp = stepUpRefusal(cmd);
         if (stepUp != null) return stepUp;
         CommandResult blocked = checkDrivingSafety(cmd);

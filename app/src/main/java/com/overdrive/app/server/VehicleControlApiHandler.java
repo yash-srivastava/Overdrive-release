@@ -1568,6 +1568,20 @@ public class VehicleControlApiHandler {
             }
             seats.put("ventilatedSupportedBySeat", support);
         }
+        // Equipment the car says it lacks, so the page can disable those tiles. Unknown is
+        // left out (seat heat as null), which keeps the control usable.
+        JSONArray heatSupport = new JSONArray();
+        for (int position = 1; position <= 2; position++) {
+            Boolean supported = collector.getSeatHeatingSupport(position);
+            heatSupport.put(supported != null ? supported : JSONObject.NULL);
+        }
+        seats.put("heatSupportedBySeat", heatSupport);
+        Boolean wheelSupported = collector.getSteeringWheelHeatSupport();
+        if (wheelSupported != null) seats.put("steeringHeatSupported", wheelSupported.booleanValue());
+        android.content.Context runtime = collector.getRuntimeContext();
+        if (runtime != null && com.overdrive.app.byd.BodyworkSeatProbe.seatPositionUnsupported(runtime)) {
+            seats.put("memorySupported", false);
+        }
         // Steering-wheel heater. Local read first (2=on/1=off), then the cloud snapshot's
         // own wire domain. The key is omitted entirely when neither source answered, so the
         // UI shows an unknown toggle rather than asserting "off".

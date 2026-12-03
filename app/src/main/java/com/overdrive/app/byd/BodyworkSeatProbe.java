@@ -472,6 +472,48 @@ public final class BodyworkSeatProbe {
         return axes;
     }
 
+    /** HAL answer for a feature id the car does not have at all (-10011 only means no value yet). */
+    static final int NOT_SUPPORTED = -10013;
+
+    private static volatile Boolean seatPositionUnsupported;
+
+    /**
+     * True when the car answers "not supported" for all 7 seat axes, as a car without seat
+     * memory does: there is no seat position to read or replay. False on DiLink 5.
+     */
+    public static boolean seatPositionUnsupported(Context ctx) {
+        if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) return false;
+        Boolean known = seatPositionUnsupported;
+        if (known != null) return known;
+        try {
+            Context permissive = new PermissiveContext(ctx.getApplicationContext() != null
+                    ? ctx.getApplicationContext() : ctx);
+            Object device = BydDeviceHelper.getDevice(BODYWORK_DEVICE, permissive);
+            if (device == null) return false;
+            swapContext(device, permissive);
+            Id[] seat = seatIds();
+            int[] codes = new int[seat.length];
+            for (int i = 0; i < seat.length; i++) {
+                codes[i] = BydDeviceHelper.getIntValue(
+                        BydDeviceHelper.callGet(device, seat[i].featureId, Integer.TYPE));
+            }
+            boolean unsupported = allNotSupported(codes);
+            // The answer is the car's equipment, so keep it once the device has answered.
+            boolean answered = false;
+            for (int c : codes) answered |= c != Integer.MIN_VALUE;
+            if (answered) seatPositionUnsupported = unsupported;
+            return unsupported;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    static boolean allNotSupported(int[] codes) {
+        if (codes == null || codes.length == 0) return false;
+        for (int c : codes) if (c != NOT_SUPPORTED) return false;
+        return true;
+    }
+
     /** One read-only DiLink 5 adapter getter probed for driver seat/mirror/steering geometry. */
     public static final class DiLink5Getter {
         public final String label;
