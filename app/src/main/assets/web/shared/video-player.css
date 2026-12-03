@@ -661,6 +661,32 @@ html.video-modal-open #bydThemePicker {
     height: auto;
     padding-bottom: 0 !important;
 }
+/* Fullscreen: the largest box at the clip's aspect above the transport row
+   (--fs-transport-h, kept by events.js). Growing the wrapper to the full height
+   broke its aspect-ratio on screens narrower than the clip, and the
+   object-fit: fill video stretched with it (#1799). */
+@supports (aspect-ratio: 1 / 1) {
+    .video-container:fullscreen,
+    .video-container.is-fullscreen {
+        padding-bottom: var(--fs-transport-h, 0px);
+    }
+    .video-container:-webkit-full-screen {
+        padding-bottom: var(--fs-transport-h, 0px);
+    }
+    .video-container:fullscreen .video-player,
+    .video-container.is-fullscreen .video-player {
+        flex: 0 0 auto;
+        width: 100%;
+        max-width: calc(100vh * 1.7778);
+        max-width: calc((var(--vh, 1vh) * 100 - var(--fs-transport-h, 0px)) * var(--video-ar, 1.7778));
+    }
+    .video-container:-webkit-full-screen .video-player {
+        flex: 0 0 auto;
+        width: 100%;
+        max-width: calc(100vh * 1.7778);
+        max-width: calc((var(--vh, 1vh) * 100 - var(--fs-transport-h, 0px)) * var(--video-ar, 1.7778));
+    }
+}
 
 /* Video-only fullscreen: just the picture, no title, transport or camera bar. Esc exits. */
 .video-container.is-video-only .video-header,

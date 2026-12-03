@@ -3802,6 +3802,18 @@ BYD.events = {
             window.addEventListener('touchend', onScrubUp);
         }
 
+        // Fullscreen fits the video above the transport row: publish its height
+        // to the CSS (--fs-transport-h) and keep it current (#1799).
+        const fsBox = document.querySelector('.video-container');
+        const transportEl = fsBox && fsBox.querySelector('.video-transport');
+        let transportObserver = null;
+        if (transportEl && typeof ResizeObserver === 'function') {
+            transportObserver = new ResizeObserver(() => {
+                fsBox.style.setProperty('--fs-transport-h', transportEl.getBoundingClientRect().height + 'px');
+            });
+            transportObserver.observe(transportEl);
+        }
+
         // Initial paint.
         refreshPlayPauseIcon();
         refreshMuteIcon();
@@ -3824,6 +3836,7 @@ BYD.events = {
             speedSlider: speedSlider,
             speedPanel: speedPanel,
             bufferedEl: bufferedEl,
+            transportObserver: transportObserver,
             handlers: {
                 onPlayPause, onMute, onFullscreen, onFullscreenChange, onVideoOnlyFullscreen,
                 onTimeUpdate, onDurationChange, onLoadedMetadata,
@@ -3904,7 +3917,9 @@ BYD.events = {
             // className path (no API). Otherwise the next playVideo would
             // inherit a translated container or the fullscreen layout.
             const fsContainer = document.querySelector('.video-container');
+            if (t.transportObserver) t.transportObserver.disconnect();
             if (fsContainer) {
+                fsContainer.style.removeProperty('--fs-transport-h');
                 fsContainer.classList.remove('is-fullscreen');
                 fsContainer.classList.remove('is-video-only');
                 fsContainer.classList.remove('show-handle');
