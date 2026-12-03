@@ -690,9 +690,17 @@ public class SurveillanceIpcServer implements Runnable {
                         body = Messages.get("notifications.power_notice_low_12v_body");
                     } else if (com.overdrive.app.power.PowerNotice.KIND_SOC_CUTOFF.equals(kind)) {
                         title = Messages.get("notifications.power_notice_soc_title");
-                        body = detail.isEmpty()
+                        // The English detail stays in data; the body words the numbers when they came.
+                        String shown = detail;
+                        if (request.has("soc") && request.has("cutoff")) {
+                            String key = "notifications.power_notice_soc_detail";
+                            String worded = Messages.get(key, String.valueOf(request.optLong("soc")),
+                                    String.valueOf(request.optLong("cutoff")));
+                            if (!key.equals(worded)) shown = worded;
+                        }
+                        body = shown.isEmpty()
                                 ? Messages.get("notifications.power_notice_soc_body")
-                                : Messages.get("notifications.power_notice_soc_body_with_detail", detail);
+                                : Messages.get("notifications.power_notice_soc_body_with_detail", shown);
                     } else {
                         response.put("success", false);
                         response.put("error", "unknown notice kind");

@@ -112,6 +112,8 @@ public final class RemoteAccessNotifications {
         String detail = data.optString("reason", "");
         if (!name.isEmpty()) {
             boolean fob = isKeyFobSource(source);
+            // The fob has no user-given name: show it in the owner's language (data keeps the English).
+            if (fob) name = text("notifications.remote_access_key_fob_name", name);
             body += " " + text(fob ? "notifications.remote_access_device_key_suffix"
                     : "notifications.remote_access_device_phone_suffix",
                     (fob ? "Key: " : "Phone: ") + name + ".", name);

@@ -207,6 +207,7 @@ public final class RemoteAccessMessageCodes {
         // Nested phrases: cloud leg results, cloud skip reasons and collector outcomes.
         PHRASES.put("cloud not configured", "phrase_cloud_not_configured");
         PHRASES.put("cloud leg not available for this command", "phrase_cloud_not_available");
+        PHRASES.put("no network", "phrase_no_network");
         PHRASES.put("blocked: vehicle not confirmed parked", "phrase_not_parked");
         PHRASES.put("vehicle not confirmed parked", "phrase_not_parked");
         PHRASES.put("no GPS fix recorded since OverDrive started", "phrase_parked_no_fix");
