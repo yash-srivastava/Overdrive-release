@@ -919,8 +919,8 @@ public class PerformanceApiHandler {
                     JSONObject err = new JSONObject();
                     err.put("success", false);
                     err.put("error", kwh < 15.0
-                        ? "nominalKwh below 15 requires a confirmed PHEV"
-                        : "nominalKwh rejected — outside drivetrain-specific plausible range");
+                        ? Messages.get("errors.performance_nominal_kwh_requires_phev")
+                        : Messages.get("errors.performance_nominal_kwh_implausible"));
                     HttpResponse.sendJson(out, err.toString());
                     return;
                 }

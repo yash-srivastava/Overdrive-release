@@ -12,10 +12,10 @@ function deferred() {
     return { promise, resolve, reject };
 }
 
-function fixture() {
+function fixture(i18n) {
     const requests = [], paints = [], errors = [];
     const readouts = { socCurrent: { textContent: '50%' }, evSocValue: { textContent: '50%' } };
-    const BYD = {};
+    const BYD = i18n ? { i18n } : {};
     vm.runInNewContext(source, {
         BYD, window: { BYD },
         document: { getElementById: id => readouts[id] || null },
@@ -122,6 +122,17 @@ async function obsoleteSuccessDoesNotClearCurrentFailure() {
     assert.deepStrictEqual(paints, []);
 }
 
+async function staleMarkerUsesCatalog() {
+    const { perf, requests, readouts } = fixture({
+        t: key => (key === 'performance.soc_stale_suffix' ? 'obsolète' : key)
+    });
+    perf.socFetchFailures = 2;
+    const pending = perf.fetchSocHistory();
+    requests[0].response.resolve({ ok: false, status: 503 });
+    await pending;
+    Object.values(readouts).forEach(el => assert.strictEqual(el.textContent, '50% \u2022 obsolète'));
+}
+
 (async () => {
     await latestRangeWins();
     await delayedBodyCannotOverwriteRefresh();
@@ -130,5 +141,6 @@ async function obsoleteSuccessDoesNotClearCurrentFailure() {
         await failureHandling(kind, true);
     }
     await obsoleteSuccessDoesNotClearCurrentFailure();
-    console.log('performance_soc_request_harness: 9 scenarios passed');
+    await staleMarkerUsesCatalog();
+    console.log('performance_soc_request_harness: 10 scenarios passed');
 })().catch(e => { console.error(e); process.exitCode = 1; });
