@@ -19,17 +19,21 @@ import java.net.Socket;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BooleanSupplier;
 
 /**
  * Binds the OEM enablement services and asks them to re-open ADB, for the
  * DiLink 5 recovery fallback.
  *
- * <p><b>Call only from the dedicated escalation thread, never on the main
- * thread.</b> Stage A's descriptor and transaction code are UNVERIFIED on our
- * firmware — they come from field reports about a reference implementation on a
- * different DiLink 5 build. Both stages are reachable only behind
- * {@link DiLink5AdbFallbackGate}. Each call binds a service, raw-transacts its
- * methods, and unbinds; no connection is cached and no exception propagates.
+ * <p><b>Call only from a worker thread (the escalation thread or the manual
+ * ADB operation thread), never on the main thread.</b> Stage A's descriptor and
+ * transaction code are UNVERIFIED on our firmware — they come from field reports
+ * about a reference implementation on a different DiLink 5 build. Automatically,
+ * both stages run only behind {@link DiLink5AdbFallbackGate}; Stage B can also be
+ * started by the owner from Settings → ADB. Each call binds a service,
+ * raw-transacts its methods, and unbinds; no connection is cached and no
+ * exception propagates.
  *
  * <p>Two stages: Stage A asks an OTA test-command Binder to set the
  * Settings-level ADB flag (no adbd restart). Stage B asks the vendor settings
@@ -74,6 +78,12 @@ public final class DiLink5OemAdbEnableClient {
     // Camera daemon status IPC (read-only; no ADB involved).
     private static final int CAMERA_DAEMON_TCP_PORT = 19876;
 
+    // One property sequence at a time: the escalation thread and the owner-triggered restart can
+    // both reach Stage B, and interleaved or back-to-back trigger pulses would undo each other.
+    // Bounded wait, so a vendor call that never returns cannot wedge later callers.
+    private static final ReentrantLock CLASSIC_SEQUENCE_LOCK = new ReentrantLock();
+    private static final long CLASSIC_LOCK_WAIT_MS = 20_000L;
+
     private DiLink5OemAdbEnableClient() {}
 
     /** Outcome of one stage. */
@@ -85,6 +95,8 @@ public final class DiLink5OemAdbEnableClient {
         NOT_VERIFIED,
         /** Stage B: the service did not take the trigger's off write, so ADB was not restarted. */
         TRIGGER_STUCK,
+        /** Stage B: nothing written, because the caller's check said it was no longer needed. */
+        SKIPPED,
         UNAVAILABLE,
         DENIED,
         TIMEOUT,
@@ -96,7 +108,7 @@ public final class DiLink5OemAdbEnableClient {
         public final Outcome outcome;
         public final String detail;
 
-        StageResult(Outcome outcome, String detail) {
+        public StageResult(Outcome outcome, String detail) {
             this.outcome = outcome;
             if (detail == null) {
                 this.detail = "";
@@ -139,20 +151,52 @@ public final class DiLink5OemAdbEnableClient {
      * BYD's classic wireless ADB through it in {@code scope}, and read the
      * properties back ({@link DiLink5ClassicAdbProperties}). adbd restarts if the
      * head unit acts on the trigger. {@link Outcome#VERIFIED} only on an exact
-     * read-back. Blocks for about 4 s. Only reached when the stage selector allows
-     * it and no recording is active.
+     * read-back. Blocks for about 4 s. Callers: the gated escalation (stage
+     * selector allows it, no recording) and the owner-triggered classic ADB
+     * restart. {@code stillNeeded} is checked once the sequence lock is held, just
+     * before the first write, so a caller that waited behind another run does not
+     * restart adbd a second time; false gives {@link Outcome#SKIPPED}.
      */
     public static StageResult requestClassicAdbViaTsSettings(
-            Context ctx, long timeoutMs, DiLink5ClassicAdbProperties.Scope scope) {
+            Context ctx, long timeoutMs, DiLink5ClassicAdbProperties.Scope scope,
+            BooleanSupplier stillNeeded) {
         return withService(ctx, TS_SETTINGS_PACKAGE, TS_SETTINGS_SERVICE, TS_ADAPTER_DESCRIPTOR,
                 timeoutMs, binder -> {
                     IBinder property = propertyAdapter(binder);
                     if (property == null) {
                         return new StageResult(Outcome.FAILED, "null property adapter");
                     }
-                    return toStageResult(DiLink5ClassicAdbProperties.apply(
-                            new TsProperties(property), Thread::sleep, scope));
+                    if (!CLASSIC_SEQUENCE_LOCK.tryLock(CLASSIC_LOCK_WAIT_MS, TimeUnit.MILLISECONDS)) {
+                        return new StageResult(Outcome.TIMEOUT, "another property sequence is running");
+                    }
+                    try {
+                        if (stillNeeded != null && !stillNeeded.getAsBoolean()) {
+                            return new StageResult(Outcome.SKIPPED, "no longer needed");
+                        }
+                        return toStageResult(DiLink5ClassicAdbProperties.apply(
+                                new TsProperties(property), Thread::sleep, scope));
+                    } finally {
+                        CLASSIC_SEQUENCE_LOCK.unlock();
+                    }
                 });
+    }
+
+    /**
+     * Passive check that the vendor settings service resolves for Stage B's bind
+     * intent. It binds nothing and changes nothing; it only decides whether the
+     * manual classic ADB restart is offered.
+     */
+    public static boolean isClassicAdbServiceAvailable(Context ctx) {
+        if (ctx == null) {
+            return false;
+        }
+        try {
+            Intent intent = new Intent(TS_ADAPTER_DESCRIPTOR)
+                    .setComponent(new ComponentName(TS_SETTINGS_PACKAGE, TS_SETTINGS_SERVICE));
+            return ctx.getPackageManager().resolveService(intent, 0) != null;
+        } catch (Throwable unavailable) {
+            return false;
+        }
     }
 
     private static StageResult toStageResult(DiLink5ClassicAdbProperties.Outcome applied) {

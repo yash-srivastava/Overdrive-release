@@ -18,7 +18,9 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.overdrive.app.R
 import com.overdrive.app.launcher.AdbShellExecutor
+import com.overdrive.app.launcher.DiLink5OemAdbEnableClient
 import com.overdrive.app.launcher.adb.AdbRecoveryManager
+import com.overdrive.app.launcher.adb.DiLink5ClassicAdbRestart
 import com.overdrive.app.launcher.adb.DiLink5AdbRecoveryCoordinator
 import com.overdrive.app.launcher.dilink5.enable.BydManualAdbCapabilities
 import com.overdrive.app.launcher.dilink5.enable.BydManualAdbModeAuthority
@@ -45,6 +47,8 @@ class SettingsAdbFragment : Fragment() {
     private var manualAdbModeAvailable = false
     private var manualAdbModeAuthority: String? = null
     private var tlsRecoveryAvailable = false
+    private var classicRestartAvailable = false
+    private lateinit var groupDiLink5AdbClassic: View
     private var manualAdbUiGeneration = 0L
 
     private lateinit var groupAdbManualTools: View
@@ -77,6 +81,7 @@ class SettingsAdbFragment : Fragment() {
         groupAdbManualTools = view.findViewById(R.id.groupAdbManualTools)
         groupAdbManualAdvanced = view.findViewById(R.id.groupAdbManualAdvanced)
         groupDiLink5AdbTlsAdvanced = view.findViewById(R.id.groupDiLink5AdbTlsAdvanced)
+        groupDiLink5AdbClassic = view.findViewById(R.id.groupDiLink5AdbClassic)
         groupAdbAdvancedTools = view.findViewById(R.id.groupAdbAdvancedTools)
         btnAdbAdvancedTools = view.findViewById(R.id.btnAdbAdvancedTools)
         tvAdbOperationSummary = view.findViewById(R.id.tvAdbOperationSummary)
@@ -134,6 +139,7 @@ class SettingsAdbFragment : Fragment() {
                     wirelessResult = wireless,
                 )
                 LAST_ADB_RECOVERY_RESULT = cancelled
+                LAST_ADB_CLASSIC_RESULT = null
                 mainHandler.post {
                     if (!isAdded || this@SettingsAdbFragment.view !== view) return@post
                     showAdbMessage(localRecoveryResultText(cancelled))
@@ -153,6 +159,8 @@ class SettingsAdbFragment : Fragment() {
         btnAdbRestore.setOnClickListener { confirmAdbRestoration() }
         val btnAdbExport = view.findViewById<View>(R.id.btnDiLink5AdbExport)
         btnAdbExport.setOnClickListener { runDeveloperToolsExport() }
+        val btnAdbClassic = view.findViewById<View>(R.id.btnDiLink5AdbClassicRestart)
+        btnAdbClassic.setOnClickListener { confirmClassicAdbRestart() }
         adbOperationControls = listOf(
             btnAdbRecover,
             btnAdbEnable,
@@ -160,6 +168,7 @@ class SettingsAdbFragment : Fragment() {
             btnAdbDiagnostics,
             btnAdbRestore,
             btnAdbExport,
+            btnAdbClassic,
         )
         adbOperationObservation = ADB_OPERATION_SCHEDULER.observeRunning {
             mainHandler.post {
@@ -202,6 +211,7 @@ class SettingsAdbFragment : Fragment() {
         manualAdbModeAvailable = false
         manualAdbCapabilities = BydManualAdbCapabilities.NONE
         tlsRecoveryAvailable = false
+        classicRestartAvailable = false
         super.onDestroyView()
         adbIoExecutor?.shutdownNow()
         adbIoExecutor = null
@@ -244,6 +254,8 @@ class SettingsAdbFragment : Fragment() {
             ) == android.content.pm.PackageManager.PERMISSION_GRANTED
             val dialogEnabledHere = tlsAvailable && DiLink5AdbRecoveryCoordinator.get(app)
                 .isDialogAutoConfirmEnabledForCurrentNetwork()
+            val classicAvailable = BydManualAdbModeAuthority.committedDiLink5RecoveryAvailable() &&
+                DiLink5OemAdbEnableClient.isClassicAdbServiceAvailable(app)
             mainHandler.post {
                 if (!isAdded || view == null || refresh != manualAdbUiGeneration) return@post
                 manualAdbCapabilities = capabilities
@@ -255,6 +267,8 @@ class SettingsAdbFragment : Fragment() {
                 groupAdbRecovery.visibility =
                     if (modeAvailable || recoveryOwned) View.VISIBLE else View.GONE
                 groupDiLink5AdbTlsAdvanced.visibility = if (tlsAvailable) View.VISIBLE else View.GONE
+                classicRestartAvailable = classicAvailable
+                groupDiLink5AdbClassic.visibility = if (classicAvailable) View.VISIBLE else View.GONE
                 val manualAvailable = modeAvailable && capabilities.available
                 groupAdbManualTools.visibility = if (manualAvailable) View.VISIBLE else View.GONE
                 groupAdbManualAdvanced.visibility = if (manualAvailable) View.VISIBLE else View.GONE
@@ -281,7 +295,10 @@ class SettingsAdbFragment : Fragment() {
                 }
                 val exportResult = LAST_ADB_EXPORT_RESULT
                 val recovered = LAST_ADB_RECOVERY_RESULT
-                if (recovered != null) {
+                val classic = LAST_ADB_CLASSIC_RESULT
+                if (classic != null) {
+                    showAdbMessage(classicResultText(classic))
+                } else if (recovered != null) {
                     showAdbMessage(localRecoveryResultText(recovered))
                 } else if (exportResult == null) {
                     renderAdbResult(LAST_ADB_ENABLE_RESULT, coordinator().lateDetails())
@@ -347,6 +364,7 @@ class SettingsAdbFragment : Fragment() {
             .setMessage(R.string.settings_adb_recovery_confirm_body)
             .setNegativeButton(R.string.action_cancel, null)
             .setPositiveButton(R.string.settings_adb_recover) { _, _ ->
+                LAST_ADB_CLASSIC_RESULT = null
                 showAdbMessage(R.string.settings_dilink5_adb_running)
                 val accepted = client.recoverManualAsync(authority) { result ->
                     LAST_ADB_RECOVERY_RESULT = result
@@ -496,6 +514,7 @@ class SettingsAdbFragment : Fragment() {
         }
         LAST_ADB_EXPORT_RESULT = null
         LAST_ADB_RECOVERY_RESULT = null
+        LAST_ADB_CLASSIC_RESULT = null
         setAdbOperationControlsEnabled(false)
         showAdbMessage(R.string.settings_dilink5_adb_running)
     }
@@ -508,6 +527,7 @@ class SettingsAdbFragment : Fragment() {
                 R.id.btnDiLink5AdbEnable -> manualAdbModeAvailable && manualAdbCapabilities.canEnable
                 R.id.btnDiLink5AdbPage -> manualAdbModeAvailable && manualAdbCapabilities.developerPage
                 R.id.btnDiLink5AdbExport -> manualAdbModeAvailable && manualAdbCapabilities.developerToolsExport
+                R.id.btnDiLink5AdbClassicRestart -> classicRestartAvailable
                 else -> manualAdbModeAvailable && manualAdbCapabilities.available
             }
             it.isEnabled = enabled && compatible && !localBusy
@@ -595,6 +615,7 @@ class SettingsAdbFragment : Fragment() {
     private fun runDeveloperToolsExport() {
         if (groupDiLink5AdbEnablement.visibility != View.VISIBLE) return
         LAST_ADB_RECOVERY_RESULT = null
+        LAST_ADB_CLASSIC_RESULT = null
         val appContext = requireContext().applicationContext
         val accepted = ADB_OPERATION_SCHEDULER.submit(
             operation = { DiLink5DeveloperToolsExport.export(appContext) },
@@ -623,6 +644,59 @@ class SettingsAdbFragment : Fragment() {
         LAST_ADB_RECOVERY_RESULT = null
         setAdbOperationControlsEnabled(false)
         showAdbMessage(R.string.settings_dilink5_adb_running)
+    }
+
+    private fun confirmClassicAdbRestart() {
+        if (!classicRestartAvailable) return
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.settings_dilink5_adb_classic_confirm_title)
+            .setMessage(R.string.settings_dilink5_adb_classic_confirm_body)
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.settings_dilink5_adb_classic_restart) { _, _ -> runClassicAdbRestart() }
+            .show()
+    }
+
+    private fun runClassicAdbRestart() {
+        val restart = DiLink5ClassicAdbRestart.forContext(requireContext().applicationContext)
+        LAST_ADB_CLASSIC_RESULT = null
+        LAST_ADB_EXPORT_RESULT = null
+        LAST_ADB_RECOVERY_RESULT = null
+        val accepted = ADB_OPERATION_SCHEDULER.submit(
+            operation = { restart.run() },
+            onComplete = { result ->
+                LAST_ADB_CLASSIC_RESULT = result
+                    ?: DiLink5ClassicAdbRestart.Result(DiLink5ClassicAdbRestart.Outcome.FAILED, "no result")
+                if (!isAdded || view == null) return@submit
+                renderManualAdbEnablement()
+            },
+        )
+        if (!accepted) {
+            showAdbMessage(R.string.settings_dilink5_adb_result_busy)
+            return
+        }
+        setAdbOperationControlsEnabled(false)
+        showAdbMessage(R.string.settings_dilink5_adb_running)
+    }
+
+    private fun classicResultText(result: DiLink5ClassicAdbRestart.Result): String = when (result.outcome) {
+        DiLink5ClassicAdbRestart.Outcome.RESTORED -> getString(R.string.settings_dilink5_adb_classic_restored)
+        DiLink5ClassicAdbRestart.Outcome.PORT_OPEN_NOT_CONNECTED ->
+            getString(R.string.settings_dilink5_adb_classic_port_open)
+        DiLink5ClassicAdbRestart.Outcome.PORT_STILL_CLOSED ->
+            getString(R.string.settings_dilink5_adb_classic_port_closed)
+        DiLink5ClassicAdbRestart.Outcome.NOT_VERIFIED ->
+            getString(R.string.settings_dilink5_adb_classic_not_verified, result.detail)
+        DiLink5ClassicAdbRestart.Outcome.NOT_RESTARTED ->
+            getString(R.string.settings_dilink5_adb_classic_not_restarted)
+        DiLink5ClassicAdbRestart.Outcome.SERVICE_UNAVAILABLE ->
+            getString(R.string.settings_dilink5_adb_classic_unavailable)
+        DiLink5ClassicAdbRestart.Outcome.DENIED -> getString(R.string.settings_dilink5_adb_classic_denied)
+        DiLink5ClassicAdbRestart.Outcome.FAILED ->
+            getString(R.string.settings_dilink5_adb_classic_failed, result.detail)
+        DiLink5ClassicAdbRestart.Outcome.NOT_NEEDED -> getString(R.string.settings_dilink5_adb_classic_not_needed)
+        DiLink5ClassicAdbRestart.Outcome.RECORDING -> getString(R.string.settings_dilink5_adb_classic_recording)
+        DiLink5ClassicAdbRestart.Outcome.BUSY -> getString(R.string.settings_dilink5_adb_classic_busy)
+        DiLink5ClassicAdbRestart.Outcome.MODE_UNAVAILABLE -> getString(R.string.settings_adb_tools_unavailable)
     }
 
     private fun renderDeveloperToolsExport(result: DiLink5DeveloperToolsExport.Result) {
@@ -690,6 +764,7 @@ class SettingsAdbFragment : Fragment() {
         @Volatile private var LAST_ADB_ENABLE_RESULT: DiLink5AdbEnableCoordinator.Result? = null
         @Volatile private var LAST_ADB_EXPORT_RESULT: DiLink5DeveloperToolsExport.Result? = null
         @Volatile private var LAST_ADB_RECOVERY_RESULT: AdbRecoveryManager.Result? = null
+        @Volatile private var LAST_ADB_CLASSIC_RESULT: DiLink5ClassicAdbRestart.Result? = null
         private val ADB_OPERATION_EXECUTOR = Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "DiLink5ManualAdb").apply { isDaemon = true }
         }
