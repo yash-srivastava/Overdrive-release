@@ -25,6 +25,11 @@
         }
         return fb;
     }
+    // "Label: value" from the catalog, so each language sets its own spacing.
+    function labelValue(label, value) {
+        var v = window.BYD && BYD.i18n && BYD.i18n.t ? BYD.i18n.t('common.label_value', { label: label, value: value }) : null;
+        return v && v !== 'common.label_value' ? v : label + ': ' + value;
+    }
     function toast(msg, type) {
         if (window.BYD && BYD.utils && BYD.utils.toast) BYD.utils.toast(msg, type || 'info');
         else console.log('[Backup] ' + msg);
@@ -170,8 +175,8 @@
                 var data;
                 try { data = resp.body ? JSON.parse(resp.body) : null; } catch (e) { data = null; }
                 if (!resp.ok || !data || data.error) {
-                    toast(t('backup.export_failed', 'Export failed') + ': ' +
-                        ((data && data.error) || ('HTTP ' + resp.status)), 'error');
+                    toast(labelValue(t('backup.export_failed', 'Export failed'),
+                        (data && data.error) || ('HTTP ' + resp.status)), 'error');
                     return;
                 }
                 if (triggerDownload(resp.body, buildFilename(data))) {
@@ -180,8 +185,8 @@
             })
             .catch(function (e) {
                 done();
-                toast(t('backup.export_failed', 'Export failed') + ': ' +
-                    ((e && e.message) || t('errors.network', 'network error')), 'error');
+                toast(labelValue(t('backup.export_failed', 'Export failed'),
+                    (e && e.message) || t('errors.network', 'network error')), 'error');
             });
     }
 
@@ -297,8 +302,8 @@
         })
         .catch(function (e) {
             if (generation !== previewGeneration) return;
-            toast(t('backup.preview_failed', 'Could not validate the backup.') + ': ' +
-                ((e && e.message) || ''), 'error');
+            toast(labelValue(t('backup.preview_failed', 'Could not validate the backup.'),
+                (e && e.message) || ''), 'error');
         });
     }
 
@@ -354,8 +359,8 @@
         })
         .catch(function (e) {
             if (btn) { btn.disabled = false; btn.textContent = t('backup.restore_confirm', 'Restore'); }
-            toast(t('backup.restore_failed', 'Restore failed.') + ': ' +
-                ((e && e.message) || t('errors.network', 'network error')), 'error');
+            toast(labelValue(t('backup.restore_failed', 'Restore failed.'),
+                (e && e.message) || t('errors.network', 'network error')), 'error');
         });
     }
 

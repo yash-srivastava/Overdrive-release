@@ -1506,8 +1506,10 @@ var RemoteAccess = (function () {
             if (finite(event.timestampMs) && Math.abs(event.timestampMs) <= 8640000000000000) {
                 var date = new Date(event.timestampMs);
                 time.dateTime = date.toISOString();
-                time.textContent = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-                time.title = date.toLocaleString();
+                var lang = window.BYD && BYD.i18n && BYD.i18n.getLang ? BYD.i18n.getLang() : undefined;
+                var clock = window.BYD && BYD.clock ? BYD.clock.options : function (o) { return o; };
+                time.textContent = date.toLocaleTimeString(lang, clock({ hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+                time.title = date.toLocaleString(lang, clock({}));
             } else time.textContent = '—';
             row.appendChild(mark); row.appendChild(content); row.appendChild(time); list.appendChild(row);
         });

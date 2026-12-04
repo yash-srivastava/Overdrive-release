@@ -22,6 +22,11 @@
         }
         return fb;
     }
+    // "Label: value" from the catalog, so each language sets its own spacing.
+    function labelValue(label, value) {
+        var v = window.BYD && BYD.i18n && BYD.i18n.t ? BYD.i18n.t('common.label_value', { label: label, value: value }) : null;
+        return v && v !== 'common.label_value' ? v : label + ': ' + value;
+    }
     function toast(msg, type) {
         if (window.BYD && BYD.utils && BYD.utils.toast) BYD.utils.toast(msg, type || 'info');
         else if (window.BYD && BYD.toast) BYD.toast(msg, type || 'info');
@@ -82,7 +87,7 @@
                 try { res = resp.body ? JSON.parse(resp.body) : null; } catch (e) {}
                 if (!resp.ok || !res || res.error || !res.code) {
                     if (act) act.textContent = t('logs.send', 'Send');
-                    toast(t('logs.upload_failed', 'Upload failed') + ': ' + ((res && res.error) || ('HTTP ' + resp.status)), 'error');
+                    toast(labelValue(t('logs.upload_failed', 'Upload failed'), (res && res.error) || ('HTTP ' + resp.status)), 'error');
                     return;
                 }
                 if (act) act.textContent = '✓';
@@ -91,7 +96,7 @@
             .catch(function (e) {
                 rowEl.className = 'diag-row';
                 if (act) act.textContent = t('logs.send', 'Send');
-                toast(t('logs.upload_failed', 'Upload failed') + ': ' + ((e && e.message) || t('errors.network', 'Network error')), 'error');
+                toast(labelValue(t('logs.upload_failed', 'Upload failed'), (e && e.message) || t('errors.network', 'Network error')), 'error');
             });
     }
 

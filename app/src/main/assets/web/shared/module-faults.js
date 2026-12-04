@@ -85,7 +85,9 @@ const ModuleFaultsPage = {
         const updated = document.getElementById('mfUpdated');
         if (updated) {
             const stamp = Number(data.vehicleDataTimestamp || data.timestamp || 0);
-            updated.textContent = stamp > 0 ? new Date(stamp).toLocaleString() : '—';
+            const lang = BYD.i18n && BYD.i18n.getLang ? BYD.i18n.getLang() : undefined;
+            updated.textContent = stamp > 0
+                ? new Date(stamp).toLocaleString(lang, BYD.clock ? BYD.clock.options({}) : {}) : '—';
         }
         const exportButton = document.getElementById('mfCopy');
         if (exportButton) exportButton.disabled = false;
