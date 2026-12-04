@@ -1,0 +1,210 @@
+package com.overdrive.app.rails.bar;
+
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.os.Binder;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Parcel;
+
+import androidx.annotation.Nullable;
+
+import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.rails.bar.BarApps;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * The app in front on display 0 and the running ones, for the dock's live underline and the Home highlight.
+ *
+ * <p>A task stack listener (the system's own change notices, no polling) marks the list dirty; a read 80 ms later
+ * coalesces a transition's burst of notices into one {@code getTasks} call. The listener is a plain Binder that answers
+ * every ITaskStackListener call the same way, so it works whatever methods this Android version's interface has.
+ * Bar state thread.
+ */
+final class BarTasks {
+    private static final long COALESCE_MS = 80L;
+    private static final int MAX_TASKS = 32;
+    private static final String DESCRIPTOR = "android.app.ITaskStackListener";
+
+    private final Handler handler;
+    private final Runnable onChange;
+    private final DaemonLogger log;
+    private Object atm;
+    private Object listener;
+    private boolean registered;
+    @Nullable private String homePackage;
+    private long homeCheckedAt = -1L;
+
+    private final Runnable changed = new Runnable() {
+        @Override
+        public void run() {
+            onChange.run();
+        }
+    };
+
+    private final Binder binder = new Binder() {
+        @Override
+        protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
+            if (code >= FIRST_CALL_TRANSACTION && code <= LAST_CALL_TRANSACTION) {
+                handler.removeCallbacks(changed);
+                handler.postDelayed(changed, COALESCE_MS);
+                return true;
+            }
+            try {
+                return super.onTransact(code, data, reply, flags);
+            } catch (Exception e) {
+                return false;
+            }
+        }
+    };
+
+    BarTasks(Handler handler, Runnable onChange, DaemonLogger log) {
+        this.handler = handler;
+        this.onChange = onChange;
+        this.log = log;
+        binder.attachInterface(null, DESCRIPTOR);
+    }
+
+    void start() {
+        if (registered) return;
+        try {
+            Object a = service();
+            Class<?> itf = Class.forName(DESCRIPTOR);
+            listener = Proxy.newProxyInstance(itf.getClassLoader(), new Class<?>[]{itf}, (proxy, m, args) -> {
+                switch (m.getName()) {
+                    case "asBinder": return binder;
+                    case "hashCode": return System.identityHashCode(proxy);
+                    case "equals": return args != null && args.length == 1 && proxy == args[0];
+                    case "toString": return "OverDriveBarTasks";
+                    default: return null;
+                }
+            });
+            a.getClass().getMethod("registerTaskStackListener", itf).invoke(a, listener);
+            registered = true;
+        } catch (Throwable t) {
+            log.warn("Bar tasks: no task listener (" + BarSystem.describe(t) + "); the dock shows no live apps");
+        }
+    }
+
+    void stop() {
+        handler.removeCallbacks(changed);
+        if (!registered) return;
+        registered = false;
+        try {
+            Object a = service();
+            a.getClass().getMethod("unregisterTaskStackListener", Class.forName(DESCRIPTOR)).invoke(a, listener);
+        } catch (Throwable ignored) {
+            // The system drops it with this process.
+        }
+    }
+
+    /** Reads the tasks now into out (fullscreen is the caller's). */
+    void read(Context context, BarApps out) {
+        out.foreground = null;
+        out.foregroundHome = false;
+        out.running = new String[0];
+        try {
+            Object a = service();
+            Object raw = a.getClass().getMethod("getTasks", int.class).invoke(a, MAX_TASKS);
+            if (!(raw instanceof List)) return;
+            List<?> tasks = (List<?>) raw;
+            ArrayList<String> running = new ArrayList<>(tasks.size());
+            for (Object t : tasks) {
+                String pkg = packageOf(t);
+                if (pkg == null) continue;
+                int display = intField(t, "displayId", 0);
+                if (out.foreground == null && display == 0) out.foreground = pkg;
+                boolean live = boolField(t, "isRunning", intField(t, "numRunning", 1) > 0);
+                if (live && !running.contains(pkg)) running.add(pkg);
+            }
+            out.running = running.toArray(new String[0]);
+            String home = home(context);
+            out.foregroundHome = home != null && home.equals(out.foreground);
+        } catch (Throwable t) {
+            // Unknown: an empty list draws no underlines.
+        }
+    }
+
+    /** The default home app's package, re-resolved at most once a minute. */
+    @Nullable
+    String home(Context context) {
+        long now = android.os.SystemClock.uptimeMillis();
+        if (homeCheckedAt >= 0 && now - homeCheckedAt < 60_000L) return homePackage;
+        homeCheckedAt = now;
+        try {
+            PackageManager pm = context.getPackageManager();
+            ResolveInfo ri = pm.resolveActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+                    PackageManager.MATCH_DEFAULT_ONLY);
+            homePackage = ri != null && ri.activityInfo != null ? ri.activityInfo.packageName : null;
+        } catch (Throwable t) {
+            homePackage = null;
+        }
+        return homePackage;
+    }
+
+    void homeChanged() {
+        homeCheckedAt = -1L;
+    }
+
+    private Object service() throws Exception {
+        Object a = atm;
+        if (a != null) return a;
+        BarSystem.bypassHiddenApi();
+        try {
+            a = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
+        } catch (Throwable notQ) {
+            a = null;
+        }
+        if (a == null) {
+            IBinder b = (IBinder) Class.forName("android.os.ServiceManager").getMethod("getService", String.class)
+                    .invoke(null, "activity_task");
+            if (b != null) {
+                a = Class.forName("android.app.IActivityTaskManager$Stub").getMethod("asInterface", IBinder.class)
+                        .invoke(null, b);
+            }
+        }
+        if (a == null) a = BarSystem.activityManager();
+        atm = a;
+        return a;
+    }
+
+    @Nullable
+    private static String packageOf(Object task) {
+        try {
+            Object top = field(task, "topActivity");
+            if (top instanceof ComponentName) return ((ComponentName) top).getPackageName();
+            Object base = field(task, "baseActivity");
+            if (base instanceof ComponentName) return ((ComponentName) base).getPackageName();
+        } catch (Throwable ignored) {
+            // Unknown task shape.
+        }
+        return null;
+    }
+
+    @Nullable
+    private static Object field(Object o, String name) {
+        try {
+            Field f = o.getClass().getField(name);
+            return f.get(o);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static int intField(Object o, String name, int fallback) {
+        Object v = field(o, name);
+        return v instanceof Integer ? (Integer) v : fallback;
+    }
+
+    private static boolean boolField(Object o, String name, boolean fallback) {
+        Object v = field(o, name);
+        return v instanceof Boolean ? (Boolean) v : fallback;
+    }
+}

@@ -1,0 +1,446 @@
+package com.overdrive.app.rails.widgets;
+
+import android.os.SystemClock;
+
+import androidx.annotation.Nullable;
+
+import com.overdrive.rails.VehicleCommand;
+import com.overdrive.rails.VehicleSnapshot;
+import com.overdrive.rails.widgets.WidgetsContract;
+import com.overdrive.rails.widgets.WidgetsState;
+
+import org.json.JSONObject;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.util.Calendar;
+
+/**
+ * Debug builds only: a scripted car for the launcher's rails on an emulator, switched on by the scratch file
+ * {@code lv2_debug_car} holding a scene name ({@code park}, {@code charging} or {@code drive}; optionally
+ * followed by {@code offline} to make the feed stop). lv2-drive2: the words {@code phev} (a plug-in hybrid: fuel, its
+ * electric and fuel ranges, EV and HEV in turn while driving) and {@code rhd} (a right-hand-drive car) may follow, and
+ * lv2-units: {@code fahrenheit} (a car whose climate shows °F). It feeds the snapshot the mocks' values, moves while driving,
+ * and carries out commands against its own state after a car-like delay, so read-back confirms them; while driving
+ * it refuses what the real driving gates refuse. Delete the file to give the real collector back.
+ */
+public final class DebugCar implements DebugCarHooks {
+    private static final long CHECK_MS = 1_500L;
+    private static final long ACTUATE_MS = 900L;
+
+    private volatile long checkedAt;
+    private volatile String scene;
+
+    /** lv2-drive2: a scene set in-process (the drive harness), used instead of the scratch file while set. */
+    private static volatile String forced;
+
+    /** lv2-drive2: debug harnesses only: runs the debug car on [scene] in this process, or stops it ([scene] null). */
+    public static void force(@Nullable String scene) {
+        forced = scene;
+    }
+    private final long t0 = SystemClock.uptimeMillis();
+
+    // the car's own state, changed by commands (command thread) and read by the feed
+    private volatile boolean climateOn = true;
+    private volatile boolean auto = true;
+    private volatile float driverC = 21.5f;
+    private volatile float passengerC = 21.5f;
+    private volatile int fan = 3;
+    private volatile int seatHeatDriver = 2;
+    private volatile int seatHeatPassenger = 0;
+    private volatile boolean steering = true;
+    private volatile boolean defrostFront;
+    private volatile boolean defrostRear;
+    private volatile boolean recirc;
+    private volatile boolean locked = true;
+    private volatile boolean boot;
+    private volatile int windowPct;
+    private volatile int chargeTarget = 90;
+    private volatile boolean sentry = true;
+    private volatile boolean batteryWarm;
+
+    // the latest event's wall time, kept so the 20 Hz feed allocates no calendar
+    private volatile long sentryAtMs;
+
+    @Override
+    public boolean active() {
+        String f = forced; // lv2-drive2
+        if (f != null) {
+            scene = f;
+            if (sentryAtMs == 0L) sentryAtMs = todayAt(18, 42);
+            return true;
+        }
+        long now = SystemClock.uptimeMillis();
+        if (now - checkedAt > CHECK_MS) {
+            checkedAt = now;
+            scene = readScene();
+            sentryAtMs = todayAt(18, 42);
+        }
+        return scene != null;
+    }
+
+    @Nullable
+    private static String readScene() {
+        try {
+            File f = new File(com.overdrive.app.util.ScratchRoot.path("lv2_debug_car"));
+            if (!f.isFile()) return null;
+            String s = new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).trim();
+            return s.isEmpty() ? "park" : s;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private boolean is(String s) {
+        String sc = scene;
+        return sc != null && sc.startsWith(s);
+    }
+
+    private boolean driving() {
+        return is("drive");
+    }
+
+    /** lv2-units: the scene's car shows temperatures in Fahrenheit ("park fahrenheit"). */
+    private boolean fahrenheit() {
+        return has("fahrenheit");
+    }
+
+    /** lv2-units: a setpoint as the car's dial reads it, in its own unit. */
+    private int dial(float c) {
+        return fahrenheit() ? Math.round(c * 9f / 5f + 32f) : Math.round(c);
+    }
+
+    /** lv2-drive2: a modifier word after the scene ("drive phev rhd"). */
+    private boolean has(String word) {
+        String sc = scene;
+        if (sc == null) return false;
+        for (String w : sc.split("\\s+")) if (w.equals(word)) return true;
+        return false;
+    }
+
+    // ── snapshot ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+    @Override
+    public void sample(VehicleSnapshot o, long now) {
+        double t = (now - t0) / 1000.0;
+        boolean drive = driving();
+        boolean charging = is("charging");
+        o.gear = drive ? VehicleSnapshot.GEAR_D : VehicleSnapshot.GEAR_P;
+        o.ready = drive ? VehicleSnapshot.YES : VehicleSnapshot.NO;
+        o.acc = VehicleSnapshot.YES;
+        o.powerLevel = drive ? VehicleSnapshot.POWER_OK : VehicleSnapshot.POWER_ON;
+        o.speedKmh = drive ? (float) (Math.round((86 + 6 * Math.sin(t / 3.0)) * 10) / 10.0) : 0f;
+        o.packPowerKw = drive ? (float) (Math.round((22 + 18 * Math.sin(t / 1.7)) * 10) / 10.0) : charging ? -142f : 0.4f;
+        o.socPct = charging ? Math.min(90f, 61f + (float) ((now - t0) / 60_000.0)) : 78f;
+        o.rangeKm = charging ? 326 : 412;
+        o.elecRangeKm = o.rangeKm;
+        o.fuelRangeKm = VehicleSnapshot.UNKNOWN;
+        o.fuelPct = Float.NaN;
+        // lv2-drive2: a plug-in hybrid's battery is smaller and its fuel carries most of the range
+        boolean phev = has("phev");
+        o.energyMode = VehicleSnapshot.UNKNOWN;
+        if (phev) {
+            o.elecRangeKm = charging ? 71 : 96;
+            o.fuelRangeKm = 538;
+            o.fuelPct = 64f;
+            o.rangeKm = o.elecRangeKm + o.fuelRangeKm;
+            if (drive) o.energyMode = ((int) (t / 20)) % 2 == 0 ? VehicleSnapshot.ENERGY_MODE_EV : VehicleSnapshot.ENERGY_MODE_HEV;
+        }
+        o.chargeState = charging ? VehicleSnapshot.CHARGE_CHARGING : VehicleSnapshot.CHARGE_UNPLUGGED;
+        o.chargeKw = charging ? (float) (Math.round((142 + 4 * Math.sin(t / 9.0)) * 10) / 10.0) : Float.NaN;
+        o.chargeTargetPct = chargeTarget;
+        o.chargeEtaMin = charging ? 23 : VehicleSnapshot.UNKNOWN;
+        o.chargeDc = charging ? VehicleSnapshot.YES : VehicleSnapshot.UNKNOWN;
+        o.cellMinV = 3.34f; o.cellMaxV = 3.36f; o.packTempC = charging ? 31f : 24f; o.sohPct = 97f; o.aux12V = 13.2f;
+        o.locked = locked ? VehicleSnapshot.YES : VehicleSnapshot.NO;
+        o.lockScope = VehicleSnapshot.LOCK_SCOPE_VEHICLE;
+        o.doorsKnown = 31; o.doorsOpen = 0;
+        for (int i = 0; i < 4; i++) {
+            o.windowPct[i] = windowPct;
+            o.tyreKpa[i] = i < 2 ? 240 : 242;
+            o.tyreTempC[i] = i % 2 == 0 ? 21 : 22;
+            o.tyreState[i] = VehicleSnapshot.TYRE_OK;
+        }
+        o.sunroofPct = 0;
+        o.bootOpen = boot ? VehicleSnapshot.YES : VehicleSnapshot.NO;
+        o.chargePortOpen = charging ? VehicleSnapshot.YES : VehicleSnapshot.NO;
+        o.mirrorsFolded = drive ? VehicleSnapshot.NO : VehicleSnapshot.YES;
+        o.tyreLowKpa = 234; o.tyreHighKpa = 310;
+        o.climateOn = climateOn ? VehicleSnapshot.YES : VehicleSnapshot.NO;
+        o.climateAuto = auto ? VehicleSnapshot.YES : VehicleSnapshot.NO;
+        o.driverTempC = driverC; o.passengerTempC = passengerC;
+        o.sync = VehicleSnapshot.NO;
+        o.fanLevel = climateOn ? fan : 0;
+        o.acCompressor = VehicleSnapshot.UNKNOWN; o.ventOnly = VehicleSnapshot.UNKNOWN;
+        o.recirc = recirc ? VehicleSnapshot.YES : VehicleSnapshot.NO;
+        o.airDirection = 2;
+        o.seatHeat[0] = seatHeatDriver; o.seatHeat[1] = seatHeatPassenger;
+        o.seatVent[0] = 0; o.seatVent[1] = 0;
+        o.steeringHeat = steering ? VehicleSnapshot.YES : VehicleSnapshot.NO;
+        o.defrostFront = defrostFront ? VehicleSnapshot.YES : VehicleSnapshot.NO;
+        o.defrostRear = defrostRear ? VehicleSnapshot.YES : VehicleSnapshot.NO;
+        o.cabinTempC = 22.8f; o.outsideTempC = 8f; o.pm25In = 6; o.pm25Out = 14;
+        o.accActive = drive ? VehicleSnapshot.YES : VehicleSnapshot.NO;
+        o.accSetKmh = drive ? 90 : VehicleSnapshot.UNKNOWN;
+        o.laneAssist = drive ? VehicleSnapshot.YES : VehicleSnapshot.NO;
+        o.laneWarn = 0;
+        o.speedLimitKmh = drive ? 90 : VehicleSnapshot.UNKNOWN;
+        o.bsdLeft = drive && ((int) (t / 6)) % 3 == 0 ? 1 : 0;
+        o.bsdRight = 0;
+        o.lampsKnown = 0xFF;
+        o.lamps = drive ? VehicleSnapshot.LAMP_LOW_BEAM : 0;
+        // lv2-drive2: the brakes while the speed falls
+        o.brake = drive ? (Math.cos(t / 3.0) < -0.4 ? VehicleSnapshot.YES : VehicleSnapshot.NO) : VehicleSnapshot.NO;
+        o.sentryArmed = sentry && !drive ? VehicleSnapshot.YES : VehicleSnapshot.NO;
+        o.sentryEventsToday = 3;
+        o.sentryLastEventKind = VehicleSnapshot.EVENT_PERSON;
+        o.sentryLastEventAtMs = sentryAtMs;
+        o.sentryLastEventLabel = "person";
+        o.night = VehicleSnapshot.YES;
+        o.modelId = "seal"; o.modelName = "Seal"; o.paintArgb = 0xFFD8E6EC; o.phev = VehicleSnapshot.NO;
+        o.rightHandDrive = VehicleSnapshot.NO;
+        // lv2-drive2: the modifiers
+        if (phev) o.phev = VehicleSnapshot.YES; // (the bundled Seal stays the model: nothing to download)
+        if (has("rhd")) o.rightHandDrive = VehicleSnapshot.YES;
+        o.recording = VehicleSnapshot.NO;
+        o.thermalLevel = VehicleSnapshot.THERMAL_NORMAL;
+        o.socTempC = 52f;
+    }
+
+    // ── commands ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+    @Override
+    public JSONObject execute(String path, String body) {
+        JSONObject req;
+        try {
+            req = body == null || body.isEmpty() ? new JSONObject() : new JSONObject(body);
+        } catch (Throwable t) {
+            req = new JSONObject();
+        }
+        String action = req.optString("action", "");
+        boolean drive = driving();
+        // the driving gates the real router keeps
+        if (drive && (path.endsWith("/unlock") || (path.endsWith("/trunk") && "open".equals(action))
+                || (path.endsWith("/window") && "vent".equals(action)))) {
+            return reply(false, "blocked_driving", "Not while driving");
+        }
+        if (path.endsWith("/lock")) { later(() -> locked = true); return reply(true, "success", "Locked"); }
+        if (path.endsWith("/unlock")) { later(() -> locked = false); return reply(true, "success", "Unlocked"); }
+        if (path.endsWith("/trunk")) { boolean open = "open".equals(action); later(() -> boot = open); return reply(true, "success", "Boot"); }
+        if (path.endsWith("/window")) { boolean vent = "vent".equals(action); later(() -> windowPct = vent ? 10 : 0); return reply(true, "success", "Windows"); }
+        if (path.endsWith("/flash") || path.endsWith("/find-car")) return reply(true, "success", "Flashed");
+        if (path.endsWith("/seat")) {
+            int pos = req.optInt("position", 1);
+            int level = req.optInt("level", 0);
+            if ("heating".equals(action)) later(() -> { if (pos == 1) seatHeatDriver = level; else seatHeatPassenger = level; });
+            return reply(true, "success", "Seat");
+        }
+        if (path.endsWith("/climate")) {
+            switch (action) {
+                case "power_on": later(() -> climateOn = true); break;
+                case "power_off": later(() -> climateOn = false); break;
+                case "set_temp": { float tc = (float) req.optDouble("temp", 21.5); int z = req.optInt("zone", 0);
+                    later(() -> { if (z != 2) driverC = tc; if (z != 1) passengerC = tc; }); break; }
+                case "step_temp": {
+                    if (!climateOn) return reply(false, "failed", "Climate is off");
+                    int d = req.optInt("delta", 0); int z = req.optInt("zone", 0);
+                    // lv2-units: a notch is a degree of the dial's unit; a Fahrenheit car's runs 64..91
+                    boolean f = fahrenheit();
+                    float next = f ? Math.max(17.8f, Math.min(32.8f, (z == 2 ? passengerC : driverC) + d * 5f / 9f))
+                            : Math.max(17f, Math.min(33f, (z == 2 ? passengerC : driverC) + d));
+                    later(() -> { if (z != 2) driverC = next; if (z != 1) passengerC = next; });
+                    JSONObject r = reply(true, "success", "Temperature");
+                    try { r.put("setpoint", dial(next)); } catch (Throwable ignored) { }
+                    return r;
+                }
+                case "set_fan": { int f = req.optInt("fan", 3); later(() -> fan = f); break; }
+                case "step_fan": {
+                    if (!climateOn) return reply(false, "failed", "Climate is off");
+                    int next = Math.max(1, Math.min(7, fan + req.optInt("delta", 0)));
+                    later(() -> fan = next);
+                    JSONObject r = reply(true, "success", "Fan");
+                    try { r.put("fanLevel", next); } catch (Throwable ignored) { }
+                    return r;
+                }
+                case "auto_on": case "auto_off": { boolean on = action.endsWith("on"); later(() -> auto = on); break; }
+                case "recirculate_on": case "recirculate_off": { boolean on = action.endsWith("on"); later(() -> recirc = on); break; }
+                case "defrost_front_on": case "defrost_front_off": { boolean on = action.endsWith("on"); later(() -> defrostFront = on); break; }
+                case "defrost_rear_on": case "defrost_rear_off": { boolean on = action.endsWith("on"); later(() -> defrostRear = on); break; }
+                case "steering_heat_on": case "steering_heat_off": { boolean on = action.endsWith("on"); later(() -> steering = on); break; }
+                case "max_cool_on": case "max_cool_off": case "purify_on": case "purify_off":
+                case "fan_only_on": case "fan_only_off": case "sync_on": case "sync_off": case "set_airflow":
+                    break;
+                default:
+                    return reply(false, "not_supported", "Unknown action");
+            }
+            return reply(true, "success", "Climate");
+        }
+        return reply(false, "not_supported", "Not on the debug car");
+    }
+
+    /** Carries the change out a moment later, as a car's actuators do. */
+    private static void later(Runnable r) {
+        Thread t = new Thread(() -> {
+            try {
+                Thread.sleep(ACTUATE_MS);
+            } catch (InterruptedException ignored) {
+                return;
+            }
+            r.run();
+        }, "DebugCarActuator");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static JSONObject reply(boolean ok, String outcome, String message) {
+        JSONObject r = new JSONObject();
+        try {
+            r.put("success", ok);
+            r.put("outcome", outcome);
+            r.put("message", message);
+            if (!ok) r.put("error", message);
+        } catch (Throwable ignored) {
+            // a plain map
+        }
+        return r;
+    }
+
+    @Override
+    public int readback(VehicleCommand c, @Nullable JSONObject reply) {
+        switch (c.type) {
+            case VehicleCommand.LOCK: return yes(locked);
+            case VehicleCommand.UNLOCK: return yes(!locked);
+            case VehicleCommand.TRUNK_OPEN: return yes(boot);
+            case VehicleCommand.TRUNK_CLOSE: return yes(!boot);
+            case VehicleCommand.WINDOWS_CLOSE: return yes(windowPct == 0);
+            case VehicleCommand.WINDOWS_VENT: return yes(windowPct > 0);
+            case VehicleCommand.CLIMATE_ON: return yes(climateOn);
+            case VehicleCommand.CLIMATE_OFF: return yes(!climateOn);
+            case VehicleCommand.CLIMATE_SET_TEMP: return yes(Math.abs((c.intArg == 2 ? passengerC : driverC) - c.floatArg) < 0.6f);
+            case VehicleCommand.CLIMATE_SET_FAN: return yes(fan == c.intArg);
+            case VehicleCommand.CLIMATE_STEP_FAN: return reply != null && reply.has("fanLevel") ? yes(fan == reply.optInt("fanLevel")) : VehicleSnapshot.UNKNOWN;
+            case VehicleCommand.CLIMATE_STEP_TEMP: return reply != null && reply.has("setpoint")
+                    ? yes(dial(c.intArg == 2 ? passengerC : driverC) == reply.optInt("setpoint")) : VehicleSnapshot.UNKNOWN;
+            case VehicleCommand.CLIMATE_SET_AUTO: return yes(auto == (c.intArg == 1));
+            case VehicleCommand.CLIMATE_SET_RECIRC: return yes(recirc == (c.intArg == 1));
+            case VehicleCommand.CLIMATE_SET_DEFROST: return yes((c.intArg == 0 ? defrostFront : defrostRear) == (c.intArg2 == 1));
+            case VehicleCommand.CLIMATE_SET_STEERING_HEAT: return yes(steering == (c.intArg == 1));
+            case VehicleCommand.SEAT_SET_HEAT: return yes((c.intArg == 0 ? seatHeatDriver : seatHeatPassenger) == c.intArg2);
+            default: return VehicleSnapshot.UNKNOWN;
+        }
+    }
+
+    private static int yes(boolean b) {
+        return b ? VehicleSnapshot.YES : VehicleSnapshot.NO;
+    }
+
+    // ── the widgets extension ────────────────────────────────────────────────────────────────────────────────────
+
+    @Override
+    public void fill(WidgetsState o, long now) {
+        o.reset(WidgetsState.SECTIONS_ALL);
+        boolean drive = driving();
+        boolean charging = is("charging");
+        // trip: the one driving now, else the last one (today 18:05)
+        o.tripLive = drive ? WidgetsState.YES : WidgetsState.NO;
+        o.tripStartMs = drive ? now - 22 * 60_000L : todayAt(17, 13);
+        o.tripEndMs = drive ? 0L : todayAt(18, 5);
+        o.tripKm = drive ? 21.4f : 46.2f;
+        o.tripMinutes = drive ? 22 : 52;
+        o.tripKwh = drive ? 3.1f : 6.8f;
+        o.tripWhPerKm = drive ? 142 : 148;
+        o.tripAvgKmh = drive ? 58f : 53.3f;
+        o.tripTopKmh = drive ? 96 : 104;
+        o.tripCost = 2.14f;
+        o.tripCurrency = "€";
+        o.tripScore = drive ? WidgetsState.UNKNOWN : 86;
+        o.tripSocStart = 84; o.tripSocEnd = 78;
+        float[] v = {17, 15, 14, 16, 19, 13, 12, 14, 15, 13, 12, 13, 15, 14, 12, 11, 13, 14};
+        o.tripSparkKind = WidgetsState.SPARK_SPEED;
+        System.arraycopy(v, 0, o.tripSpark, 0, v.length);
+        o.tripSparkCount = drive ? 0 : v.length;
+        // charging session
+        o.chargeActive = charging ? WidgetsState.YES : WidgetsState.NO;
+        o.chargePlugged = charging ? WidgetsState.YES : WidgetsState.NO;
+        o.chargeTargetPct = chargeTarget;
+        o.chargeTargetSupported = WidgetsState.YES;
+        // the pre-heat toggle alone, as the mock's charging screen (off until asked for)
+        o.batteryHeating = batteryWarm ? WidgetsState.YES : WidgetsState.NO;
+        if (charging) {
+            o.chargeDc = WidgetsState.YES;
+            o.chargeStartMs = todayAt(21, 35);
+            o.chargeAddedKwh = 28.4f;
+            o.chargePeakKw = 168f;
+            o.chargeAddedKm = 186;
+            o.chargeCost = 11.08f;
+            o.chargeCurrency = "€";
+            o.chargePricePerKwh = 0.39f;
+            o.chargeMinutesLeft = 23;
+            o.chargeBatteryTempC = 31;
+            o.chargeSite = "Harbour Supercharge · bay 4";
+            float[] curve = {48, 96, 132, 158, 166, 168, 167, 164, 160, 156, 152, 148, 145, 142};
+            System.arraycopy(curve, 0, o.chargeCurve, 0, curve.length);
+            o.chargeCurveCount = curve.length;
+        }
+        // departure: tomorrow 07:40, cabin 21°, battery warm; a charge to 90% in time
+        o.departScheduled = WidgetsState.YES;
+        o.departAtMs = tomorrowAt(7, 40);
+        o.departCabinC = 21f;
+        o.departBatteryWarm = WidgetsState.YES;
+        o.chargeScheduleEnabled = WidgetsState.YES;
+        o.chargeStartMin = 1 * 60;
+        o.chargeEndMin = 6 * 60 + 30;
+        o.chargeToFull = WidgetsState.NO;
+        o.calibratedKm = charging ? 309 : 389;
+        o.temperatureUnit = fahrenheit() ? WidgetsState.UNIT_F : WidgetsState.UNIT_C; // lv2-units
+        String[][] places = {{"Home", "1"}, {"Work", "2"}, {"Harbour Supercharge", "3"}, {"Old Mill Quarter", "0"}};
+        for (int i = 0; i < places.length; i++) {
+            o.placeName[i] = places[i][0];
+            o.placeKind[i] = Integer.parseInt(places[i][1]);
+            o.placeQuery[i] = String.format(java.util.Locale.ROOT, "%.5f,%.5f", 51.5 + i * 0.01, -0.12 - i * 0.01);
+            o.placeDetail[i] = i == 0 ? "12 min" : i == 1 ? "24 min" : null;
+        }
+        o.placeCount = places.length;
+        o.hereName = drive ? null : "Home";
+        String[][] keys = {{"a1", "Pre-heat cabin", "fan"}, {"a2", "Sentry at night", "shield"}, {null, null, null}};
+        for (int i = 0; i < 3; i++) {
+            o.shortcutId[i] = keys[i][0]; o.shortcutName[i] = keys[i][1]; o.shortcutGlyph[i] = keys[i][2];
+            o.shortcutFlags[i] = i == 1 ? WidgetsState.SHORTCUT_OFF : 0;
+        }
+        String[] seats = {"Driver", "Valet", "Long trip"};
+        for (int i = 0; i < seats.length; i++) { o.seatId[i] = String.valueOf(i + 1); o.seatName[i] = seats[i]; }
+        o.seatCount = seats.length;
+        o.seatsBlocked = drive ? WidgetsState.YES : WidgetsState.NO;
+        o.seatsBlockReason = drive ? "Seats can't move while driving" : null;
+    }
+
+    @Override
+    public void act(int action, int arg, @Nullable String text) {
+        try {
+            Thread.sleep(ACTUATE_MS);
+        } catch (InterruptedException ignored) {
+            return;
+        }
+        switch (action) {
+            case WidgetsContract.ACTION_CHARGE_TARGET: chargeTarget = arg; break;
+            case WidgetsContract.ACTION_SENTRY: sentry = arg == 1; break;
+            case WidgetsContract.ACTION_BATTERY_WARM: batteryWarm = arg == 1; break;
+            default: break;
+        }
+    }
+
+    // ── helpers ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+    private static long todayAt(int h, int m) {
+        Calendar c = Calendar.getInstance();
+        c.set(Calendar.HOUR_OF_DAY, h);
+        c.set(Calendar.MINUTE, m);
+        c.set(Calendar.SECOND, 0);
+        c.set(Calendar.MILLISECOND, 0);
+        return c.getTimeInMillis();
+    }
+
+    private static long tomorrowAt(int h, int m) {
+        return todayAt(h, m) + 24L * 3600_000L;
+    }
+}

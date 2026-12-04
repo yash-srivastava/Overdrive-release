@@ -336,6 +336,25 @@
         <item name="backgroundTint">?attr/colorSurfaceContainerHighest</item>
     </style>
 
+    <!-- lv2-optin: one of the four things OverDrive Launcher brings, in its invitation (dialog_launcher_optin):
+         a step-card tile with a primary-tinted glyph and its label. -->
+    <style name="Widget.Overdrive.LauncherOptin.Point" parent="">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:background">@drawable/dialog_setup_step_card</item>
+        <item name="android:drawablePadding">12dp</item>
+        <item name="android:drawableTint">?attr/colorPrimary</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:paddingStart">14dp</item>
+        <item name="android:paddingEnd">12dp</item>
+        <item name="android:paddingTop">10dp</item>
+        <item name="android:paddingBottom">10dp</item>
+        <item name="android:textAppearance">@style/TextAppearance.Material3.TitleSmall</item>
+        <item name="android:textColor">?attr/colorOnSurface</item>
+    </style>
+
     <!-- Custom-view dialog theme: same color/shape inheritance, but lets
          a layout fully define its own content (used by SetupGuideDialog,
          dialog_camera_selection, dialog_battery_health, dialog_reset_data,

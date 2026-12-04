@@ -97,6 +97,8 @@ open class MainActivity : AppCompatActivity() {
     // Daemon startup manager
     private lateinit var daemonStartupManager: DaemonStartupManager
     private var onboardingHost: com.overdrive.app.onboarding.OnboardingHost? = null
+    // lv2-optin: the invitation to try OverDrive Launcher; null once answered and in builds without it.
+    private var launcherOptIn: com.overdrive.app.rails.bundle.LauncherOptIn? = null
     private var vehicleSetupAssistant: com.overdrive.app.setup.VehicleSetupAssistant? = null
     // Bounded poll while waiting for an onboarding navigation to commit (~2s total).
     private val NAV_POLL_INTERVAL_MS = 100L
@@ -479,7 +481,13 @@ open class MainActivity : AppCompatActivity() {
         
         // Status overlay: start immediately if permission granted, show guide if not
         if (!remoteDevSession) startStatusOverlay()
-        
+
+        // lv2-optin: the one-time invitation to try OverDrive Launcher (builds that carry it), never over the guide.
+        if (!remoteDevSession) {
+            launcherOptIn = com.overdrive.app.rails.bundle.LauncherOptIn.attach(
+                this, navController, R.id.dashboardFragment,
+            ) { onboardingHost?.isRunning == true }
+        }
     }
     
     /**
@@ -530,9 +538,7 @@ open class MainActivity : AppCompatActivity() {
                 startVehicleSetup(fromOnboarding = false) { maybeStartOnboarding(0L) }) {
                 return@Runnable
             }
-            val host = onboardingHost ?: com.overdrive.app.onboarding.OnboardingHost(
-                this, daemonStartupManager.adbLauncher,
-            ).also { onboardingHost = it }
+            val host = ensureOnboardingHost()
             host.startIfNeeded()
         }
         if (delayMs <= 0L) runOnUiThread(runner)
@@ -593,9 +599,11 @@ open class MainActivity : AppCompatActivity() {
      * Unknown values are ignored (forward/backward compatible).
      */
     private fun handleNavigateExtra(intent: android.content.Intent) {
-        val target = intent.getStringExtra(EXTRA_NAVIGATE_TO) ?: return
+        val raw = intent.getStringExtra(EXTRA_NAVIGATE_TO) ?: return
         intent.removeExtra(EXTRA_NAVIGATE_TO)
         setIntent(intent)
+        val parsed = NavigateTarget.parse(raw) ?: return
+        val target = parsed.page
         if (target == "assistant_briefing") {
             // Trip Briefing's "Name this place": the Assistant page, opened on its Trip Briefing tab.
             val open = currentNavFragment() as? com.overdrive.app.ui.fragment.WebViewFragment
@@ -615,6 +623,52 @@ open class MainActivity : AppCompatActivity() {
             )
             return
         }
+        // lv2-fixmisc: the launcher's Departure card: the vehicle page with its Climate panel open on the
+        // preconditioning schedule (the booking the card shows).
+        if (target == "departure") {
+            val open = currentNavFragment() as? com.overdrive.app.ui.fragment.WebViewFragment
+            if (navController.currentDestination?.id == R.id.vehicleControlFragment &&
+                open?.view != null && open.isForPagePath("/vehicle-control")
+            ) {
+                open.showPagePath("/vehicle-control#schedule")
+                return
+            }
+            navigateToRailDestination(
+                R.id.vehicleControlFragment,
+                android.os.Bundle().apply {
+                    putString("page_path", "/vehicle-control")
+                    putString(com.overdrive.app.ui.fragment.WebViewFragment.ARG_PAGE_TAB, "schedule")
+                },
+            )
+            return
+        }
+        // lv2-fixux: the launcher's Customise > Units: the notifications page's Vehicle tab, where the tyre
+        // pressure unit is set.
+        if (target == "notifications") {
+            val open = currentNavFragment() as? com.overdrive.app.ui.fragment.WebViewFragment
+            if (navController.currentDestination?.id == R.id.notificationsFragment &&
+                open?.view != null && open.isForPagePath("/notifications")
+            ) {
+                open.showPagePath("/notifications#vehicle")
+                return
+            }
+            navigateToRailDestination(
+                R.id.notificationsFragment,
+                android.os.Bundle().apply {
+                    putString("page_path", "/notifications")
+                    putString(com.overdrive.app.ui.fragment.WebViewFragment.ARG_PAGE_TAB, "vehicle")
+                },
+            )
+            return
+        }
+        // lv2-fixmisc: the launcher's Sentry card: the recordings on their Surveillance (sentry events) segment.
+        // lv2-sentry: with an event ("sentry:<id>"), that event's clip in the player over them; the list stays as the
+        // fallback when the clip can't be found.
+        if (target == "sentry") {
+            navigateToRailDestination(R.id.recordingsFragment, android.os.Bundle().apply { putString("filter", "sentry") })
+            parsed.clipId?.let(::openSentryClip)
+            return
+        }
         val destinationId = when (target) {
             "trips" -> R.id.tripsFragment
             "charging" -> R.id.chargingFragment
@@ -627,11 +681,78 @@ open class MainActivity : AppCompatActivity() {
             "vehicle" -> R.id.vehicleControlFragment
             "dashboard" -> R.id.dashboardFragment
             "assistant" -> R.id.genAiFragment
+            "automations" -> R.id.automationsFragment // lv2-fixmisc: the launcher's Shortcuts card
+            "seats" -> R.id.seatPositionsFragment // lv2-fixmisc: the launcher's Seats card
             else -> return
         }
         // navigateToRailDestination self-defers via pendingRailDestination when
         // FragmentManager state is saved, so this is safe from onCreate/onNewIntent.
         navigateToRailDestination(destinationId)
+    }
+
+    // ── lv2-sentry: the launcher's Sentry card's event clip ─────────────────────────────────────────────────────
+
+    private var sentryClipRequest = 0
+    private var pendingSentryClip: android.os.Bundle? = null
+
+    /**
+     * Plays recording [clipId] in the player, once the recordings index names it among the newest Sentry and proximity
+     * clips; the Sentry list under it is the fallback. The newest request wins; a late answer is dropped.
+     */
+    private fun openSentryClip(clipId: String) {
+        val request = ++sentryClipRequest
+        Thread({
+            val clip = findSentryClip(clipId)
+            runOnUiThread {
+                if (request != sentryClipRequest || isFinishing || isDestroyed || clip == null) return@runOnUiThread
+                showSentryClip(android.os.Bundle().apply {
+                    putString(com.overdrive.app.ui.fragment.VideoPlayerFragment.ARG_VIDEO_PATH, clip.playbackSource)
+                    putString(
+                        com.overdrive.app.ui.fragment.VideoPlayerFragment.ARG_VIDEO_TITLE,
+                        com.overdrive.app.ui.util.RecordingUiText.headline(this@MainActivity, clip),
+                    )
+                })
+            }
+        }, "OpenSentryClip").start()
+    }
+
+    /** The clip [clipId] among the newest Sentry and proximity clips, or null. Blocks: a background thread only. */
+    private fun findSentryClip(clipId: String): com.overdrive.app.ui.model.RecordingFile? {
+        val filter = com.overdrive.app.ui.util.RecordingsApiClient.Filter(types = setOf("sentry", "proximity"))
+        for (attempt in 0 until 3) {
+            val page = com.overdrive.app.ui.util.RecordingsApiClient.fetchRecordings(filter, 1, 50)
+            page?.recordings?.firstOrNull { it.recordingId == clipId }?.let { return it }
+            // a warming, reconciling or reconnecting index may name it a moment later
+            if (page != null && !page.warming && !page.reconciling && !page.indexUnavailable) return null
+            if (attempt < 2) {
+                try {
+                    Thread.sleep(1_200L)
+                } catch (_: InterruptedException) {
+                    return null
+                }
+            }
+        }
+        return null
+    }
+
+    private fun showSentryClip(args: android.os.Bundle) {
+        // Navigation can't commit once state is saved: onResume plays it.
+        if (supportFragmentManager.isStateSaved) {
+            pendingSentryClip = args
+            return
+        }
+        pendingSentryClip = null
+        try {
+            navController.navigate(
+                R.id.action_global_videoPlayer,
+                args,
+                com.overdrive.app.ui.util.NavOptionsExt.m3SharedAxisZ(),
+            )
+        } catch (_: IllegalArgumentException) {
+            // Destination not in graph: defensive only.
+        } catch (_: IllegalStateException) {
+            if (supportFragmentManager.isStateSaved) pendingSentryClip = args
+        }
     }
 
     /**
@@ -924,6 +1045,8 @@ open class MainActivity : AppCompatActivity() {
             pendingRailDestination = null
             navigateToRailDestination(dest, pendingRailArgs, pendingRailReselect)
         }
+        // lv2-sentry: then the Sentry card's clip over it, if its answer came while state was saved
+        pendingSentryClip?.let(::showSentryClip)
     }
 
     /**
@@ -5512,7 +5635,10 @@ open class MainActivity : AppCompatActivity() {
     private fun ensureOnboardingHost(): com.overdrive.app.onboarding.OnboardingHost =
         onboardingHost ?: com.overdrive.app.onboarding.OnboardingHost(
             this, daemonStartupManager.adbLauncher,
-        ).also { onboardingHost = it }
+        ).also {
+            onboardingHost = it
+            it.onFinished = { launcherOptIn?.recheck() } // lv2-optin: the invitation waits for the guide
+        }
 
     /** Rail "Guided tour" row: opens the Expert chapter menu (the on-demand help tour). */
     fun startOnboardingReplay() = ensureOnboardingHost().startExpertTour()

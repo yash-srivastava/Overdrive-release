@@ -1,0 +1,691 @@
+package com.overdrive.app.rails.widgets;
+
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.IBinder;
+import android.os.Process;
+import android.os.RemoteException;
+import android.os.SystemClock;
+
+import androidx.annotation.Nullable;
+
+import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.app.rails.host.RailsExtensions;
+import com.overdrive.rails.CommandResult;
+import com.overdrive.rails.RailsContract;
+import com.overdrive.rails.widgets.IRailsWidgets;
+import com.overdrive.rails.widgets.IWidgetsCallback;
+import com.overdrive.rails.widgets.WidgetDocInfo;
+import com.overdrive.rails.widgets.WidgetsContract;
+import com.overdrive.rails.widgets.WidgetsState;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Core's "widgets" rails extension ({@link IRailsWidgets}): what the launcher's home widgets need beyond the vehicle
+ * snapshot, served from core's own stores, with the actions only core can do.
+ *
+ * <p>Feed: while a launcher is attached, a worker reads each section on its own period (the charging session every
+ * 5 s while the charging screen is up, the trip every 10 s, the schedules and seats every half minute or so, the
+ * climate bookings from the cloud every 15 min) and sends only the sections that changed, one way. With no client,
+ * nothing runs. Widget Builder docs: an index and one doc per call, so no transaction grows large; a change of the
+ * store's version is announced.
+ *
+ * <p>Attaching also makes sure the launcher's media listener is allowed: core runs {@code cmd notification
+ * allow_listener} as the shell once, and journals it under the scratch root.
+ *
+ * <p>Threads: binder threads only check the caller and post; "RailsWidgets" reads and sends; "RailsWidgetsAct" runs
+ * the actions, which can block (a seat move takes seconds).
+ */
+public final class WidgetsHost extends IRailsWidgets.Stub {
+    private static final String TAG = "LauncherWidgets";
+    private static final DaemonLogger logger = DaemonLogger.getInstance(TAG);
+
+    private static final long TICK_MS = 1_000L;
+    private static final long TRIP_MS = 10_000L;
+    private static final long CHARGE_FAST_MS = 5_000L;
+    private static final long CHARGE_MS = 30_000L;
+    private static final long DEPART_MS = 60_000L;
+    private static final long BOOKINGS_MS = 15 * 60_000L;
+    private static final long RANGE_MS = 60_000L;
+    /** lv2-units: the display units (in RANGE), so a change in OverDrive's settings shows at once. */
+    private static final long UNITS_MS = 2_000L;
+    private static final long PLACES_MS = 60_000L;
+    private static final long SHORTCUTS_MS = 10_000L;
+    private static final long SEATS_MS = 30_000L;
+    private static final long DOCS_MS = 3_000L;
+    private static final int MAX_CLIENTS = 4;
+
+    private static WidgetsHost instance;
+
+    /** Starts the extension with the daemon (after the rails). Returns at once and never throws. */
+    public static synchronized void start() {
+        if (instance != null) return;
+        try {
+            WidgetsHost h = new WidgetsHost();
+            h.begin();
+            instance = h;
+            RailsExtensions.register(WidgetsContract.EXTENSION, h);
+            logger.info("Widgets extension up");
+        } catch (Throwable t) {
+            logger.warn("Widgets extension unavailable: " + t);
+        }
+    }
+
+    /** Stops it (daemon shutdown). Non-blocking. */
+    public static synchronized void stop(String why) {
+        WidgetsHost h = instance;
+        instance = null;
+        if (h == null) return;
+        try {
+            RailsExtensions.unregister(WidgetsContract.EXTENSION, h);
+            h.end(why);
+        } catch (Throwable t) {
+            logger.warn("Widgets extension stop: " + t);
+        }
+    }
+
+    private final HandlerThread thread = new HandlerThread("RailsWidgets", Process.THREAD_PRIORITY_BACKGROUND);
+    private Handler worker;
+    private final ExecutorService actions = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "RailsWidgetsAct");
+        t.setDaemon(true);
+        return t;
+    });
+    private final WidgetsSources sources = new WidgetsSources(logger);
+    private volatile boolean ended;
+
+    // ── worker thread ────────────────────────────────────────────────────────────────────────────────────────────
+    private final ArrayList<Client> clients = new ArrayList<>();
+    private final WidgetsState sent = new WidgetsState();
+    private final WidgetsState scratch = new WidgetsState();
+    private boolean primed;
+    private boolean ticking;
+    private long seq;
+    private long tripAt, chargeAt, departAt, bookingsAt, rangeAt, placesAt, shortcutsAt, seatsAt, docsAt;
+    private long unitsAt; // lv2-units
+    private long docsVersion = Long.MIN_VALUE;
+    private int interest;
+
+    private final class Client implements IBinder.DeathRecipient {
+        final IWidgetsCallback callback;
+        final int uid;
+        int interest;
+
+        Client(IWidgetsCallback callback, int uid, int interest) {
+            this.callback = callback;
+            this.uid = uid;
+            this.interest = interest;
+        }
+
+        @Override
+        public void binderDied() {
+            worker.post(() -> drop(this, "died"));
+        }
+    }
+
+    private WidgetsHost() {}
+
+    private void begin() {
+        thread.start();
+        worker = new Handler(thread.getLooper());
+    }
+
+    private void end(String why) {
+        ended = true;
+        worker.post(() -> {
+            for (Client c : clients.toArray(new Client[0])) drop(c, "stopping");
+            ticking = false;
+            worker.removeCallbacksAndMessages(null);
+            thread.quitSafely();
+        });
+        actions.shutdownNow();
+        logger.info("Widgets extension stopped (" + why + ")");
+    }
+
+    // ── IRailsWidgets (binder threads) ───────────────────────────────────────────────────────────────────────────
+
+    @Override
+    public int version() {
+        return RailsExtensions.callerAllowed("widgets.version") ? WidgetsContract.VERSION : RailsContract.STATUS_REFUSED;
+    }
+
+    @Override
+    public int attach(IWidgetsCallback callback, int clientVersion, int interest) {
+        if (!RailsExtensions.callerAllowed("widgets.attach")) return RailsContract.STATUS_REFUSED;
+        if (callback == null || ended) return RailsContract.STATUS_INVALID;
+        final int uid = getCallingUid();
+        worker.post(() -> addClient(callback, uid, interest));
+        return RailsContract.STATUS_OK;
+    }
+
+    @Override
+    public void setInterest(IWidgetsCallback callback, int interest) {
+        if (!RailsExtensions.callerAllowed("widgets.interest") || callback == null) return;
+        worker.post(() -> {
+            Client c = find(callback);
+            if (c == null) return;
+            c.interest = interest;
+            updateInterest();
+        });
+    }
+
+    @Override
+    public void detach(IWidgetsCallback callback) {
+        if (!RailsExtensions.callerAllowed("widgets.detach") || callback == null) return;
+        worker.post(() -> {
+            Client c = find(callback);
+            if (c != null) drop(c, "detached");
+        });
+    }
+
+    @Override
+    public List<WidgetDocInfo> docIndex() {
+        if (!RailsExtensions.callerAllowed("widgets.docIndex")) return null;
+        return WidgetDocs.index();
+    }
+
+    @Override
+    public String docJson(String id) {
+        if (!RailsExtensions.callerAllowed("widgets.docJson")) return null;
+        return WidgetDocs.json(id);
+    }
+
+    // lv2-fixmisc: the launcher's shortcut picker lists what the glass widgets' chooser lists
+    @Override
+    public String automationsJson() {
+        if (!RailsExtensions.callerAllowed("widgets.automationsJson")) return null;
+        try {
+            return com.overdrive.app.automation.Automations.listForShortcuts().toString();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    // lv2-sentry: the Sentry card's still of today's latest event, read-only; the name is checked, never a path
+    @Override
+    public android.os.ParcelFileDescriptor sentryStill(String eventId) {
+        if (!RailsExtensions.callerAllowed("widgets.sentryStill")) return null;
+        if (!WidgetsContract.validEventId(eventId)) return null;
+        return SentryStills.get().open(eventId);
+    }
+
+    @Override
+    public int act(IWidgetsCallback callback, long requestId, int action, int arg, String text) {
+        if (!RailsExtensions.callerAllowed("widgets.act")) return RailsContract.STATUS_REFUSED;
+        if (callback == null || ended) return RailsContract.STATUS_INVALID;
+        if (!validAction(action, arg, text)) return RailsContract.STATUS_INVALID;
+        try {
+            actions.execute(() -> runAction(callback, requestId, action, arg, text));
+        } catch (RuntimeException rejected) {
+            return RailsContract.STATUS_UNAVAILABLE;
+        }
+        return RailsContract.STATUS_OK;
+    }
+
+    // ── clients and the feed (worker thread) ─────────────────────────────────────────────────────────────────────
+
+    private void addClient(IWidgetsCallback callback, int uid, int interest) {
+        Client c = find(callback);
+        if (c == null) {
+            if (clients.size() >= MAX_CLIENTS) drop(clients.get(0), "replaced");
+            c = new Client(callback, uid, interest);
+            try {
+                callback.asBinder().linkToDeath(c, 0);
+            } catch (RemoteException dead) {
+                return;
+            }
+            clients.add(c);
+            logger.info("Widgets client attached: uid " + uid);
+            // the launcher's media listener: allowed once, as the shell, and journalled
+            actions.execute(ListenerGrant::ensure);
+        } else {
+            c.interest = interest;
+        }
+        updateInterest();
+        // everything now, to this client
+        readAll(true);
+        sendFull(c);
+        if (!ticking) {
+            ticking = true;
+            worker.postDelayed(tick, TICK_MS);
+        }
+    }
+
+    private void drop(Client c, String why) {
+        if (!clients.remove(c)) return;
+        try {
+            c.callback.asBinder().unlinkToDeath(c, 0);
+        } catch (RuntimeException ignored) {
+            // already gone
+        }
+        logger.info("Widgets client " + why + ": uid " + c.uid);
+        updateInterest();
+        if (clients.isEmpty()) {
+            ticking = false;
+            worker.removeCallbacks(tick);
+        }
+    }
+
+    @Nullable
+    private Client find(IWidgetsCallback cb) {
+        IBinder b = cb.asBinder();
+        for (Client c : clients) if (c.callback.asBinder() == b) return c;
+        return null;
+    }
+
+    private void updateInterest() {
+        int i = 0;
+        for (Client c : clients) i |= c.interest;
+        if ((i & WidgetsContract.INTEREST_CHARGING) != 0 && (interest & WidgetsContract.INTEREST_CHARGING) == 0) chargeAt = 0L;
+        interest = i;
+    }
+
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            if (!ticking || ended) return;
+            try {
+                readAll(false);
+                checkDocs();
+            } catch (Throwable t) {
+                logger.warn("Widgets feed tick failed: " + t);
+            }
+            worker.postDelayed(this, TICK_MS);
+        }
+    };
+
+    /** Reads the sections that are due ([all]: every one) and sends what changed. */
+    private void readAll(boolean all) {
+        long now = SystemClock.uptimeMillis();
+        long wall = System.currentTimeMillis();
+        if (!primed) scratch.copyFrom(sent, WidgetsState.SECTIONS_ALL);
+        DebugCarHooks debug = DebugCarHooks.get();
+        if (debug != null && debug.active()) {
+            debug.fill(scratch, wall);
+            // lv2-units: OverDrive's own settings stay real under the scripted car (its scene names the car's °C or °F)
+            sources.settingsUnits(scratch);
+        } else {
+            boolean charging = (interest & WidgetsContract.INTEREST_CHARGING) != 0;
+            if (all || due(now, tripAt, TRIP_MS)) { tripAt = now; sources.trip(scratch); }
+            if (all || due(now, chargeAt, charging ? CHARGE_FAST_MS : CHARGE_MS)) { chargeAt = now; sources.charge(scratch, wall); }
+            if (all || due(now, departAt, DEPART_MS)) {
+                departAt = now;
+                boolean cloud = bookingsAt == 0L || now - bookingsAt >= BOOKINGS_MS;
+                if (cloud) bookingsAt = now;
+                sources.depart(scratch, cloud, wall);
+            }
+            if (all || due(now, rangeAt, RANGE_MS)) { rangeAt = now; unitsAt = now; sources.range(scratch); }
+            if (due(now, unitsAt, UNITS_MS)) { unitsAt = now; sources.units(scratch); } // lv2-units
+            if (all || due(now, placesAt, PLACES_MS)) { placesAt = now; sources.places(scratch); }
+            if (all || due(now, shortcutsAt, SHORTCUTS_MS)) { shortcutsAt = now; sources.shortcuts(scratch); }
+            if (all || due(now, seatsAt, SEATS_MS)) { seatsAt = now; sources.seats(scratch); }
+        }
+        int mask = primed ? scratch.differingSections(sent) : WidgetsState.SECTIONS_ALL;
+        primed = true;
+        if (mask == 0) return;
+        sent.copyFrom(scratch, mask);
+        sent.seq = ++seq;
+        sent.atMs = wall;
+        sent.changed = mask;
+        for (Client c : clients.toArray(new Client[0])) send(c, sent);
+    }
+
+    private void sendFull(Client c) {
+        int was = sent.changed;
+        sent.changed = WidgetsState.SECTIONS_ALL;
+        send(c, sent);
+        sent.changed = was;
+    }
+
+    private void send(Client c, WidgetsState s) {
+        try {
+            c.callback.onState(s);
+        } catch (RemoteException dead) {
+            drop(c, "unreachable");
+        }
+    }
+
+    /** The Widget Builder store's version: a move is announced to every client. */
+    private void checkDocs() {
+        long now = SystemClock.uptimeMillis();
+        if (!due(now, docsAt, DOCS_MS)) return;
+        docsAt = now;
+        long v = WidgetDocs.version();
+        if (v == docsVersion) return;
+        boolean first = docsVersion == Long.MIN_VALUE;
+        docsVersion = v;
+        if (first) return;
+        for (Client c : clients.toArray(new Client[0])) {
+            try {
+                c.callback.onDocsChanged(v);
+            } catch (RemoteException dead) {
+                drop(c, "unreachable");
+            }
+        }
+    }
+
+    /** Read everything on the next tick (an action changed something). */
+    private void refreshSoon() {
+        worker.post(() -> {
+            tripAt = chargeAt = departAt = shortcutsAt = seatsAt = 0L;
+            readAll(false);
+        });
+    }
+
+    private static boolean due(long now, long at, long period) {
+        return at == 0L || now - at >= period || now < at;
+    }
+
+    // ── actions (action thread) ──────────────────────────────────────────────────────────────────────────────────
+
+    private static boolean validAction(int action, int arg, String text) {
+        switch (action) {
+            case WidgetsContract.ACTION_RUN_SHORTCUT:
+            case WidgetsContract.ACTION_APPLY_SEAT:
+                return text != null && !text.isEmpty() && text.length() <= 128;
+            case WidgetsContract.ACTION_CHARGE_TARGET:
+                return arg >= 50 && arg <= 100;
+            case WidgetsContract.ACTION_BATTERY_WARM:
+            case WidgetsContract.ACTION_SENTRY:
+                return arg == 0 || arg == 1;
+            case WidgetsContract.ACTION_REFRESH:
+                return true;
+            case WidgetsContract.ACTION_SET_SHORTCUT: // lv2-fixmisc
+                return arg >= 0 && arg < com.overdrive.rails.widgets.WidgetsState.SHORTCUTS && (text == null || text.length() <= 128);
+            default:
+                return false;
+        }
+    }
+
+    private void runAction(IWidgetsCallback cb, long id, int action, int arg, String text) {
+        long started = SystemClock.elapsedRealtime();
+        String name = WidgetsContract.actionName(action);
+        result(cb, id, CommandResult.PHASE_REQUESTED, CommandResult.REASON_OK, "requested");
+        int phase = CommandResult.PHASE_REVERTED;
+        int reason = CommandResult.REASON_FAILED;
+        String why = "";
+        try {
+            DebugCarHooks debug = DebugCarHooks.get();
+            if (action == WidgetsContract.ACTION_SET_SHORTCUT) {
+                // lv2-fixmisc: a setting, not a car action: saved for real with the debug car too
+                String why2 = setShortcut(arg, text);
+                if (why2 == null) { phase = CommandResult.PHASE_CONFIRMED; reason = CommandResult.REASON_OK; why = "saved"; }
+                else { reason = "no such automation".equals(why2) ? CommandResult.REASON_INVALID : CommandResult.REASON_FAILED; why = why2; }
+            } else if (debug != null && debug.active()) {
+                debug.act(action, arg, text);
+                phase = CommandResult.PHASE_CONFIRMED;
+                reason = CommandResult.REASON_OK;
+                why = "debug car";
+            } else {
+                switch (action) {
+                    case WidgetsContract.ACTION_RUN_SHORTCUT: {
+                        WidgetsSources.Http.call(WidgetsSources.Http.AUTOMATIONS, "POST",
+                                "/api/automations/test/" + URLEncoder.encode(text, "UTF-8"), "");
+                        Integer code = WidgetsSources.Http.status.get();
+                        int c = code != null ? code : 500;
+                        if (c >= 200 && c < 300) { phase = CommandResult.PHASE_CONFIRMED; reason = CommandResult.REASON_OK; why = "started"; }
+                        else if (c == 404) { reason = CommandResult.REASON_INVALID; why = "no such automation"; }
+                        else if (c == 403) { reason = CommandResult.REASON_BLOCKED; why = "service mode"; }
+                        else why = "HTTP " + c;
+                        break;
+                    }
+                    case WidgetsContract.ACTION_APPLY_SEAT: {
+                        JSONObject r = WidgetsSources.Http.call(WidgetsSources.Http.POSITIONS, "POST",
+                                "/api/positions/apply?id=" + URLEncoder.encode(text, "UTF-8"),
+                                new JSONObject().put("id", text).toString());
+                        boolean ok = r != null && r.optBoolean("success", false) && !r.optBoolean("needsModelAck", false);
+                        if (ok) { phase = CommandResult.PHASE_CONFIRMED; reason = CommandResult.REASON_OK; why = "moved"; }
+                        else why = r == null ? "no reply" : r.optString("error", r.optString("message", "refused"));
+                        break;
+                    }
+                    case WidgetsContract.ACTION_CHARGE_TARGET: {
+                        JSONObject r = WidgetsSources.Http.call(WidgetsSources.Http.VEHICLE, "POST", "/api/vehicle/charge-cap",
+                                "{\"percent\":" + arg + "}");
+                        if (r != null && r.optBoolean("success", false)) {
+                            // read the limit back, as the car reports it
+                            if (readBack(() -> com.overdrive.app.byd.BydDataCollector.getInstance().getChargeCapPercent() == arg, 10_000L)) {
+                                phase = CommandResult.PHASE_CONFIRMED; reason = CommandResult.REASON_OK; why = "read back";
+                            } else { reason = CommandResult.REASON_TIMEOUT; why = "the limit did not change"; }
+                        } else why = r == null ? "no reply" : r.optString("error", "refused");
+                        break;
+                    }
+                    case WidgetsContract.ACTION_BATTERY_WARM: {
+                        JSONObject r = WidgetsSources.Http.call(WidgetsSources.Http.VEHICLE, "POST", "/api/vehicle/battery-heat",
+                                "{\"enabled\":" + (arg == 1) + "}");
+                        if (r != null && r.optBoolean("success", false)) { phase = CommandResult.PHASE_CONFIRMED; reason = CommandResult.REASON_OK; why = "accepted"; }
+                        else {
+                            String outcome = r != null ? r.optString("outcome", "") : "";
+                            reason = "not_supported".equals(outcome) || "auth_required".equals(outcome) ? CommandResult.REASON_UNSUPPORTED
+                                    : "blocked_driving".equals(outcome) ? CommandResult.REASON_BLOCKED : CommandResult.REASON_FAILED;
+                            why = r == null ? "no reply" : r.optString("error", outcome);
+                        }
+                        break;
+                    }
+                    case WidgetsContract.ACTION_SENTRY: {
+                        JSONObject r = WidgetsSources.Http.call(WidgetsSources.Http.SURVEILLANCE, "POST",
+                                arg == 1 ? "/api/surveillance/enable" : "/api/surveillance/disable", "");
+                        if (r != null && r.optBoolean("success", false)) {
+                            phase = CommandResult.PHASE_CONFIRMED; reason = CommandResult.REASON_OK;
+                            why = r.optBoolean("deferred", false) ? "saved; arms when the car is off" : "done";
+                        } else why = r == null ? "no reply" : r.optString("error", "refused");
+                        break;
+                    }
+                    case WidgetsContract.ACTION_REFRESH:
+                        worker.post(() -> bookingsAt = 0L);
+                        phase = CommandResult.PHASE_CONFIRMED; reason = CommandResult.REASON_OK; why = "refreshing";
+                        break;
+
+                    default:
+                        reason = CommandResult.REASON_UNSUPPORTED;
+                        break;
+                }
+            }
+        } catch (Throwable t) {
+            why = t.getClass().getSimpleName() + (t.getMessage() != null ? ": " + t.getMessage() : "");
+        }
+        result(cb, id, phase, reason, why);
+        logger.info("Widgets action " + name + ": " + CommandResult.phaseName(phase) + " (" + why + ") after "
+                + (SystemClock.elapsedRealtime() - started) + " ms");
+        refreshSoon();
+    }
+
+    /**
+     * lv2-fixmisc: writes key [slot] of the glass widgets' shortcut keys (glassWidgets.shortcuts, three entries of
+     * {id, name, glyph} or null, as the widgets' own chooser writes them); null when saved, else why not.
+     */
+    @Nullable
+    private static String setShortcut(int slot, @Nullable String id) throws Exception {
+        org.json.JSONObject a = null;
+        if (id != null && !id.isEmpty()) {
+            org.json.JSONArray all = com.overdrive.app.automation.Automations.listForShortcuts();
+            for (int i = 0; all != null && i < all.length(); i++) {
+                org.json.JSONObject o = all.optJSONObject(i);
+                if (o != null && id.equals(o.optString("id"))) { a = o; break; }
+            }
+            if (a == null) return "no such automation";
+        }
+        org.json.JSONObject cfg = com.overdrive.app.config.UnifiedConfigManager.loadConfig();
+        org.json.JSONObject gw = cfg != null ? cfg.optJSONObject("glassWidgets") : null;
+        org.json.JSONArray slots = gw != null ? gw.optJSONArray("shortcuts") : null;
+        org.json.JSONArray next = new org.json.JSONArray();
+        for (int i = 0; i < com.overdrive.rails.widgets.WidgetsState.SHORTCUTS; i++) {
+            Object v = slots != null && i < slots.length() ? slots.opt(i) : null;
+            if (i == slot) {
+                v = a == null ? null : new org.json.JSONObject().put("id", id).put("name", a.optString("name", ""))
+                        .put("glyph", a.optString("glyph", "sparkle"));
+            }
+            next.put(v == null ? org.json.JSONObject.NULL : v);
+        }
+        boolean ok = com.overdrive.app.config.UnifiedConfigManager.updateSection("glassWidgets",
+                new org.json.JSONObject().put("shortcuts", next));
+        return ok ? null : "the settings could not be saved";
+    }
+
+    private interface Check {
+        boolean ok() throws Exception;
+    }
+
+    private static boolean readBack(Check c, long withinMs) throws InterruptedException {
+        long deadline = SystemClock.elapsedRealtime() + withinMs;
+        while (true) {
+            try {
+                if (c.ok()) return true;
+            } catch (Throwable ignored) {
+                // unreadable this time
+            }
+            if (SystemClock.elapsedRealtime() >= deadline) return false;
+            Thread.sleep(300L);
+        }
+    }
+
+    private static void result(IWidgetsCallback cb, long id, int phase, int reason, String message) {
+        try {
+            cb.onResult(id, phase, reason, message);
+        } catch (RemoteException gone) {
+            // the client went away; nothing to tell
+        }
+    }
+
+    // ── Widget Builder docs ──────────────────────────────────────────────────────────────────────────────────────
+
+    /** The owner's Widget Builder widgets (core's store) and the ready-made ones the app ships. */
+    static final class WidgetDocs {
+        private static final String TEMPLATES = "web/shared/widget-builder/templates/";
+        private static final int MAX_JSON = 32 * 1024;
+
+        static long version() {
+            try {
+                JSONObject cfg = com.overdrive.app.config.UnifiedConfigManager.loadConfig();
+                JSONObject gw = cfg != null ? cfg.optJSONObject("glassWidgets") : null;
+                return gw != null ? gw.optLong("customVersion", 0L) : 0L;
+            } catch (Throwable t) {
+                return 0L;
+            }
+        }
+
+        static List<WidgetDocInfo> index() {
+            ArrayList<WidgetDocInfo> out = new ArrayList<>();
+            try {
+                java.util.Set<String> shown = new java.util.HashSet<>(com.overdrive.app.widgets.CustomWidgetStore.INSTANCE.shownIds());
+                for (com.overdrive.app.widgets.CustomWidgetStore.Entry e : com.overdrive.app.widgets.CustomWidgetStore.INSTANCE.list()) {
+                    WidgetDocInfo d = new WidgetDocInfo();
+                    d.id = "custom:" + e.getId();
+                    d.name = e.getDoc().optString("name", "");
+                    d.updatedMs = e.getUpdatedMs();
+                    d.shown = shown.contains(e.getId());
+                    out.add(d);
+                }
+            } catch (Throwable t) {
+                logger.warn("Widgets: store unreadable: " + t);
+            }
+            try {
+                String raw = read(new File(com.overdrive.app.util.ScratchRoot.path(TEMPLATES + "index.json")));
+                JSONArray list = raw != null ? new JSONArray(raw) : null;
+                for (int i = 0; list != null && i < list.length(); i++) {
+                    JSONObject t = list.optJSONObject(i);
+                    String file = t != null ? t.optString("file", "") : "";
+                    if (!file.endsWith(".json") || file.contains("/") || file.contains("..")) continue;
+                    WidgetDocInfo d = new WidgetDocInfo();
+                    d.id = "bundled:" + file.substring(0, file.length() - 5);
+                    d.name = t.optString("name", "");
+                    d.updatedMs = new File(com.overdrive.app.util.ScratchRoot.path(TEMPLATES + file)).lastModified();
+                    d.bundled = true;
+                    out.add(d);
+                }
+            } catch (Throwable t) {
+                logger.warn("Widgets: templates unreadable: " + t);
+            }
+            return out;
+        }
+
+        @Nullable
+        static String json(String id) {
+            if (id == null) return null;
+            try {
+                if (id.startsWith("custom:")) {
+                    com.overdrive.app.widgets.CustomWidgetStore.Entry e =
+                            com.overdrive.app.widgets.CustomWidgetStore.INSTANCE.get(id.substring("custom:".length()));
+                    String s = e != null ? e.getDoc().toString() : null;
+                    return s != null && s.length() <= MAX_JSON ? s : null;
+                }
+                if (id.startsWith("bundled:")) {
+                    String stem = id.substring("bundled:".length());
+                    if (!stem.matches("[A-Za-z0-9_-]{1,64}")) return null;
+                    String s = read(new File(com.overdrive.app.util.ScratchRoot.path(TEMPLATES + stem + ".json")));
+                    return s != null && s.length() <= MAX_JSON ? s : null;
+                }
+            } catch (Throwable t) {
+                logger.warn("Widgets: doc " + id + " unreadable: " + t);
+            }
+            return null;
+        }
+
+        @Nullable
+        private static String read(File f) throws java.io.IOException {
+            if (!f.isFile() || f.length() > 256 * 1024) return null;
+            return new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+        }
+    }
+
+    // ── the launcher's media listener ────────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Allows the launcher's notification listener (its Music card follows the player's media session through it)
+     * with {@code cmd notification allow_listener}, as the shell, once; the journal under the scratch root records
+     * when and what, so a later repair or removal knows core did it.
+     */
+    static final class ListenerGrant {
+        private static final String COMPONENT = "com.overdrive.launcher/com.overdrive.launcher.widgets.media.MediaListener";
+        private static boolean done;
+
+        static synchronized void ensure() {
+            if (done) return;
+            try {
+                String enabled = shell("settings get secure enabled_notification_listeners");
+                if (enabled != null && enabled.contains(COMPONENT)) {
+                    done = true;
+                    return;
+                }
+                String installed = shell("pm path com.overdrive.launcher");
+                if (installed == null || !installed.contains("package:")) return;
+                shell("cmd notification allow_listener " + COMPONENT);
+                String after = shell("settings get secure enabled_notification_listeners");
+                boolean ok = after != null && after.contains(COMPONENT);
+                journal(ok);
+                done = ok;
+                logger.info("Launcher media listener " + (ok ? "allowed" : "could not be allowed"));
+            } catch (Throwable t) {
+                logger.warn("Launcher media listener grant failed: " + t);
+            }
+        }
+
+        private static String shell(String cmd) {
+            return com.overdrive.app.server.VehicleControlApiHandler.runShellCapture(cmd, 5_000L, 16_384);
+        }
+
+        private static void journal(boolean ok) {
+            try {
+                File f = new File(com.overdrive.app.util.ScratchRoot.path("launcher_grants.json"));
+                JSONObject j = f.isFile() ? new JSONObject(new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8)) : new JSONObject();
+                JSONObject e = new JSONObject();
+                e.put("component", COMPONENT);
+                e.put("atMs", System.currentTimeMillis());
+                e.put("ok", ok);
+                j.put("notificationListener", e);
+                java.nio.file.Files.write(f.toPath(), j.toString(2).getBytes(StandardCharsets.UTF_8));
+            } catch (Throwable t) {
+                logger.warn("Launcher grant journal not written: " + t);
+            }
+        }
+    }
+}

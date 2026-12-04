@@ -1590,6 +1590,25 @@ public class CameraDaemon {
         } catch (Throwable t) {
             log("ClusterViewMirrorService register failed: " + t.getMessage());
         }
+        // Launcher rails: core's Binder for the companion launcher, registered with the main app's
+        // broker (and again whenever the app restarts). Starts its own threads and returns at once.
+        try {
+            com.overdrive.app.rails.host.RailsHost.start();
+        } catch (Throwable t) {
+            log("Launcher rails start failed: " + t.getMessage());
+        }
+        // lv2-bar: the system bar (rails extension "bar"); starts its own threads and returns at once.
+        com.overdrive.app.rails.bar.BarHost.start();
+        com.overdrive.app.rails.widgets.WidgetsHost.start(); // lv2-widgets: the launcher's widgets extension
+        com.overdrive.app.rails.models.ModelsExtension.start(); // lv2-drive: car models for the launcher (never throws)
+        // lv2-panes: the launcher's app panes (rails extension "panes"); own thread, returns at once.
+        try {
+            com.overdrive.app.rails.panes.PaneHost.start();
+        } catch (Throwable t) {
+            log("Launcher panes start failed: " + t.getMessage());
+        }
+        // lv2-bundle: keeps the launcher the app carries installed and current, and moves HOME (own thread, never throws).
+        com.overdrive.app.rails.bundle.LauncherBundle.start();
         if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
             try {
                 com.overdrive.app.byd.dilink5.NativeVehicleWriteService.register(getAppContext());
@@ -3250,6 +3269,22 @@ public class CameraDaemon {
         } catch (Throwable t) {
             log("Screen deterrent shutdown error: " + t.getMessage());
         }
+        // lv2-bar: BYD's bar back and our bar windows gone before the rails close.
+        com.overdrive.app.rails.bar.BarHost.stop("daemon-shutdown");
+        com.overdrive.app.rails.widgets.WidgetsHost.stop("daemon-shutdown"); // lv2-widgets
+        com.overdrive.app.rails.models.ModelsExtension.stop(); // lv2-drive
+        com.overdrive.app.rails.bundle.LauncherBundle.stop(); // lv2-bundle
+        try {
+            com.overdrive.app.rails.host.RailsHost.stop("daemon-shutdown");
+        } catch (Throwable ignored) {
+            // Best effort: clients see this process die either way.
+        }
+        // lv2-panes: pane apps go to the head unit behind the launcher before their displays are released.
+        try {
+            com.overdrive.app.rails.panes.PaneHost.stop("daemon-shutdown");
+        } catch (Throwable ignored) {
+            // Best effort: the displays go with this process either way.
+        }
         try {
             com.overdrive.app.receiver.CastPackageWatcher.unregister(getAppContext());
             com.overdrive.app.surveillance.ClusterViewMirrorService
@@ -3849,6 +3884,21 @@ public class CameraDaemon {
                 //     close) while our VD is still bound faults SurfaceFlinger natively.
                 //     shutdownIfActive is SYNCHRONOUS (unbind+destroy the VD, bounded await)
                 //     so it completes before the projection close. No-op if never started.
+                // lv2-bar: BYD's bar back and our bar windows gone before the rails close.
+                com.overdrive.app.rails.bar.BarHost.stop("shutdown-hook");
+                com.overdrive.app.rails.widgets.WidgetsHost.stop("shutdown-hook"); // lv2-widgets
+                com.overdrive.app.rails.bundle.LauncherBundle.stop(); // lv2-bundle
+                try {
+                    com.overdrive.app.rails.host.RailsHost.stop("shutdown-hook");
+                } catch (Throwable ignored) {
+                    // Best effort: clients see this process die either way.
+                }
+                // lv2-panes: as at daemon shutdown.
+                try {
+                    com.overdrive.app.rails.panes.PaneHost.stop("shutdown-hook");
+                } catch (Throwable ignored) {
+                    // Best effort: the displays go with this process either way.
+                }
                 try {
                     com.overdrive.app.receiver.CastPackageWatcher.unregister(getAppContext());
                 } catch (Exception e) {

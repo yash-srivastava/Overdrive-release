@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Shell, landscape: docked rail + stage. The rail pushes the stage while it slides; the stage
-  shows the sub-page header only on nested destinations. fitsSystemWindows keeps both between
-  the head unit's system bars.
+  shows the sub-page header only on nested destinations. The window's decor keeps both between
+  the head unit's system bars. No fitsSystemWindows here: on a CoordinatorLayout it turns on
+  edge-to-edge layout flags, and with OverDrive's system bar up (display overscan) Android 10 then
+  applies the bottom band once in the decor and twice more as overscan, a black gap 3x its size.
 -->
 <androidx.coordinatorlayout.widget.CoordinatorLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
@@ -12,7 +14,6 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="?android:attr/colorBackground"
-    android:fitsSystemWindows="true"
     tools:context=".ui.MainActivity">
 
     <LinearLayout

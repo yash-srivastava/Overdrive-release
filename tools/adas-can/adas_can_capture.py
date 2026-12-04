@@ -2,7 +2,9 @@
 """Read and analyse the raw ADAS CAN captures the daemon writes (*.odcan).
 
 On the car (DiLink 3/4, ignition on), with adb:
-    adb shell 'echo "minutes=20 extra=1" > /data/local/tmp/overdrive_adas_capture.flag'   # start
+    adb shell 'echo "minutes=20 extra=1" > /data/local/tmp/overdrive_adas_capture.flag'   # arm
+        records only while the gear is out of P: it starts when the gear leaves P, pauses after 15 s back in P
+        (each drive is a new session) and keeps its budget across ignitions; add start=now to record from ignition
     adb shell rm /data/local/tmp/overdrive_adas_capture.flag                               # stop early
     adb pull /data/local/tmp/overdrive_adas_capture ./capture
 

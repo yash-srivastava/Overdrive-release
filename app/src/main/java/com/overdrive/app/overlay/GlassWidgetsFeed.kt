@@ -11,7 +11,8 @@ import com.overdrive.app.overlay.glass.GlassPowerView
 import com.overdrive.app.overlay.glass.GlassRoadSenseView
 import com.overdrive.app.overlay.glass.GlassSeatsView
 import com.overdrive.app.overlay.glass.GlassTripView
-import com.overdrive.app.overlay.glass.gs
+import com.overdrive.app.overlay.glass.GlassStrings
+import com.overdrive.glasskit.R as GlassR
 import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -219,7 +220,7 @@ internal object GlassWidgetsFeed {
         for (i in 0 until a.length()) {
             val p = a.optJSONObject(i) ?: continue
             val id = p.optString("id").takeIf { it.isNotEmpty() && !p.isNull("id") } ?: continue
-            val name = p.optString("name").trim().ifEmpty { gs(com.overdrive.app.R.string.glass_seats_position_n, entries.size + readOnly.size + 1) }
+            val name = p.optString("name").trim().ifEmpty { GlassStrings.get(GlassR.string.glass_seats_position_n, entries.size + readOnly.size + 1) }
             val entry = GlassSeatsView.Entry(id, name)
             if (PositionStore.hasGeometry(p) && (geometryReadOnly || PositionStore.isGeometryReadOnly(p))) {
                 readOnly.add(entry)
@@ -234,8 +235,8 @@ internal object GlassWidgetsFeed {
         val noApplicablePositions = entries.isEmpty() && (geometryReadOnly || readOnly.isNotEmpty())
         // the guard's own code goes through as it is; the widget words it
         val reason = when {
-            noApplicablePositions -> gs(com.overdrive.app.R.string.glass_seats_geometry_read_only)
-            off -> gs(com.overdrive.app.R.string.glass_seats_car_off)
+            noApplicablePositions -> GlassStrings.get(com.overdrive.app.R.string.glass_seats_geometry_read_only)
+            off -> GlassStrings.get(GlassR.string.glass_seats_car_off)
             guarded -> o.optString("movementBlockReason").takeIf { !o.isNull("movementBlockReason") && it.isNotEmpty() }
             else -> null
         }
@@ -245,11 +246,11 @@ internal object GlassWidgetsFeed {
 
     /** A `/api/positions/apply` answer as a short line for the widget; null when the seat moved. */
     fun seatFailure(code: Int, text: String): String? {
-        if (code <= 0) return gs(com.overdrive.app.R.string.glass_seats_unreachable)
-        if (code !in 200..299) return gs(com.overdrive.app.R.string.glass_seats_not_moved)
-        val o = try { JSONObject(text) } catch (_: Throwable) { return gs(com.overdrive.app.R.string.glass_seats_not_moved) }
-        if (o.optBoolean("needsModelAck", false)) return gs(com.overdrive.app.R.string.glass_seats_confirm)
-        return if (o.has("error") || o.has("skipped") || failed(o)) gs(com.overdrive.app.R.string.glass_seats_not_moved) else null
+        if (code <= 0) return GlassStrings.get(GlassR.string.glass_seats_unreachable)
+        if (code !in 200..299) return GlassStrings.get(GlassR.string.glass_seats_not_moved)
+        val o = try { JSONObject(text) } catch (_: Throwable) { return GlassStrings.get(GlassR.string.glass_seats_not_moved) }
+        if (o.optBoolean("needsModelAck", false)) return GlassStrings.get(GlassR.string.glass_seats_confirm)
+        return if (o.has("error") || o.has("skipped") || failed(o)) GlassStrings.get(GlassR.string.glass_seats_not_moved) else null
     }
 
     /** One channel of `/api/widgets/mqtt`: a finite number, else short plain text, else null. */
@@ -328,6 +329,82 @@ internal object GlassWidgetsFeed {
             distanceM = o.optDouble("m", 0.0).toFloat().coerceAtLeast(0f),
             cluster = o.optInt("zc", 1).coerceIn(1, 4),
         )
+    }
+
+    /**
+     * One reading as the Widget Builder's signal values, keyed as CustomSignals' catalog. [live] is the
+     * latest live-poll sample (null when none runs); [calibratedKm] is OverDrive's learned range, which the
+     * summary itself doesn't carry. The overlay hands these to its custom widgets; core serves them at
+     * `/api/widgets/values`.
+     */
+    fun customValues(s: Snapshot?, road: Road?, live: Live?, calibratedKm: Int?): Map<String, Any?> {
+        val m = HashMap<String, Any?>(64)
+        val b = s?.battery
+        val cs = s?.chargingState
+        val trip = s?.trip
+        val ty = s?.tyres
+        val terrain = s?.terrain
+        m["soc"] = s?.socPct?.toDouble()
+        m["ev_range_km"] = b?.rangeKm?.toDouble()
+        m["calibrated_range_km"] = (calibratedKm ?: b?.calibratedKm)?.toDouble()
+        m["fuel_pct"] = if (s?.phev == true) b?.fuelPct?.toDouble() else null
+        m["is_phev"] = s?.phev
+        m["is_charging"] = s?.charging
+        // core's placeholder rate, or the 0 it sends with no reading, is no figure
+        m["charge_power"] = if (cs != null && !cs.kwEstimated && cs.kw > 0f) d(cs.kw) else null
+        m["charge_limit"] = cs?.targetPct?.toDouble()
+        m["charging_eta_minutes"] = cs?.etaMin?.toDouble()
+        m["is_dcfc"] = cs?.dc
+        m["driving"] = s?.driving
+        m["reversing"] = s?.reversing
+        m["speed"] = d(live?.kmh)
+        m["power"] = d(live?.kw) ?: d(live?.driveKw) ?: d(s?.packKw) ?: d(s?.driveKw)
+        m["accel_pct"] = d(live?.accel)
+        m["brake_pct"] = d(live?.brake)
+        m["motor_front_rpm"] = d(live?.frontRpm) ?: d(s?.frontRpm)
+        m["motor_rear_rpm"] = d(live?.rearRpm) ?: d(s?.rearRpm)
+        m["trip_km"] = d(trip?.km)
+        m["trip_minutes"] = d(trip?.minutes)
+        m["trip_wh_per_km"] = trip?.whPerKm?.toDouble()
+        m["trip_kwh"] = d(trip?.kwh)
+        m["trip_top_kmh"] = s?.tripTopKmh?.toDouble()
+        m["trip_cost"] = d(trip?.cost)
+        val cc = s?.chargeCost
+        m["charge_added_kwh"] = d(cc?.addedKwh)
+        m["charge_cost"] = d(cc?.cost)
+        // the builtin both costs are shown in: the trip's currency, else the charging session's
+        m["currency"] = trip?.currency ?: cc?.currency
+        m["tyre_fl"] = d(ty?.getOrNull(0))
+        m["tyre_fr"] = d(ty?.getOrNull(1))
+        m["tyre_rl"] = d(ty?.getOrNull(2))
+        m["tyre_rr"] = d(ty?.getOrNull(3))
+        m["tyre_low_bar"] = d(s?.loBar)
+        m["tyre_high_bar"] = d(s?.hiBar)
+        m["locked"] = s?.locked
+        m["altitude_m"] = terrain?.altM?.toDouble()
+        m["grade_pct"] = d(terrain?.gradePct)
+        // with no hazard feed the road is unknown, never "clear"; a hazard's details exist only while one is ahead
+        val ahead = road?.takeIf { it.feed }?.let { !it.clear }
+        m["hazard_ahead"] = ahead
+        val r = road?.takeIf { ahead == true }
+        m["hazard_type"] = r?.let {
+            when (it.kind) {
+                GlassRoadSenseView.Kind.BREAKER -> 0.0
+                GlassRoadSenseView.Kind.POTHOLE -> 1.0
+                GlassRoadSenseView.Kind.ROUGH -> 3.0
+                GlassRoadSenseView.Kind.UNKNOWN -> 2.0
+            }
+        }
+        m["hazard_m"] = d(r?.distanceM)
+        m["hazard_sev"] = r?.severity?.toDouble()
+        m["hazard_count"] = r?.cluster?.toDouble()
+        return m
+    }
+
+    // a reading as a Double without float noise (2.48f, not 2.4800000190734863); NaN is unknown
+    private fun d(v: Number?): Double? {
+        val x = v?.toDouble() ?: return null
+        return if (x.isFinite()) Math.round(x * 10000.0) / 10000.0 else null
     }
 
     private fun num(o: JSONObject, k: String): Float? {

@@ -1,0 +1,112 @@
+package com.overdrive.rails.bar;
+
+import android.os.Parcel;
+import android.os.Parcelable;
+
+import androidx.annotation.NonNull;
+
+/**
+ * What the launcher wants from core's bar. The launcher owns the bar's settings and pushes them on attach and on every
+ * change; core keeps the last one on disk so it can bring the launcher up again after a restart.
+ */
+public final class BarSpec implements Parcelable {
+    /** The sender's {@link BarContract#VERSION}. */
+    public int version = BarContract.VERSION;
+    /** Our bar is the system bar on every screen ("Replace BYD's bar"). */
+    public boolean enabled;
+    /** Hide BYD's bar under ours ("Hide BYD's bar"); otherwise ours only covers it. */
+    public boolean hideByd = true;
+    /** The band apps give up at the bottom of display 0, in px: the bar plus its margins. */
+    public int bandPx;
+    /** {@link BarContract#AUTOHIDE_OFF} or {@link BarContract#AUTOHIDE_FULLSCREEN}. */
+    public int autoHide;
+    /** While auto-hidden, the edge strip that still takes touches (the reveal swipe), in px. */
+    public int edgePx;
+    /**
+     * The launcher's home leaves the navigation bar shown while our bar is up (it hides only the status bar), so core
+     * may park BYD's navigation bar under our band while the home is in front. Senders before this field read false.
+     */
+    public boolean homeShowsNavigation;
+    /**
+     * The launcher draws a compact bar in a band shorter than {@link #bandPx}, so core may keep the band to BYD's own
+     * bar's height while a phone projection app is in front ({@link com.overdrive.rails.ProjectionApps#bandFor}).
+     * Senders before this field read false.
+     */
+    public boolean compactBand;
+
+    public BarSpec() {}
+
+    @NonNull
+    public BarSpec copy() {
+        BarSpec s = new BarSpec();
+        s.version = version;
+        s.enabled = enabled;
+        s.hideByd = hideByd;
+        s.bandPx = bandPx;
+        s.autoHide = autoHide;
+        s.edgePx = edgePx;
+        s.homeShowsNavigation = homeShowsNavigation;
+        s.compactBand = compactBand;
+        return s;
+    }
+
+    public boolean sameAs(@NonNull BarSpec o) {
+        return enabled == o.enabled && hideByd == o.hideByd && bandPx == o.bandPx && autoHide == o.autoHide
+                && edgePx == o.edgePx && homeShowsNavigation == o.homeShowsNavigation && compactBand == o.compactBand;
+    }
+
+    @Override
+    public void writeToParcel(@NonNull Parcel p, int flags) {
+        int start = BarParcels.begin(p);
+        p.writeInt(version);
+        p.writeInt(enabled ? 1 : 0);
+        p.writeInt(hideByd ? 1 : 0);
+        p.writeInt(bandPx);
+        p.writeInt(autoHide);
+        p.writeInt(edgePx);
+        p.writeInt(homeShowsNavigation ? 1 : 0);
+        p.writeInt(compactBand ? 1 : 0);
+        BarParcels.end(p, start);
+    }
+
+    private void readFrom(Parcel p) {
+        int end = BarParcels.open(p);
+        version = BarParcels.readInt(p, end, 1);
+        enabled = BarParcels.readBoolean(p, end, false);
+        hideByd = BarParcels.readBoolean(p, end, true);
+        bandPx = BarParcels.readInt(p, end, 0);
+        autoHide = BarParcels.readInt(p, end, BarContract.AUTOHIDE_OFF);
+        edgePx = BarParcels.readInt(p, end, 0);
+        homeShowsNavigation = BarParcels.readBoolean(p, end, false);
+        compactBand = BarParcels.readBoolean(p, end, false);
+        BarParcels.close(p, end);
+    }
+
+    @Override
+    public int describeContents() {
+        return 0;
+    }
+
+    public static final Creator<BarSpec> CREATOR = new Creator<BarSpec>() {
+        @Override
+        public BarSpec createFromParcel(Parcel in) {
+            BarSpec s = new BarSpec();
+            s.readFrom(in);
+            return s;
+        }
+
+        @Override
+        public BarSpec[] newArray(int size) {
+            return new BarSpec[size];
+        }
+    };
+
+    @NonNull
+    @Override
+    public String toString() {
+        return "BarSpec{" + (enabled ? "on" : "off") + (hideByd ? " hide" : " cover") + " band=" + bandPx
+                + " autoHide=" + autoHide + " edge=" + edgePx + (homeShowsNavigation ? " homeNav" : "")
+                + (compactBand ? " compact" : "") + " v" + version
+                + "}";
+    }
+}

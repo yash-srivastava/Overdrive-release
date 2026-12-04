@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- lv2-fixcore: one row of Settings › Appearance › Bottom margin: the app, its margin, smaller / larger, remove. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:minHeight="@dimen/set_row_link_min_height"
+    android:orientation="horizontal">
+
+    <TextView
+        android:id="@+id/tvBarMarginApp"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textAlignment="viewStart"
+        android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowTitle" />
+
+    <TextView
+        android:id="@+id/tvBarMarginValue"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="@dimen/od_space_12"
+        android:gravity="end"
+        android:minWidth="120dp"
+        android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowMeta" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnBarMarginLess"
+        style="@style/Widget.Material3.Button.OutlinedButton"
+        android:layout_width="@dimen/od_touch_min"
+        android:layout_height="@dimen/od_touch_min"
+        android:insetTop="0dp"
+        android:insetBottom="0dp"
+        android:minWidth="0dp"
+        android:padding="0dp"
+        android:text="@string/settings_bar_margins_less_glyph"
+        android:contentDescription="@string/settings_bar_margins_less" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnBarMarginMore"
+        style="@style/Widget.Material3.Button.OutlinedButton"
+        android:layout_width="@dimen/od_touch_min"
+        android:layout_height="@dimen/od_touch_min"
+        android:layout_marginStart="@dimen/od_space_8"
+        android:insetTop="0dp"
+        android:insetBottom="0dp"
+        android:minWidth="0dp"
+        android:padding="0dp"
+        android:text="@string/settings_bar_margins_more_glyph"
+        android:contentDescription="@string/settings_bar_margins_more" />
+
+    <ImageButton
+        android:id="@+id/btnBarMarginRemove"
+        android:layout_width="@dimen/od_touch_min"
+        android:layout_height="@dimen/od_touch_min"
+        android:layout_marginStart="@dimen/od_space_8"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/settings_bar_margins_remove"
+        android:src="@drawable/ic_delete"
+        android:visibility="invisible" />
+</LinearLayout>
