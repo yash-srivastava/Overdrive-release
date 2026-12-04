@@ -5207,6 +5207,11 @@ public class AccSentryDaemon {
                     : cellularKeepAliveArmed
                     ? "armed (mobile data was ON at sentry entry)"
                     : "not armed (mobile data OFF/unknown at sentry entry)"));
+            int wifiAtStart = readKeepAliveWifiState();
+            keepAliveWifiOffLogged = !WifiKeepAliveGate.isOnOrEnabling(wifiAtStart);
+            log("Wi-Fi keep-alive gate: state " + WifiKeepAliveGate.stateName(wifiAtStart)
+                    + (wifiAtStart == WifiKeepAliveGate.STATE_UNREADABLE
+                    ? ", fail-open" : ", blind every 30 ticks"));
             long tick = 0;
 
             while (running && isKeepAliveCommitCurrent(transitionGeneration)) {
@@ -5227,7 +5232,7 @@ public class AccSentryDaemon {
                     di5KeepAliveTick(transitionGeneration);
                     // 1. Maintain Network Interface Stability
                     if (!isKeepAliveCommitCurrent(transitionGeneration)) break;
-                    ensureWifiEnabled(transitionGeneration);
+                    ensureWifiEnabled(transitionGeneration, tick);
                     if (cellularKeepAliveArmed) {
                         if (!isKeepAliveCommitCurrent(transitionGeneration)) break;
                         ensureMobileDataEnabled(transitionGeneration);
@@ -6595,11 +6600,27 @@ public class AccSentryDaemon {
         return !target.isAlive();
     }
 
+    // One "not on" log line, re-armed only when Wi-Fi reads enabled on a blind tick.
+    private static boolean keepAliveWifiOffLogged;
+
+    /** One in-process binder read (ContextImpl caches the manager); UNREADABLE on any doubt. */
+    private static int readKeepAliveWifiState() {
+        try {
+            Context context = appContext;
+            android.net.wifi.WifiManager wm = context == null ? null
+                    : (android.net.wifi.WifiManager) context.getSystemService(Context.WIFI_SERVICE);
+            return wm != null ? wm.getWifiState() : WifiKeepAliveGate.STATE_UNREADABLE;
+        } catch (Throwable t) {
+            // e.g. a dead system_server binder: stays fail-open until the daemon restarts.
+            return WifiKeepAliveGate.STATE_UNREADABLE;
+        }
+    }
+
     /**
      * Checks if Wi-Fi is enabled and forces it ON if not.
      * Equivalent to: Runtime.getRuntime().exec("svc wifi enable");
      */
-    private static void ensureWifiEnabled(long transitionGeneration) {
+    private static void ensureWifiEnabled(long transitionGeneration, long tick) {
         // Respect a user's explicit "WiFi off" automation / key-mapping: when the radio
         // action set the suppression flag, the keep-alive stands down so the deliberate
         // off state isn't clobbered every 10s tick. With no such rule the flag is false
@@ -6617,14 +6638,25 @@ public class AccSentryDaemon {
         if (!isKeepAliveCommitCurrent(transitionGeneration)) {
             return;
         }
-        // We use a lightweight check to avoid spamming the shell log
-        // running it blindly is safer for persistence.
-        ShellResult result = execShellResult(
-                CMD_WIFI_ENABLE(),
-                DEFAULT_SHELL_TIMEOUT_MS,
-                () -> isKeepAliveCommitCurrent(transitionGeneration));
-        if (!result.success && !result.canceled) {
-            log("Wi-Fi keepalive command failed: " + result.describeFailure());
+        // svc forks a shell (on Android 10 also a fresh ART VM): run it when Wi-Fi is not
+        // on or unreadable, plus blindly on the first tick and every 30 ticks.
+        int wifiState = readKeepAliveWifiState();
+        if (!WifiKeepAliveGate.isOnOrEnabling(wifiState) && !keepAliveWifiOffLogged) {
+            keepAliveWifiOffLogged = true;
+            log("Wi-Fi keep-alive: state " + WifiKeepAliveGate.stateName(wifiState)
+                    + ", re-enabling");
+        } else if (wifiState == android.net.wifi.WifiManager.WIFI_STATE_ENABLED
+                && tick % WifiKeepAliveGate.BLIND_EVERY_TICKS == 0) {
+            keepAliveWifiOffLogged = false;
+        }
+        if (WifiKeepAliveGate.shouldRunEnable(wifiState, tick)) {
+            ShellResult result = execShellResult(
+                    CMD_WIFI_ENABLE(),
+                    DEFAULT_SHELL_TIMEOUT_MS,
+                    () -> isKeepAliveCommitCurrent(transitionGeneration));
+            if (!result.success && !result.canceled) {
+                log("Wi-Fi keepalive command failed: " + result.describeFailure());
+            }
         }
     }
 
@@ -6637,8 +6669,7 @@ public class AccSentryDaemon {
      *   svc data enable                                — repair the master switch
      *   settings put global mobile_data_always_on 1   — keep the bearer up even when
      *                                                    the framework would drop it
-     * Both are idempotent and cheap; they run as one shell invocation to keep the
-     * per-tick process spawn count identical to the WiFi path (one each).
+     * Both are idempotent and cheap; they run as one shell invocation (one spawn per tick).
      *
      * <p>Only called when the session was ARMED — the user opted in via the
      * "Keep mobile data awake while parked" setting AND mobile data was ON at sentry
