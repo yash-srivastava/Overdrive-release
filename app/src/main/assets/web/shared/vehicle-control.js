@@ -192,6 +192,7 @@ var VC = {
         if (window.BYD && BYD.offline && typeof BYD.offline.onReconnect === 'function') {
             BYD.offline.onReconnect(function() { self.refreshAfterReconnect(); });
         }
+        this.openPanelFromHash();
     },
 
     /**
@@ -2198,6 +2199,14 @@ var VC = {
     // ==================== PANEL TOGGLE (Tabbed Controls) ====================
 
     _activePanel: null,
+
+    openPanelFromHash: function() {
+        if (!window.location) return;
+        var hash = (window.location.hash || '').replace(/^#/, '');
+        if (hash !== 'climate') return;
+        var tab = document.querySelector('.vc-tab[data-panel="panelClimate"]');
+        this.togglePanel('panelClimate', tab);
+    },
 
     togglePanel: function(panelId, tabEl) {
         var panel = document.getElementById('vcPanel');
