@@ -895,7 +895,9 @@ class VideoPlayerFragment : Fragment() {
         playerLoadingContainer?.visibility = View.GONE
         playerErrorContainer?.visibility = View.VISIBLE
         syncPlayButton()
-        tvPlayerError?.text = getString(R.string.video_player_error_title)
+        // #1780: this player can only use the hardware decoder, which recording may be holding.
+        tvPlayerError?.text = getString(R.string.video_player_error_title) + "\n" +
+            getString(R.string.video_player_error_decoder_hint)
         val canAdvance = playlistIndex >= 0 && playlistIndex < playlistPaths.lastIndex
         btnPlayerErrorNext?.visibility = if (canAdvance) View.VISIBLE else View.GONE
         refreshPlayPauseButton(false)

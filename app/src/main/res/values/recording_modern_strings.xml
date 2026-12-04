@@ -25,6 +25,7 @@
     <string name="cd_player_mute_audio">Mute audio</string>
     <string name="video_player_buffering">Loading video</string>
     <string name="video_player_error_title">Can’t play this recording</string>
+    <string name="video_player_error_decoder_hint">While OverDrive is recording, the head unit can run out of video decoders. The Timeline view can still play this clip, more slowly.</string>
     <string name="video_player_error_body">The file may be unavailable or the storage device may have disconnected.</string>
     <string name="video_player_retry">Retry</string>
     <string name="video_player_next">Next recording</string>
