@@ -20,9 +20,9 @@ import org.json.JSONObject;
  * <p>Shape: {@code {cycleGeneration, accGeneration, trigger, modelId, startedAt,
  * readinessObservedAt, finishedAt, updatedAt, skipReason, controls: {cpd: {state, attempts,
  * lastAttemptAt, before, after, detail}, lda: {...}, elka: {...}, dms: {state, attempts,
- * lastAttemptAt, detail}}}}. States: {@code disabled / pending / applied / verified / failed /
- * request_sent / skipped}. DMS has no readback and is never {@code verified} or {@code applied};
- * {@link #update} rejects both.
+ * lastAttemptAt, detail}, slw: {...}}}}. States: {@code disabled / pending / applied / verified /
+ * failed / request_sent / skipped}. DMS has no readback and is never {@code verified} or
+ * {@code applied}; {@link #update} rejects both.
  *
  * <p>Location: the app UID cannot create files in the shell-owned scratch root, so — exactly like
  * {@code power.IgnitionBroadcastHint} — the file lives in the app's external files directory, which

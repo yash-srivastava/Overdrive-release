@@ -1,5 +1,5 @@
 // Run with Node.js from any directory. Drives the real BYD.surveillance.applyAssistOffUI with a
-// minimal DOM: D50F shows only the DMS + SLW rows; the Sealion 7 profile never shows SLW (#1252).
+// minimal DOM: D50F shows only the DMS + SLW rows; the Sealion 7 profile shows all five rows.
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -57,21 +57,22 @@ test('D50F shows DMS and SLW only, enabled, with the D50F heading', () => {
     assert.strictEqual(st.section, 'surveillance.assist_off_section_d50f');
 });
 
-test('Sealion 7 profile keeps its four rows and never shows SLW', () => {
+test('Sealion 7 profile shows and enables all five rows including SLW', () => {
     const st = mount({ assistOffAvailable: true, assistOffDmsAvailable: false,
         assistOff: { cpd: true, lda: false, elka: false, dms: false, slw: true } });
-    for (const c of ['cpd', 'lda', 'elka', 'dms']) {
+    for (const c of ['cpd', 'lda', 'elka', 'dms', 'slw']) {
         assert.deepStrictEqual([st[c].enabled, st[c].hidden], [true, false], c);
     }
-    assert.deepStrictEqual([st.slw.enabled, st.slw.hidden], [false, true]);
+    assert.strictEqual(st.slw.checked, true);
     assert.strictEqual(st.section, 'surveillance.assist_off_section');
 });
 
-test('Other cars: rows disabled, SLW hidden', () => {
+test('Other cars: all five rows visible but disabled', () => {
     const st = mount({ assistOffAvailable: false, assistOffDmsAvailable: false,
         assistOff: { cpd: false, lda: false, elka: false, dms: false, slw: false } });
-    for (const c of ['cpd', 'lda', 'elka', 'dms']) assert.strictEqual(st[c].enabled, false, c);
-    assert.strictEqual(st.slw.hidden, true);
+    for (const c of ['cpd', 'lda', 'elka', 'dms', 'slw']) {
+        assert.deepStrictEqual([st[c].enabled, st[c].hidden], [false, false], c);
+    }
 });
 
 console.log(passed + '/3 assist-off D50F row tests passed');

@@ -111,13 +111,13 @@ BYD.surveillance = {
         // selection (unlike di5CloudKeepAlive above).
         di5ParkedKeepAlive: false,
         // Opt-in DiLink 5 assist-off profile: one toggle per driver-assistance
-        // control (CPD, LDA/LKA mode, ELKA, DMS), all default OFF, each applied at
+        // control (CPD, LDA/LKA mode, ELKA, DMS, SLW), all default OFF, each applied at
         // every ignition. assistOffAvailable comes from the server and is true only
         // in DiLink 5 mode with the model EXPLICITLY confirmed as the Sealion 7; the
         // rows stay disabled otherwise. Immediate-save, never part of the Apply diff.
         assistOff: { cpd: false, lda: false, elka: false, dms: false, slw: false },
         assistOffAvailable: false,
-        // D50F head units: only the DMS row applies (server flag).
+        // D50F head units: only the DMS and SLW rows apply (server flag).
         assistOffDmsAvailable: false,
         // Low-power-while-parked master toggle (mirrors camera.surveillanceIdleThrottle
         // + oemDashcam.idleThrottleWhenParked, which are driven together). Default
@@ -2153,8 +2153,8 @@ BYD.surveillance = {
     },
 
     /**
-     * Opt-in DiLink 5 assist-off profile. Four independent per-control toggles
-     * (cpd / lda / elka / dms), each default OFF and each turning ONE
+     * Opt-in DiLink 5 assist-off profile. Five independent per-control toggles
+     * (cpd / lda / elka / dms / slw), each default OFF and each turning ONE
      * driver-assistance feature off at every ignition. Same immediate-save,
      * optimistic/revert contract as the parked keep-alive toggle above: turning
      * ON asks for confirmation (a driver-assistance feature is disabled on every
@@ -2163,7 +2163,6 @@ BYD.surveillance = {
      * POST /api/surveillance/config {assistOff: {<control>: on}}; the app
      * process applies it on the next ACC-ON transition.
      */
-    // 'slw' is D50F-only (shown only with assistOffDmsAvailable).
     _assistOffControls: ['cpd', 'lda', 'elka', 'dms', 'slw'],
 
     _assistOffInputId(control) {
@@ -2310,13 +2309,13 @@ BYD.surveillance = {
         this._assistOffControls.forEach(function (control) {
             const toggle = document.getElementById(self._assistOffInputId(control));
             if (!toggle) return;
-            const on = (available && control !== 'slw') || (dmsOnly && d50fRow(control));
+            const on = available || (dmsOnly && d50fRow(control));
             toggle.checked = self._assistOffEnabled(control);
             toggle.disabled = !on;
             const row = toggle.closest ? toggle.closest('.setting-row') : null;
             if (row) {
                 row.style.opacity = on ? '' : '0.6';
-                row.style.display = (dmsOnly ? !d50fRow(control) : control === 'slw') ? 'none' : '';
+                row.style.display = (dmsOnly && !d50fRow(control)) ? 'none' : '';
             }
         });
         this._setAssistOffText('survAssistOffSection', dmsOnly

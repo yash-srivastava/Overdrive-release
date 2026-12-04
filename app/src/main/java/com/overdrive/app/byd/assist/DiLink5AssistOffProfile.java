@@ -5,12 +5,12 @@ import com.overdrive.app.byd.assist.DiLink5AssistOffGate.Control;
 import org.json.JSONObject;
 
 /**
- * Immutable snapshot of the four per-control opt-ins of the DiLink 5 assist-off profile.
+ * Immutable snapshot of the five per-control opt-ins of the DiLink 5 assist-off profile.
  *
  * <p>Persisted as flat booleans in the unified {@code vehicle} section next to
  * {@code modelId}/{@code modelSource} ({@code assistOffCpd}, {@code assistOffLda},
- * {@code assistOffElka}, {@code assistOffDms}), all default {@code false}. Pure Java: the
- * applier, the API handlers and the JVM tests share this one reader.
+ * {@code assistOffElka}, {@code assistOffDms}, {@code assistOffSlw}), all default {@code false}.
+ * Pure Java: the applier, the API handlers and the JVM tests share this one reader.
  */
 public final class DiLink5AssistOffProfile {
 
@@ -19,9 +19,10 @@ public final class DiLink5AssistOffProfile {
     public static final String KEY_LDA = Control.LDA.configKey();
     public static final String KEY_ELKA = Control.ELKA.configKey();
     public static final String KEY_DMS = Control.DMS.configKey();
+    public static final String KEY_SLW = Control.SLW.configKey();
 
     private static final DiLink5AssistOffProfile DISABLED =
-            new DiLink5AssistOffProfile(false, false, false, false);
+            new DiLink5AssistOffProfile(false, false, false, false, false);
 
     /** Every control off — the default and the value for a missing section. */
     public static DiLink5AssistOffProfile disabled() {
@@ -32,12 +33,19 @@ public final class DiLink5AssistOffProfile {
     public final boolean lda;
     public final boolean elka;
     public final boolean dms;
+    public final boolean slw;
 
     public DiLink5AssistOffProfile(boolean cpd, boolean lda, boolean elka, boolean dms) {
+        this(cpd, lda, elka, dms, false);
+    }
+
+    public DiLink5AssistOffProfile(
+            boolean cpd, boolean lda, boolean elka, boolean dms, boolean slw) {
         this.cpd = cpd;
         this.lda = lda;
         this.elka = elka;
         this.dms = dms;
+        this.slw = slw;
     }
 
     /** Reads the flat opt-in keys from a {@code vehicle} section; anything missing is off. */
@@ -47,7 +55,8 @@ public final class DiLink5AssistOffProfile {
                 vehicle.optBoolean(keyFor(Control.CPD), false),
                 vehicle.optBoolean(keyFor(Control.LDA), false),
                 vehicle.optBoolean(keyFor(Control.ELKA), false),
-                vehicle.optBoolean(keyFor(Control.DMS), false));
+                vehicle.optBoolean(keyFor(Control.DMS), false),
+                vehicle.optBoolean(keyFor(Control.SLW), false));
     }
 
     /** The flat {@code vehicle}-section key that persists one control's opt-in. */
@@ -62,15 +71,16 @@ public final class DiLink5AssistOffProfile {
             case LDA: return lda;
             case ELKA: return elka;
             case DMS: return dms;
+            case SLW: return slw;
             default: return false;
         }
     }
 
     public boolean anyEnabled() {
-        return cpd || lda || elka || dms;
+        return cpd || lda || elka || dms || slw;
     }
 
-    /** {@code {cpd, lda, elka, dms}} keyed by {@link Control#key()}. */
+    /** {@code {cpd, lda, elka, dms, slw}} keyed by {@link Control#key()}. */
     public JSONObject toJson() {
         JSONObject json = new JSONObject();
         try {

@@ -33,12 +33,13 @@ public final class DiLink5AssistOffGate {
     public static final String DENIAL_MODEL_CHANGED = "model no longer confirmed during start-up";
     public static final String DENIAL_OPT_IN_TURNED_OFF = "opt-in turned off during start-up";
 
-    /** The four independently opted-in controls, in apply order. */
+    /** The five independently opted-in controls, in apply order. */
     public enum Control {
         CPD("cpd", "assistOffCpd"),
         LDA("lda", "assistOffLda"),
         ELKA("elka", "assistOffElka"),
-        DMS("dms", "assistOffDms");
+        DMS("dms", "assistOffDms"),
+        SLW("slw", "assistOffSlw");
 
         private final String key;
         private final String configKey;
@@ -48,7 +49,7 @@ public final class DiLink5AssistOffGate {
             this.configKey = configKey;
         }
 
-        /** JSON / UI key ({@code cpd}, {@code lda}, {@code elka}, {@code dms}). */
+        /** JSON / UI key ({@code cpd}, {@code lda}, {@code elka}, {@code dms}, {@code slw}). */
         public String key() {
             return key;
         }

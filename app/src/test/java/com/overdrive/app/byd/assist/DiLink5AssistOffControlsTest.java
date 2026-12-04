@@ -30,8 +30,16 @@ public class DiLink5AssistOffControlsTest {
         DiLink5AssistOffControls.Spec elka = DiLink5AssistOffControls.spec(Control.ELKA);
         assertEquals("setEmergencyLaneAssistanceState", elka.setter);
         assertEquals("getEmergencyLaneAssistance32FState", elka.getter);
+        assertNull(elka.fallbackGetter);
         assertEquals(1, elka.offWriteValue);
         assertEquals(0, elka.offReadback);
+
+        DiLink5AssistOffControls.Spec slw = DiLink5AssistOffControls.spec(Control.SLW);
+        assertEquals("setIntelligentSpeedLimitAlertState", slw.setter);
+        assertEquals("getIntelligentSpeedLimitAlert2B4State", slw.getter);
+        assertEquals("getIntelligentSpeedLimitAlert2D5State", slw.fallbackGetter);
+        assertEquals(1, slw.offWriteValue);
+        assertEquals(0, slw.offReadback);
 
         // DMS is a vendor-settings Binder route with no SDK getter.
         assertNull(DiLink5AssistOffControls.spec(Control.DMS));
@@ -58,18 +66,34 @@ public class DiLink5AssistOffControlsTest {
     }
 
     @Test
-    public void laneZeroIsTrustedOnlyAfterReadiness() {
-        for (Control lane : new Control[] {Control.LDA, Control.ELKA}) {
-            assertFalse(lane.name(), DiLink5AssistOffControls.zeroIsTrustworthy(lane, false));
-            assertTrue(lane.name(), DiLink5AssistOffControls.zeroIsTrustworthy(lane, true));
+    public void laneAndSlwZeroIsTrustedOnlyAfterReadiness() {
+        for (Control control : new Control[] {Control.LDA, Control.ELKA, Control.SLW}) {
+            assertFalse(control.name(), DiLink5AssistOffControls.zeroIsTrustworthy(control, false));
+            assertTrue(control.name(), DiLink5AssistOffControls.zeroIsTrustworthy(control, true));
             // Straight after power-on a 0 is ambiguous (not connected yet).
-            assertFalse(lane.name(), DiLink5AssistOffControls.isOff(lane, 0, false));
-            assertTrue(lane.name(), DiLink5AssistOffControls.isOff(lane, 0, true));
+            assertFalse(control.name(), DiLink5AssistOffControls.isOff(control, 0, false));
+            assertTrue(control.name(), DiLink5AssistOffControls.isOff(control, 0, true));
             // Any non-zero read is "on" regardless of readiness.
-            assertFalse(lane.name(), DiLink5AssistOffControls.isOff(lane, 1, true));
-            assertFalse(lane.name(), DiLink5AssistOffControls.isOff(lane, 3, true));
-            assertFalse(lane.name(), DiLink5AssistOffControls.isOff(lane, NA, true));
+            assertFalse(control.name(), DiLink5AssistOffControls.isOff(control, 1, true));
+            assertFalse(control.name(), DiLink5AssistOffControls.isOff(control, 3, true));
+            assertFalse(control.name(), DiLink5AssistOffControls.isOff(control, NA, true));
         }
+    }
+
+    @Test
+    public void combineBinaryReadPrefersOnFailClosedAcrossBothFrames() {
+        assertEquals(1, DiLink5AssistOffControls.combineBinaryRead(1, 0));
+        assertEquals(1, DiLink5AssistOffControls.combineBinaryRead(0, 1));
+        assertEquals(1, DiLink5AssistOffControls.combineBinaryRead(1, 1));
+        assertEquals(1, DiLink5AssistOffControls.combineBinaryRead(1, NA));
+        assertEquals(1, DiLink5AssistOffControls.combineBinaryRead(NA, 1));
+        assertEquals(0, DiLink5AssistOffControls.combineBinaryRead(0, 0));
+        assertEquals(0, DiLink5AssistOffControls.combineBinaryRead(0, NA));
+        assertEquals(0, DiLink5AssistOffControls.combineBinaryRead(NA, 0));
+        assertEquals(0, DiLink5AssistOffControls.combineBinaryRead(0, 0xffff));
+        assertEquals(NA, DiLink5AssistOffControls.combineBinaryRead(NA, NA));
+        assertEquals(NA, DiLink5AssistOffControls.combineBinaryRead(-1, 0xffff));
+        assertEquals(NA, DiLink5AssistOffControls.combineBinaryRead(2, 3));
     }
 
     @Test
