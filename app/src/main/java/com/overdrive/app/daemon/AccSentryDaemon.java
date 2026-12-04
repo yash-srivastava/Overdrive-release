@@ -75,12 +75,6 @@ public class AccSentryDaemon {
     // seeds it from the parked marker's epoch (see seedSentryEntryFromParkedMarker)
     // so a respawned judge does not accept a hint older than the park it woke into.
     private static volatile long sentryEnteredAtElapsedMs;
-    // When sentry itself last woke the head unit: an MCU awake soon after is our doing (#1831).
-    private static volatile long lastSentryWakeElapsedMs;
-    // Keeps the panel lit while the power reading is stuck on OFF with the car on (#1831).
-    private static final com.overdrive.app.power.StaleOffPanelHold staleOffPanelHold =
-            new com.overdrive.app.power.StaleOffPanelHold();
-    private static volatile boolean staleOffGateLogged;
     private static final Object shutdownLock = new Object();
     private static boolean shutdownComplete;
     private static final Object sentryTransitionLock = new Object();
@@ -1589,6 +1583,7 @@ public class AccSentryDaemon {
                 // Registration can enter a vendor Binder call that never returns.
                 // Keep startup moving while a bounded supervisor retries it.
                 startBodyworkListenerRegistrationSupervisor(context);
+                registerIgnitionBroadcastReceiver(context);
 
                 // Oem-parity: ALSO register BYDAutoPowerDevice
                 // onPowerCtlStatusChanged listener for event id 0x99000037
@@ -2153,6 +2148,41 @@ public class AccSentryDaemon {
             return true;
         } catch (Throwable ignored) {
             return false;
+        }
+    }
+
+    /**
+     * #1831: BYD's own ignition broadcasts, as a check on a power level stuck on OFF. ACC_ON/IGN_ON
+     * admits ACC ON at once, and until ACC_OFF (or the power level reads ON again, or the listener
+     * delivers a change) a stuck OFF reads as ON; see IgnitionBroadcastOverride. ACC_OFF only asks
+     * the power level again; it never forces OFF on its own.
+     */
+    private static void registerIgnitionBroadcastReceiver(Context context) {
+        android.content.BroadcastReceiver receiver =
+                com.overdrive.app.power.IgnitionBroadcastOverride.register(
+                        context, statusHandler, (action, on) -> {
+                            Thread worker = new Thread(
+                                    () -> onIgnitionBroadcast(action, on),
+                                    "IgnitionBroadcast");
+                            worker.setDaemon(true);
+                            worker.start();
+                        });
+        log(receiver != null ? "BYD ignition broadcast receiver registered"
+                : "BYD ignition broadcast receiver could not be registered");
+    }
+
+    private static void onIgnitionBroadcast(String action, boolean on) {
+        String name = action.substring(action.lastIndexOf('.') + 1);
+        log("BYD ignition broadcast " + name + " (sentry=" + latestSentryTransition.sentryMode
+                + ", last power level=" + powerLevelToString(lastPowerLevel) + ")");
+        if (!running) return;
+        if (on) {
+            synchronized (accObservationLock) {
+                long sequence = accCallbackSequence.incrementAndGet();
+                applyObservedPowerLevelLocked(POWER_LEVEL_ON, name + " broadcast", sequence);
+            }
+        } else {
+            applyValidatedPowerEvent(POWER_LEVEL_OFF, name + " broadcast");
         }
     }
 
@@ -3058,6 +3088,8 @@ public class AccSentryDaemon {
                     lifecycleGeneration, attemptGeneration)) {
                 return;
             }
+            // The listener is live, so the power level is too (#1831).
+            com.overdrive.app.power.IgnitionBroadcastOverride.onListenerPowerEvent();
             applyValidatedPowerEvent(level, "bodywork listener");
         }
 
@@ -4491,7 +4523,6 @@ public class AccSentryDaemon {
                 return false;
             }
             pmWakeUp3ArgMethod.invoke(pm, android.os.SystemClock.uptimeMillis(), reasonID, "ACC_ON");
-            lastSentryWakeElapsedMs = android.os.SystemClock.elapsedRealtime();
             log("System wake-up sent (reason: " + reasonID + ")");
             committed = true;
         } catch (Throwable t) {
@@ -4665,8 +4696,7 @@ public class AccSentryDaemon {
         boolean verifiedPanelMode =
                 isDilink4CameraMode() || isDilink5CameraMode();
         if (!verifiedPanelMode) {
-            boolean staleOffHold = staleOffPanelHold.isHolding();
-            if (!isScreenDeterrentActive() && !isCameraPipelineActive() && !staleOffHold) {
+            if (!isScreenDeterrentActive() && !isCameraPipelineActive()) {
                 if (!isPanelRequestCurrent(generation, false)) {
                     return true;
                 }
@@ -4675,14 +4705,6 @@ public class AccSentryDaemon {
             }
             if (!isPanelRequestCurrent(generation, false)) {
                 return true;
-            }
-            if (staleOffHold) {
-                // #1831: the car looks on while sentry reads OFF. Logged once per hold.
-                if (!staleOffGateLogged) {
-                    staleOffGateLogged = true;
-                    log("Legacy panel darkening held: the car shows signs of being on");
-                }
-                return false;
             }
             log("Legacy panel darkening temporarily gated; reconciliation remains pending");
             return false;
@@ -6168,11 +6190,6 @@ public class AccSentryDaemon {
 
         @Override
         public Double readBatteryVoltage() {
-            return readTwelveVolt();
-        }
-
-        /** The 12 V rail, or null without a physically plausible reading. Also read by #1831's hold. */
-        static Double readTwelveVolt() {
             try {
                 Object ota = com.overdrive.app.byd.BydDeviceHelper.getDevice(
                         "android.hardware.bydauto.ota.BYDAutoOtaDevice", appContext);
@@ -6196,7 +6213,7 @@ public class AccSentryDaemon {
             }
         }
 
-        private static Double plausible12v(Object v) {
+        private Double plausible12v(Object v) {
             if (!(v instanceof Number)) return null;
             double volts = ((Number) v).doubleValue();
             return (volts >= 6.0 && volts <= 17.0) ? Double.valueOf(volts) : null;
@@ -7413,7 +7430,9 @@ public class AccSentryDaemon {
             Object device = getInstance.invoke(null, appContext);
             if (device == null) return -1;
             Method getPowerLevel = deviceClass.getMethod("getPowerLevel");
-            return (Integer) getPowerLevel.invoke(device);
+            // #1831: a stuck OFF reads as ON after BYD's ignition broadcast.
+            return com.overdrive.app.power.IgnitionBroadcastOverride.correct(
+                    (Integer) getPowerLevel.invoke(device));
         } catch (Throwable t) {
             return -1;
         }
@@ -7528,60 +7547,6 @@ public class AccSentryDaemon {
     }
 
     /**
-     * Legacy panel failsafe (#1831): if sentry still reads the car as OFF while the 12 V rail is
-     * charging and the MCU is awake without a recent sentry wake, keep the panel lit so the driver
-     * isn't left at a black screen. Only the panel changes; sentry and the ACC state stay as they
-     * are. DiLink 4 and 5 drive their panel and ACC through other paths and are left alone.
-     */
-    private static void evaluateStaleOffPanelHold() {
-        SentryTransitionState latest = latestSentryTransition;
-        if (!latest.sentryMode || isDilink4CameraMode() || isDilink5CameraMode()) {
-            if (staleOffPanelHold.isHolding()) {
-                log("Sentry panel hold ended (left sentry)");
-            }
-            staleOffPanelHold.reset();
-            staleOffGateLogged = false;
-            return;
-        }
-        long now = android.os.SystemClock.elapsedRealtime();
-        BoundedCallResult<Double> rail = boundedDiagnosticHardwareLane.invoke(
-                "Sentry panel hold 12 V read", HARDWARE_CALL_TIMEOUT_MS, null,
-                Di5KeepAliveHardware::readTwelveVolt, null);
-        BoundedCallResult<Integer> mcu = boundedDiagnosticHardwareLane.invoke(
-                "Sentry panel hold MCU read", HARDWARE_CALL_TIMEOUT_MS, null,
-                AccSentryDaemon::getMcuStatus, null);
-        Double volts = rail.completed && rail.failure == null ? rail.value : null;
-        Integer mcuStatus = mcu.completed && mcu.failure == null ? mcu.value : null;
-        long lastWake = lastSentryWakeElapsedMs;
-        long sinceWake = lastWake > 0L ? now - lastWake : Long.MAX_VALUE;
-        long sentryAge = now - sentryEnteredAtElapsedMs;
-        boolean wasHolding = staleOffPanelHold.isHolding();
-        boolean holding = staleOffPanelHold.observe(
-                true, sentryAge, volts, mcuStatus, sinceWake);
-        if (holding && !wasHolding) {
-            boolean ignitionHint = com.overdrive.app.power.IgnitionBroadcastHint
-                    .isFresh(sentryEnteredAtElapsedMs);
-            log("Sentry panel hold: the car shows signs of being on while its power level reads"
-                    + " OFF (12 V " + volts + " V, MCU " + mcuStatus + " "
-                    + (sinceWake == Long.MAX_VALUE ? "with no sentry wake"
-                        : (sinceWake / 1000L) + " s after the last sentry wake")
-                    + ", ignition broadcast hint " + (ignitionHint ? "fresh" : "absent")
-                    + ") — keeping the panel on");
-        } else if (!holding && wasHolding) {
-            log("Sentry panel hold ended: no more signs of the car being on");
-            staleOffGateLogged = false;
-            requestPanelForLatestTransition();
-        }
-        if (holding) {
-            boundedHardwareLane.invoke(
-                    "Sentry panel hold ON", 15_000L,
-                    () -> staleOffPanelHold.isHolding() && latestSentryTransition.sentryMode,
-                    () -> setBacklightState(true),
-                    null);
-        }
-    }
-
-    /**
      * Periodic ACC state heartbeat — runs every 30s while the daemon is up
      * and a bodywork listener has been registered. Republishes the current
      * ACC state to CameraDaemon so a CameraDaemon restart mid-drive
@@ -7614,7 +7579,6 @@ public class AccSentryDaemon {
                             null,
                             "heartbeat snapshot",
                             true);
-                    evaluateStaleOffPanelHold();
                 } catch (Throwable th) {
                     log("ACC heartbeat error: " + th.getMessage());
                 }
