@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_security_byd_tools_title">Menus de serviço da BYD</string>
+    <string name="settings_security_byd_tools_description">Abra as ferramentas de configuração integradas da central multimídia.</string>
+    <string name="settings_security_byd_adb_title">ADB / Opções do desenvolvedor</string>
+    <string name="settings_security_byd_adb_hint">Abra as Opções do desenvolvedor e ative a depuração USB.</string>
+    <string name="settings_security_byd_adb_unavailable">As configurações de ADB não estão disponíveis neste firmware.</string>
+    <string name="settings_security_country_code_title">Código do país</string>
+    <string name="settings_security_country_code_warning">Isso abre as configurações de país/região da BYD. Alterar o código do país pode afetar serviços regionais ou exigir o reinício da central multimídia. Continue apenas com o carro estacionado.</string>
+    <string name="settings_security_country_code_open">Abrir configurações</string>
+    <string name="settings_security_country_code_unavailable">O Código do país não está disponível nesta central multimídia.</string>
+</resources>

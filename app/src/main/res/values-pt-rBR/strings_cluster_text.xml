@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cluster_text_title">Entrada de texto no painel de instrumentos</string>
+    <string name="cluster_text_service_label">Entrada de texto no painel de instrumentos do OverDrive</string>
+    <string name="cluster_text_service_description">Permite digitar texto na central multimídia para o campo de texto em foco de um aplicativo transmitido ao painel de instrumentos do DiLink 5. Campos de senha são excluídos. Ative os avisos automáticos somente se quiser que a janela do teclado abra quando um campo de texto do painel receber foco.</string>
+    <string name="cluster_text_hint">Texto para o aplicativo do painel</string>
+    <string name="cluster_text_auto_prompt">Abrir automaticamente para campos de texto do painel</string>
+    <string name="cluster_text_send">Enviar texto</string>
+    <string name="cluster_text_send_submit">Enviar texto e Enter</string>
+    <string name="cluster_text_retry">Verificar campo em foco</string>
+    <string name="cluster_text_enable_service">Configurações de acessibilidade</string>
+    <string name="cluster_text_enable_hint">Ative “Entrada de texto no painel de instrumentos do OverDrive” nas configurações de acessibilidade, depois coloque o foco em um campo de texto do aplicativo transmitido e verifique novamente.</string>
+    <string name="cluster_text_checking">Verificando o campo de texto do painel…</string>
+    <string name="cluster_text_target">Campo de texto em %1$s</string>
+    <string name="cluster_text_requires_android11">A entrada de texto no painel de instrumentos requer DiLink 5 com Android 11 ou mais recente e acesso às janelas de acessibilidade do painel. Este firmware não consegue verificar qual tela é dona de um campo de texto.</string>
+    <string name="cluster_text_requires_cast">Inicie a transmissão de um aplicativo no DiLink 5 antes de digitar texto.</string>
+    <string name="cluster_text_no_field">Nenhum campo de texto acessível e em foco foi encontrado no painel de instrumentos. Coloque o foco em um campo do aplicativo transmitido e verifique novamente. Campos de senha são excluídos.</string>
+    <string name="cluster_text_field_changed">A sessão de transmissão ou o campo em foco mudou. Verifique o campo novamente antes de enviar.</string>
+    <string name="cluster_text_unavailable">Não foi possível verificar o campo de texto do painel. Verifique a transmissão e a conexão de acessibilidade e tente novamente.</string>
+    <string name="cluster_text_rejected">O aplicativo não confirmou o texto. Verifique o campo no painel antes de tentar novamente.</string>
+    <string name="cluster_text_submit_rejected">O texto foi enviado, mas o aplicativo não aceitou o Enter. Envie pelo aplicativo do painel.</string>
+</resources>

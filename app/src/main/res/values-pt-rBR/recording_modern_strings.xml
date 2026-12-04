@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="recording_library_loading">Carregando gravações</string>
+    <string name="recording_library_refreshing">Atualizando gravações</string>
+    <string name="recording_library_loading_more">Carregando mais gravações</string>
+    <string name="recording_library_page_error">Não foi possível carregar mais gravações.</string>
+    <string name="recording_library_page_unavailable">Mais gravações estão temporariamente indisponíveis.</string>
+    <string name="recording_library_refresh_error">Não foi possível atualizar. Mostrando as gravações já carregadas.</string>
+    <string name="recording_library_fatal_title">Não foi possível abrir as gravações</string>
+    <string name="recording_library_fatal_body">Verifique o serviço de gravação e o armazenamento e tente novamente.</string>
+    <string name="recording_library_select">Selecionar gravações</string>
+    <string name="recording_library_open_filters">Filtrar gravações</string>
+    <string name="recording_library_clear_search">Limpar busca de local</string>
+    <string name="recording_preview_details">Detalhes da gravação</string>
+    <string name="cd_expand_recording_details">Mostrar detalhes da gravação</string>
+    <string name="cd_collapse_recording_details">Ocultar detalhes da gravação</string>
+    <string name="recording_item_description">%1$s, %2$s, %3$s. Abrir gravação.</string>
+    <string name="recording_item_selection_description">%1$s, %2$s, %3$s. %4$s</string>
+    <string name="recording_item_selected_action">Selecionado. Toque duas vezes para desmarcar.</string>
+    <string name="recording_item_not_selected_action">Não selecionado. Toque duas vezes para selecionar.</string>
+    <string name="recording_item_select">Selecionar %1$s</string>
+    <string name="recording_item_deselect">Desmarcar %1$s</string>
+    <string name="cd_pause">Pausar</string>
+    <string name="cd_player_unmute">Ativar áudio</string>
+    <string name="cd_player_mute_audio">Silenciar áudio</string>
+    <string name="video_player_buffering">Carregando vídeo</string>
+    <string name="video_player_error_title">Não é possível reproduzir esta gravação</string>
+    <string name="video_player_error_body">O arquivo pode estar indisponível ou o dispositivo de armazenamento pode ter sido desconectado.</string>
+    <string name="video_player_retry">Tentar novamente</string>
+    <string name="video_player_next">Próxima gravação</string>
+    <string name="video_timeline_empty">Linha do tempo de eventos. Nenhum evento detectado.</string>
+    <string name="video_timeline_events">Linha do tempo de eventos. %1$d eventos detectados. Toque para ir ao evento mais próximo.</string>
+    <string name="video_timeline_selected">Evento %1$s às %2$s</string>
+</resources>
