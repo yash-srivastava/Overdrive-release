@@ -1698,6 +1698,7 @@
     <string name="setup_autostart_failed">Impossible d’activer le démarrage automatique — ouverture de BYD Auto-Start pour le faire manuellement.</string>
     <string name="setup_autostart_reapply">Refaire automatiquement après les mises à jour</string>
     <string name="setup_autostart_reapply_hint">Après chaque mise à jour, OverDrive coche et décoche la restriction BYD si nécessaire, en trois tentatives au plus. Uniquement à l’arrêt avec l’écran allumé.</string>
+    <string name="setup_autostart_reapplied_notice">Démarrage automatique réappliqué après la mise à jour ✓</string>
     <string name="recording_lib_chip_parking_session">Ce stationnement</string>
     <string name="recording_lib_chip_parking_session_at">Stationnement %1$s</string>
     <string name="recording_lib_index_down_title">Index des enregistrements indisponible</string>
