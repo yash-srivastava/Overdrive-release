@@ -46,6 +46,26 @@ public class SetupGuideDialog {
     private static final long AUTOSTART_SERVICE_WAIT_MS = 5000L;
     private static final long AUTOSTART_SERVICE_POLL_MS = 200L;
 
+    /** lv2-optin: the guide on screen, if any, so nothing else stacks on it. Main thread. */
+    private static java.lang.ref.WeakReference<AlertDialog> showing;
+
+    /** lv2-optin: whether the guide is on screen now. Main thread. */
+    public static boolean isShowing() {
+        AlertDialog d = showing != null ? showing.get() : null;
+        return d != null && d.isShowing();
+    }
+
+    /**
+     * lv2-optin: whether the guide is done for this install (Done tapped, or not needed), so it won't come up on this
+     * launch: what waits for the guide waits for this. One preference read and one package query.
+     */
+    public static boolean isDoneForCurrentInstall(Context context) {
+        long current = getCurrentInstallTime(context);
+        long lastSeen = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getLong(KEY_LAST_SEEN_INSTALL_TIME, 0L);
+        return current > 0 && current <= lastSeen && !isShowing();
+    }
+
     /**
      * Show the setup guide if the app's last install/update time has advanced
      * past the stored marker. Returns true if the dialog was shown.
@@ -247,6 +267,7 @@ public class SetupGuideDialog {
         // accidental dismiss shouldn't permanently silence the reminder.
         view.findViewById(R.id.btnSkip).setOnClickListener(v -> dialog.dismiss());
 
+        showing = new java.lang.ref.WeakReference<>(dialog);
         dialog.show();
     }
 

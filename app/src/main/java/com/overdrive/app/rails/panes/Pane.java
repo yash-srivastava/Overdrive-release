@@ -1,0 +1,713 @@
+package com.overdrive.app.rails.panes;
+
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
+import android.os.Build;
+import android.os.Handler;
+import android.os.SystemClock;
+import android.view.Display;
+import android.view.SurfaceControl;
+
+import androidx.annotation.Nullable;
+
+import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.rails.ProjectionApps;
+import com.overdrive.rails.panes.PaneApp;
+import com.overdrive.rails.panes.PaneSpec;
+import com.overdrive.rails.panes.PaneState;
+import com.overdrive.rails.panes.PaneSurface;
+import com.overdrive.rails.panes.PanesContract;
+import com.overdrive.rails.panes.TouchBatch;
+
+import java.util.List;
+
+/**
+ * One app pane: a public virtual display owned by the daemon, the app running on it, and the layers it renders into.
+ *
+ * <p>The display always renders somewhere, so its app never stops while the launcher is away: into the current
+ * {@link PaneLayers.Output} (which the launcher shows), or into a {@link PaneLayers.Probe} while an app starts,
+ * relayouts or wakes, until there is a frame worth showing. A resize makes a new output generation at the new size;
+ * the launcher keeps the old one up until {@code onFrame} names the new one, so the user never sees a half-drawn or
+ * black frame. The pane is parked (no output, the app stops) only when it stays hidden under FidelityGate pressure,
+ * and wakes behind its last frame.
+ *
+ * <p>Host thread only, except {@link #touch}, which runs on a binder thread under {@link #inputLock}, and the volatile
+ * geometry it reads.
+ */
+final class Pane implements PaneLayers.ProbeListener {
+    private static final DaemonLogger logger = PaneHost.logger;
+    /** PUBLIC | OWN_CONTENT_ONLY: anyone may start activities there, and it never mirrors the head unit. */
+    private static final int FLAGS = 1 | 8;
+    /** Android 11's VIRTUAL_DISPLAY_FLAG_TRUSTED: the IME can show inside the pane. */
+    private static final int FLAG_TRUSTED = 1 << 10;
+    /** A launch that shows nothing by then has failed. */
+    private static final long LAUNCH_TIMEOUT_MS = 10_000L;
+    /** A moved or promoted app is looked for this long before the pane calls it gone. */
+    private static final long LOOK_GRACE_MS = 1_500L;
+
+    final int id;
+    final String key;
+    final int ownerUid;
+    private final Handler handler;
+    private final Context shell;
+    private final DisplayManager displays;
+    private final PaneHost host;
+    final boolean floating;
+
+    private VirtualDisplay vd;
+    volatile int displayId = -1;
+    volatile int width;
+    volatile int height;
+    volatile int density;
+    private boolean trusted;
+    private int backdropArgb;
+    @Nullable private SurfaceControl backdrop;
+
+    private PaneLayers.Output output;
+    /** The output generation the probe will switch to (the current one, or a new size's). */
+    @Nullable private PaneLayers.Output next;
+    /** Outputs the launcher may still show; released once a newer generation has its first frame. */
+    private final java.util.ArrayList<PaneLayers.Output> retired = new java.util.ArrayList<>(2);
+    @Nullable private PaneLayers.Probe probe;
+    private int generation;
+    private boolean parked;
+
+    // App
+    @Nullable private PaneApp app;
+    private long launchAt;
+    private int taskId = -1;
+    private int promotedTask = -1;
+    private long missingSince;
+
+    boolean shown;
+    long hiddenSince = SystemClock.uptimeMillis();
+
+    private final PaneState state = new PaneState();
+    private final PaneState published = new PaneState();
+    final Object inputLock = new Object();
+    final PaneInput.Stream input = new PaneInput.Stream();
+
+    Pane(int id, PaneSpec spec, int ownerUid, Handler handler, Context shell, PaneHost host) {
+        this.id = id;
+        this.key = spec.key;
+        this.ownerUid = ownerUid;
+        this.handler = handler;
+        this.shell = shell;
+        this.host = host;
+        this.displays = shell.getSystemService(DisplayManager.class);
+        this.floating = (spec.flags & PanesContract.SPEC_FLOATING) != 0;
+        this.backdropArgb = 0xFF000000 | spec.backdropArgb;
+        state.paneId = id;
+    }
+
+    /** Makes the display and its first output. False (the pane is then FAILED) when Android refuses. */
+    boolean create(PaneSpec spec) {
+        width = spec.width;
+        height = spec.height;
+        density = spec.densityDpi;
+        generation = 1;
+        output = PaneLayers.output(layerName(), generation, width, height);
+        VirtualDisplay.Callback cb = new VirtualDisplay.Callback() {
+            @Override
+            public void onStopped() {
+                handler.post(Pane.this::onDisplayStopped);
+            }
+        };
+        String name = "OverDrive pane " + key;
+        int[] candidates = Build.VERSION.SDK_INT >= 30 ? new int[] {FLAGS | FLAG_TRUSTED, FLAGS} : new int[] {FLAGS};
+        for (int flags : candidates) {
+            try {
+                vd = displays.createVirtualDisplay(name, width, height, density, output.surface, flags, cb, handler);
+            } catch (SecurityException | IllegalArgumentException refused) {
+                vd = null;
+            }
+            if (vd != null) {
+                trusted = (flags & FLAG_TRUSTED) != 0;
+                break;
+            }
+        }
+        Display d = vd == null ? null : vd.getDisplay();
+        int did = d == null ? -1 : d.getDisplayId();
+        if (did <= 0) {
+            if (vd != null) vd.release();
+            vd = null;
+            output.release();
+            output = null;
+            set(PanesContract.PHASE_FAILED, PanesContract.REASON_DISPLAY_LOST);
+            return false;
+        }
+        displayId = did;
+        backdrop = PaneLayers.backdrop(name, did, backdropArgb);
+        if (trusted && !PaneTasks.imeOnDisplay(did, true)) trusted = false;
+        state.displayId = did;
+        state.width = width;
+        state.height = height;
+        state.densityDpi = density;
+        state.flags = trusted ? PanesContract.STATE_IME_IN_PANE : 0;
+        set(PanesContract.PHASE_EMPTY, PanesContract.REASON_NONE);
+        logger.info("Pane " + key + " #" + id + ": display " + did + " " + width + "x" + height + "@" + density
+                + (trusted ? " trusted" : "") + (backdrop == null ? " (no backdrop)" : ""));
+        return true;
+    }
+
+    private String layerName() {
+        return "OverDrive pane " + key;
+    }
+
+    PaneSurface surface() {
+        PaneLayers.Output o = output;
+        PaneSurface s = new PaneSurface();
+        s.paneId = id;
+        if (o == null) return s;
+        s.generation = o.generation;
+        s.width = o.width;
+        s.height = o.height;
+        s.control = o.control;
+        return s;
+    }
+
+    @Nullable
+    PaneSurface nextSurface() {
+        PaneLayers.Output o = next;
+        if (o == null || o == output) return null;
+        PaneSurface s = new PaneSurface();
+        s.paneId = id;
+        s.generation = o.generation;
+        s.width = o.width;
+        s.height = o.height;
+        s.control = o.control;
+        return s;
+    }
+
+    PaneState state() {
+        return state;
+    }
+
+    // ── App ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /** Starts {@code a} here, or moves its running task here. */
+    void launch(PaneApp a) {
+        if (vd == null) return;
+        app = a;
+        state.packageName = a.packageName;
+        state.className = a.className;
+        if (ProjectionApps.isProjection(a.packageName)) {
+            // carplay: never in a pane: it would turn an upright screen to landscape as it comes forward, and its picture
+            // is made for the whole head unit. The pane says so and offers it full screen.
+            set(PanesContract.PHASE_REFUSED, PanesContract.REASON_DISPLAY_DENIED);
+            logger.info("Pane " + key + ": " + a.packageName + " is a phone projection app; not started in a pane");
+            return;
+        }
+        ComponentName c = a.className != null ? new ComponentName(a.packageName, a.className)
+                : PaneTasks.launcherEntry(shell, a.packageName);
+        if (PaneMap.named(a.packageName, a.className)) c = PaneMap.component(); // odmap: OverDrive Map, its own task
+        if (c == null) {
+            set(PanesContract.PHASE_REFUSED, PanesContract.REASON_NOT_FOUND);
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(c)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION
+                        | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        if (!PaneTasks.startAllowed(shell, displayId, intent)) {
+            set(PanesContract.PHASE_REFUSED, PanesContract.REASON_DISPLAY_DENIED);
+            logger.info("Pane " + key + ": " + c.flattenToShortString() + " not allowed on display " + displayId);
+            return;
+        }
+        ActivityInfo info = PaneTasks.activityInfo(shell, c);
+        state.flags = PaneTasks.resizeable(info) ? state.flags & ~PanesContract.STATE_UNRESIZEABLE
+                : state.flags | PanesContract.STATE_UNRESIZEABLE;
+        wake();
+        // The app's first frame decides when the launcher reveals the pane.
+        startProbe(PaneLayers.PROBE_LAUNCH, output);
+        promotedTask = -1;
+        launchAt = SystemClock.uptimeMillis();
+        missingSince = 0L;
+        set(PanesContract.PHASE_LAUNCHING, PanesContract.REASON_NONE);
+        long t0 = SystemClock.elapsedRealtimeNanos();
+        int r = PaneTasks.start(intent, displayId, ownerUid / 100_000);
+        logger.info("Pane " + key + ": start " + c.flattenToShortString() + " on display " + displayId + " -> " + r
+                + " in " + (SystemClock.elapsedRealtimeNanos() - t0) / 1000 + " us");
+        if (r < 0) {
+            stopProbe(true);
+            set(PanesContract.PHASE_REFUSED, PanesContract.REASON_START_FAILED);
+        }
+        // Android focuses the display an app starts on; the head unit keeps focus until the pane is touched.
+        host.refocusHeadUnit();
+        host.watchSoon();
+    }
+
+    /** Full screen on the head unit. */
+    void promote() {
+        List<PaneTasks.Root> roots = PaneTasks.roots();
+        PaneTasks.Root r = topRoot(roots);
+        if (r == null) return;
+        int task = r.topTask();
+        if (PaneTasks.moveRoot(r.id, Display.DEFAULT_DISPLAY)) {
+            promotedTask = task;
+            taskId = task;
+            PaneTasks.focusTask(task);
+            set(PanesContract.PHASE_PROMOTED, PanesContract.REASON_NONE);
+            logger.info("Pane " + key + ": promoted task " + task);
+        }
+        host.watchSoon();
+    }
+
+    /** Moves {@code task} (or the head unit's front app) into this pane. */
+    void demote(int task, String launcherPackage) {
+        List<PaneTasks.Root> roots = PaneTasks.roots();
+        if (roots == null || vd == null) return;
+        PaneTasks.Root r;
+        if (task == -2) task = promotedTask;
+        if (task > 0) {
+            r = PaneTasks.rootOf(roots, task);
+        } else {
+            r = PaneTasks.front(roots, Display.DEFAULT_DISPLAY, launcherPackage, "com.android.systemui");
+        }
+        // Only a root holding just that one task moves: another app is never dragged along.
+        if (r == null || r.tasks.length != 1 || r.displayId == displayId) return;
+        if (r.top != null && ProjectionApps.isProjection(r.top.getPackageName())) {
+            // carplay: a phone projection app stays where it is (see launch); the pane keeps what it had.
+            logger.info("Pane " + key + ": " + r.top.getPackageName() + " is a phone projection app; not moved here");
+            return;
+        }
+        int moving = r.topTask();
+        if (r.top != null) {
+            state.packageName = r.top.getPackageName();
+            state.className = r.top.getClassName();
+            app = new PaneApp(r.top.getPackageName(), null);
+        }
+        wake();
+        startProbe(PaneLayers.PROBE_RESIZE, output);
+        if (PaneTasks.moveRoot(r.id, displayId)) {
+            taskId = moving;
+            promotedTask = -1;
+            launchAt = SystemClock.uptimeMillis();
+            missingSince = 0L;
+            set(PanesContract.PHASE_LAUNCHING, PanesContract.REASON_NONE);
+            logger.info("Pane " + key + ": demoted task " + moving + " (" + state.packageName + ")");
+            host.refocusHeadUnit();
+        } else {
+            stopProbe(true);
+        }
+        host.watchSoon();
+    }
+
+    void key(int keyCode) {
+        if (keyCode != android.view.KeyEvent.KEYCODE_BACK) return;
+        PaneInput.key(displayId, keyCode);
+    }
+
+    /** Binder thread. */
+    void touch(TouchBatch b) {
+        synchronized (inputLock) {
+            input.event(b, displayId, width, height);
+        }
+    }
+
+    // ── Size ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Relayouts the app once at the new size: a new output generation, which the display renders into after the
+     * relayout settled. The launcher keeps showing the previous generation until then.
+     */
+    void resize(int w, int h, int dpi) {
+        if (vd == null || !PanesContract.validSize(w, h, dpi)) return;
+        if (w == width && h == height && dpi == density && next == null) return;
+        synchronized (inputLock) {
+            input.cancel();
+        }
+        PaneLayers.Output target = next != null && next != output && next.width == w && next.height == h ? next
+                : PaneLayers.output(layerName(), ++generation, w, h);
+        if (next != null && next != output && next != target) retired.add(next);
+        next = target;
+        // The probe sees the relayout; the new layer gets the first settled frame.
+        retireProbe(probe);
+        probe = new PaneLayers.Probe(PaneLayers.PROBE_RESIZE, w, h, backdropArgb, handler, this);
+        try {
+            vd.setSurface(probe.surface());
+            vd.resize(w, h, dpi);
+        } catch (Throwable t) {
+            logger.warn("Pane " + key + ": resize failed: " + t);
+        }
+        width = w;
+        height = h;
+        density = dpi;
+        parked = false;
+        state.width = w;
+        state.height = h;
+        state.densityDpi = dpi;
+        state.flags &= ~PanesContract.STATE_PARKED;
+        publish();
+        PaneSurface s = nextSurface();
+        if (s != null) host.sendSurface(this, s);
+    }
+
+    private void startProbe(int kind, PaneLayers.Output target) {
+        if (vd == null) return;
+        retireProbe(probe);
+        // panes: a newer layer the launcher already has (a wake's) stays the one the probe switches to
+        if (target == output && next != null && next != output) target = next;
+        else if (next != null && next != output && next != target) retired.add(next);
+        next = target;
+        probe = new PaneLayers.Probe(kind, width, height, backdropArgb, handler, this);
+        try {
+            vd.setSurface(probe.surface());
+        } catch (Throwable t) {
+            stopProbe(true);
+        }
+    }
+
+    /** Ends a probe early; {@code restore} puts the display back on its output. */
+    private void stopProbe(boolean restore) {
+        PaneLayers.Probe p = probe;
+        probe = null;
+        if (restore && vd != null && !parked) {
+            PaneLayers.Output target = next != null ? next : output;
+            adopt(target);
+        }
+        retireProbe(p);
+    }
+
+    /** Closes a probe a little after the display left it: the surface switch lands a frame or so later. */
+    private void retireProbe(PaneLayers.Probe p) {
+        if (p == null) return;
+        p.stop();
+        handler.postDelayed(p::release, 250L);
+    }
+
+    @Override
+    public void onSettled(PaneLayers.Probe p, boolean content) {
+        if (p != probe) return;
+        probe = null;
+        PaneLayers.Output target = next != null ? next : output;
+        adopt(target);
+        // The display switches surfaces asynchronously: SurfaceFlinger may compose one more frame into the reader.
+        handler.postDelayed(p::release, 250L);
+        int gen = output.generation;
+        // SurfaceFlinger composes the new output on its next frame; name it a little after. Older outputs are no
+        // longer rendered into; the launcher's own copies keep their last frames until it lets them go.
+        handler.postDelayed(() -> {
+            if (output == null || output.generation != gen) return;
+            state.frameGeneration = gen;
+            publish();
+            host.sendFrame(this, gen);
+            retireBefore(gen);
+        }, 32L);
+        logger.info("Pane " + key + ": settled " + kindName(p.kind) + " in " + p.ageMs() + " ms after " + p.frames
+                + " frame(s)" + (content ? "" : " (no content yet)") + ", output gen " + gen);
+    }
+
+    private void adopt(PaneLayers.Output target) {
+        if (target == null || vd == null) return;
+        try {
+            vd.setSurface(target.surface);
+        } catch (Throwable t) {
+            logger.warn("Pane " + key + ": setSurface failed: " + t);
+        }
+        if (target != output) {
+            retired.add(output);
+            output = target;
+        }
+        next = null;
+    }
+
+    /** The launcher shows generation {@code gen} now: older outputs can go. */
+    void retireBefore(int gen) {
+        for (int i = retired.size() - 1; i >= 0; i--) {
+            PaneLayers.Output o = retired.get(i);
+            if (o.generation < gen) {
+                retired.remove(i);
+                o.release();
+            }
+        }
+    }
+
+    private static String kindName(int kind) {
+        return kind == PaneLayers.PROBE_LAUNCH ? "launch" : kind == PaneLayers.PROBE_RESIZE ? "resize" : "wake";
+    }
+
+    // ── Visibility, parking, fidelity ────────────────────────────────────────────────────────────────────────────
+
+    void setShown(boolean s) {
+        if (s == shown) return;
+        shown = s;
+        if (!s) {
+            hiddenSince = SystemClock.uptimeMillis();
+            synchronized (inputLock) {
+                input.cancel();
+            }
+            return;
+        }
+        wake();
+        // Showing a promoted pane brings its app home from full screen.
+        if (state.phase == PanesContract.PHASE_PROMOTED && promotedTask > 0) demote(-2, null);
+    }
+
+    /** Hidden too long for the current fidelity: the display stops rendering and the app stops. */
+    void park() {
+        if (parked || vd == null || probe != null) return;
+        parked = true;
+        try {
+            vd.setSurface(null);
+        } catch (Throwable ignored) {
+            // Stays on.
+        }
+        state.flags |= PanesContract.STATE_PARKED;
+        publish();
+        logger.info("Pane " + key + ": parked (hidden " + (SystemClock.uptimeMillis() - hiddenSince) + " ms)");
+    }
+
+    /**
+     * Back from parking: the app resumes, and the display renders into a fresh output generation once it drew, as a
+     * resize makes. panes: switching the woken display back to the output it rendered into before parking left the
+     * launcher's picture frozen about half the time on the emulator (the display composed again, its app drew, but
+     * that layer never got another frame until a resize gave the display a new one). The launcher covers the pane
+     * ("returning") from the parked state until the new generation's first frame, so no stale frame shows.
+     */
+    private void wake() {
+        if (!parked) return;
+        parked = false;
+        state.flags &= ~PanesContract.STATE_PARKED;
+        startProbe(PaneLayers.PROBE_WAKE, PaneLayers.output(layerName(), ++generation, width, height));
+        publish();
+        PaneSurface s = nextSurface();
+        if (s != null) host.sendSurface(this, s);
+    }
+
+    boolean parked() {
+        return parked;
+    }
+
+    void setBackdrop(int argb) {
+        backdropArgb = 0xFF000000 | argb;
+        PaneLayers.recolour(backdrop, backdropArgb);
+    }
+
+    // ── Watchdog (host thread) ───────────────────────────────────────────────────────────────────────────────────
+
+    /** One look at the task list: what runs here now, and where this pane's app went if it left. */
+    void watch(@Nullable List<PaneTasks.Root> roots, int focusedDisplay, int imeHeight, long now) {
+        if (vd == null) return;
+        int flags = state.flags & ~(PanesContract.STATE_FOCUSED);
+        boolean focused = focusedDisplay == displayId;
+        if (focused) flags |= PanesContract.STATE_FOCUSED;
+        state.imeHeight = focused && !trusted && imeHeight > 0 ? imeHeight : 0;
+        state.flags = flags;
+        if (roots == null) {
+            publish();
+            return;
+        }
+        PaneTasks.Root top = topRoot(roots);
+        if (top != null) {
+            taskId = top.topTask();
+            missingSince = 0L;
+            if (top.top != null) {
+                state.packageName = PaneMap.packageOf(top.top); // odmap: the pane map is OverDrive Map, not OverDrive
+                state.className = top.top.getClassName();
+            }
+            state.taskId = taskId;
+            state.phase = PanesContract.PHASE_RUNNING;
+            state.reason = PanesContract.REASON_NONE;
+            publish();
+            return;
+        }
+        // Nothing runs here.
+        int phase = state.phase;
+        if (phase == PanesContract.PHASE_EMPTY || phase == PanesContract.PHASE_REFUSED
+                || phase == PanesContract.PHASE_FAILED) {
+            publish();
+            return;
+        }
+        if (missingSince == 0L) missingSince = now;
+        PaneTasks.Root elsewhere = where(roots);
+        if (phase == PanesContract.PHASE_PROMOTED) {
+            if (elsewhere != null && elsewhere.displayId == Display.DEFAULT_DISPLAY) {
+                publish();
+                return;
+            }
+            if (now - missingSince < LOOK_GRACE_MS) return;
+        }
+        if (phase == PanesContract.PHASE_LAUNCHING && now - launchAt < LAUNCH_TIMEOUT_MS && elsewhere == null) {
+            publish();
+            return;
+        }
+        if (elsewhere != null) {
+            state.taskId = elsewhere.topTask();
+            state.phase = PanesContract.PHASE_MOVED;
+            state.reason = host.isPaneDisplay(elsewhere.displayId) ? PanesContract.REASON_OTHER_PANE
+                    : now - launchAt < LAUNCH_TIMEOUT_MS ? PanesContract.REASON_OPENED_ELSEWHERE
+                    : PanesContract.REASON_FULL_SCREEN;
+        } else if (phase == PanesContract.PHASE_LAUNCHING) {
+            state.phase = PanesContract.PHASE_ENDED;
+            state.reason = PanesContract.REASON_TIMEOUT;
+            stopProbe(true);
+        } else if (now - missingSince >= 250L) {
+            state.phase = PanesContract.PHASE_ENDED;
+            state.reason = PaneTasks.processAlive(shell, PaneMap.processOf(state.packageName)) ? PanesContract.REASON_FINISHED
+                    : PanesContract.REASON_CRASHED;
+            state.taskId = -1;
+            taskId = -1;
+        }
+        publish();
+    }
+
+    /** The front root on this pane's display, or null. */
+    @Nullable
+    private PaneTasks.Root topRoot(@Nullable List<PaneTasks.Root> roots) {
+        if (roots == null) return null;
+        for (PaneTasks.Root r : roots) if (r.displayId == displayId && r.tasks.length > 0) return r;
+        return null;
+    }
+
+    /** Where this pane's app (its last task, else its package) runs on another display, or null. */
+    @Nullable
+    private PaneTasks.Root where(List<PaneTasks.Root> roots) {
+        if (taskId > 0) {
+            PaneTasks.Root r = PaneTasks.rootOf(roots, taskId);
+            if (r != null && r.displayId != displayId) return r;
+        }
+        String pkg = state.packageName;
+        if (pkg == null) return null;
+        for (PaneTasks.Root r : roots) {
+            if (r.displayId != displayId && r.top != null && pkg.equals(PaneMap.packageOf(r.top))) return r;
+        }
+        return null;
+    }
+
+    private void set(int phase, int reason) {
+        state.phase = phase;
+        state.reason = reason;
+        if (phase != PanesContract.PHASE_RUNNING && phase != PanesContract.PHASE_PROMOTED
+                && phase != PanesContract.PHASE_LAUNCHING) {
+            state.taskId = -1;
+        }
+        publish();
+    }
+
+    /** Sends the state when it changed. */
+    void publish() {
+        if (!state.differs(published) && published.seq != 0) return;
+        state.seq = published.seq + 1;
+        published.copyFrom(state);
+        host.sendState(this, published.copy());
+    }
+
+    // ── Teardown ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /** After the launcher died: its SurfaceView took this output with it, so the display gets a fresh one. */
+    void renewOutput() {
+        if (vd == null) return;
+        PaneLayers.Output fresh = PaneLayers.output(layerName(), ++generation, width, height);
+        if (next != null && next != output) retired.add(next); // panes: a wake's or a resize's layer not adopted yet
+        if (probe != null) {
+            next = fresh;
+        } else if (!parked) {
+            try {
+                vd.setSurface(fresh.surface);
+            } catch (Throwable ignored) {
+                // Retried on the next resize.
+            }
+        }
+        retired.add(output);
+        output = fresh;
+        retireBefore(generation);
+        if (probe == null && !parked && state.frameGeneration > 0) state.frameGeneration = fresh.generation;
+        publish();
+    }
+
+    /**
+     * Releases the display; the app keeps running on the head unit (in the background) or is closed. Every root on the
+     * display goes, not just the pane's app: what is left when the display goes, Android moves in front of the home.
+     */
+    void release(int mode, @Nullable String launcherPackage, int launcherTask) {
+        synchronized (inputLock) {
+            input.cancel();
+        }
+        try {
+            List<PaneTasks.Root> roots = PaneTasks.roots();
+            List<PaneTasks.Root> here = rootsHere(roots);
+            if (!here.isEmpty()) {
+                int task = here.get(0).topTask();
+                boolean close = mode == PanesContract.RELEASE_CLOSE_APP;
+                if (close) {
+                    for (PaneTasks.Root r : here) for (int t : r.tasks) PaneTasks.removeTask(t);
+                }
+                // Behind the head unit's front task, so the launcher stays in front and resumed. Moved to the front,
+                // the app covers the home; moving the launcher back over it at once races its stop, and Android 10
+                // then stops the launcher in front: a black screen with only the bar.
+                for (PaneTasks.Root r : here) PaneTasks.moveRootToBack(r.id);
+                List<PaneTasks.Root> left = close ? java.util.Collections.emptyList() : rootsHere(PaneTasks.roots());
+                if (!left.isEmpty()) {
+                    // No background move on this Android: to the front, then the launcher back on top if it was there.
+                    PaneTasks.Root front = PaneTasks.rawFront(roots, Display.DEFAULT_DISPLAY);
+                    boolean launcherInFront = front != null && front.top != null && launcherPackage != null
+                            && launcherPackage.equals(front.top.getPackageName());
+                    boolean moved = false;
+                    for (PaneTasks.Root r : left) moved |= PaneTasks.moveRoot(r.id, Display.DEFAULT_DISPLAY);
+                    if (moved && launcherTask > 0 && launcherInFront) PaneTasks.toFront(launcherTask);
+                }
+                logger.info("Pane " + key + ": released, task " + task + (close ? " closed"
+                        : left.isEmpty() ? " to the head unit's background" : " to the head unit (front move)")
+                        + (here.size() > 1 ? " with " + (here.size() - 1) + " more root(s)" : ""));
+            }
+        } catch (Throwable t) {
+            logger.warn("Pane " + key + ": release could not move its app: " + t);
+        } finally {
+            // The display goes either way; Android moves whatever is still on it to the head unit.
+            destroy();
+        }
+    }
+
+    /** Every root with tasks on this pane's display, top first. */
+    private List<PaneTasks.Root> rootsHere(@Nullable List<PaneTasks.Root> roots) {
+        java.util.ArrayList<PaneTasks.Root> out = new java.util.ArrayList<>(2);
+        if (roots == null || displayId < 0) return out;
+        for (PaneTasks.Root r : roots) if (r.displayId == displayId && r.tasks.length > 0) out.add(r);
+        return out;
+    }
+
+    void destroy() {
+        if (probe != null) {
+            probe.release();
+            probe = null;
+        }
+        if (vd != null) {
+            try {
+                vd.release();
+            } catch (Throwable ignored) {
+                // Gone.
+            }
+            vd = null;
+        }
+        PaneLayers.releaseBackdrop(backdrop);
+        backdrop = null;
+        if (output != null) output.release();
+        output = null;
+        if (next != null) next.release();
+        next = null;
+        for (PaneLayers.Output o : retired) o.release();
+        retired.clear();
+        displayId = -1;
+    }
+
+    private void onDisplayStopped() {
+        if (vd == null) return;
+        logger.warn("Pane " + key + ": display stopped by Android");
+        vd = null;
+        displayId = -1;
+        set(PanesContract.PHASE_FAILED, PanesContract.REASON_DISPLAY_LOST);
+    }
+
+    boolean alive() {
+        return vd != null;
+    }
+
+    String describe() {
+        return key + "#" + id + " d" + displayId + " " + width + "x" + height + " gen " + generation
+                + (parked ? " parked" : "") + (shown ? " shown" : " hidden") + " " + state;
+    }
+}

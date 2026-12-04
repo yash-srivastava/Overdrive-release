@@ -22,6 +22,12 @@
     <uses-permission
         android:name="com.overdrive.app.permission.NATIVE_VEHICLE_BINDER_HANDOFF" />
 
+    <!-- Launcher rails: apps signed with this app's key may bind the rails broker. -->
+    <permission
+        android:name="com.overdrive.permission.LAUNCHER_RAILS"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.overdrive.permission.LAUNCHER_RAILS" />
+
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
@@ -470,6 +476,22 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density|fontScale"
             android:theme="@style/Theme.Overdrive.M3" />
 
+        <!-- OverDrive Map in an OverDrive Launcher pane: the interactive map in a task of its own (own taskAffinity,
+             singleInstance), so it never shares OverDrive's main task: the pane never takes the app, and opening the
+             app never takes the map from the pane. exported + DUMP for the same reason as the cluster map: the daemon
+             (shell uid 2000) starts it on the pane's display, and nothing without DUMP may. configChanges keeps the GL
+             surface across pane resizes. -->
+        <activity
+            android:name="com.overdrive.app.navmap.RoadSensePaneMapActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:taskAffinity="com.overdrive.app.panemap"
+            android:launchMode="singleInstance"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density|fontScale"
+            android:windowSoftInputMode="stateAlwaysHidden"
+            android:theme="@style/Theme.Overdrive.M3" />
+
         <!-- Blocker Activity for Sentry Mode (transparent click blocker).
              exported=false: this activity has NO launch site anywhere in the
              app, but while exported it could be started externally
@@ -893,6 +915,32 @@
         <provider android:name=".navmap.SceneTileProvider"
             android:authorities="${applicationId}.scene-tiles" android:exported="true"
             android:permission="android.permission.DUMP" />
+
+        <!-- Launcher rails. The shell-UID camera daemon registers its rails Binder here
+             (ContentResolver.call; the provider accepts only uid 2000, and DUMP limits access
+             to shell/system), and same-signer clients take it from the broker service. -->
+        <provider
+            android:name="com.overdrive.app.rails.broker.RailsRegistrationProvider"
+            android:authorities="com.overdrive.app.rails"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+        <service
+            android:name="com.overdrive.app.rails.broker.RailsBrokerService"
+            android:exported="true"
+            android:permission="com.overdrive.permission.LAUNCHER_RAILS" />
+        <!-- lv2-fixcore: keeping HOME. The recovery screen ("Home didn't start") and the home notice's one-tap restore;
+             core's notice arrives through RailsRegistrationProvider above. Neither is reachable from other apps. -->
+        <activity
+            android:name="com.overdrive.app.rails.bundle.HomeRecoveryActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:label="@string/home_recovery_title"
+            android:launchMode="singleTop"
+            android:taskAffinity="com.overdrive.app.home_recovery"
+            android:theme="@style/Theme.Overdrive.M3" />
+        <receiver
+            android:name="com.overdrive.app.rails.bundle.HomeActionReceiver"
+            android:exported="false" />
 
         <!-- FileProvider for sharing video files -->
         <provider

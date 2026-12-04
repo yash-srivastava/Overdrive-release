@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  lv2-fixcore: Settings › Appearance › Bottom margin, right below Repair BYD bar (Android 10 head units, where
+  OverDrive's system bar can replace BYD's). The space apps leave above the bar: a default for all apps and per-app
+  overrides, for apps that pad themselves wrongly (a gap above the bar, or controls under it). Core applies the
+  margin of the app in front. BarMarginsCard fills the rows.
+-->
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/cardBarMargins"
+    style="@style/Widget.Overdrive.Revamp.Card"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="14dp"
+    android:visibility="gone"
+    app:contentPaddingBottom="@dimen/od_space_8">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:accessibilityHeading="true"
+            android:text="@string/settings_bar_margins_title"
+            android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowTitle" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:text="@string/settings_bar_margins_desc"
+            android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowMeta" />
+
+        <!-- All apps, then one row per app with its own margin. -->
+        <LinearLayout
+            android:id="@+id/barMarginsRows"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/od_space_8"
+            android:orientation="vertical" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnBarMarginsAdd"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="@dimen/od_touch_min"
+            android:text="@string/settings_bar_margins_add" />
+
+        <TextView
+            android:id="@+id/tvBarMarginsNote"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/settings_bar_margins_note"
+            android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowMeta" />
+    </LinearLayout>
+</com.google.android.material.card.MaterialCardView>

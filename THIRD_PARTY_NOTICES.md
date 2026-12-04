@@ -28,6 +28,37 @@ own license — those licenses, not MIT, govern those components.
 | OpenCV | https://github.com/opencv/opencv | Apache-2.0 |
 | OpenH264 | https://github.com/cisco/openh264 | BSD-2-Clause |
 | LiteRT (formerly TensorFlow Lite) | https://github.com/google-ai-edge/LiteRT | Apache-2.0 |
+| Filament and gltfio (official builds: Custom Layouts' car renderer) | https://github.com/google/filament | Apache-2.0 |
+
+## 3D car models
+
+The BYD car models (`app/src/main/assets/web/shared/models/seal.glb`, and the ones core downloads from the
+`models-v1` release) are by **Ddiaz Design** (https://sketchfab.com/ddiaz-design) on Sketchfab, licensed under
+**CC-BY-NC-SA-4.0** (https://creativecommons.org/licenses/by-nc-sa/4.0/). OverDrive changed them: they are
+converted and compressed (glTF-Transform, Draco), their paint is recoloured, and still images are rendered from
+them on the head unit. The changed models and the images are shared under the same license, and may not be used
+commercially.
+
+| Used for | Title | Source |
+|----------|-------|--------|
+| Seal, Shark | 2024 BYD Seal | https://sketchfab.com/3d-models/2024-byd-seal-2e82d2aaaa3d47debf39b1160d3fe376 |
+| Sealion 7 | 2024 BYD Sealion 7 | https://sketchfab.com/3d-models/2024-byd-sealion-7-4eb4a93ae47b47f4b213dd89a0ad89f0 |
+| Seal U | 2024 BYD Seal U | https://sketchfab.com/3d-models/2024-byd-seal-u-dda5d96fa79e42c290a279168126f247 |
+| Seal U DM-i | 2024 BYD Seal U DM-i | https://sketchfab.com/3d-models/2024-byd-seal-u-dm-i-e3a2ef09dcc547ccafe1687328ec05f0 |
+| Dolphin | 2024 BYD Dolphin | https://sketchfab.com/3d-models/2024-byd-dolphin-e8f3cf54c0e545b1b290d7a55ca77fca |
+| Atto 3 | 2024 BYD Atto 3 | https://sketchfab.com/3d-models/2024-byd-atto-3-f7ef899186d445d48e4781ddfc84fddc |
+| Atto 2 | 2024 BYD Atto 2 | https://sketchfab.com/3d-models/2024-byd-atto-2-2e04b67017ed49e982a1f0737eb7f0ae |
+| Han | 2022 BYD Han EV (facelift) | https://sketchfab.com/3d-models/2022-byd-han-ev-facelift-98b9fdf30fc742f39b8600f2cd3f4b49 |
+| Tang | 2024 BYD Tang | https://sketchfab.com/3d-models/2024-byd-tang-0af7ffe7b3b64d7fb9e31d4f1bac10c1 |
+| M6 | 2024 BYD M6 | https://sketchfab.com/3d-models/2024-byd-m6-f388872a6cf744c4a75607b003fd7fcb |
+| Seagull | 2024 BYD Seagull | https://sketchfab.com/3d-models/2024-byd-seagull-7ffd92188fcd43429545e5e0b12c416c |
+| Destroyer 05 | 2025 BYD Seal 5 DM-i (Chazor King Destroyer 05) | https://sketchfab.com/3d-models/2025-byd-seal-5-dm-i-chazor-king-destroyer-05-c3bdefa332384e95a9fd249d0abb25c3 |
+
+## Fonts
+
+| Component | Upstream | License |
+|-----------|----------|---------|
+| Barlow 500, 600, 700 (the glass widgets and the launcher), Copyright 2017 The Barlow Project Authors | https://github.com/jpt/barlow | SIL OFL 1.1 — full text shipped as `glass/OFL.txt` |
 
 ## Modifications (Apache-2.0 §4(b) notice of changes)
 
@@ -54,6 +85,11 @@ The following components were modified from their upstream sources:
 - **Bangcle / white-box AES port** — derived from reverse-engineering work by
   [Niek/BYD-re](https://github.com/Niek/BYD-re) and
   [jkaberg/pyBYD](https://github.com/jkaberg/pyBYD).
+- **Draco decoder** — official builds carry OverDrive's own Kotlin decoder for Draco-compressed car models. It
+  was written from the Draco bitstream specification while consulting Google's reference decoder
+  ([google/draco](https://github.com/google/draco), Copyright 2017 The Draco Authors, Apache-2.0), so it is
+  treated as derived from it under Apache-2.0. The web UI bundles Draco's own decoder, unmodified
+  (`app/src/main/assets/web/shared/vendor/draco/`, Apache-2.0).
 
 ## Corresponding source (copyleft components)
 
@@ -67,4 +103,4 @@ components as bundled in any given OverDrive release. Contact the maintainer via
 channels in [SECURITY.md](SECURITY.md) or the [Discord server](https://discord.gg/PZutk9fg4h).
 
 The full text of each license (GPL-3.0, AGPL-3.0, Apache-2.0, BSD-2-Clause,
-BSD-3-Clause) is available from the respective upstream repositories.
+BSD-3-Clause, CC-BY-NC-SA-4.0, OFL-1.1) is available from the respective upstream repositories.

@@ -68,6 +68,12 @@ class OnboardingHost(
 
     // ---- public lifecycle ------------------------------------------------------------
 
+    /** lv2-optin: the guide is on screen (nothing else may stack on it). */
+    val isRunning: Boolean get() = started
+
+    /** lv2-optin: hears the guide leave the screen (completed, dismissed, or ACC-ON). Main thread. */
+    var onFinished: (() -> Unit)? = null
+
     /**
      * Start the novice track if it should run and we're parked. Idempotent — safe to call
      * from onResume. Returns true if the overlay was shown.
@@ -131,9 +137,11 @@ class OnboardingHost(
         gate?.unregister(); gate = null
         overlay?.let { ov -> (ov.parent as? ViewGroup)?.removeView(ov) }
         overlay = null
+        val wasStarted = started
         started = false
         expertMode = false
         replayMode = false
+        if (wasStarted) onFinished?.let { mainHandler.post(it) }
     }
 
     /** Called from MainActivity.onAuthGranted — advances Step 0 if we're waiting on it. */

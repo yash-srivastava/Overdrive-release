@@ -175,6 +175,11 @@ class DashboardFragment : Fragment() {
     private var vehicleHalRangeValue: TextView? = null
     private var personalizedRangeFirst = true
     private var vehicleArt: ImageView? = null
+    // lv2-car2: the selected model in the owner's paint (OverDrive Launcher's renderer), over the stock picture
+    @Volatile private var selectedPaintHex: String? = null
+    private var paintedArt: com.overdrive.app.ui.vehicle.PaintedVehicleArt.Pending? = null
+    private var paintedKey: String? = null
+    private var paintedBitmap: android.graphics.Bitmap? = null
     private var quickTrips: View? = null
     private var quickVehicleControl: View? = null
 
@@ -288,6 +293,10 @@ class DashboardFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        paintedArt?.cancel()
+        paintedArt = null
+        paintedKey = null
+        paintedBitmap = null
         pendingRemoteRealign = false
         dashboardResumed = false
         viewGeneration += 1
@@ -1817,7 +1826,44 @@ class DashboardFragment : Fragment() {
                 }
                 // Follows the model, not nominalKwh — a model can be selected
                 // before a capacity is entered.
-                vehicleArt?.setImageResource(VehicleArt.drawableFor(modelId))
+                showVehicleArt(modelId, selectedPaintHex)
+            }
+        }
+    }
+
+    /**
+     * lv2-car2: the stock picture for [modelId] at once, then the same car baked in the owner's [paintHex] once it is
+     * ready (the first time a second or two; then from disk). The stock picture stays when it can't be baked.
+     */
+    private fun showVehicleArt(modelId: String?, paintHex: String?) {
+        val art = vehicleArt ?: return
+        val night = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val width = art.width.takeIf { it > 0 } ?: resources.getDimensionPixelSize(R.dimen.dash_hero_car_width_port)
+        val key = if (modelId.isNullOrBlank()) null else "$modelId|${paintHex.orEmpty()}|$night|$width"
+        if (key != null && key == paintedKey) {
+            paintedBitmap?.let { art.setImageBitmap(it) } ?: art.setImageResource(VehicleArt.drawableFor(modelId))
+            return
+        }
+        art.setImageResource(VehicleArt.drawableFor(modelId))
+        paintedArt?.cancel()
+        paintedArt = null
+        paintedBitmap = null
+        paintedKey = key
+        if (key == null || modelId == null) return
+        val ctx = context ?: return
+        paintedArt = com.overdrive.app.ui.vehicle.PaintedVehicleArt.request(ctx, modelId, paintHex, width, night) { b ->
+            if (b == null || !isAdded || vehicleArt !== art || paintedKey != key) return@request
+            paintedBitmap = b
+            val from = art.drawable
+            val to = android.graphics.drawable.BitmapDrawable(resources, b)
+            if (from == null) {
+                art.setImageDrawable(to)
+            } else {
+                val fade = android.graphics.drawable.TransitionDrawable(arrayOf(from, to))
+                fade.isCrossFadeEnabled = true
+                art.setImageDrawable(fade)
+                fade.startTransition(240)
             }
         }
     }
@@ -1841,6 +1887,7 @@ class DashboardFragment : Fragment() {
                     else -> json.optString("modelId", "")
                 }
                 if (m.isNotEmpty()) modelId = m
+                selectedPaintHex = json.optString("color", "").takeIf { it.isNotBlank() }
             }
             conn.disconnect()
         } catch (_: Throwable) {}

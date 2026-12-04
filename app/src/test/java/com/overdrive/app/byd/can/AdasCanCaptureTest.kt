@@ -65,6 +65,19 @@ class AdasCanCaptureTest {
         assertEquals(AdasCanGroup.values().toSet(), all.groups())
         assertEquals(setOf(AdasCanGroup.SIGN), CaptureRequest.parse("ids=2b4").groups())
         for (bad in listOf("295,zz", "800", "295/256", "", "/1")) assertNull(bad, CaptureRequest.parseIds(bad))
+
+        // Only out of P by default; start=now records from ignition and is part of the request.
+        assertTrue(defaults.startOnDrive)
+        val fromIgnition = CaptureRequest.parse("minutes=5 start=now")
+        assertFalse(fromIgnition.startOnDrive)
+        assertEquals("minutes=5\nmb=20\nids=291,295,36f,374,418\nstart=now\n", fromIgnition.format())
+        assertEquals(fromIgnition, CaptureRequest.parse(fromIgnition.format()))
+        assertFalse(fromIgnition.withSpent(1_000).startOnDrive)
+        assertFalse(fromIgnition == CaptureRequest.parse("minutes=5"))
+        assertTrue(CaptureRequest.parse("start=drive").startOnDrive)
+        val startProblems = ArrayList<String>()
+        assertTrue(CaptureRequest.parse("start=soon", startProblems).startOnDrive)
+        assertEquals(listOf("start must be drive or now: soon"), startProblems)
     }
 
     @Test

@@ -579,6 +579,8 @@ public class StatusOverlayService extends Service {
         registerBsCloseReceiver();
         // Arm the instant-replay state receiver once (idempotent across restarts).
         registerReplayStateReceiver();
+        // lv2-fixcore: step aside while OverDrive's home is in front (idempotent across restarts).
+        registerHomeFrontReceiver();
 
         // Theme refresh — caller flipped the app's day/night setting.
         // Rebuild the overlay against the new uiMode. rebuildOverlay() also
@@ -734,6 +736,75 @@ public class StatusOverlayService extends Service {
     /** Register the replay-state broadcast receiver once — same exported
      *  contract as {@link #registerCamCloseReceiver()} (daemon sender is
      *  shell/UID-2000). */
+    // ==================== lv2-fixcore: OverDrive's home in front ====================
+
+    /** OverDrive's home is the activity in front (it says so, see BarContract.ACTION_HOME_FRONT). Main thread. */
+    private boolean homeInFront = false;
+    private boolean homeFrontReceiverRegistered = false;
+    private android.os.IBinder homeAlive;
+    private final android.os.IBinder.DeathRecipient homeDied =
+            () -> handler.post(() -> setHomeInFront(false, null));
+
+    private final android.content.BroadcastReceiver homeFrontReceiver = new android.content.BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            boolean front = intent.getBooleanExtra(com.overdrive.rails.bar.BarContract.EXTRA_HOME_FRONT, false);
+            android.os.Messenger alive = intent.getParcelableExtra(com.overdrive.rails.bar.BarContract.EXTRA_HOME_ALIVE);
+            setHomeInFront(front, alive != null ? alive.getBinder() : null);
+        }
+    };
+
+    /**
+     * Only the launcher (signed like this app: the rails permission) can say its home is in front; its process dying
+     * says it left. On service start the home is asked, in case it came to the front first (at boot).
+     */
+    private void registerHomeFrontReceiver() {
+        if (homeFrontReceiverRegistered) return;
+        try {
+            android.content.IntentFilter f =
+                    new android.content.IntentFilter(com.overdrive.rails.bar.BarContract.ACTION_HOME_FRONT);
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(homeFrontReceiver, f, com.overdrive.rails.RailsContract.PERMISSION, handler,
+                        Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(homeFrontReceiver, f, com.overdrive.rails.RailsContract.PERMISSION, handler);
+            }
+            homeFrontReceiverRegistered = true;
+            sendBroadcast(new Intent(com.overdrive.rails.bar.BarContract.ACTION_HOME_FRONT_QUERY)
+                    .setPackage(com.overdrive.rails.bar.BarContract.LAUNCHER_PACKAGE),
+                    com.overdrive.rails.RailsContract.PERMISSION);
+        } catch (Throwable t) {
+            Log.w(TAG, "home-front receiver unavailable: " + t.getMessage());
+        }
+    }
+
+    private void setHomeInFront(boolean front, android.os.IBinder alive) {
+        if (homeAlive != null && homeAlive != alive) {
+            try { homeAlive.unlinkToDeath(homeDied, 0); } catch (Throwable ignored) {}
+            homeAlive = null;
+        }
+        if (front && alive != null && homeAlive == null) {
+            try {
+                alive.linkToDeath(homeDied, 0);
+                homeAlive = alive;
+            } catch (android.os.RemoteException dead) {
+                front = false;
+            }
+        }
+        if (!front && homeAlive != null) {
+            try { homeAlive.unlinkToDeath(homeDied, 0); } catch (Throwable ignored) {}
+            homeAlive = null;
+        }
+        if (front == homeInFront) return;
+        homeInFront = front;
+        Log.i(TAG, front ? "OverDrive's home is in front: the pill steps aside" : "OverDrive's home left the front");
+        if (front) {
+            removeOverlay();
+        } else if (running.get()) {
+            rescheduleImmediatePoll();
+        }
+    }
+
     private void registerReplayStateReceiver() {
         if (replayReceiverRegistered) return;
         try {
@@ -1044,6 +1115,11 @@ public class StatusOverlayService extends Service {
         if (replayReceiverRegistered) {
             try { unregisterReceiver(replayStateReceiver); } catch (Throwable ignored) {}
             replayReceiverRegistered = false;
+        }
+        if (homeFrontReceiverRegistered) { // lv2-fixcore
+            try { unregisterReceiver(homeFrontReceiver); } catch (Throwable ignored) {}
+            homeFrontReceiverRegistered = false;
+            setHomeInFront(false, null);
         }
         if (camCloseAttached && camCloseButton != null && windowManager != null) {
             try { windowManager.removeView(camCloseButton); } catch (Throwable ignored) {}
@@ -2251,6 +2327,13 @@ public class StatusOverlayService extends Service {
             hadContentBefore = true;
         }
         
+        // lv2-fixcore: OverDrive's home is in front: the pill would sit on its clock and cards. It comes back at its
+        // own position as soon as the home leaves the front (or dies there).
+        if (homeInFront) {
+            removeOverlay();
+            return;
+        }
+
         // We have something to show — create overlay window if not yet created
         createOverlay();
         if (overlayView == null) return;

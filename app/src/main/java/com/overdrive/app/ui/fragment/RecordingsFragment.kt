@@ -1479,6 +1479,14 @@ class RecordingsFragment : Fragment() {
         val editText = view.findViewById<EditText>(R.id.etPlaceSearch) ?: return
         val clearBtn = view.findViewById<ImageButton>(R.id.btnClearPlaceSearch)
 
+        // lv2-fixcore: arriving here (the launcher's Sentry card, or the app reopening on this page) must not focus
+        // the search field: Android gives the first focusable view the focus, and on the head unit's large screen it
+        // then shows the keyboard at once. The page holds the focus instead; the field takes it (and the keyboard)
+        // when tapped.
+        view.isFocusableInTouchMode = true
+        view.defaultFocusHighlightEnabled = false
+        view.requestFocus()
+
         // Portrait collapses the search card behind a toggle icon so the
         // library grid gets the height back; landscape hosts the card in
         // the title row permanently and has no toggle (null-safe).

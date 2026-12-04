@@ -887,6 +887,7 @@ public class ModelsApiHandler {
             cachedModelValidations.clear();
             ds.state = "done";
             logger.info(TAG + ": downloaded " + id + " -> " + dest.getAbsolutePath() + " (" + dest.length() + " bytes)");
+            notifyDownloaded(id); // lv2-drive: tell the rails "models" extension
         } catch (Exception e) {
             ds.errorCode = downloadErrorCode(e);
             ds.state = "error";
@@ -1025,5 +1026,71 @@ public class ModelsApiHandler {
             sb.append(String.format("%02x", b));
         }
         return sb.toString();
+    }
+
+    // ── lv2-drive: hooks for the rails "models" extension (com.overdrive.app.rails.models) ──────────────────────
+
+    /** Hears a model download that finished and passed its size and SHA-256 checks. Called on a download thread. */
+    public interface DownloadListener {
+        void onModelDownloaded(String id);
+    }
+
+    private static volatile DownloadListener downloadListener;
+
+    public static void setDownloadListener(DownloadListener listener) {
+        downloadListener = listener;
+    }
+
+    private static void notifyDownloaded(String id) {
+        DownloadListener l = downloadListener;
+        if (l == null) return;
+        try {
+            l.onModelDownloaded(id);
+        } catch (Throwable t) {
+            logger.warn(TAG + ": download listener failed: " + t.getMessage());
+        }
+    }
+
+    /** The manifest file {@link #readManifest()} uses, or null when neither copy parses. */
+    public static File effectiveManifestFile() {
+        File bundledFile = new File(MANIFEST_BUNDLED_PATH);
+        File cachedFile = new File(MANIFEST_REMOTE_CACHE);
+        JSONObject bundled = readManifestFile(bundledFile);
+        JSONObject cached = readManifestFile(cachedFile);
+        if (bundled == null) return cached != null ? cachedFile : null;
+        if (cached == null) return bundledFile;
+        return cached.optInt("version", 0) > bundled.optInt("version", 0) ? cachedFile : bundledFile;
+    }
+
+    /** The downloaded GLB of model {@code id} when it matches the manifest; null for bundled, unknown or missing models. */
+    public static File downloadedModelFile(String id) {
+        JSONObject manifest = readManifest();
+        JSONObject entry = manifest != null && id != null ? findModel(manifest, id) : null;
+        if (entry == null || entry.optBoolean("bundled", false)) return null;
+        return validatedCachedModelFile(entry);
+    }
+
+    /**
+     * Starts downloading model {@code id}, as POST /api/models/download does. Returns "ready" (already on the
+     * device), "started", "inFlight", "unknown" (no such model) or "unavailable" (no manifest).
+     */
+    public static String startDownload(String id) {
+        JSONObject manifest = readManifest();
+        if (manifest == null) return "unavailable";
+        JSONObject entry = id != null ? findModel(manifest, id) : null;
+        if (entry == null) return "unknown";
+        if (entry.optBoolean("bundled", false) || validatedCachedModelFile(entry) != null) return "ready";
+        DownloadState fresh = new DownloadState();
+        fresh.state = "downloading";
+        fresh.totalBytes = entry.optLong("sizeBytes", 0);
+        synchronized (downloads) {
+            DownloadState existing = downloads.get(id);
+            if (existing != null && "downloading".equals(existing.state)) return "inFlight";
+            downloads.put(id, fresh);
+        }
+        String fileName = entry.optString("file");
+        downloadExec.execute(() -> doDownload(id, manifest.optString("baseUrl", "") + fileName, fileName,
+                entry.optLong("sizeBytes", 0), entry.optString("sha256", ""), fresh));
+        return "started";
     }
 }

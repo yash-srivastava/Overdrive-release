@@ -8433,7 +8433,28 @@ var VC = {
 // the time we execute, in which case boot immediately. (Also correct for
 // any legacy page that still includes this file with a static tag.)
 if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', function() { VC.init(); });
+    document.addEventListener('DOMContentLoaded', function() { VC.init(); VC_openTab(); });
 } else {
     VC.init();
+    VC_openTab();
+}
+
+// lv2-fixmisc: deep links into a dock panel (the app's page tab). "schedule" is the Climate panel on its
+// preconditioning booking (the launcher's Departure card); "climate" and "charging" open those panels.
+function VC_openTab() {
+    var PANELS = { schedule: 'panelClimate', climate: 'panelClimate', charging: 'panelCharging' };
+    window.OT_setActiveTab = function (tab) {
+        var id = PANELS[String(tab || '')];
+        var panel = id && document.getElementById(id);
+        if (!panel) return false;
+        if (VC._activePanel !== id) VC.togglePanel(id, document.querySelector('.vc-tab[data-panel="' + id + '"]'));
+        if (tab === 'schedule') {
+            var s = document.getElementById('climateScheduleSection');
+            if (s && s.style.display !== 'none' && s.scrollIntoView) s.scrollIntoView({ block: 'center' });
+        }
+        return true;
+    };
+    var pending = window.VC_PENDING_TAB;
+    window.VC_PENDING_TAB = null;
+    if (pending) window.OT_setActiveTab(pending);
 }

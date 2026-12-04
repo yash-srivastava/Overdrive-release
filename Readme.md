@@ -493,34 +493,49 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 The latest release in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
 
-### v66.4: Smoother DiLink 3 Recording, CarPlay on the Sealion 7 Cluster, Vietnamese & 30+ Improvements
+### v67.0: Meet OverDrive Launcher, a Home Screen Made for Your Car, Plus Navigator on the Head Unit & 60+ Improvements
+
+#### 🚀 OverDrive Launcher
+
+Your head unit finally gets a home screen built for driving. OverDrive Launcher ships with this update and stays off until you switch it on in **Settings → Home launcher**. One tap brings BYD's home back whenever you want it.
+
+- **Four looks** — **Glass** for depth and shine, **Day** for bright sunshine, **Clear** for a calm, minimal screen, and **Auto** to switch with the light. A fresh home starts in Clear.
+- **A home for every moment** — 8 ready-made layouts, each with its own **Park**, **Drive** and **Charging** view, so the screen changes when the car does. Rearrange anything on a 12×6 grid and keep up to 6 layouts of your own.
+- **Your car, in 3D** — Your model in your paint, right on the home screen. Drag to spin it around.
+- **Live apps on the home screen** — Up to 4 live app panes per layout, plus floating and split views, including an OverDrive Map pane. They're real apps you can touch, not thumbnails.
+- **Driving views** — Glass and Clear driving screens show your lane, the traffic around you and your lights.
+- **About 25 cards** — Climate, vehicle controls, Sentry with its latest still, trips, charging and more, all in your units.
+- **Every reading is a shortcut** — Tap anything in the top strip or the Clear header to open what it shows. The bottom bar keeps your dock, climate and editor one tap away.
+- **Portrait too** — The whole home reflows for portrait screens, with its own climate panel.
+- **Plays nicely with CarPlay and Android Auto** — A slim bar over CarPlay and Android Auto, and leaving CarPlay through it tells your iPhone the screen has changed hands.
 
 #### ✨ New
 
-- **Vietnamese** — OverDrive is now available in Vietnamese, with over 3,600 new strings across the app, web pages and server messages.
-- **Sealion 7** — Driver-assist switch-off now starts at every ignition, and Navigator puts CarPlay's screen on the cluster instead of the head unit.
-- **BYD100F (DiLink 100)** — Phone and key-fob detection work. Automatic lock and unlock stay off on this car, with an explanation on the Proximity page.
-- **Seal U DM-i** — Defaults to the DiLink 3.0 panoramic camera, so the cameras start without changing settings.
-- **Automations** — A "Set Front Vent Direction" action.
-- **Trip widget** — Efficiency is rated against your car's usual consumption.
+- **Navigator on the head unit** — A live, touchable copy of the app shown on your cluster, right on the head unit.
+- **Sealion 7** — Seat and mirror positions are read and saved, the speed-limit warning joins the switch-off-at-ignition list, and the lane-assist Off actions are confirmed with the car.
+- **Climate** — Long-press the temperature for a quick 17–33 °C wheel.
+- **Dashboard** — Tap the lock to unlock (with a confirmation), and the climate row opens the climate panel.
+- **DiLink 5 ADB** — "Restart ADB in classic mode", when you want the classic connection back.
+- **Languages** — Complete Italian and Portuguese (Brazil), more French, and dates that follow the app's language across the web pages.
 
 #### ⚡ Optimizations
 
-- **Smoother DiLink 3 recording** — Clips below 30 fps no longer judder: frames are paced by capture time instead of being dropped unevenly by the head unit.
-- **Faster cluster start** — The cluster carrier builds in seconds and keeps its build across restarts, instead of up to 4 minutes on some firmware.
-- **Cleaner code** — More duplicated and unused code removed, with no change in behaviour.
+- **Smoother factory dashcam** — Clips are paced by capture time, for a steady frame rate even under load.
+- **Timeline** — Falls back to another decoder, with software last, when the hardware one can't start.
+- **Reverse** — No drive recording starts in R, and the cameras are released sooner.
 
 #### 🛠️ Fixes
 
-- **Custom Layouts traffic** — As responsive and accurate as in v66.2 again, and a blind-spot warning alone now draws the car beside you.
-- **SafeKeep** — OneDrive uploads work again, and destinations on the home network wait for Wi-Fi instead of failing over mobile data.
-- **SD card** — The watchdog backs off once the card has left the bus.
-- **DiLink 5** — A weak ignition reading no longer keeps Sentry on after start, door-lock reads back off where unsupported, and parked power control recovers after a slow start.
-- **ATTO 3 EVO** — OverDrive no longer takes the camera back while the factory camera view is open.
-- **And more** — The cruise chip and speed-limit sign follow the car more closely, the D50F explains why cluster cast isn't supported, and French is updated.
+- **Sentry** — Stays on and keeps the panel lit when the car's power reading gets stuck on OFF.
+- **Key-fob lock** — After a parked unlock, it waits for a door to open first.
+- **Seats** — Memory works on DiLink 5 right-hand-drive cars, and controls for seat equipment your car doesn't have are hidden.
+- **Recordings** — Fullscreen keeps the clip's shape, Dashcam clips get the right layout tag on DiLink 5, and the list stays under its header on wide screens.
+- **Stability** — A rare freeze between the drivetrain check and battery health estimates is gone.
+- **And more** — The voice pill no longer sticks on "Thinking…", reset results report real failures, OverDrive says when auto-start was re-applied after an update, and the cluster keeps your saved Full setting while CarPlay has the screen.
 
 ### Earlier releases
 
+- **v66.4** — Smoother DiLink 3 Recording, CarPlay on the Sealion 7 Cluster, Vietnamese & 30+ Improvements
 - **v66.3** — Smarter Custom Layouts Traffic, Sealion 7 Fixes, Lighter DiLink 3 Recording & 80+ Improvements
 - **v66.2** — Parked Impact Recording, Editable Climate Presets, Lighter Sentry & 50+ Improvements
 - **v66.1** — CarPlay & Android Auto on the Cluster, Live ADAS on Custom Layouts, Blind Spot per Side & 130+ Improvements

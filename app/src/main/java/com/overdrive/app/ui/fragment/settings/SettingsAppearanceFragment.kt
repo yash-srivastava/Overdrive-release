@@ -13,6 +13,7 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import com.overdrive.app.R
+import com.overdrive.app.rails.bar.BarRepairCard
 import com.overdrive.app.server.LocaleManager
 import com.overdrive.app.ui.MainActivity
 import com.overdrive.app.ui.dialog.LanguagePickerDialog
@@ -55,6 +56,9 @@ class SettingsAppearanceFragment : Fragment() {
         setupLanguagePicker(view)
         setupNavigationPicker(view)
         setupDriveModeWindow(view)
+        com.overdrive.app.rails.bundle.LauncherSettingsCard.bind(view) // lv2-bundle: Home launcher
+        BarRepairCard.bind(view) // lv2-bar: Repair BYD bar
+        com.overdrive.app.rails.bar.BarMarginsCard.bind(view) // lv2-fixcore: Bottom margin
     }
 
     // ── BYD100F drive mode window (#1002) ──────────────────────────────────────

@@ -315,6 +315,56 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
+        <!-- lv2-bundle: Home launcher (on/off, default home, restore BYD home), next to Repair BYD bar -->
+        <include layout="@layout/include_settings_launcher" />
+
+        <!-- lv2-bar: Repair BYD bar (the launcher's system bar), shown on Android 10 head units -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/cardBarRepair"
+            style="@style/Widget.Overdrive.Revamp.Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:visibility="gone"
+            app:contentPaddingBottom="@dimen/od_space_2"
+            app:contentPaddingTop="@dimen/od_space_2">
+
+            <LinearLayout
+                android:id="@+id/rowBarRepair"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="?attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:minHeight="@dimen/set_row_link_min_height"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/settings_bar_repair_title"
+                    android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowTitle" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:text="@string/settings_bar_repair_desc"
+                    android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowMeta" />
+
+                <TextView
+                    android:id="@+id/tvBarRepairStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/od_space_2"
+                    android:textAppearance="@style/TextAppearance.Overdrive.Settings.RowMeta" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- lv2-fixcore: Bottom margin (per-app margins above the system bar), shown on Android 10 head units -->
+        <include layout="@layout/include_settings_bar_margins" />
+
         <!-- Navigation pinning -->
         <com.google.android.material.card.MaterialCardView
             style="@style/Widget.Overdrive.Revamp.Card"
