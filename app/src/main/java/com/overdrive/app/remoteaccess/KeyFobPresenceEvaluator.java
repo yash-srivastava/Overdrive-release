@@ -11,7 +11,9 @@ import org.json.JSONObject;
  * multiple of ten); {@link #relockGraceBlocks} is the pure relock-grace rule
  * applied after a proximity unlock. Since 20 Oct the handler passes the
  * {@code keyFobLockSamples} setting: 1 (the default) confirms absence on the
- * first clean Absent result ({@link #requiredAbsentSamples}).
+ * first clean Absent result ({@link #requiredAbsentSamples}). Since 4 Dec it also
+ * passes door and lid edges: after a parked unlock, absence waits until someone
+ * used a door (B5, {@link #observe(Observation, long, boolean, long)}).
  */
 public final class KeyFobPresenceEvaluator {
     public static final long POLL_INTERVAL_MS = 10_000;
@@ -21,6 +23,10 @@ public final class KeyFobPresenceEvaluator {
     public static final long FAST_POLL_INTERVAL_MS = 5_000;
     public static final long FAST_RESULT_FRESH_MS = 12_000;
     public static final long RELOCK_GRACE_MS = 15_000;
+    /** B5: the longest a parked unlock holds absence counting while no door or lid is used (an unused unlock re-locks). */
+    public static final long ENTRY_HOLD_MAX_MS = 60_000;
+    /** {@link #observe(Observation, long, boolean, long)} without door edges: no entry hold (the original rule). */
+    public static final long NO_DOOR_EDGES = Long.MIN_VALUE;
 
     /** Search spacing for a window: ten seconds for multiples of ten, otherwise five (B2). */
     public static long pollIntervalMs(long windowMs) {
@@ -193,6 +199,9 @@ public final class KeyFobPresenceEvaluator {
             reason = "waiting_for_physical_key_search";
     private long generation = -1, serial, resultId, cycleId, lastObserved = -1, lastQueryStarted = -1;
     private long heartbeat = -1, scopeObserved = -1, absenceSince = -1, lastAbsent = -1, departureId = -1;
+    // B5: when a parked locked-to-unlocked edge was seen (-1: no entry hold), and the last known lock state.
+    private long unlockedAt = -1;
+    private int knownLock = -1;
     private int power = -1, driverLock = -1, absentSamples;
     private boolean active, pausedLocked, absenceConfirmed;
 
@@ -217,6 +226,21 @@ public final class KeyFobPresenceEvaluator {
     }
 
     public Snapshot observe(Observation value, long now, boolean enabled) {
+        return observe(value, now, enabled, NO_DOOR_EDGES);
+    }
+
+    /**
+     * B5 (4 Dec, entry hold): the car's key search only covers the cabin, so right after a parked
+     * unlock it reads Absent while the driver is still outside walking up (a lock 2 s after a fob
+     * unlock, log of 4 Dec). After a parked locked-to-unlocked edge an Absent result counts only once
+     * a door or lid edge followed the unlock and its query started after the latest such edge (someone
+     * got in or out and the cabin was searched after), or once {@link #ENTRY_HOLD_MAX_MS} passed with
+     * no door used (an unused unlock still re-locks). Power on or a lock ends the hold; until then
+     * each Absent result needs a search begun after the latest door edge.
+     * {@code lastDoorEdgeElapsed} is the latest door or lid edge (-1: none seen); {@link #NO_DOOR_EDGES}
+     * turns the hold off.
+     */
+    public Snapshot observe(Observation value, long now, boolean enabled, long lastDoorEdgeElapsed) {
         KeyFobEventEvaluator.Observation source = value.scope;
         if (now < 0 || source.scopeElapsed > now || value.observed > now || value.queryStarted > now) {
             invalidate("presence_timestamp_invalid");
@@ -253,6 +277,7 @@ public final class KeyFobPresenceEvaluator {
         scopeObserved = source.scopeElapsed;
         power = source.power;
         driverLock = source.driverLock;
+        noteEntryScope(source.scopeElapsed, lastDoorEdgeElapsed);
         pausedLocked = enabled && source.revision == expectedRevision && !value.active
                 && "paused_locked".equals(value.searchStatus) && power == 0 && driverLock == 2
                 && fresh(now, scopeObserved, SOURCE_FRESH_MS);
@@ -309,6 +334,10 @@ public final class KeyFobPresenceEvaluator {
             reason = "presence_vehicle_on";
         } else if (driverLock != 1) {
             reason = "presence_vehicle_locked";
+        } else if (entryHeld(lastQueryStarted, lastDoorEdgeElapsed, now)) {
+            // B5: searched before anyone used a door after the unlock: says nothing about a departure.
+            clearAbsence();
+            reason = "presence_entry_hold";
         } else {
             if (absenceSince < 0) absenceSince = lastObserved;
             lastAbsent = lastObserved;
@@ -435,6 +464,31 @@ public final class KeyFobPresenceEvaluator {
         absentSamples = 0;
         absenceConfirmed = false;
         departureId = -1;
+    }
+
+    /** B5: a parked locked-to-unlocked edge starts the entry hold; only a known lock or power on (1-3) ends it. */
+    private void noteEntryScope(long scopeElapsed, long lastDoorEdgeElapsed) {
+        int prior = knownLock;
+        if (driverLock == 1 || driverLock == 2) knownLock = driverLock;
+        if (lastDoorEdgeElapsed == NO_DOOR_EDGES || driverLock == 2 || (power >= 1 && power <= 3)) {
+            unlockedAt = -1;
+        } else if (prior == 2 && driverLock == 1 && power == 0) {
+            unlockedAt = Math.max(0L, scopeElapsed);
+        }
+    }
+
+    /**
+     * B5: true while an Absent result of the query started at {@code queryStarted} must not count.
+     * Once a door was used after the unlock, every Absent result needs a search that started after
+     * the latest door edge, for as long as the car stays parked and unlocked: a search that began
+     * while the driver was still climbing in can't lock them in once the door shuts. With no door
+     * used it counts after {@link #ENTRY_HOLD_MAX_MS}.
+     */
+    private boolean entryHeld(long queryStarted, long lastDoorEdgeElapsed, long now) {
+        if (unlockedAt < 0 || lastDoorEdgeElapsed == NO_DOOR_EDGES) return false;
+        return lastDoorEdgeElapsed >= unlockedAt
+                ? queryStarted <= lastDoorEdgeElapsed
+                : now - unlockedAt < ENTRY_HOLD_MAX_MS;
     }
 
     private static boolean fresh(long now, long observed, long ttl) {

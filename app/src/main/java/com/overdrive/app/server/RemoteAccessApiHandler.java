@@ -164,6 +164,22 @@ public final class RemoteAccessApiHandler {
     private static volatile boolean doorActivityObserverRegistered;
     private static final BydDataCollector.DoorStateListener DOOR_ACTIVITY_OBSERVER =
             (area, state) -> lastDoorActivityElapsed = SystemClock.elapsedRealtime();
+    // B5: door and lid edges (open or close) for the key search's entry hold, kept apart from the
+    // switch-off carry's quiet window so registering it early changes nothing there.
+    private static volatile long lastEntryDoorEdgeElapsed = -1;
+    private static volatile boolean entryDoorObserverRegistered;
+    // Last state per area (-1: none yet): a repeated report of the same state is not an edge.
+    private static final java.util.concurrent.atomic.AtomicIntegerArray ENTRY_DOOR_STATES = entryDoorStates();
+    private static final BydDataCollector.DoorStateListener ENTRY_DOOR_OBSERVER = (area, state) -> {
+        if (area < 0 || area >= ENTRY_DOOR_STATES.length() || ENTRY_DOOR_STATES.getAndSet(area, state) != state)
+            lastEntryDoorEdgeElapsed = SystemClock.elapsedRealtime();
+    };
+
+    private static java.util.concurrent.atomic.AtomicIntegerArray entryDoorStates() {
+        java.util.concurrent.atomic.AtomicIntegerArray states = new java.util.concurrent.atomic.AtomicIntegerArray(16);
+        for (int i = 0; i < states.length(); i++) states.set(i, -1);
+        return states;
+    }
     // ACTION serializes dispatches; the authenticated relay reads this without acquiring ACTION.
     private static volatile PendingActuation pendingActuation;
     private static final class PendingActuation {
@@ -986,6 +1002,8 @@ public final class RemoteAccessApiHandler {
         KeyFobEventEvaluator.Snapshot evaluated;
         KeyFobPresenceEvaluator.Snapshot presence;
         JSONObject settings;
+        // B5: door and lid edges release the key search's entry hold after a parked unlock.
+        ensureEntryDoorObserver();
         synchronized (STATE) {
             rememberNonce(authenticated.nonce, authenticated.timestampMs);
             refreshSettings();
@@ -999,8 +1017,10 @@ public final class RemoteAccessApiHandler {
             try {
                 evaluated = keyFob.observe(observation, SystemClock.elapsedRealtime(),
                         !UnifiedConfigManager.isVehicleOnOnlyMode());
+                // Without edge observation no door counts as used: only the hold's time limit ends it.
                 presence = keyFobPresence.observe(presenceObservation, SystemClock.elapsedRealtime(),
-                        settings.optBoolean("keyFobLockEnabled") && !UnifiedConfigManager.isVehicleOnOnlyMode());
+                        settings.optBoolean("keyFobLockEnabled") && !UnifiedConfigManager.isVehicleOnOnlyMode(),
+                        entryDoorObserverRegistered ? lastEntryDoorEdgeElapsed : -1L);
                 if (settings.optBoolean("keyFobLockEnabled")
                         && hasFreshKeyFobApproach(SystemClock.elapsedRealtime())) {
                     keyFobPresence.vetoFreshApproach();
@@ -2260,6 +2280,17 @@ public final class RemoteAccessApiHandler {
         }
         com.overdrive.app.daemon.CameraDaemon.log("Proximity: phone=" + index + " switchOffNear=" + transitions
                 + " sinceOffMs=" + carry.sinceOffMs(observed));
+    }
+
+    /** B5: door and lid edges for the key search's entry hold; idempotent, never throws. */
+    private static void ensureEntryDoorObserver() {
+        if (entryDoorObserverRegistered) return;
+        try {
+            BydDataCollector.getInstance().addDoorStateListener(ENTRY_DOOR_OBSERVER);
+            entryDoorObserverRegistered = true;
+        } catch (Throwable ignored) {
+            // No door counts as used then: after a parked unlock only the hold's time limit ends it.
+        }
     }
 
     /** Door and lid edges for the switch-off carry-over's quiet window; idempotent, never throws. */
