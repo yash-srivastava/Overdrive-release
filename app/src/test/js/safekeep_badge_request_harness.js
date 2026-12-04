@@ -187,7 +187,17 @@ async function run() {
     await e.respond(0, { 'a.mp4': { state: 'queued' } });
     e.setFiles(); await e.refresh();
     assert.strictEqual(e.busyTimers(), 0);
-    console.log('SafeKeep badge request order and polling: 13 scenarios passed');
+
+    // A final failure is worded from its class; the English diagnostic in reason is never shown.
+    e = setup();
+    e.setFiles('a.mp4', 'b.mp4'); await e.refresh();
+    await e.respond(0, {
+        'a.mp4': { state: 'failed', reason: 'Drive upload: HTTP 409', errorClass: 'CONFLICT' },
+        'b.mp4': { state: 'failed', reason: 'Drive upload: HTTP 400' }
+    });
+    assert.strictEqual(e.badges[0].title, 'Upload failed: the file kept changing on the storage');
+    assert.strictEqual(e.badges[1].title, 'Upload failed.');
+    console.log('SafeKeep badge request order and polling: 14 scenarios passed');
 }
 
 run().catch(err => { console.error(err); process.exitCode = 1; });

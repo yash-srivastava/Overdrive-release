@@ -904,6 +904,9 @@ window.SK = (function () {
         if (e === 'access_denied') return t('safekeep.err_denied', 'Access was declined.');
         if (e === 'link_commit_started') return t('safekeep.err_cancel_late', 'Sign-in is already being saved. Check its status before removing the storage.');
         if (e === 'link_in_progress') return t('safekeep.err_link_busy', 'Sign-in is already in progress.');
+        if (e === 'link_expired') return t('safekeep.err_link_expired', 'This sign-in has expired. Start again.');
+        if (e === 'code_required') return t('safekeep.err_code_required', 'Paste the code from Dropbox first.');
+        if (e === 'timeout') return t('safekeep.test_failed_timeout', 'The storage did not answer in time.');
         if (e === 'server_url_required') return t('safekeep.err_server', 'Enter your server address (https://…).');
         if (e.indexOf('provider_error:') === 0) return e.substring(15);
         return e || t('safekeep.err_generic', 'Something went wrong');
@@ -935,8 +938,9 @@ window.SK = (function () {
                 + '<div class="sk-result">' + esc(parts.join(' · ')) + '</div>';
         }
         // Headline from the error code in the page language; the server's text follows as detail.
+        // A 400 is one of SafeKeep's own codes, whose text only repeats the headline.
         var code = String((r && r.error) || '');
-        var detail = r && r.message ? destErrorText({ lastError: r.message }) : '';
+        var detail = r && r.message && r.httpStatus !== 400 ? destErrorText({ lastError: r.message }) : '';
         return '<p class="sk-queue-err">' + esc(testFailText(code)) + '</p>'
             + (detail && detail !== code ? '<div class="sk-muted">' + esc(detail) + '</div>' : '');
     }
