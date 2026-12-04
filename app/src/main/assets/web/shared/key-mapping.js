@@ -915,6 +915,25 @@ window.KM = (function () {
         if (card) card.style.display = state.restartRequired ? '' : 'none';
     }
 
+    // Live automation names by id, from the same endpoint as the picker. A binding stores the name
+    // shown when it was saved, which can be stale or in another language.
+    var automationNames = {};
+    function loadAutomationNames() {
+        fetch('/api/automations/picker', { cache: 'no-store' })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (j) {
+                if (!Array.isArray(j)) return;
+                var next = {};
+                for (var i = 0; i < j.length; i++) {
+                    if (j[i] && j[i].id && j[i].name) next[j[i].id] = j[i].name;
+                }
+                automationNames = next;
+                if (configLoaded) renderList();
+                if (qcLoaded) renderQuickControls();
+            })
+            .catch(function () {});
+    }
+
     function renderList() {
         var list = $('kmList');
         var empty = $('kmEmpty');
@@ -1120,9 +1139,9 @@ window.KM = (function () {
             return v ? (nm + ' — ' + v) : nm;
         }
         if (a.kind === 'automation') {
-            // Prefer the saved name; fall back to the id so a nameless/older target
-            // still reads. (The daemon always resolves by id, not this label.)
-            return tr('keymap.act_run_automation') + ': ' + (a.name || a.id || '');
+            // Prefer the live picker name (current, in the app language), then the name saved with
+            // the binding, then the id. The daemon always resolves by id, not this label.
+            return tr('keymap.act_run_automation') + ': ' + (automationNames[a.id] || a.name || a.id || '');
         }
         if (a.kind === 'actionGroup') {
             return tr('keymap.act_run_action_group') + ': ' + (a.name || a.id || '');
@@ -2793,6 +2812,7 @@ window.KM = (function () {
         renderSteps();
         setFormMode(editIndex >= 0);
         formDirty = wasDirty;
+        loadAutomationNames();
     }
 
     function init() {
@@ -2852,6 +2872,7 @@ window.KM = (function () {
         // effect of programmatic setup; the form is pristine at rest, so clear it.
         formDirty = false;
         load();
+        loadAutomationNames();
         if (window.BYD && BYD.offline && typeof BYD.offline.onReconnect === 'function') {
             BYD.offline.onReconnect(onReconnect);
         }

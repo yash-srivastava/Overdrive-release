@@ -34,7 +34,10 @@ public class AutomationPickerGroupingAssetTest {
         assertTrue(keyMapping.contains(
                 "action.textContent = describeAction(b.action) || b.label || '';"));
         assertTrue(automationsPage.contains("automations.js?v=av80"));
-        assertTrue(keyMappingPage.contains("key-mapping.js?v=47"));
+        assertTrue(keyMappingPage.contains("key-mapping.js?v=48"));
+        // Saved bindings show the live picker name, not the one stored when they were saved.
+        assertTrue(keyMapping.contains("automationNames[a.id] || a.name || a.id"));
+        assertTrue(keyMapping.contains("fetch('/api/automations/picker', { cache: 'no-store' })"));
     }
 
     @Test
