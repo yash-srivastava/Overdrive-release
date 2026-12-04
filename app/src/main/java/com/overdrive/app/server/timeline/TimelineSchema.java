@@ -14,7 +14,7 @@ public final class TimelineSchema {
 
     private TimelineSchema() {}
 
-    /** True once {@link #ensure} completed on the current store. */
+    /** True once {@link #ensure} created the core timeline tables on the current store. */
     public static boolean isReady() {
         return ready;
     }
@@ -44,7 +44,13 @@ public final class TimelineSchema {
                     + "recording_id VARCHAR(64), type VARCHAR(16), start_ms BIGINT, end_ms BIGINT,"
                     + " reaped_at BIGINT, reason VARCHAR(16))");
             st.execute("CREATE INDEX IF NOT EXISTS idx_reaped_start ON recordings_reaped(start_ms)");
+            // A pair DDL fault still throws, but only pairing stops: its callers cope.
+            ready = true;
+            // A factory-dashcam clip's owning 360 clip (RecordingPairs); no row means unpaired.
+            st.execute("CREATE TABLE IF NOT EXISTS recording_pairs ("
+                    + "follower_id VARCHAR(64) PRIMARY KEY, leader_id VARCHAR(64) NOT NULL,"
+                    + " overlap_ms BIGINT NOT NULL)");
+            st.execute("CREATE INDEX IF NOT EXISTS idx_pairs_leader ON recording_pairs(leader_id)");
         }
-        ready = true;
     }
 }

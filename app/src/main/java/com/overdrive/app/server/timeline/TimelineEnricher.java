@@ -8,6 +8,7 @@ import java.io.File;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.Savepoint;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -65,6 +66,7 @@ public final class TimelineEnricher {
     private static boolean recordingChecked;
     private static boolean recordingOpen;
     private static long recordingCheckedAt;
+    private static long pairsWarnAt;
 
     private static final Map<String, long[]> SPANS =
             new LinkedHashMap<String, long[]>(256, 0.75f, true) {
@@ -137,6 +139,8 @@ public final class TimelineEnricher {
         long lastOrphans = begin;
         long lastPrune = begin - PRUNE_MS;
         long lastSchemaTry = begin;
+        long lastPairs = begin;
+        boolean pairsDone = false;
         while (true) {
             kicked = false;
             long el = RecordingSpanHints.elapsedMs();
@@ -170,7 +174,13 @@ public final class TimelineEnricher {
                     if (el - lastOrphans >= ORPHAN_SWEEP_MS) {
                         deleteOrphanMarks();
                         deleteOrphanSpans();
+                        deleteOrphanPairs();
                         lastOrphans = RecordingSpanHints.elapsedMs();
+                    }
+                    // At most one bounded page per period, starting a period after the loop.
+                    if (!pairsDone && el - lastPairs >= PERIOD_MS) {
+                        pairsDone = RecordingPairs.backfillStep();
+                        lastPairs = RecordingSpanHints.elapsedMs();
                     }
                     // A skipped prune (untrusted wall clock, store down) is retried next pass.
                     if (el - lastPrune >= PRUNE_MS && prune(System.currentTimeMillis())) lastPrune = el;
@@ -401,7 +411,7 @@ public final class TimelineEnricher {
         for (String id : ids) enqueue(id);
     }
 
-    private static void pause() {
+    static void pause() {
         LockSupport.parkNanos(BATCH_PAUSE_MS * 1_000_000L);
     }
 
@@ -522,6 +532,18 @@ public final class TimelineEnricher {
                     ps.executeBatch();
                 }
             }
+            // Pairs commit with the span; a pair fault rolls back to here and never fails the span.
+            Savepoint sp = c.setSavepoint();
+            try {
+                RecordingPairs.afterWrite(c, row.id, row.fileName, span.start, span.end);
+            } catch (Exception e) {
+                c.rollback(sp);
+                long now = RecordingSpanHints.elapsedMs();
+                if (now - pairsWarnAt >= PERIOD_MS) {
+                    pairsWarnAt = now;
+                    logger.warn("Recording pairs not updated: " + e);
+                }
+            }
             c.commit();
             return WRITE_DONE;
         } catch (Error err) {
@@ -568,6 +590,7 @@ public final class TimelineEnricher {
                 ps.executeUpdate();
             }
             deleteMarks(c, row.id);
+            RecordingPairs.drop(c, row.id);
             c.commit();
         } catch (Exception e) {
             // The in-memory FAILED entry still stops retries this session.
@@ -601,24 +624,30 @@ public final class TimelineEnricher {
 
     /** Marks whose recording row is gone, in short chunks. */
     static int deleteOrphanMarks() {
-        return deleteOrphans("recording_marks", "timeline orphan marks");
+        return deleteOrphans("recording_marks", "recording_id", "timeline orphan marks");
     }
 
     /** Spans whose recording row is gone; the row delete normally drops them first. */
     static int deleteOrphanSpans() {
-        return deleteOrphans("recording_timeline", "timeline orphan spans");
+        return deleteOrphans("recording_timeline", "recording_id", "timeline orphan spans");
     }
 
-    private static int deleteOrphans(final String table, String op) {
+    /** Pairs whose follower or leader row is gone; the row delete normally drops them first. */
+    static int deleteOrphanPairs() {
+        return deleteOrphans("recording_pairs", "follower_id", "timeline orphan pairs")
+                + deleteOrphans("recording_pairs", "leader_id", "timeline orphan pairs");
+    }
+
+    private static int deleteOrphans(final String table, final String column, String op) {
         int deleted = 0;
         String after = "";
         while (true) {
             final String from = after;
             Object[] result = TimelineDb.sql(op, null, c -> {
                 List<String> ids = new ArrayList<>();
-                try (PreparedStatement ps = c.prepareStatement("SELECT DISTINCT recording_id"
-                        + " FROM " + table + " WHERE recording_id > ?"
-                        + " ORDER BY recording_id LIMIT 200")) {
+                try (PreparedStatement ps = c.prepareStatement("SELECT DISTINCT " + column
+                        + " FROM " + table + " WHERE " + column + " > ?"
+                        + " ORDER BY " + column + " LIMIT 200")) {
                     ps.setString(1, from);
                     try (ResultSet rs = ps.executeQuery()) {
                         while (rs.next()) ids.add(rs.getString(1));
@@ -638,7 +667,7 @@ public final class TimelineEnricher {
                 }
                 int n = 0;
                 try (PreparedStatement ps = c.prepareStatement(
-                        "DELETE FROM " + table + " WHERE recording_id = ?")) {
+                        "DELETE FROM " + table + " WHERE " + column + " = ?")) {
                     for (String id : ids) {
                         if (live.contains(id)) continue;
                         ps.setString(1, id);
