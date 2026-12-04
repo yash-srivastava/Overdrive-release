@@ -826,6 +826,13 @@ public class CameraDaemon {
                 sharedAppContext = createAppContext();
             } catch (Throwable ignored) {}
         }
+        // #1831: this process reads the bodywork power level too; give its readers the same
+        // check on a stuck OFF as AccSentry (see IgnitionBroadcastOverride).
+        if (com.overdrive.app.power.IgnitionBroadcastOverride.register(sharedAppContext,
+                mainHandler, (action, on) -> log("BYD ignition broadcast "
+                        + action.substring(action.lastIndexOf('.') + 1))) == null) {
+            log("BYD ignition broadcast receiver could not be registered");
+        }
 
         try {
             com.overdrive.app.launcher.ClusterAppDensity.recoverAtBoot();
@@ -2411,8 +2418,11 @@ public class CameraDaemon {
         Object device = rawAccGetInstanceMethod.invoke(null, sharedAppContext);
         if (device == null) return null;
         Object value = rawAccGetPowerLevelMethod.invoke(device);
+        // #1831: a stuck OFF reads as ON after BYD's ignition broadcast.
         return value instanceof Number
-            ? Integer.valueOf(((Number) value).intValue()) : null;
+            ? Integer.valueOf(com.overdrive.app.power.IgnitionBroadcastOverride
+                .correct(((Number) value).intValue()))
+            : null;
     }
 
     private static boolean isDilink4ModeActive() {
@@ -8315,6 +8325,7 @@ public class CameraDaemon {
     }
 
     public static boolean onSentryAccStateChanged(boolean accIsOff, long edgeElapsedMs, boolean heldStateReplay) {
+        com.overdrive.app.power.IgnitionBroadcastOverride.setAccSentrySaysOff(accIsOff);
         return onAccStateChanged(accIsOff, 0L, edgeElapsedMs, heldStateReplay);
     }
 

@@ -620,7 +620,9 @@ public class AccMonitor {
                 return false;
             }
 
-            int level = (Integer) bodyworkGetPowerLevelCache.invoke(device);
+            // #1831: a stuck OFF reads as ON after BYD's ignition broadcast.
+            int level = com.overdrive.app.power.IgnitionBroadcastOverride.correct(
+                (Integer) bodyworkGetPowerLevelCache.invoke(device));
 
             // Only trust the four legitimate power levels (0/1/2/3). The HAL
             // can also return FAKE_OK=4 or INVALID=255, both of which mean

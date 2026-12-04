@@ -3792,7 +3792,9 @@ public class RecordingModeManager {
     private int readPowerLevelOnce() throws Exception {
         Object device = bodyworkGetInstanceMethod.invoke(null, context);
         if (device == null) return -1;
-        return (Integer) bodyworkGetPowerLevelMethod.invoke(device);
+        // #1831: a stuck OFF reads as ON after BYD's ignition broadcast.
+        return com.overdrive.app.power.IgnitionBroadcastOverride.correct(
+                (Integer) bodyworkGetPowerLevelMethod.invoke(device));
     }
 
     /** Re-read the HAL power level a few times to confirm a genuine ACC-OFF that
