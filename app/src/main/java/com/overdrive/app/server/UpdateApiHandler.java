@@ -390,9 +390,12 @@ public class UpdateApiHandler {
 
         // Recommend the in-car app where BYD's auto-start whitelist needs re-checking
         // after every install: only the in-car SetupGuideDialog deep-links to
-        // com.byd.appstartmanagement. BYD100F firmware has no such restriction.
+        // com.byd.appstartmanagement. BYD100F firmware has no such restriction, and
+        // DiLink 5 has no such app: the relaunched app re-grants background access
+        // through the daemon.
         boolean autoStartRestricted =
-                !com.overdrive.app.camera.DiLink100Platform.isByd100f();
+                !com.overdrive.app.camera.DiLink100Platform.isByd100f()
+                        && !com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected();
         r.put("recommendInApp", autoStartRestricted);
         if (autoStartRestricted) {
             r.put("recommendInAppReason", Messages.get("messages.update_recommend_in_app_reason"));
