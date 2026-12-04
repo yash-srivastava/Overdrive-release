@@ -138,7 +138,11 @@ internal object DiLink5InstrumentFullSession {
             return reply.ok() && reply.sent == owner.expectedCommandCount
         }
 
-        fun release(generation: Long?, bootId: String): Boolean {
+        /**
+         * @param carPlayHoldsCluster CarPlay's map has cluster focus and this session yielded to it (#1687). A saved-Full
+         *        wake then leaves Full alone: stepping Full -> Off -> Full would briefly take the cluster from CarPlay.
+         */
+        fun release(generation: Long?, bootId: String, carPlayHoldsCluster: Boolean = false): Boolean {
             val owner = io.readOwner() ?: return true
             if (generation != null && generation != owner.generation) return true
             if (bootId.isBlank()) return false
@@ -161,7 +165,7 @@ internal object DiLink5InstrumentFullSession {
                 return false
             }
             if (owner.savedOffPending) return finishSavedOff(owner, previousBoot)
-            if (owner.savedFullPending) return finishSavedFull(owner, previousBoot)
+            if (owner.savedFullPending) return finishSavedFull(owner, previousBoot, carPlayHoldsCluster)
             val mode = io.readMode()
             if (previousBoot) {
                 log("$event recovering previous boot owner closeNotSent=${owner.closeNotSent} mode=$mode")
@@ -193,7 +197,7 @@ internal object DiLink5InstrumentFullSession {
                     closing.copy(savedOffPending = true)
                 }
                 return io.writeOwner(pending) && if (pending.savedFullPending) {
-                    finishSavedFull(pending, previousBoot = false)
+                    finishSavedFull(pending, previousBoot = false, carPlayHoldsCluster = carPlayHoldsCluster)
                 } else {
                     finishSavedOff(pending, previousBoot = false)
                 }
@@ -235,9 +239,13 @@ internal object DiLink5InstrumentFullSession {
         // Mirror of finishSavedOff for a saved-Full wake: step Full -> Off -> Full through the
         // Android setting so the OEM observer updates QNX without sending close messages on the
         // car navigation's behalf.
-        private fun finishSavedFull(owner: Owner, previousBoot: Boolean): Boolean {
+        private fun finishSavedFull(owner: Owner, previousBoot: Boolean, carPlayHoldsCluster: Boolean = false): Boolean {
             if (io.readOwner() != owner || !io.accOn()) return false
             var before = io.readMode()
+            if (!previousBoot && before == FULL && carPlayHoldsCluster) {
+                log("Instrument Full saved Full kept generation=${owner.generation}: CarPlay holds the cluster")
+                return io.writeOwner(null)
+            }
             // After a reboot QNX has already reset, so Full is final and only an interrupted Off needs restoring.
             if (!previousBoot && before == FULL) {
                 val lowered = io.lowerSavedFullToOff()
@@ -311,8 +319,8 @@ internal object DiLink5InstrumentFullSession {
         }
     }
 
-    fun release(context: Context, generation: Long, bootId: String): Boolean =
-        restore(context, generation, bootId)
+    fun release(context: Context, generation: Long, bootId: String, carPlayHoldsCluster: Boolean = false): Boolean =
+        restore(context, generation, bootId, carPlayHoldsCluster)
 
     /** CarPlay reclaim (#1687): re-send the live session's open; false without one. */
     fun reassert(context: Context, generation: Long): Boolean {
@@ -331,13 +339,13 @@ internal object DiLink5InstrumentFullSession {
         }
     }
 
-    private fun restore(context: Context, generation: Long?, bootId: String): Boolean {
+    private fun restore(context: Context, generation: Long?, bootId: String, carPlayHoldsCluster: Boolean = false): Boolean {
         if (!Sealion7HdmiProjection.isTestedFirmware()) return true
         return synchronized(lock) {
             // A superseded start may immediately clean up on its interrupted worker.
             val interrupted = Thread.interrupted()
             try {
-                attempt { Lifecycle(RuntimeIo(context), logger::info).release(generation, bootId) }
+                attempt { Lifecycle(RuntimeIo(context), logger::info).release(generation, bootId, carPlayHoldsCluster) }
             } finally {
                 if (interrupted) Thread.currentThread().interrupt()
             }

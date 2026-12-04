@@ -5613,9 +5613,11 @@ object DiLink5ClusterCast {
 
     private fun releaseInstrumentMode(live: Session?): Boolean {
         if (live?.sealion7Hdmi != true) return true
+        // Read before stop() drops the watch: yielded means CarPlay's map holds the cluster (#1687).
+        val carPlayHoldsCluster = CarPlayClusterArbiter.status(live.generation)?.yielded == true
         CarPlayClusterArbiter.stop(live.generation)
         val context = CameraDaemon.getAppContext() ?: return false
-        return DiLink5InstrumentFullSession.release(context, live.generation, readCurrentBootId())
+        return DiLink5InstrumentFullSession.release(context, live.generation, readCurrentBootId(), carPlayHoldsCluster)
     }
 
     private fun recoverInstrumentModeIfIdle(): Boolean {
