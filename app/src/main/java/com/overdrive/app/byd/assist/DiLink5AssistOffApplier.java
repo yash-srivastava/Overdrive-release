@@ -325,9 +325,9 @@ public final class DiLink5AssistOffApplier {
     }
 
     /**
-     * One SDK-routed control (CPD, LDA, ELKA). Returns false when the run must stop (moving, no
-     * stationary evidence, or superseded); true when this control reached a terminal state (or was
-     * denied by the live config re-read) and the next may proceed.
+     * One SDK-routed control (CPD, LDA, ELKA, SLW). Returns false when the run must stop (moving,
+     * no stationary evidence, or superseded); true when this control reached a terminal state (or
+     * was denied by the live config re-read) and the next may proceed.
      */
     private static boolean applySdkControl(
             BydDataCollector collector,
@@ -340,7 +340,7 @@ public final class DiLink5AssistOffApplier {
         DiLink5AssistOffControls.Spec spec = DiLink5AssistOffControls.spec(control);
         DiLink5AssistOffPlan plan = new DiLink5AssistOffPlan(control);
         int writeValue = spec.offWriteValue;
-        int lastRead = readInt(dp, spec.getter);
+        int lastRead = readControlState(dp, spec);
         int before = lastRead;          // readback immediately before the latest write
         int unloggedAttempt = 0;        // attempt whose outcome line has not been logged yet
         while (true) {
@@ -438,7 +438,7 @@ public final class DiLink5AssistOffApplier {
                     return true;
                 }
             }
-            lastRead = readInt(dp, spec.getter);
+            lastRead = readControlState(dp, spec);
         }
     }
 
@@ -646,6 +646,14 @@ public final class DiLink5AssistOffApplier {
 
     private static String describe(int read) {
         return read == UNAVAILABLE ? "n/a" : Integer.toString(read);
+    }
+
+    private static int readControlState(Object dp, DiLink5AssistOffControls.Spec spec) {
+        if (spec.fallbackGetter != null) {
+            return DiLink5AssistOffControls.combineBinaryRead(
+                    readInt(dp, spec.getter), readInt(dp, spec.fallbackGetter));
+        }
+        return readInt(dp, spec.getter);
     }
 
     private static int readInt(Object device, String getter) {

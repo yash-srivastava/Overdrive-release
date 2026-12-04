@@ -24,11 +24,12 @@ public class DiLink5AssistOffStatusTest {
     public void enabledControlsStartPendingDisabledOnesStayDisabled() throws Exception {
         DiLink5AssistOffStatus status = new DiLink5AssistOffStatus(
                 7L, 3L, "ACC ON", "sealion7", 1_000L,
-                new DiLink5AssistOffProfile(true, false, true, true));
+                new DiLink5AssistOffProfile(true, false, true, true, true));
         assertEquals(State.PENDING, status.stateOf(Control.CPD));
         assertEquals(State.DISABLED, status.stateOf(Control.LDA));
         assertEquals(State.PENDING, status.stateOf(Control.ELKA));
         assertEquals(State.PENDING, status.stateOf(Control.DMS));
+        assertEquals(State.PENDING, status.stateOf(Control.SLW));
         assertFalse(status.isReadinessObserved());
 
         JSONObject json = status.toJson();
@@ -40,7 +41,7 @@ public class DiLink5AssistOffStatusTest {
         assertEquals("", json.getString("skipReason"));
         assertEquals(0L, json.getLong("finishedAt"));
         JSONObject controls = json.getJSONObject("controls");
-        for (String key : new String[] {"cpd", "lda", "elka"}) {
+        for (String key : new String[] {"cpd", "lda", "elka", "slw"}) {
             JSONObject c = controls.getJSONObject(key);
             for (String field : new String[] {
                     "state", "attempts", "lastAttemptAt", "before", "after", "detail"}) {

@@ -20,12 +20,15 @@ import com.overdrive.app.byd.assist.DiLink5AssistOffGate.Control;
  *   <li>CPD: getter 1 = on, 2 = off, 0 = adapter not connected yet; write 2 = off.</li>
  *   <li>LDA/LKA mode: write 1 = off; getter reads 0 when off (3 = warning + prevent).</li>
  *   <li>ELKA: write 1 = off; getter reads 0 when off, non-zero when on.</li>
+ *   <li>SLW (ISLA): write 1 = off; per-frame getters ({@code 2B4}/{@code 2D5}) read 0 when off,
+ *       1 when on. Both frames are read and combined fail-closed so an unpopulated 0 on one frame
+ *       never masks a 1 on the other.</li>
  *   <li>DMS: no DiPilot getter/setter tracks the real switch; it goes through the raw-Parcel
  *       settings client and is only ever "request sent".</li>
  * </ul>
- * The lane getters are ambiguous right after power-on: 0 means both "off" and "car service not
- * connected". A 0 is therefore trusted only once readiness (CPD getter 1 or 2) was observed in the
- * same ignition cycle. CPD's own 0 is never an off state.
+ * The lane and SLW getters are ambiguous right after power-on: 0 means both "off" and "car service
+ * not connected". A 0 is therefore trusted only once readiness (CPD getter 1 or 2) was observed in
+ * the same ignition cycle. CPD's own 0 is never an off state.
  */
 public final class DiLink5AssistOffControls {
 
@@ -37,15 +40,23 @@ public final class DiLink5AssistOffControls {
         public final Control control;
         public final String setter;
         public final String getter;
+        /** Optional secondary per-frame getter combined via {@link #combineBinaryRead}. */
+        public final String fallbackGetter;
         /** The value the setter takes to switch the feature off. */
         public final int offWriteValue;
-        /** The getter value that means "off" (subject to {@link #zeroIsTrustworthy} for lanes). */
+        /** The getter value that means "off" (subject to {@link #zeroIsTrustworthy}). */
         public final int offReadback;
 
         Spec(Control control, String setter, String getter, int offWriteValue, int offReadback) {
+            this(control, setter, getter, null, offWriteValue, offReadback);
+        }
+
+        Spec(Control control, String setter, String getter, String fallbackGetter,
+                int offWriteValue, int offReadback) {
             this.control = control;
             this.setter = setter;
             this.getter = getter;
+            this.fallbackGetter = fallbackGetter;
             this.offWriteValue = offWriteValue;
             this.offReadback = offReadback;
         }
@@ -57,6 +68,11 @@ public final class DiLink5AssistOffControls {
             new Spec(Control.LDA, "setLaneAssistType", "getLaneAssistType", 1, 0);
     public static final Spec ELKA = new Spec(Control.ELKA,
             "setEmergencyLaneAssistanceState", "getEmergencyLaneAssistance32FState", 1, 0);
+    public static final Spec SLW = new Spec(Control.SLW,
+            "setIntelligentSpeedLimitAlertState",
+            "getIntelligentSpeedLimitAlert2B4State",
+            "getIntelligentSpeedLimitAlert2D5State",
+            1, 0);
 
     private DiLink5AssistOffControls() {}
 
@@ -67,8 +83,19 @@ public final class DiLink5AssistOffControls {
             case CPD: return CPD;
             case LDA: return LDA;
             case ELKA: return ELKA;
+            case SLW: return SLW;
             default: return null;
         }
+    }
+
+    /**
+     * Combines two binary (0=off, 1=on) per-frame getters fail-closed: an ON (1) on either frame
+     * always wins, OFF (0) requires at least one 0 and no 1, and anything else is unavailable.
+     */
+    public static int combineBinaryRead(int primary, int fallback) {
+        if (primary == 1 || fallback == 1) return 1;
+        if (primary == 0 || fallback == 0) return 0;
+        return READ_UNAVAILABLE;
     }
 
     /** CPD getter 1 or 2 means the assist adapter is connected to the car. */
@@ -77,7 +104,7 @@ public final class DiLink5AssistOffControls {
     }
 
     /**
-     * Whether a lane-getter 0 may be read as "off". Only after readiness was observed this cycle,
+     * Whether a zero readback may be read as "off". Only after readiness was observed this cycle,
      * and never for CPD (whose 0 is "not ready") or DMS (no getter).
      */
     public static boolean zeroIsTrustworthy(Control control, boolean readinessObserved) {
@@ -85,6 +112,7 @@ public final class DiLink5AssistOffControls {
         switch (control) {
             case LDA:
             case ELKA:
+            case SLW:
                 return readinessObserved;
             default:
                 return false;

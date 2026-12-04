@@ -85,21 +85,27 @@ public class DiLink5AssistOffPlanTest {
         assertEquals(Action.ALREADY_OFF, cpd.nextAction(0L, 2, false));
         assertEquals(0, cpd.attempts());
 
-        // Lane zero is ambiguous before readiness: write; trusted after readiness: already off.
+        // Lane and SLW zero is ambiguous before readiness: write; trusted after readiness: already off.
         DiLink5AssistOffPlan ldaCold = new DiLink5AssistOffPlan(Control.LDA);
         assertEquals(Action.WRITE, ldaCold.nextAction(0L, 0, false));
         DiLink5AssistOffPlan ldaReady = new DiLink5AssistOffPlan(Control.LDA);
         assertEquals(Action.ALREADY_OFF, ldaReady.nextAction(0L, 0, true));
+        DiLink5AssistOffPlan slwCold = new DiLink5AssistOffPlan(Control.SLW);
+        assertEquals(Action.WRITE, slwCold.nextAction(0L, 0, false));
+        DiLink5AssistOffPlan slwReady = new DiLink5AssistOffPlan(Control.SLW);
+        assertEquals(Action.ALREADY_OFF, slwReady.nextAction(0L, 0, true));
     }
 
     @Test
-    public void laneZeroAfterAWriteIsVerifiedOnlyWithReadiness() {
-        DiLink5AssistOffPlan plan = new DiLink5AssistOffPlan(Control.ELKA);
-        assertEquals(Action.WRITE, plan.nextAction(0L, 1, false));
-        plan.noteWrite(0L, true);
-        // Readiness never observed this cycle: a 0 is not proof, so the plan keeps waiting.
-        assertEquals(Action.WAIT, plan.nextAction(1_000L, 0, false));
-        assertEquals(Action.VERIFIED, plan.nextAction(1_500L, 0, true));
+    public void laneAndSlwZeroAfterAWriteIsVerifiedOnlyWithReadiness() {
+        for (Control control : new Control[] {Control.ELKA, Control.SLW}) {
+            DiLink5AssistOffPlan plan = new DiLink5AssistOffPlan(control);
+            assertEquals(control.name(), Action.WRITE, plan.nextAction(0L, 1, false));
+            plan.noteWrite(0L, true);
+            // Readiness never observed this cycle: a 0 is not proof, so the plan keeps waiting.
+            assertEquals(control.name(), Action.WAIT, plan.nextAction(1_000L, 0, false));
+            assertEquals(control.name(), Action.VERIFIED, plan.nextAction(1_500L, 0, true));
+        }
     }
 
     @Test

@@ -49,9 +49,11 @@ public class D50fAssistOffContractTest {
 
     @Test
     public void apiAndUiCarryTheSlwToggle() throws Exception {
+        assertTrue(D50fDmsOffApplier.KEY_SLW.equals(DiLink5AssistOffProfile.KEY_SLW));
         String handler = read("app/src/main/java/com/overdrive/app/server/SurveillanceApiHandler.java");
-        assertTrue(handler.contains("assistOffJson.put(\"slw\""));
-        assertTrue(handler.contains("if (assistOff.has(\"slw\")) {"));
+        assertTrue(handler.contains("DiLink5AssistOffProfile\n                .fromVehicle(vehicleConfig).toJson()"));
+        assertTrue(handler.contains("DiLink5AssistOffGate.Control.values()"));
+        assertTrue(handler.contains("assistOff must name at least one of cpd, lda, elka, dms, slw"));
         String js = read("app/src/main/assets/web/shared/surveillance.js");
         assertTrue(js.contains("_assistOffControls: ['cpd', 'lda', 'elka', 'dms', 'slw'],"));
         String html = read("app/src/main/assets/web/local/surveillance.html");

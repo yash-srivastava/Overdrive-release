@@ -1255,7 +1255,7 @@ object UnifiedConfigManager {
             )
         }
         // Opt-in DiLink 5 assist-off profile: one flag per driver-assistance control
-        // (CPD, LDA/LKA mode, ELKA, DMS), all default OFF. Each turns its feature off
+        // (CPD, LDA/LKA mode, ELKA, DMS, SLW), all default OFF. Each turns its feature off
         // at every ignition. Runtime eligibility additionally requires DiLink 5 mode
         // AND an explicitly confirmed sealion7 selection (modelSource != unset) —
         // evaluated by the applier in the app process, never here.
@@ -1263,6 +1263,7 @@ object UnifiedConfigManager {
         if (!vehicle.has("assistOffLda")) vehicle.put("assistOffLda", false)
         if (!vehicle.has("assistOffElka")) vehicle.put("assistOffElka", false)
         if (!vehicle.has("assistOffDms")) vehicle.put("assistOffDms", false)
+        if (!vehicle.has("assistOffSlw")) vehicle.put("assistOffSlw", false)
         // Optional native vehicle writes remain unavailable until the owner explicitly selects
         // this compatibility-unverified manual profile. This key does not change route policy or
         // grant any automation surface access.

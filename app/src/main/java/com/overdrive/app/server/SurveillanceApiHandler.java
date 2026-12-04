@@ -754,9 +754,6 @@ public class SurveillanceApiHandler {
                 com.overdrive.app.config.UnifiedConfigManager.getVehicle();
         org.json.JSONObject assistOffJson = com.overdrive.app.byd.assist.DiLink5AssistOffProfile
                 .fromVehicle(vehicleConfig).toJson();
-        // D50F-only speed-limit warning opt-in, kept out of the Sealion 7 profile's controls.
-        assistOffJson.put("slw", vehicleConfig.optBoolean(
-                com.overdrive.app.byd.assist.D50fDmsOffApplier.KEY_SLW, false));
         config.put("assistOff", assistOffJson);
         config.put("assistOffAvailable",
                 com.overdrive.app.byd.assist.DiLink5AssistOffGate.modelConfirmedForProfile(
@@ -1849,7 +1846,7 @@ public class SurveillanceApiHandler {
                         + " (SocCutoffMonitor reads live on next SoC tick)");
             }
 
-            // Opt-in DiLink 5 assist-off profile: {assistOff: {cpd|lda|elka|dms: bool}}.
+            // Opt-in DiLink 5 assist-off profile: {assistOff: {cpd|lda|elka|dms|slw: bool}}.
             // Pure persist into the "vehicle" section; the app-process applier re-reads
             // it on the next ACC-ON transition and itself gates on DiLink 5 mode plus an
             // explicitly confirmed Sealion 7 selection, so an off-platform preference is
@@ -1866,11 +1863,6 @@ public class SurveillanceApiHandler {
                                             .keyFor(control),
                                     assistOff.optBoolean(control.key(), false));
                         }
-                    }
-                    if (assistOff.has("slw")) {
-                        assistOffValues.put(
-                                com.overdrive.app.byd.assist.D50fDmsOffApplier.KEY_SLW,
-                                assistOff.optBoolean("slw", false));
                     }
                 }
                 if (assistOffValues.isEmpty()) {

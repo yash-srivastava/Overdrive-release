@@ -244,9 +244,10 @@ public class DiLink5AssistOffContractTest {
     }
 
     @Test
-    public void configSeedsFourIndependentDefaultOffKeys() throws IOException {
+    public void configSeedsFiveIndependentDefaultOffKeys() throws IOException {
         String config = read("app/src/main/java/com/overdrive/app/config/UnifiedConfigManager.kt");
-        for (String key : new String[] {"assistOffCpd", "assistOffLda", "assistOffElka", "assistOffDms"}) {
+        for (String key : new String[] {
+                "assistOffCpd", "assistOffLda", "assistOffElka", "assistOffDms", "assistOffSlw"}) {
             assertTrue(key, config.contains(
                     "if (!vehicle.has(\"" + key + "\")) vehicle.put(\"" + key + "\", false)"));
         }
@@ -268,10 +269,10 @@ public class DiLink5AssistOffContractTest {
     }
 
     @Test
-    public void settingsUiOffersFourExplicitTogglesBehindConfirmation() throws IOException {
+    public void settingsUiOffersFiveExplicitTogglesBehindConfirmation() throws IOException {
         String html = read("app/src/main/assets/web/local/surveillance.html");
         String script = read("app/src/main/assets/web/shared/surveillance.js");
-        for (String control : new String[] {"Cpd", "Lda", "Elka", "Dms"}) {
+        for (String control : new String[] {"Cpd", "Lda", "Elka", "Dms", "Slw"}) {
             assertTrue(control, html.contains("id=\"survAssistOff" + control + "Row\""));
             assertTrue(control, html.contains(
                     "id=\"survAssistOff" + control + "\" disabled "
@@ -303,7 +304,7 @@ public class DiLink5AssistOffContractTest {
         assertTrue(english.contains("\"assist_off_cpd_desc\": \"For cars with no cabin-camera CPD switch, such as the Sealion 7 model:"));
         for (String key : new String[] {
                 "\"assist_off_cpd\"", "\"assist_off_lda\"", "\"assist_off_elka\"",
-                "\"assist_off_dms\"", "\"assist_off_confirm_title\"",
+                "\"assist_off_dms\"", "\"assist_off_slw\"", "\"assist_off_confirm_title\"",
                 "\"assist_off_confirm_body\"", "\"assist_off_confirm_unavailable\"",
                 "\"assist_off_saved_on\"", "\"assist_off_saved_off\"",
                 "\"assist_off_save_failed\"", "\"assist_off_unavailable_hint\""}) {
