@@ -3063,6 +3063,9 @@ var VC = {
             self.triggerSonarVFX(0, 0.6, 0, new THREE.Color(t < 20 ? 0x38BDF8 : 0x00D4AA));
             submitClimateValue('temp', t, { action: 'set_temp', zone: 1, temp: t });
         });
+        self.bindAcTempWheel(function(t, request) {
+            submitClimateValue('temp', t, request);
+        });
         this.bindBtn('btnFanUp', function() {
             var f = Math.min(7, self.vehicleState.acFan + 1);
             // Multiple sonar rings for higher fan — more rings = more wind
@@ -3457,6 +3460,225 @@ var VC = {
                         self.apiPost('/api/vehicle/seat', { action: 'save', position: pos });
                     });
             })(smi);
+        }
+    },
+
+    /**
+     * Long-press the cabin-temp readout to open a vertical picker wheel (17–33 °C).
+     * Drag up to raise the setpoint; release commits one set_temp mutation.
+     */
+    bindAcTempWheel: function(submitTemp) {
+        var el = document.getElementById('acTemp');
+        if (!el || el._tempWheelWired) return;
+        el._tempWheelWired = true;
+        el.classList.add('vc-readout--temp-wheel');
+        var self = this;
+        var MIN = 17, MAX = 33, RANGE = MAX - MIN + 1;
+        var ITEM_H = 44;
+        var HOLD_MS = 580;
+        var SLOP = 12;
+        var VIEW_H = 220;
+        var overlay = null;
+        var wheelInner = null;
+        var holdTimer = null;
+        var active = false;
+        var wheelOpen = false;
+        var startX = 0, startY = 0, lastY = 0;
+        var dragStartY = 0;
+        var dragStartIndex = 0;
+        var selectedIndex = 0;
+        var captureEl = null;
+        var capturePointerId = null;
+
+        function clampIndex(i) {
+            if (i < 0) return 0;
+            if (i > RANGE - 1) return RANGE - 1;
+            return i;
+        }
+        function currentIndex() {
+            return clampIndex(self.vehicleState.acTemp - MIN);
+        }
+        function buildOverlay() {
+            overlay = document.createElement('div');
+            overlay.className = 'vc-temp-wheel-overlay';
+            overlay.setAttribute('aria-hidden', 'true');
+            var wheel = document.createElement('div');
+            wheel.className = 'vc-temp-wheel';
+            var windowEl = document.createElement('div');
+            windowEl.className = 'vc-temp-wheel-window';
+            wheelInner = document.createElement('div');
+            wheelInner.className = 'vc-temp-wheel-inner';
+            for (var v = MIN; v <= MAX; v++) {
+                var row = document.createElement('div');
+                row.className = 'vc-temp-wheel-item';
+                row.textContent = v + '\u00B0';
+                wheelInner.appendChild(row);
+            }
+            windowEl.appendChild(wheelInner);
+            wheel.appendChild(windowEl);
+            var centerMark = document.createElement('div');
+            centerMark.className = 'vc-temp-wheel-center';
+            centerMark.setAttribute('aria-hidden', 'true');
+            wheel.appendChild(centerMark);
+            overlay.appendChild(wheel);
+            document.body.appendChild(overlay);
+        }
+        function paintWheel() {
+            if (!wheelInner) return;
+            var centerOffset = (VIEW_H - ITEM_H) / 2;
+            var translateY = centerOffset - selectedIndex * ITEM_H;
+            wheelInner.style.webkitTransform = 'translateY(' + translateY + 'px)';
+            wheelInner.style.transform = 'translateY(' + translateY + 'px)';
+            var items = wheelInner.children;
+            for (var i = 0; i < items.length; i++) {
+                var dist = Math.abs(i - selectedIndex);
+                var op = dist === 0 ? 1 : dist === 1 ? 0.72 : dist === 2 ? 0.48 : dist === 3 ? 0.28 : 0.14;
+                var sc = dist === 0 ? 1 : dist === 1 ? 0.94 : dist === 2 ? 0.88 : 0.82;
+                items[i].style.opacity = String(op);
+                items[i].style.webkitTransform = 'scale(' + sc + ')';
+                items[i].style.transform = 'scale(' + sc + ')';
+            }
+        }
+        function armDocTrack() {
+            if (window.PointerEvent) {
+                document.addEventListener('pointermove', onDocMove);
+                document.addEventListener('pointerup', onDocEnd);
+                document.addEventListener('pointercancel', onDocCancel);
+            } else {
+                document.addEventListener('touchmove', onDocMove, { passive: true });
+                document.addEventListener('touchend', onDocEnd);
+                document.addEventListener('touchcancel', onDocCancel);
+            }
+        }
+        function disarmDocTrack() {
+            document.removeEventListener('pointermove', onDocMove);
+            document.removeEventListener('pointerup', onDocEnd);
+            document.removeEventListener('pointercancel', onDocCancel);
+            document.removeEventListener('touchmove', onDocMove);
+            document.removeEventListener('touchend', onDocEnd);
+            document.removeEventListener('touchcancel', onDocCancel);
+        }
+        function openWheel(y) {
+            if (!overlay) buildOverlay();
+            selectedIndex = currentIndex();
+            dragStartIndex = selectedIndex;
+            dragStartY = y;
+            wheelOpen = true;
+            overlay.setAttribute('aria-hidden', 'false');
+            paintWheel();
+            requestAnimationFrame(function() {
+                if (overlay) overlay.classList.add('is-visible');
+            });
+            armDocTrack();
+        }
+        function closeWheel(apply) {
+            if (!wheelOpen || !overlay) return;
+            wheelOpen = false;
+            overlay.classList.remove('is-visible');
+            overlay.setAttribute('aria-hidden', 'true');
+            disarmDocTrack();
+            if (captureEl && captureEl.releasePointerCapture && capturePointerId != null) {
+                try { captureEl.releasePointerCapture(capturePointerId); } catch (ignored) {}
+            }
+            captureEl = null;
+            capturePointerId = null;
+            if (apply) {
+                var chosen = MIN + selectedIndex;
+                var cur = self.vehicleState.acTemp;
+                if (chosen !== cur) {
+                    submitTemp(chosen, { action: 'set_temp', zone: 1, temp: chosen });
+                }
+            }
+        }
+        function clearHold() {
+            if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+        }
+        function onDocMove(e) {
+            if (!wheelOpen) return;
+            var y = e.clientY;
+            if (y == null && e.touches && e.touches[0]) y = e.touches[0].clientY;
+            if (typeof y !== 'number') return;
+            lastY = y;
+            var delta = dragStartY - y;
+            selectedIndex = clampIndex(dragStartIndex + Math.round(delta / ITEM_H));
+            paintWheel();
+        }
+        function onDocEnd(e) {
+            if (!wheelOpen) return;
+            if (e && typeof e.preventDefault === 'function') e.preventDefault();
+            closeWheel(true);
+            active = false;
+        }
+        function onDocCancel() {
+            if (!wheelOpen) return;
+            closeWheel(false);
+            active = false;
+        }
+
+        el.addEventListener('contextmenu', function(e) { e.preventDefault(); });
+
+        function begin(x, y, target, pointerId) {
+            if (active || wheelOpen) return;
+            active = true;
+            startX = x; startY = y; lastY = y;
+            captureEl = target || el;
+            capturePointerId = pointerId;
+            clearHold();
+            holdTimer = setTimeout(function() {
+                holdTimer = null;
+                if (captureEl && captureEl.setPointerCapture && pointerId != null) {
+                    try { captureEl.setPointerCapture(pointerId); } catch (ignored2) {}
+                }
+                openWheel(lastY);
+            }, HOLD_MS);
+        }
+        function move(x, y) {
+            lastY = y;
+            if (wheelOpen) {
+                onDocMove({ clientY: y });
+                return;
+            }
+            if (!active) return;
+            if (Math.abs(x - startX) > SLOP || Math.abs(y - startY) > SLOP) {
+                active = false;
+                clearHold();
+            }
+        }
+        function end(commit) {
+            clearHold();
+            if (wheelOpen) {
+                if (commit) closeWheel(true); else closeWheel(false);
+                active = false;
+                return;
+            }
+            active = false;
+        }
+
+        if (window.PointerEvent) {
+            el.addEventListener('pointerdown', function(e) {
+                if (e.button !== 0 && e.pointerType === 'mouse') return;
+                begin(e.clientX, e.clientY, el, e.pointerId);
+            });
+            el.addEventListener('pointermove', function(e) { move(e.clientX, e.clientY); });
+            el.addEventListener('pointerup', function(e) { end(true); });
+            el.addEventListener('pointercancel', function() { end(false); });
+        } else {
+            el.addEventListener('touchstart', function(e) {
+                var t = e.touches[0];
+                begin(t ? t.clientX : 0, t ? t.clientY : 0, el, null);
+            }, { passive: true });
+            el.addEventListener('touchmove', function(e) {
+                var t = e.touches[0];
+                if (t) move(t.clientX, t.clientY);
+            }, { passive: true });
+            el.addEventListener('touchend', function(e) {
+                e.preventDefault();
+                end(true);
+            }, { passive: false });
+            el.addEventListener('touchcancel', function() { end(false); });
+            el.addEventListener('mousedown', function(e) { begin(e.clientX, e.clientY, el, null); });
+            el.addEventListener('mousemove', function(e) { move(e.clientX, e.clientY); });
+            el.addEventListener('mouseup', function() { end(true); });
         }
     },
 
