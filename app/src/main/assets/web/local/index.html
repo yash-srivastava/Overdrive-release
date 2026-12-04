@@ -4843,12 +4843,22 @@
                     var hasTime = Number.isFinite(observedAt) && observedAt > 0;
                     var allowed = hasTime && autoStart.state === 'allowed';
                     var blocked = hasTime && autoStart.state === 'blocked';
+                    // "Redo this automatically after updates": the app re-applies BYD's switch by itself
+                    // after an update (the setup guide stays away), so say which step it is at.
+                    var reapply = autoStart.reapply;
                     var autoStartText = allowed
-                        ? tr('dashboard.autostart_allowed', 'Auto-start last seen allowed (switch OFF)')
+                        ? (autoStart.auto === true
+                            ? tr('dashboard.autostart_reapplied', 'Auto-start re-applied automatically after the update ✓')
+                            : tr('dashboard.autostart_allowed', 'Auto-start last seen allowed (switch OFF)'))
                         : blocked
                             ? tr('dashboard.autostart_blocked', 'Auto-start last seen blocked (switch ON)')
-                            : tr('dashboard.autostart_unknown', 'Auto-start: not verified');
-                    if (hasTime) {
+                            : reapply === 'pending'
+                                ? tr('dashboard.autostart_reapply_pending', 'Auto-start: re-applying automatically after the update…')
+                                : reapply === 'failed'
+                                    ? tr('dashboard.autostart_reapply_failed', 'Auto-start: automatic re-apply failed. Open the setup guide in the app')
+                                    : tr('dashboard.autostart_unknown', 'Auto-start: not verified');
+                    // (an attempt's time says nothing while the re-apply is still on its way or gave up)
+                    if (hasTime && (allowed || blocked || (reapply !== 'pending' && reapply !== 'failed'))) {
                         autoStartText += ' · ' + new Date(observedAt).toLocaleString();
                     }
                     setChip('dashAutoStartChip', autoStartText, allowed ? '' : 'warn', 'clock');
