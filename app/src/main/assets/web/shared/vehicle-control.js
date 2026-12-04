@@ -4136,6 +4136,7 @@ var VC = {
             }
             if (data.seats) {
                 var seats = data.seats;
+                self.applySeatDriveSide(seats.rightHandDrive === true);
                 var coolSupport = seats.ventilatedSupportedBySeat;
                 var heatSupport = seats.heatSupportedBySeat;
                 for (var ci = 0; ci < 2; ci++) {
@@ -4144,13 +4145,13 @@ var VC = {
                         : seats.ventilatedSupported === false;
                     self.setTileSupported('btnSeatCool' + (ci + 1), !coolMissing,
                         'vehicle.seat_cool_unavailable', 'Ventilated seat not available on this trim',
-                        ci === 0 ? 'vehicle.driver_cool' : 'vehicle.passenger_cool',
-                        ci === 0 ? 'Driver Seat Cool' : 'Passenger Seat Cool');
+                        self.seatSideKey(ci, 'cool'),
+                        self.seatSideOnLeft(ci) ? 'Left cool' : 'Right cool');
                     self.setTileSupported('btnSeatHeat' + (ci + 1),
                         !(Array.isArray(heatSupport) && heatSupport[ci] === false),
                         'vehicle.seat_heat_unavailable', 'Heated seat not available on this car',
-                        ci === 0 ? 'vehicle.driver_heat' : 'vehicle.passenger_heat',
-                        ci === 0 ? 'Left seat heat' : 'Right seat heat');
+                        self.seatSideKey(ci, 'heat'),
+                        self.seatSideOnLeft(ci) ? 'Left heat' : 'Right heat');
                 }
                 self.setTileSupported('btnSteeringHeat', seats.steeringHeatSupported !== false,
                     'vehicle.steering_heat_unavailable', 'Heated steering wheel not available on this car',
@@ -5863,6 +5864,39 @@ var VC = {
     },
 
     /** Disable a tile the car does not have, with a tooltip that says so; re-enable otherwise. */
+    /**
+     * Seat 0 is the driver, 1 the passenger (the SDK's positions 1 and 2). The tiles are labelled
+     * by side, so on a right-hand-drive car the driver's tiles move to the right and read "Right"
+     * (#1844). Only the car's own steering-wheel setting turns this on.
+     */
+    seatSideOnLeft: function(seat) {
+        return this._seatRhd ? seat === 1 : seat === 0;
+    },
+
+    seatSideKey: function(seat, kind) {
+        return 'vehicle.' + (this.seatSideOnLeft(seat) ? 'driver_' : 'passenger_') + kind;
+    },
+
+    applySeatDriveSide: function(rhd) {
+        if (this._seatRhd === rhd) return;
+        this._seatRhd = rhd;
+        var panel = document.getElementById('panelSeats');
+        if (panel) panel.classList.toggle('vc-seats-rhd', rhd);
+        for (var seat = 0; seat < 2; seat++) {
+            var kinds = ['heat', 'cool'];
+            for (var k = 0; k < kinds.length; k++) {
+                var btn = document.getElementById(
+                    (kinds[k] === 'heat' ? 'btnSeatHeat' : 'btnSeatCool') + (seat + 1));
+                var label = btn && btn.querySelector('span[data-i18n]');
+                if (!label) continue;
+                var key = this.seatSideKey(seat, kinds[k]);
+                label.setAttribute('data-i18n', key);
+                label.textContent = this.translatedText(key,
+                    (this.seatSideOnLeft(seat) ? 'Left ' : 'Right ') + kinds[k]);
+            }
+        }
+    },
+
     setTileSupported: function(id, supported, missingKey, missingText, titleKey, titleText) {
         var btn = document.getElementById(id);
         if (!btn) return;
