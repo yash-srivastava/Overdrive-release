@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cluster_text_title">Inserimento testo sul quadro strumenti</string>
+    <string name="cluster_text_service_label">Inserimento testo sul quadro strumenti di OverDrive</string>
+    <string name="cluster_text_service_description">Ti permette di inserire testo dalla head unit nel campo di testo attivo di un\'app proiettata sul quadro strumenti DiLink 5. I campi password sono esclusi. Abilita i suggerimenti automatici solo se vuoi che la finestra della tastiera si apra quando un campo di testo del quadro strumenti riceve il focus.</string>
+    <string name="cluster_text_hint">Testo per l\'app del quadro strumenti</string>
+    <string name="cluster_text_auto_prompt">Apri automaticamente per i campi di testo del quadro strumenti</string>
+    <string name="cluster_text_send">Invia testo</string>
+    <string name="cluster_text_send_submit">Invia testo e Invio</string>
+    <string name="cluster_text_retry">Controlla campo attivo</string>
+    <string name="cluster_text_enable_service">Impostazioni di accessibilità</string>
+    <string name="cluster_text_enable_hint">Abilita “Inserimento testo sul quadro strumenti di OverDrive” nelle impostazioni di accessibilità, poi attiva un campo di testo nell\'app proiettata e controlla di nuovo.</string>
+    <string name="cluster_text_checking">Controllo del campo di testo del quadro strumenti…</string>
+    <string name="cluster_text_target">Campo di testo in %1$s</string>
+    <string name="cluster_text_requires_android11">L\'inserimento testo sul quadro strumenti richiede DiLink 5 con Android 11 o successivo e accesso alle finestre di accessibilità del quadro strumenti. Questo firmware non può verificare quale display possieda un campo di testo.</string>
+    <string name="cluster_text_requires_cast">Avvia una proiezione di app DiLink 5 prima di inserire il testo.</string>
+    <string name="cluster_text_no_field">Nessun campo di testo accessibile e attivo trovato sul quadro strumenti. Attiva un campo nell\'app proiettata e controlla di nuovo. I campi password sono esclusi.</string>
+    <string name="cluster_text_field_changed">La sessione di proiezione o il campo attivo è cambiato. Controlla di nuovo il campo prima di inviare.</string>
+    <string name="cluster_text_unavailable">Impossibile verificare il campo di testo del quadro strumenti. Controlla la proiezione e la connessione di accessibilità, poi riprova.</string>
+    <string name="cluster_text_rejected">L\'app non ha confermato il testo. Controlla il campo del quadro strumenti prima di riprovare.</string>
+    <string name="cluster_text_submit_rejected">Il testo è stato inviato, ma l\'app non ha accettato Invio. Conferma dall\'app del quadro strumenti.</string>
+</resources>
