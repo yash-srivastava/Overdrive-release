@@ -169,7 +169,7 @@ window.SafeKeepBadges = (function () {
             el.className = 'sk-badge sk-' + (st.state === 'uploading' ? 'up' : st.state);
             el.textContent = label(st);
             if (st.locked) el.insertAdjacentHTML('afterbegin', LOCK_ICON);
-            el.title = st.reason ? String(st.reason) : '';
+            el.title = st.state === 'failed' ? failedText(st) : reasonText(st.reason);
             el.removeAttribute('hidden');
             el.onclick = (function (file) {
                 return function (e) {
@@ -230,6 +230,24 @@ window.SafeKeepBadges = (function () {
         return m[code] || (code ? String(code).replace(/_/g, ' ') : '');
     }
 
+    // A failed upload has stopped retrying, so it gets its own wording. reason is the
+    // server's English diagnostic and is never shown.
+    function failedText(st) {
+        var why = {
+            NETWORK: t('safekeep.f_network', 'the connection kept failing'),
+            SESSION_GONE: t('safekeep.f_restarting', 'the storage kept dropping the upload'),
+            CLOCK_SKEW: t('safekeep.f_clock', 'the car clock is wrong, so the storage refused it'),
+            PERMANENT: t('safekeep.f_refused', 'the storage refused the file'),
+            CONFLICT: t('safekeep.f_conflict', 'the file kept changing on the storage')
+        }[st.errorClass];
+        return why ? t('safekeep.s_failed', 'Upload failed: {why}', { why: why }) : t('safekeep.s_failed_plain', 'Upload failed.');
+    }
+
+    // The server's message is in the app language; a bare code or no message is never shown.
+    function actionError(r) {
+        return r.message && r.message !== r.error ? r.message : t('safekeep.err_generic', 'Something went wrong');
+    }
+
     function openSheet(file) {
         var st = states[file] || { state: 'none' };
         var statusLine = {
@@ -237,7 +255,7 @@ window.SafeKeepBadges = (function () {
             uploading: t('safekeep.s_uploading', 'Uploading — {p}% done.', { p: st.progress || 0 }),
             queued: t('safekeep.s_queued', 'Queued; it uploads when your rules allow.'),
             waiting: reasonText(st.reason) || t('safekeep.s_waiting', 'Waiting for your upload rules.'),
-            failed: t('safekeep.s_failed', 'Upload failed: {why}', { why: st.reason || '' }),
+            failed: failedText(st),
             none: t('safekeep.s_none', 'Not backed up. This kind of clip isn\'t in your SafeKeep rules.')
         }[st.state] || '';
         var backdrop = document.createElement('div');
@@ -269,7 +287,7 @@ window.SafeKeepBadges = (function () {
         add(st.locked ? t('safekeep.unlock', 'Unlock') : t('safekeep.lock', 'Lock'), 'btn-secondary', function () {
             post('/api/safekeep/lock', { file: file, locked: !st.locked }).then(function (r) {
                 if (!r.success) {
-                    toast((r.error === 'lock_quota' || r.error === 'lock_full') ? t('safekeep.lock_full', 'Locked-clip space is full — unlock something or raise the limit in SafeKeep.') : (r.message || r.error || 'Error'), 'error');
+                    toast((r.error === 'lock_quota' || r.error === 'lock_full') ? t('safekeep.lock_full', 'Locked-clip space is full — unlock something or raise the limit in SafeKeep.') : actionError(r), 'error');
                 } else {
                     toast(st.locked ? t('safekeep.unlocked', 'Unlocked') : t('safekeep.locked_toast', 'Locked — kept on the car and uploaded first'), 'success');
                 }
@@ -283,7 +301,7 @@ window.SafeKeepBadges = (function () {
     function upload(file, mobileOk, done) {
         post('/api/safekeep/upload', { file: file, mobileOk: mobileOk }).then(function (r) {
             if (r.success) toast(t('safekeep.upload_queued', 'Uploading as soon as possible'), 'success');
-            else toast(r.error === 'no_destination' ? t('safekeep.no_storage', 'No storage connected yet') : (r.message || r.error || 'Error'), 'error');
+            else toast(r.error === 'no_destination' ? t('safekeep.no_storage', 'No storage connected yet') : actionError(r), 'error');
             done();
             setTimeout(fetchStates, 800);
         });

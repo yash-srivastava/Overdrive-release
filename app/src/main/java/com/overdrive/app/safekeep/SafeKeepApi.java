@@ -150,7 +150,7 @@ public final class SafeKeepApi {
                     return false;
             }
         } catch (IllegalStateException ise) {
-            HttpResponse.sendJson(out, 400, err(ise.getMessage(), ise.getMessage()).toString());
+            HttpResponse.sendJson(out, 400, err(ise.getMessage(), codeMessage(ise.getMessage())).toString());
             return true;
         } catch (org.json.JSONException je) {
             // org.json messages quote the input, which may hold passwords or keys: never log or echo them.
@@ -185,6 +185,14 @@ public final class SafeKeepApi {
         } catch (Exception ignored) {
         }
         return o;
+    }
+
+    /** errors.safekeep_<code> in the app language; the code itself when it has no text. */
+    static String codeMessage(String code) {
+        if (code == null) return null;
+        String key = "errors.safekeep_" + code;
+        String text = Messages.get(key);
+        return key.equals(text) ? code : text;
     }
 
     private static String safe(String body) {
@@ -539,14 +547,14 @@ public final class SafeKeepApi {
     private static boolean uploadNow(Engine e, String body, OutputStream out) throws Exception {
         JSONObject j = new JSONObject(safe(body));
         String error = e.enqueuer.uploadNow(j.optString("file"), j.optBoolean("mobileOk", false));
-        if (error != null) return json(out, err(error, error));
+        if (error != null) return json(out, err(error, codeMessage(error)));
         return json(out, ok());
     }
 
     private static boolean lock(Engine e, String body, OutputStream out) throws Exception {
         JSONObject j = new JSONObject(safe(body));
         String error = e.enqueuer.lock(j.optString("file"), j.optBoolean("locked", true));
-        if (error != null) return json(out, err(error, error));
+        if (error != null) return json(out, err(error, codeMessage(error)));
         return json(out, ok());
     }
 

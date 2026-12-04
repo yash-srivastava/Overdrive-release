@@ -972,6 +972,7 @@ final class Engine {
                 String state = "none";
                 double progress = 0;
                 String why = null;
+                String failClass = null;
                 String link = null;
                 boolean anyActive = false, anyFailed = false, anyPending = false, anyDone = false, anyWaiting = false;
                 Set<String> seen = new HashSet<>();
@@ -988,6 +989,7 @@ final class Engine {
                         case Ledger.FAILED:
                             anyFailed = true;
                             why = it.lastError;
+                            failClass = it.errorClass;
                             break;
                         case Ledger.PENDING:
                             anyPending = true;
@@ -1014,6 +1016,8 @@ final class Engine {
                 st.put("state", state);
                 if (anyActive) st.put("progress", Math.round(progress * 100));
                 if (why != null && !"saved".equals(state)) st.put("reason", why);
+                // reason stays the English diagnostic; the page words a final failure from its class.
+                if (failClass != null && "failed".equals(state)) st.put("errorClass", failClass);
                 if (link != null) st.put("link", link);
                 st.put("locked", retention.isLockedName(name));
             } catch (Exception ignored) {
