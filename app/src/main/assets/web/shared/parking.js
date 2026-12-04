@@ -47,6 +47,8 @@
         'parking.signage_confidence': 'confidence {p}%', 'parking.read_again': 'Read again', 'parking.neighbours': 'Neighbours',
         'parking.signage_state_pending': 'Pending', 'parking.signage_state_done': 'Not found', 'parking.signage_state_skipped': 'No frames',
         'parking.signage_reading': 'Reading signs…', 'parking.signage_state_reading': 'Reading',
+        'parking.signage_level': 'Level {n}', 'parking.signage_roof': 'Roof', 'parking.signage_zone': 'Zone {zone}', 'parking.signage_bay': 'Bay {bay}',
+        'vehicle.day_compact': 'd',
         'parking.signage_state_unavailable': 'No models', 'status.on': 'ON', 'status.off': 'OFF',
         'parking.no_neighbours': 'No neighbouring vehicles were tracked. Sentry must be armed for this.',
         'parking.side_front': 'Front', 'parking.side_right': 'Right', 'parking.side_rear': 'Rear', 'parking.side_left': 'Left',
@@ -83,7 +85,10 @@
     function fmtDur(ms) {
         var mins = Math.max(0, Math.floor(ms / 60000));
         var h = Math.floor(mins / 60), m = mins % 60;
-        if (h >= 48) return Math.floor(h / 24) + 'd ' + (h % 24) + BYD.units.hourSuffix(true);
+        if (h >= 48) {
+            var dl = t('vehicle.day_compact');
+            return Math.floor(h / 24) + (dl === 'd' ? dl : ' ' + dl) + ' ' + (h % 24) + BYD.units.hourSuffix(true);
+        }
         var s = BYD.units.minuteSuffix(true, true);
         if (h > 0) return h + BYD.units.hourSuffix(true) + ' ' + (m < 10 ? '0' : '') + m + s;
         return m + s;
@@ -107,7 +112,17 @@
         if (s.gps && s.gps.lat != null && s.gps.lng != null) return s.gps.lat.toFixed(5) + ', ' + s.gps.lng.toFixed(5);
         return null;
     }
-    function levelOf(s) { return (s.signage && s.signage.found && s.signage.label) ? s.signage.label : null; }
+    // Built from level / zone / bay like the "Parked" push; stored values stay English ("Level 2", "Roof", "B2").
+    function signageLabel(sig) {
+        var parts = [], lv = sig.level || '', m = /^Level (\d+)$/.exec(lv);
+        if (m) parts.push(t('parking.signage_level', { n: m[1] }));
+        else if (lv === 'Roof') parts.push(t('parking.signage_roof'));
+        else if (lv) parts.push(lv);
+        if (sig.zone) parts.push(t('parking.signage_zone', { zone: sig.zone }));
+        if (sig.bay) parts.push(t('parking.signage_bay', { bay: sig.bay }));
+        return parts.length ? parts.join(' · ') : (sig.label || '');
+    }
+    function levelOf(s) { return (s.signage && s.signage.found && s.signage.label) ? signageLabel(s.signage) : null; }
     function gpsQuality(s) { return (s.gps && s.gps.quality) || 'UNKNOWN'; }
     function mapsUrl(s) {
         return (s.gps && s.gps.lat != null && s.gps.lng != null)
@@ -633,7 +648,7 @@
         }
         if (found) {
             var ev = (s.signage.evidence || []).slice(0, 4).map(function (e) { return '“' + esc(e.text) + '”'; }).join(', ');
-            body = '<div class="pk-signage-value">' + esc(s.signage.label) + '</div>' +
+            body = '<div class="pk-signage-value">' + esc(signageLabel(s.signage)) + '</div>' +
                    '<div class="pk-muted">' + esc(t('parking.signage_confidence', { p: Math.round((s.signage.confidence || 0) * 100) })) + '</div>' +
                    (ev ? '<div class="pk-signage-evidence">' + ev + '</div>' : '');
         } else {
@@ -641,7 +656,7 @@
         }
         var canRead = state.status && state.status.running && state.status.signageModels;
         if (canRead) body += '<button class="load-more-btn" id="pkReadAgainBtn" style="margin-top:12px;">' + esc(t('parking.read_again')) + '</button>';
-        var right = tag(found ? s.signage.label : t('parking.signage_state_' + st), found ? 'good' : '');
+        var right = tag(found ? signageLabel(s.signage) : t('parking.signage_state_' + st), found ? 'good' : '');
         return cardShell(t('parking.signage'), 'level', body, right, 'pkSignageCard');
     }
 
