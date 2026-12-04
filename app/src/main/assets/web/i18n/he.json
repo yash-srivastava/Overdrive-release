@@ -4815,6 +4815,7 @@
     "glance_ac_off": "מיזוג כבוי",
     "glance_ac_on": "מיזוג פועל",
     "glance_climate": "בקרת אקלים",
+    "unlock_car_confirm": "האם לפתוח את הרכב?",
     "glance_sentry": "שומר (Sentry)",
     "glance_sentry_count": "{n} היום",
     "glance_sentry_none": "אין אירועים היום",

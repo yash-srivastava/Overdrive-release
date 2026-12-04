@@ -4875,6 +4875,7 @@
     "glance_ac_off": "AC off",
     "glance_ac_on": "AC on",
     "glance_climate": "Climate",
+    "unlock_car_confirm": "Unlock the car?",
     "glance_sentry": "Sentry",
     "glance_sentry_count": "{n} today",
     "glance_sentry_none": "No events today",
