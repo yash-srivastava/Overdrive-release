@@ -915,8 +915,10 @@ if (bundledLauncher != null) {
                 ?: if (variant.buildType == "debug") "debug" else "release"
             val cap = variant.name.replaceFirstChar { it.uppercase() }
             val bundleTask = tasks.register<BundleLauncherApk>("bundle${cap}Launcher") {
-                dependsOn("${bundledLauncher.path}:assemble${launcherType.replaceFirstChar { it.uppercase() }}")
-                apkDirectory.set(bundledLauncher.layout.buildDirectory.dir("outputs/apk/$launcherType"))
+                // The launcher's own export of its APK (AGP's artifact): Android Studio's builds keep APKs out of
+                // build/outputs/apk, where this used to look ("No launcher APK metadata" in the IDE).
+                dependsOn("${bundledLauncher.path}:export${launcherType.replaceFirstChar { it.uppercase() }}Apk")
+                apkDirectory.set(bundledLauncher.layout.buildDirectory.dir("bundle-export/$launcherType"))
                 launcherBuildType.set(launcherType)
                 outputDirectory.set(layout.buildDirectory.dir("generated/launcherBundle/${variant.name}"))
             }
