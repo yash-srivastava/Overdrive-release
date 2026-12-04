@@ -903,6 +903,71 @@ html.vc-mode-immersive .vc-view-to-3d { display: none; }
     font-variant-numeric: tabular-nums;
     -webkit-flex-shrink: 0; flex-shrink: 0;
 }
+.vc-readout--temp-wheel {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    touch-action: none;
+    cursor: pointer;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 4px 6px;
+    margin: -4px -2px;
+}
+.vc-temp-wheel-overlay {
+    position: fixed;
+    left: 0; right: 0; top: 0; bottom: 0;
+    z-index: 10050;
+    display: -webkit-flex; display: flex;
+    -webkit-align-items: center; align-items: center;
+    -webkit-justify-content: center; justify-content: center;
+    background: rgba(0, 0, 0, 0.38);
+    opacity: 0;
+    pointer-events: none;
+    -webkit-transition: opacity 0.22s ease;
+    transition: opacity 0.22s ease;
+}
+.vc-temp-wheel-overlay.is-visible { opacity: 1; }
+.vc-temp-wheel {
+    position: relative;
+    width: 120px;
+}
+.vc-temp-wheel-window {
+    position: relative;
+    height: 220px;
+    overflow: hidden;
+    border-radius: var(--radius-lg);
+    background: rgba(24, 24, 27, 0.92);
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+}
+.vc-temp-wheel-inner {
+    will-change: transform;
+    -webkit-transition: -webkit-transform 0.12s ease-out;
+    transition: transform 0.12s ease-out;
+}
+.vc-temp-wheel-item {
+    display: -webkit-flex; display: flex;
+    -webkit-align-items: center; align-items: center;
+    -webkit-justify-content: center; justify-content: center;
+    height: 44px;
+    font-size: var(--fs-title);
+    font-weight: 700;
+    color: var(--vc-text-primary);
+    font-variant-numeric: tabular-nums;
+    -webkit-transition: opacity 0.12s ease, -webkit-transform 0.12s ease;
+    transition: opacity 0.12s ease, transform 0.12s ease;
+}
+.vc-temp-wheel-center {
+    pointer-events: none;
+    position: absolute;
+    left: 8px; right: 8px;
+    top: 50%;
+    margin-top: -22px;
+    height: 44px;
+    border-radius: var(--radius-md);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.06);
+}
 
 /* Ambient lights colour ramp — its own full-width card under the DRL row. */
 .ambient-wrapper {
