@@ -311,23 +311,36 @@ internal class VideoPipeline(
         }
         val declared = if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) else 0
         format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxOf(declared, cfg.width * cfg.height * 3 / 4, 256 * 1024))
-        val name = try {
-            MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(format)
-        } catch (_: Throwable) {
-            null
-        }
-        val c = if (name != null) MediaCodec.createByCodecName(name) else MediaCodec.createDecoderByType(cfg.mime)
-        try {
-            c.setCallback(callback, handler)
-            c.configure(format, surface, null, 0)
-            c.start()
-        } catch (t: Throwable) {
-            try {
-                c.release()
-            } catch (_: Throwable) {
+        // #1780: while OverDrive records, the head unit's video hardware can be fully used, so the hardware
+        // decoder fails to configure. Try the platform's choice first, then the other decoders for the format,
+        // software last: a slow picture beats none.
+        val names = decoderCandidates(format, cfg.mime)
+        var failure: Throwable? = null
+        var c: MediaCodec? = null
+        for (candidate in names.ifEmpty { listOf<String?>(null) }) {
+            val attempt = try {
+                if (candidate != null) MediaCodec.createByCodecName(candidate) else MediaCodec.createDecoderByType(cfg.mime)
+            } catch (t: Throwable) {
+                failure = t
+                continue
             }
-            throw t
+            try {
+                attempt.setCallback(callback, handler)
+                attempt.configure(format, surface, null, 0)
+                attempt.start()
+                c = attempt
+                if (candidate != names.firstOrNull()) Log.i(TAG, "decoder ${names.firstOrNull()} unavailable; playing with $candidate")
+                break
+            } catch (t: Throwable) {
+                failure = t
+                try {
+                    attempt.release()
+                } catch (_: Throwable) {
+                }
+                if (released) break
+            }
         }
+        if (c == null) throw failure ?: IllegalStateException("no decoder for ${cfg.mime}")
         codec = c
         config = cfg
         lastProgressNs = System.nanoTime()
@@ -727,6 +740,52 @@ internal class VideoPipeline(
 
     companion object {
         private const val TAG = "TlVideo"
+
+        /** Decoders to try for [format], in order: the platform's choice, other hardware, then software. */
+        internal fun decoderCandidates(format: MediaFormat, mime: String): List<String> {
+            val preferred = try {
+                MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(format)
+            } catch (_: Throwable) {
+                null
+            }
+            val all = try {
+                MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { info ->
+                    !info.isEncoder && info.supportedTypes.any { it.equals(mime, ignoreCase = true) } &&
+                        supportsSize(info, mime, format)
+                }.map { DecoderChoice(it.name, isSoftwareDecoder(it)) }
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            return orderDecoders(preferred, all)
+        }
+
+        internal data class DecoderChoice(val name: String, val software: Boolean)
+
+        /** Pure ordering: [preferred] first, then hardware, then software; each name once. */
+        internal fun orderDecoders(preferred: String?, all: List<DecoderChoice>): List<String> {
+            val out = LinkedHashSet<String>()
+            if (preferred != null) out += preferred
+            all.filter { !it.software }.forEach { out += it.name }
+            all.filter { it.software }.forEach { out += it.name }
+            return out.toList()
+        }
+
+        internal fun isSoftwareName(name: String): Boolean {
+            val n = name.lowercase()
+            return n.startsWith("omx.google.") || n.startsWith("c2.android.") || n.contains(".sw.")
+        }
+
+        private fun isSoftwareDecoder(info: android.media.MediaCodecInfo): Boolean =
+            if (android.os.Build.VERSION.SDK_INT >= 29) info.isSoftwareOnly else isSoftwareName(info.name)
+
+        private fun supportsSize(info: android.media.MediaCodecInfo, mime: String, format: MediaFormat): Boolean = try {
+            val type = info.supportedTypes.first { it.equals(mime, ignoreCase = true) }
+            val video = info.getCapabilitiesForType(type).videoCapabilities
+            video == null || !format.containsKey(MediaFormat.KEY_WIDTH) || !format.containsKey(MediaFormat.KEY_HEIGHT) ||
+                video.isSizeSupported(format.getInteger(MediaFormat.KEY_WIDTH), format.getInteger(MediaFormat.KEY_HEIGHT))
+        } catch (_: Throwable) {
+            false
+        }
         const val CROSSFADE_MS = 180L
         const val SKIM_SPEED = 8f
         private const val EARLY_US = 12_000L
