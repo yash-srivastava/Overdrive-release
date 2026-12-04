@@ -665,6 +665,22 @@
         /* Unlocked → open shackle (swing it off the body). */
         .dash-car-lock.unlocked #glLockShackle,
         .dash-car-lock.unlocked path { transform: translateX(3px) rotate(14deg); }
+        .dash-car-lock-hit { cursor: default; }
+        .dash-car-lock.is-actionable .dash-car-lock-hit { cursor: pointer; }
+        .dash-car-lock[aria-disabled="true"] .dash-car-lock-hit { pointer-events: none; }
+
+        button.dash-glance-row {
+            width: 100%;
+            margin: 0;
+            border: 0;
+            background: var(--well);
+            font: inherit;
+            text-align: inherit;
+            color: inherit;
+            cursor: pointer;
+            -webkit-tap-highlight-color: transparent;
+        }
+        button.dash-glance-row:active { opacity: 0.92; }
 
         .dash-glance-side {
             grid-area: soc;
@@ -2660,10 +2676,11 @@
                                 <path class="dash-car-light dash-car-head" d="M106 30Q98 20 86 17"/>
                                 <path class="dash-car-light dash-car-tail" d="M50 238Q75 246 100 238"/>
                                 <circle class="dash-car-port" cx="121" cy="206" r="3.5"/>
-                                <!-- centre lock glyph -->
+                                <!-- centre lock glyph (hit rect enlarges tap target; wired in glance.wireLockGlyph) -->
                                 <g id="glLockGlyph" class="dash-car-lock" transform="translate(75,142)">
-                                    <path id="glLockShackle" d="M-4 -3 v-3 a4 4 0 0 1 8 0 v3" fill="none"/>
-                                    <rect x="-7" y="-3" width="14" height="11" rx="2.5"/>
+                                    <rect class="dash-car-lock-hit" x="-20" y="-22" width="40" height="40" fill="transparent" pointer-events="all"/>
+                                    <path id="glLockShackle" d="M-4 -3 v-3 a4 4 0 0 1 8 0 v3" fill="none" pointer-events="none"/>
+                                    <rect x="-7" y="-3" width="14" height="11" rx="2.5" pointer-events="none"/>
                                 </g>
                             </svg>
                         </div>
@@ -2727,11 +2744,13 @@
                                 <span data-i18n="dashboard.metric_lock">Lock</span>
                                 <strong id="glLockText">--</strong>
                             </div>
-                            <div class="dash-glance-row">
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M4.2 6l15.6 12M4.2 18 19.8 6"/></svg>
+                            <button type="button" class="dash-glance-row dash-glance-row--nav" id="glClimateRow"
+                                    onclick="window.location.href='vehicle-control.html#climate'"
+                                    data-i18n-attr="aria-label:dashboard.glance_climate">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2v20M4.2 6l15.6 12M4.2 18 19.8 6"/></svg>
                                 <span data-i18n="dashboard.glance_climate">Climate</span>
                                 <strong id="glClimateText">--</strong>
-                            </div>
+                            </button>
                             <div class="dash-glance-row">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 12h18"/></svg>
                                 <span data-i18n="dashboard.glance_windows">Windows</span>
@@ -2814,7 +2833,7 @@
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
                                 <span data-i18n="dashboard.cmd_lock">Lock</span>
                             </button>
-                            <button class="dash-command" type="button" onclick="BYD.dashboard.command(this, '/api/vehicle/unlock')">
+                            <button class="dash-command" type="button" id="dashCmdUnlock" onclick="BYD.dashboard.command(this, '/api/vehicle/unlock')">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/></svg>
                                 <span data-i18n="dashboard.cmd_unlock">Unlock</span>
                             </button>
@@ -3813,6 +3832,91 @@
                     return 'normal';
                 },
 
+                wireLockGlyph: function() {
+                    if (this._lockGlyphWired) return;
+                    var glyph = document.getElementById('glLockGlyph');
+                    if (!glyph) return;
+                    this._lockGlyphWired = true;
+                    var glance = this;
+                    var lastActivate = 0;
+                    function activate(e) {
+                        if (e && e.preventDefault) e.preventDefault();
+                        if (e && e.stopPropagation) e.stopPropagation();
+                        var now = Date.now();
+                        if (now - lastActivate < 500) return;
+                        lastActivate = now;
+                        glance.handleLockGlyphTap();
+                    }
+                    glyph.addEventListener('keydown', function(e) {
+                        if (!e || (e.key !== 'Enter' && e.key !== ' ' && e.keyCode !== 13 && e.keyCode !== 32)) return;
+                        activate(e);
+                    });
+                    if (window.PointerEvent) {
+                        glyph.addEventListener('pointerup', function(e) {
+                            if (glyph.getAttribute('aria-disabled') === 'true') return;
+                            if (glyph._lockGlyphPending && e.pointerId === glyph._lockGlyphPending) {
+                                glyph._lockGlyphPending = null;
+                                activate(e);
+                            }
+                        });
+                        glyph.addEventListener('pointerdown', function(e) {
+                            if (glyph.getAttribute('aria-disabled') === 'true') return;
+                            glyph._lockGlyphPending = e.pointerId;
+                        });
+                        glyph.addEventListener('pointercancel', function() {
+                            glyph._lockGlyphPending = null;
+                        });
+                    } else {
+                        glyph.addEventListener('click', activate);
+                        glyph.addEventListener('touchend', function(e) {
+                            e.preventDefault();
+                            activate(e);
+                        }, { passive: false });
+                    }
+                },
+
+                syncLockGlyphAction: function(overall, lockText) {
+                    var glyph = document.getElementById('glLockGlyph');
+                    if (!glyph) return;
+                    BYD.dashboard._glanceDoorsOverall = overall;
+                    var actionable = overall === 1;
+                    glyph.classList.toggle('is-actionable', actionable);
+                    if (actionable) {
+                        glyph.setAttribute('role', 'button');
+                        glyph.setAttribute('tabindex', '0');
+                        glyph.removeAttribute('aria-disabled');
+                    } else {
+                        glyph.setAttribute('role', 'img');
+                        glyph.removeAttribute('tabindex');
+                        glyph.setAttribute('aria-disabled', 'true');
+                    }
+                    if (lockText) glyph.setAttribute('aria-label', lockText);
+                },
+
+                handleLockGlyphTap: function() {
+                    if (BYD.dashboard._glanceDoorsOverall !== 1) return;
+                    function translated(key, fallback) {
+                        var value = BYD.i18n.t(key);
+                        return value && value !== key ? value : fallback;
+                    }
+                    var confirmation = BYD.utils && BYD.utils.confirmDialog
+                        ? BYD.utils.confirmDialog({
+                            title: translated('dashboard.unlock_car_confirm', 'Unlock the car?'),
+                            body: '',
+                            confirmLabel: translated('vehicle.unlock', 'Unlock'),
+                            cancelLabel: translated('common.cancel', 'Cancel')
+                        })
+                        : Promise.resolve(window.confirm(
+                            translated('dashboard.unlock_car_confirm', 'Unlock the car?')));
+                    Promise.resolve(confirmation).then(function(confirmed) {
+                        if (!confirmed) return;
+                        var btn = document.getElementById('dashCmdUnlock');
+                        if (btn && BYD.dashboard.command) {
+                            BYD.dashboard.command(btn, '/api/vehicle/unlock');
+                        }
+                    });
+                },
+
                 update: function(data, lockText, lockState) {
                     var panel = document.getElementById('dashGlance');
                     if (!panel || !data) return;
@@ -3833,7 +3937,11 @@
                     setText('glLockText', lockText || '--');
                     setRowState('glLockText', lockState === 'locked' ? 'good' : lockState === 'unlocked' ? 'warn' : '');
                     var glyph = document.getElementById('glLockGlyph');
-                    if (glyph) glyph.setAttribute('class', 'dash-car-lock' + (lockState ? ' ' + lockState : ''));
+                    var doorsOverall = data.doors ? data.doors.overall : undefined;
+                    if (glyph) {
+                        glyph.setAttribute('class', 'dash-car-lock' + (lockState ? ' ' + lockState : ''));
+                        this.syncLockGlyphAction(doorsOverall, lockText || '');
+                    }
                     // Door pills: an OPEN door (from /api/vehicle/state doorOpen) outranks
                     // lock state — it's the safety-relevant signal. Falls back to lock
                     // colour (locked/unlocked) when the door is closed or open is unknown.
@@ -5054,6 +5162,9 @@
                 pillsTimer = setTimeout(function() { BYD.dashboard.layoutPills(); }, 150);
             });
             BYD.dashboard.initVehicleStatePolling();
+            if (BYD.dashboard.glance && BYD.dashboard.glance.wireLockGlyph) {
+                BYD.dashboard.glance.wireLockGlyph();
+            }
             BYD.dashboard.refreshWifi();
             setInterval(function() { if (!document.hidden) BYD.dashboard.refreshWifi(); }, 30000);
             BYD.dashboard.initAiInsight();
