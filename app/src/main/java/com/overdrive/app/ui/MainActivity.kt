@@ -881,6 +881,13 @@ open class MainActivity : AppCompatActivity() {
         // never affected by this gate.
         maybeShowPinLock()
 
+        // The setup guide stays away when auto-start was re-applied by itself after an update:
+        // say so once, on the first real open (not the minimized boot/update launch).
+        if (!remoteDevSession && !headlessBootSilenceGate &&
+            com.overdrive.app.services.AutoStartReapply.takeDoneNotice(this)) {
+            Toast.makeText(this, R.string.setup_autostart_reapplied_notice, Toast.LENGTH_LONG).show()
+        }
+
         // BYD100F drive mode window (#1002): let the daemon float this screen before the car
         // leaves P. Off the main thread; a no-op unless the user opted in.
         if (!remoteDevSession && com.overdrive.app.camera.DiLink100Platform.isByd100f()) {

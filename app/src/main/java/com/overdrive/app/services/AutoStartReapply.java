@@ -34,6 +34,8 @@ public final class AutoStartReapply {
     private static final String KEY_DONE_INSTALL = "autostart_reapply_done_install";
     private static final String KEY_ATTEMPT_INSTALL = "autostart_reapply_attempt_install";
     private static final String KEY_ATTEMPTS = "autostart_reapply_attempts";
+    /** Install whose automatic re-apply succeeded and hasn't been announced yet (0: none). */
+    private static final String KEY_NOTICE_INSTALL = "autostart_reapply_notice_install";
 
     private static final long FIRST_CHECK_DELAY_MS = 20_000L;
     private static final long RECHECK_MS = 60_000L;
@@ -93,6 +95,20 @@ public final class AutoStartReapply {
     public static boolean isDoneForCurrentInstall(Context context) {
         long install = currentInstall(context);
         return install > 0L && prefs(context).getLong(KEY_DONE_INSTALL, 0L) == install;
+    }
+
+    /**
+     * Once per install: true when this class (not the guide's button) re-applied the switch for the
+     * current install and that hasn't been announced yet. The guide no longer appears after such an
+     * update, so the app shows a short notice instead. Consumes the notice; main thread.
+     */
+    public static boolean takeDoneNotice(Context context) {
+        SharedPreferences p = prefs(context);
+        long pending = p.getLong(KEY_NOTICE_INSTALL, 0L);
+        if (pending == 0L) return false;
+        p.edit().remove(KEY_NOTICE_INSTALL).apply();
+        // an older install's notice is dropped: a newer update has its own re-apply
+        return pending == currentInstall(context);
     }
 
     public static void markDoneForCurrentInstall(Context context) {
@@ -175,6 +191,8 @@ public final class AutoStartReapply {
             if (currentInstall(context) != install) return;
             if (success) {
                 markDoneForCurrentInstall(context);
+                // The guide stayed away for this update: the next real open of the app says it was done.
+                prefs(context).edit().putLong(KEY_NOTICE_INSTALL, install).apply();
                 Log.i(TAG, "done (result=" + result + ")");
                 return;
             }
