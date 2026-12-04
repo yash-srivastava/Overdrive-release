@@ -647,6 +647,11 @@ final class VoiceEngine implements PcmSink {
     /** Where a briefing answer goes; called once on the engine thread (not after cancelBriefing). */
     interface BriefSink {
         void onBriefAnswer(String answer, String app, String via);
+
+        /** Answered or withdrawn already (the card answered first): a turn not yet begun is skipped. Any thread. */
+        default boolean withdrawn() {
+            return false;
+        }
     }
 
     VoiceEngine(Context context, VoiceAssistantConfig config, Host host) {
@@ -3050,6 +3055,9 @@ final class VoiceEngine implements PcmSink {
      * Hybrid: the line is spoken, then a closed answer set is heard; Hybrid hands anything else to the AI.
      */
     private void startBrief(TripBriefingAsk ask, boolean aiReady, BriefSink sink, long askedAt) {
+        // Asked while the models were still loading and answered on the card since: nothing to ask
+        // (opening the turn would dial the AI and duck the cabin for a moment, then cancel at once).
+        if (sink.withdrawn()) return;
         long now = SystemClock.elapsedRealtime();
         VoiceAssistantConfig c = config;
         // The destination goes to the AI only when the driver lets the assistant share where the car is.

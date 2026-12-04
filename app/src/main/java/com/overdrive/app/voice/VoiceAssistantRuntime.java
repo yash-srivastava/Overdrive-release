@@ -237,6 +237,11 @@ public final class VoiceAssistantRuntime {
             finish(answer, app, via);
         }
 
+        @Override
+        public boolean withdrawn() {
+            return answered.get();
+        }
+
         /** Delivers once; false when an answer or a cancel came first. */
         boolean finish(String answer, String app, String via) {
             if (!answered.compareAndSet(false, true)) return false;
