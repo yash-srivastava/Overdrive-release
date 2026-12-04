@@ -289,7 +289,7 @@
     <string name="onboarding_expert_bydcloud_body">Lier votre compte BYD ici permet le verrouillage, les appels de phares et le klaxon à distance depuis votre téléphone. Traitez le compte lié et le code d\'accès comme des informations sensibles.</string>
     <string name="onboarding_expert_surveillance_title">Surveillance &amp; enregistrement</string>
     <string name="onboarding_expert_surveillance_body">Affinez ici la détection, la qualité et le stockage. Ces pages de configuration sont servies par votre voiture — un écran vide signifie simplement que l\'assistant est encore en cours de démarrage.</string>
-    <string name="onboarding_expert_camprobe_title">Sonde caméra — attention</string>
+    <string name="onboarding_expert_camprobe_title">Détection des caméras — attention</string>
     <string name="onboarding_expert_camprobe_body">Cela réassocie la caméra physique utilisée pour chaque rôle et redémarre les caméras. Ne le modifiez que si un flux semble incorrect — vous l\'avez configuré plus tôt dans le guide.</string>
     <string name="onboarding_expert_traffic_title">Traffic Monitor — requis pour l\'accès à distance</string>
     <string name="onboarding_expert_traffic_body">Le Traffic Monitor intégré de BYD empêche les autres applications d\'utiliser la carte SIM intégrée de la voiture. Si vous souhaitez accéder à distance à votre voiture via la carte SIM BYD, vous devez le désactiver ici. L\'écran multimédia redémarre pour appliquer la modification.</string>
@@ -750,7 +750,7 @@
     <string name="setup_traffic_body">Le Traffic Monitor de BYD empêche les applications tierces d\'accéder à Internet. Le désactiver permet à OverDrive et à toute autre application que vous installez d\'utiliser réellement le réseau. Un redémarrage forcé est ensuite nécessaire.</string>
     <string name="setup_traffic_button">Ouvrir Traffic Monitor</string>
     <string name="setup_camera_fix_title">Flux caméra noirs ou incorrects ?</string>
-    <string name="setup_camera_fix_body">Sonde caméra : réglez l\'ID de caméra sur 0, appuyez sur Enregistrer, puis redémarrez le service caméra. Si les flux sont toujours incorrects, recommencez avec l\'ID de caméra 1. Ne modifiez pas la section d\'association.</string>
+    <string name="setup_camera_fix_body">Dans Détection des caméras, réglez l\'ID de caméra sur 0, appuyez sur Enregistrer, puis redémarrez le service caméra. Si les flux sont toujours incorrects, recommencez avec l\'ID de caméra 1. Ne modifiez pas la section d\'association.</string>
     <!-- Recording storage path -->
     <!-- MainActivity status -->
     <string name="camera_current_manual">Actuellement : Caméra %1$d (Manuel)</string>
@@ -903,7 +903,7 @@
     <!-- Diagnostics page -->
     <string name="diagnostics_section_adb_console">Console ADB</string>
     <string name="diagnostics_section_traffic">Moniteur de trafic</string>
-    <string name="diagnostics_section_camera_probe">Sonde caméra</string>
+    <string name="diagnostics_section_camera_probe">Détection des caméras</string>
     <string name="diagnostics_section_battery">Santé de la batterie</string>
     <!-- Sub-label used on diagnostics utility cards in landscape (hint to tap). -->
     <!-- SOTA Diagnostics dashboard -->
