@@ -120,6 +120,9 @@ public final class AutoStartReapply {
 
     /** Called on the main thread once the accessibility service is wired. */
     static void onServiceConnected(KeepAliveAccessibilityService service) {
+        // A fresh install waits for its turn (screen on, parked): the dashboard says it's on its way
+        // rather than "not verified". publishReapply writes only when that changes.
+        if (isPending(service)) publishStatus(service, currentInstall(service), AutoStartObservation.REAPPLY_PENDING);
         schedule(FIRST_CHECK_DELAY_MS);
     }
 
@@ -203,11 +206,19 @@ public final class AutoStartReapply {
                 prefs(context).edit().putInt(KEY_ATTEMPTS, MAX_ATTEMPTS).apply();
                 SetupGuideDialog.reset(context);
                 Log.w(TAG, "gave up (result=" + result + "); setup guide will show next launch");
+                publishStatus(context, install, AutoStartObservation.REAPPLY_FAILED);
                 return;
             }
             Log.w(TAG, "attempt " + attempt + " failed (result=" + result + "); will retry");
             schedule(RECHECK_MS);
-        });
+        }, true);
+    }
+
+    /** The web dashboard's view of this install's re-apply; a config write, so off the main thread. */
+    private static void publishStatus(Context context, long install, String status) {
+        final Context app = context.getApplicationContext();
+        new Thread(() -> AutoStartObservation.publishReapply(app, install, status),
+                "autostart-reapply-status").start();
     }
 
     private static void schedule(long delay) {
