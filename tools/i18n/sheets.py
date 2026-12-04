@@ -6,16 +6,33 @@
 
 --allow-english applies rows whose translation equals the English (loanwords, numbers, URLs)
 over an existing translation; use it only after reviewing those rows.
+
+OD_I18N_ROOT=<copy>/app/src/main works on a copy; glasskit and the launcher then come from
+<copy>/glasskit and <copy>/private/launcher, so copy those too.
 """
 import argparse, csv, io, json, os, re, sys
 from collections import OrderedDict
 
 ROOT = os.environ.get('OD_I18N_ROOT') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'app', 'src', 'main')
+# Android resource roots by row-id prefix, each read only when the checkout has it. "android" is the app, with the ids
+# older sheets carry. The glass widgets library sits beside the app; the home launcher is in official builds only
+# (the private overlay).
+REPO = os.path.normpath(os.path.join(ROOT, '..', '..', '..'))
+RES = OrderedDict([('android', os.path.join(ROOT, 'res')),
+                   ('glasskit', os.path.join(REPO, 'glasskit', 'src', 'main', 'res')),
+                   ('launcher', os.path.join(REPO, 'private', 'launcher', 'src', 'main', 'res'))])
+# The sheet's "where" column, and what the How to tab says about each.
+WHERE = OrderedDict([('android', ('App', "OverDrive's own screens")),
+                     ('glasskit', ('Glass widgets', 'the widgets over the car screen, and the home screen cards')),
+                     ('launcher', ('Launcher', 'the OverDrive home screen and its bar')),
+                     ('web', ('Web UI', "OverDrive's web pages")),
+                     ('server', ('Messages', 'notifications, Telegram messages and errors'))])
 LANGS = ['zh-CN', 'zh-TW', 'pt-BR', 'es', 'de', 'fr', 'it', 'nb', 'nl', 'ja', 'ko', 'th', 'vi', 'hi', 'tr', 'ru', 'ar', 'cs', 'he']
 NAMES = {'zh-CN': '简体中文', 'zh-TW': '繁體中文', 'pt-BR': 'Português (Brasil)', 'es': 'Español', 'de': 'Deutsch', 'fr': 'Français',
          'it': 'Italiano', 'nb': 'Norsk bokmål', 'nl': 'Nederlands', 'ja': '日本語', 'ko': '한국어', 'th': 'ไทย', 'vi': 'Tiếng Việt',
          'hi': 'हिन्दी', 'tr': 'Türkçe', 'ru': 'Русский', 'ar': 'العربية', 'cs': 'Čeština', 'he': 'עברית'}
 ANDROID_DIR = {'zh-CN': 'zh-rCN', 'zh-TW': 'zh-rTW', 'pt-BR': 'pt-rBR'}
+ALIASES = {'iw': 'he'}  # Java's legacy code for Hebrew, as LocaleManager.resolve maps it
 # Plural forms each runtime picks for a language (web: core.js pluralRule; Android: CLDR); a missing form falls back to "other".
 WEB_FORMS = {'cs': ['one', 'few', 'many', 'other'], 'ru': ['one', 'few', 'many', 'other'], 'he': ['one', 'two', 'other'],
              'ar': ['zero', 'one', 'two', 'few', 'many', 'other'], 'zh-CN': ['other'], 'zh-TW': ['other'], 'ja': ['other'],
@@ -60,16 +77,30 @@ def flat(d, pre=''):
             yield key, v
 
 
-def android_files():
-    d = os.path.join(ROOT, 'res', 'values')
+def android_roots():
+    """(id prefix, res dir) for each Android resource root this checkout has."""
+    return [(area, res) for area, res in RES.items() if os.path.isdir(os.path.join(res, 'values'))]
+
+
+def area_of(rid):
+    return rid.split(':', 1)[0]
+
+
+def is_android(rid):
+    return area_of(rid) in RES
+
+
+def android_files(res):
+    d = os.path.join(res, 'values')
     def has_strings(f):  # strings kept next to other resources, e.g. dashboard_modern_resources.xml
         with open(os.path.join(d, f), encoding='utf-8') as fh:
             return re.search(r'<(string|plurals)\s', fh.read()) is not None
     return sorted(f for f in os.listdir(d) if f.endswith('.xml') and (f.startswith('strings') or f.endswith('_strings.xml') or has_strings(f)))
 
 
-def adir(lang):
-    return os.path.join(ROOT, 'res', 'values-' + ANDROID_DIR.get(lang, lang))
+def adir(lang, res):
+    # Hebrew is values-he everywhere: each module's build mirrors it into the legacy values-iw.
+    return os.path.join(res, 'values-' + ANDROID_DIR.get(lang, lang))
 
 
 STR_RE = re.compile(r'<string\s+name="([^"]+)"([^>]*?)(?:/>|>(.*?)</string>)', re.S)
@@ -156,32 +187,31 @@ def a_raw(text, en_raw):
 def rows_for(lang):
     """(id, english, current) for every translatable string, plural forms as the language needs them."""
     out = []
-    for area in ('android', 'web', 'server'):
-        if area == 'android':
-            for fn in android_files():
-                en_s, en_p = parse_android(os.path.join(ROOT, 'res', 'values', fn))
-                tr_s, tr_p = parse_android(os.path.join(adir(lang), fn))
-                for name, (_, raw) in en_s.items():
-                    cur = tr_s.get(name)
-                    out.append(('android:%s:%s' % (fn, name), a_display(raw), a_display(cur[1]) if cur else None))
-                for name, forms in en_p.items():
-                    want = ANDROID_FORMS.get(lang, ['one', 'other'])
-                    have = tr_p.get(name, {})
-                    for q in [q for q in ['zero', 'one', 'two', 'few', 'many', 'other'] if q in want or q in have]:
-                        en_raw = forms.get(q, forms.get('other', ''))
-                        out.append(('android:%s:%s#%s' % (fn, name, q), a_display(en_raw), a_display(have[q]) if q in have else None))
-        else:
-            en = OrderedDict(flat(load_json(jpath(area, 'en'))))
-            tr = OrderedDict(flat(load_json(jpath(area, lang))))
-            for key, v in en.items():
-                cur = tr.get(key)
-                if isinstance(v, dict):
-                    have = cur if isinstance(cur, dict) else {}
-                    want = WEB_FORMS.get(lang, ['one', 'other'])
-                    for q in [q for q in ['zero', 'one', 'two', 'few', 'many', 'other'] if q in want or q in have]:
-                        out.append(('%s:%s#%s' % (area, key, q), v.get(q, v['other']), have.get(q)))
-                else:
-                    out.append(('%s:%s' % (area, key), v, cur if isinstance(cur, str) else None))
+    for area, res in android_roots():
+        for fn in android_files(res):
+            en_s, en_p = parse_android(os.path.join(res, 'values', fn))
+            tr_s, tr_p = parse_android(os.path.join(adir(lang, res), fn))
+            for name, (_, raw) in en_s.items():
+                cur = tr_s.get(name)
+                out.append(('%s:%s:%s' % (area, fn, name), a_display(raw), a_display(cur[1]) if cur else None))
+            for name, forms in en_p.items():
+                want = ANDROID_FORMS.get(lang, ['one', 'other'])
+                have = tr_p.get(name, {})
+                for q in [q for q in ['zero', 'one', 'two', 'few', 'many', 'other'] if q in want or q in have]:
+                    en_raw = forms.get(q, forms.get('other', ''))
+                    out.append(('%s:%s:%s#%s' % (area, fn, name, q), a_display(en_raw), a_display(have[q]) if q in have else None))
+    for area in ('web', 'server'):
+        en = OrderedDict(flat(load_json(jpath(area, 'en'))))
+        tr = OrderedDict(flat(load_json(jpath(area, lang))))
+        for key, v in en.items():
+            cur = tr.get(key)
+            if isinstance(v, dict):
+                have = cur if isinstance(cur, dict) else {}
+                want = WEB_FORMS.get(lang, ['one', 'other'])
+                for q in [q for q in ['zero', 'one', 'two', 'few', 'many', 'other'] if q in want or q in have]:
+                    out.append(('%s:%s#%s' % (area, key, q), v.get(q, v['other']), have.get(q)))
+            else:
+                out.append(('%s:%s' % (area, key), v, cur if isinstance(cur, str) else None))
     return out
 
 
@@ -202,17 +232,19 @@ def export(langs, out_dir):
     order = {'missing': 0, 'check': 1, '': 2}
     for lang in langs:
         rows = [(i, en, cur or '', status(en, cur)) for i, en, cur in rows_for(lang)]
+        # Untranslated first; within each group the sources keep their order, so each "where" stays together.
         rows.sort(key=lambda r: order[r[3]])
         wb = Workbook()
         ws = wb.active
         ws.title = 'Translate'
-        # The language rides in the header so a renamed file or a CSV copy still imports.
-        ws.append(['id', 'english', 'translation (%s)' % lang, 'status'])
-        for r in rows:
-            ws.append(list(r))
-        for col, w in zip('ABCD', (28, 60, 60, 10)):
+        # The language rides in the header so a renamed file or a CSV copy still imports. Import finds the columns
+        # by name, so sheets from before "where" existed still import too.
+        ws.append(['where', 'english', 'translation (%s)' % lang, 'status', 'id'])
+        for i, en, cur, st in rows:
+            ws.append([WHERE[area_of(i)][0], en, cur, st, i])
+        for col, w in zip('ABCDE', (14, 60, 60, 10, 28)):
             ws.column_dimensions[col].width = w
-        wrap, grey = Alignment(wrap_text=True, vertical='top'), Font(color='888888', size=9)
+        wrap, top, grey = Alignment(wrap_text=True, vertical='top'), Alignment(vertical='top'), Font(color='888888', size=9)
         todo = PatternFill('solid', fgColor='FFF4CC')
         for c in ws[1]:
             c.font = Font(bold=True)
@@ -220,29 +252,36 @@ def export(langs, out_dir):
             for c in row[1:3]:
                 if isinstance(c.value, str) and c.value.startswith('='):
                     c.data_type = 's'
-            row[0].font = grey
+            row[0].alignment = top
+            row[4].font = grey
             row[1].alignment = row[2].alignment = wrap
             if row[3].value:
                 row[2].fill = todo
         ws.freeze_panes = 'C2'
-        ws.auto_filter.ref = 'A1:D%d' % (len(rows) + 1)
+        ws.auto_filter.ref = 'A1:E%d' % (len(rows) + 1)
         how = wb.create_sheet('How to')
-        for line in HOWTO.format(name=NAMES[lang], lang=lang).strip().split('\n'):
+        areas = [a for a in WHERE if any(area_of(r[0]) == a for r in rows)]
+        where = '\n'.join('   %s: %s' % WHERE[a] for a in areas)
+        for line in HOWTO.format(name=NAMES[lang], lang=lang, where=where).strip().split('\n'):
             how.append([line])
         how.column_dimensions['A'].width = 110
         path = os.path.join(out_dir, 'OverDrive-%s.xlsx' % lang)
         wb.save(path)
         n = sum(1 for r in rows if r[3] == 'missing')
-        print('%-6s %5d strings, %5d missing, %4d same as English -> %s' % (lang, len(rows), n, sum(1 for r in rows if r[3] == 'check'), path))
+        done = sum(1 for r in rows if not r[3])
+        print('%-6s %5d strings, %5d missing, %4d same as English, %3d%% translated -> %s' % (
+            lang, len(rows), n, sum(1 for r in rows if r[3] == 'check'), round(100.0 * done / max(1, len(rows))), path))
 
 
 HOWTO = """
 OverDrive translation sheet: {name} ({lang})
 1. Fill in the "translation" column (yellow cells still need translating). Leave "id" and "english" as they are.
-2. Keep these exactly as they are: {{name}}, {{0}}, %s, %d, %1$s, ${{var:NAME}}, \\n, <b>...</b> and other tags.
-3. Don't translate brand names: OverDrive, BYD, DiLink, RoadSense, ABRP, MQTT, Telegram, Tailscale, Zrok, WireGuard...
-4. You don't have to finish: translate what you can. Fix existing translations the same way.
-5. Save (keep it as .xlsx, or CSV UTF-8) and attach the file to a "Translation update" issue on GitHub:
+2. The "where" column says where a line shows up (filter on it to do one part at a time):
+{where}
+3. Keep these exactly as they are: {{name}}, {{0}}, %s, %d, %1$s, ${{var:NAME}}, \\n, <b>...</b> and other tags.
+4. Don't translate brand names: OverDrive, BYD, DiLink, RoadSense, ABRP, MQTT, Telegram, Tailscale, Zrok, WireGuard...
+5. You don't have to finish: translate what you can. Fix existing translations the same way.
+6. Save (keep it as .xlsx, or CSV UTF-8) and attach the file to a "Translation update" issue on GitHub:
    https://github.com/yash-srivastava/Overdrive-release/issues/new/choose
 Every line is checked before it ships, so a mistake can't break the app.
 """
@@ -325,23 +364,41 @@ def en_raw_of(en):
 
 
 
+def moved(rid, current):
+    """The id a row has now. The glass widget strings left the app for glasskit; older sheets say android:<file>:<name>."""
+    if rid in current or area_of(rid) != 'android':
+        return rid
+    alt = 'glasskit:' + rid.split(':', 1)[1]
+    return alt if alt in current else rid
+
+
+def gone(rid):
+    """Why a sheet row has no string to go to."""
+    res = RES.get(area_of(rid))
+    if res and not os.path.isdir(os.path.join(res, 'values')):
+        return '%s strings are not in this checkout (%s)' % (area_of(rid), res)
+    return 'not in OverDrive any more'
+
+
 def import_sheet(path, lang, dry, allow_english=False):
     sheet_lang, rows = read_sheet(path)
     if not lang:
         m = re.search(r'OverDrive-([A-Za-z]{2}(?:-[A-Za-z]{2})?)', os.path.basename(path))
         lang = sheet_lang or (m.group(1) if m else None)
+    lang = ALIASES.get(lang, lang)
     if lang not in LANGS:
         sys.exit('language unknown: pass --lang (one of %s)' % ' '.join(LANGS))
     current = {i: (en, cur) for i, en, cur in rows_for(lang)}
     applied, changed, skipped = [], [], []
     for rid, en_sheet, tr in rows:
         tr = tr.replace('\ufeff', '')
+        rid = moved(rid, current)
         if not tr.strip() or rid not in current:
             if tr.strip() and rid not in current:
-                skipped.append((rid, 'not in OverDrive any more'))
+                skipped.append((rid, gone(rid)))
             continue
         en, cur = current[rid]
-        if rid.startswith('android:') and not has_tags(en):
+        if is_android(rid) and not has_tags(en):
             # Sheets made before references were decoded show "Wi&#8209;Fi" as text.
             tr, en_sheet = decode_ncr(tr), decode_ncr(en_sheet)
         # Whitespace-only differences are not edits; new text loses stray edge spaces English doesn't have.
@@ -355,7 +412,7 @@ def import_sheet(path, lang, dry, allow_english=False):
         if tr == en and cur and cur != en and not allow_english:
             skipped.append((rid, 'English pasted over an existing translation'))
             continue
-        why = check(en, tr, rid.startswith('android:'))
+        why = check(en, tr, is_android(rid))
         if why:
             skipped.append((rid, why))
             continue
@@ -387,11 +444,11 @@ def write(lang, items):
     by_file = OrderedDict()
     for rid, tr in items:
         area, rest = rid.split(':', 1)
-        by_file.setdefault((area, rest.split(':', 1)[0] if area == 'android' else None), []).append((rest, tr))
+        by_file.setdefault((area, rest.split(':', 1)[0] if area in RES else None), []).append((rest, tr))
     staged = []
     for (area, fn), entries in by_file.items():
-        if area == 'android':
-            staged.append(render_android(lang, fn, [(r.split(':', 1)[1], tr) for r, tr in entries]))
+        if area in RES:
+            staged.append(render_android(RES[area], lang, fn, [(r.split(':', 1)[1], tr) for r, tr in entries]))
         else:
             staged.append(render_json(area, lang, entries))
     for path, text in staged:
@@ -425,10 +482,10 @@ def render_json(area, lang, entries):
     return path, text
 
 
-def render_android(lang, fn, entries):
+def render_android(res, lang, fn, entries):
     import xml.etree.ElementTree as ET
-    path = os.path.join(adir(lang), fn)
-    en_path = os.path.join(ROOT, 'res', 'values', fn)
+    path = os.path.join(adir(lang, res), fn)
+    en_path = os.path.join(res, 'values', fn)
     en_s, en_p = parse_android(en_path)
     if os.path.exists(path):
         text = open(path, encoding='utf-8').read()
@@ -519,7 +576,7 @@ def main():
     i.add_argument('--allow-english', action='store_true')
     a = ap.parse_args()
     if a.cmd == 'export':
-        export(a.lang, a.out)
+        export([ALIASES.get(l, l) for l in a.lang], a.out)
     else:
         import_sheet(a.sheet, a.lang, a.dry_run, a.allow_english)
 

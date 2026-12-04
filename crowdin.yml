@@ -86,6 +86,18 @@ files:
         zh-TW: zh-rTW
         pt-BR: pt-rBR
         nb: nb
+  # The glass widget engine's strings live in its library (:glasskit), shared by the widgets overlay and the launcher.
+  - source: /glasskit/src/main/res/values/strings_*.xml
+    translation: /glasskit/src/main/res/values-%two_letters_code%/%original_file_name%
+    type: android
+    update_option: update_as_unapproved
+    translate_attributes: 0
+    languages_mapping:
+      two_letters_code:
+        zh-CN: zh-rCN
+        zh-TW: zh-rTW
+        pt-BR: pt-rBR
+        nb: nb
   - source: /app/src/main/res/values/recording_modern_strings.xml
     translation: /app/src/main/res/values-%two_letters_code%/recording_modern_strings.xml
     type: android

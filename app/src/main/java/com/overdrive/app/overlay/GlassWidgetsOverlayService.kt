@@ -1,6 +1,5 @@
 package com.overdrive.app.overlay
 
-import com.overdrive.app.overlay.glass.gs
 import com.overdrive.app.overlay.glass.GlassStrings
 import android.app.Notification
 import android.app.NotificationChannel
@@ -28,9 +27,9 @@ import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.FrameLayout
 import com.overdrive.app.R
+import com.overdrive.glasskit.R as GlassR
 import com.overdrive.app.config.UnifiedConfigManager
 import com.overdrive.app.overlay.glass.CustomDoc
-import com.overdrive.app.overlay.glass.CustomSignals
 import com.overdrive.app.overlay.glass.GlassArrangeLayer
 import com.overdrive.app.overlay.glass.GlassOrbWindow
 import com.overdrive.app.overlay.glass.GlassBatteryView
@@ -55,6 +54,7 @@ import com.overdrive.app.overlay.glass.GlassWidgets
 import com.overdrive.app.overlay.glass.GlassWidgetsHost
 import com.overdrive.app.services.DaemonKeepaliveService
 import com.overdrive.app.services.KeyMapDispatcher
+import com.overdrive.app.util.AppLocaleContext
 import com.overdrive.app.util.ScratchRoot
 import org.json.JSONArray
 import org.json.JSONObject
@@ -370,7 +370,7 @@ class GlassWidgetsOverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        GlassStrings.attach(this)
+        GlassStrings.attach(this, AppLocaleContext::of)
         createChannel()
         startForegroundCompat()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -387,7 +387,7 @@ class GlassWidgetsOverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        GlassStrings.attach(this)
+        GlassStrings.attach(this, AppLocaleContext::of)
         val s = loadSettings(force = true)
         if (s == null || !s.enabled) {
             Log.i(TAG, "glass widgets disabled - stopping")
@@ -417,7 +417,7 @@ class GlassWidgetsOverlayService : Service() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        GlassStrings.attach(this)
+        GlassStrings.attach(this, AppLocaleContext::of)
         val s = settings ?: return
         applyTheme(s)
         val dm = realMetrics()
@@ -516,7 +516,7 @@ class GlassWidgetsOverlayService : Service() {
     }
 
     private fun applyTheme(s: Settings) {
-        val n = if (s.theme == "auto") systemNight() else s.theme == "night"
+        val n = GlassAppNight.of(this, s.theme).isNight()
         if (n == night) return
         night = n
         env.theme = GlassTheme.of(n)
@@ -551,15 +551,6 @@ class GlassWidgetsOverlayService : Service() {
         val hide = arrange != null || snapshot?.reversing == true
         if (hide && pickerFromOrb) closePicker()
         o.setHidden(hide)
-    }
-
-    private fun systemNight(): Boolean {
-        val mode = androidx.appcompat.app.AppCompatDelegate.getDefaultNightMode()
-        return when (mode) {
-            androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES -> true
-            androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO -> false
-            else -> (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        }
     }
 
     // ── surfaces ─────────────────────────────────────────────────────────────
@@ -1234,7 +1225,7 @@ class GlassWidgetsOverlayService : Service() {
         var values: Map<String, Any?>? = null
         for (id in ids) {
             val v = (customHost?.widget<GlassWidgetView>(id) ?: sf.widget<GlassWidgetView>(id)) as? GlassCustomView ?: continue
-            val m = values ?: CustomSignals.values(snapshot, road, freshLive(), calibratedKm)
+            val m = values ?: GlassWidgetsFeed.customValues(snapshot, road, freshLive(), calibratedKm)
                 .let { if (mqttValues.isEmpty()) it else it + mqttValues }.also { values = it }
             if (sampleAt >= 0L) v.addSample(sampleAt, m)
             v.bind(m, animate, force)
@@ -1504,7 +1495,7 @@ class GlassWidgetsOverlayService : Service() {
             view = sf.widget<GlassShortcutsView>("shortcuts") ?: return
         }
         val failed = autos == null && autosFailed && autosInFlight == 0
-        val sheet = GlassPickerSheet(this, env, ticker, gs(R.string.glass_shortcut_n, slot + 1), autos, failed,
+        val sheet = GlassPickerSheet(this, env, ticker, GlassStrings.get(GlassR.string.glass_shortcut_n, slot + 1), autos, failed,
             s.shortcuts.getOrNull(slot)?.id,
             onPick = { item -> setShortcut(slot, Shortcut(item.id, item.name, item.glyph)); closePicker() },
             onRemove = { setShortcut(slot, null); closePicker() })
@@ -1728,10 +1719,10 @@ class GlassWidgetsOverlayService : Service() {
         val shell = surface?.shells()?.get("seats") ?: return
         closePicker()
         val items = list.entries.map { GlassPickerSheet.Item(it.id, it.name, "manual", GlassPickerSheet.SEAT) }
-        val sheet = GlassPickerSheet(this, env, ticker, gs(R.string.glass_w_seats), items, false, null,
+        val sheet = GlassPickerSheet(this, env, ticker, GlassStrings.get(GlassR.string.glass_w_seats), items, false, null,
             onPick = { item -> closePicker(); applySeat(item.id) },
             onRemove = { closePicker() },
-            subtitle = gs(R.string.glass_seats_pick_hint), badges = false, icon = GlassPickerSheet.SEAT)
+            subtitle = GlassStrings.get(GlassR.string.glass_seats_pick_hint), badges = false, icon = GlassPickerSheet.SEAT)
         placePicker(sheet, shell, shell.centerX())
     }
 
@@ -2302,7 +2293,7 @@ class GlassWidgetsOverlayService : Service() {
 
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(CHANNEL, gs(R.string.glass_channel_name), NotificationManager.IMPORTANCE_LOW)
+            val ch = NotificationChannel(CHANNEL, GlassStrings.get(GlassR.string.glass_channel_name), NotificationManager.IMPORTANCE_LOW)
             ch.setShowBadge(false)
             getSystemService(NotificationManager::class.java)?.createNotificationChannel(ch)
         }
@@ -2311,8 +2302,8 @@ class GlassWidgetsOverlayService : Service() {
     private fun buildNotification(): Notification {
         val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, CHANNEL)
         else @Suppress("DEPRECATION") Notification.Builder(this)
-        return b.setContentTitle(gs(R.string.glass_notif_title))
-            .setContentText(gs(R.string.glass_notif_text))
+        return b.setContentTitle(GlassStrings.get(GlassR.string.glass_notif_title))
+            .setContentText(GlassStrings.get(GlassR.string.glass_notif_text))
             .setSmallIcon(R.drawable.ic_widgets)
             .setOngoing(true)
             .setGroup(DaemonKeepaliveService.NOTIFICATION_GROUP_KEY)
@@ -2418,7 +2409,7 @@ class GlassWidgetsOverlayService : Service() {
             val s = instance ?: return
             s.main.post {
                 if (s.destroyed) return@post
-                GlassStrings.attach(s)
+                GlassStrings.attach(s, AppLocaleContext::of)
                 s.surface?.themeChanged()
                 s.customRow { it.themeChanged() }
                 s.orb?.themeChanged()

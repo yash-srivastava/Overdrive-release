@@ -30,6 +30,9 @@
             if (typeof window.AndroidBridge !== 'undefined') {
                 document.documentElement.className += ' is-app-webview';
             }
+            // lv2-fixmisc: the app's deep links ask for a dock panel ("schedule", "climate", "charging") once the page
+            // is in; vehicle-control.js loads later, so the request waits here until VC opens it.
+            window.OT_setActiveTab = function (tab) { window.VC_PENDING_TAB = String(tab || ''); return true; };
         })();
     </script>
     <script src="../shared/app-shell.js?v=27"></script>

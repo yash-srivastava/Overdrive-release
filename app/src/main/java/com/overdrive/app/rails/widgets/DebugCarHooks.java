@@ -1,0 +1,64 @@
+package com.overdrive.app.rails.widgets;
+
+import androidx.annotation.Nullable;
+
+import com.overdrive.rails.VehicleCommand;
+import com.overdrive.rails.VehicleSnapshot;
+import com.overdrive.rails.widgets.WidgetsState;
+
+import org.json.JSONObject;
+
+/**
+ * A scripted car for the launcher's rails on an emulator: debug builds only. The implementation lives in the app's
+ * debug source set ({@code DebugCar}) and is looked up by name, so a release build has none and every hook here is
+ * inert. In a debug build it switches on only while the scratch file {@code lv2_debug_car} names a scene
+ * ("park", "charging", "drive"), and then supplies the snapshot, carries out the launcher's commands against its own
+ * state (so their read-back confirms, or a driving gate refuses them) and fills the widgets extension's sections.
+ */
+public interface DebugCarHooks {
+    /** True while the scene file is there (checked at most every couple of seconds; cheap). */
+    boolean active();
+
+    /** Feed thread: overwrites the snapshot's fields with the scene's. */
+    void sample(VehicleSnapshot out, long nowUptimeMs);
+
+    /** Command thread: carries out a vehicle-control request; the reply as the real path would give it. */
+    JSONObject execute(String path, String body);
+
+    /** Command thread: YES, NO or UNKNOWN for whether the scene reads as {@code c} asked. */
+    int readback(VehicleCommand c, @Nullable JSONObject reply);
+
+    /** Widgets worker: the scene's trip, charging session, departure, range, places, shortcuts and seats. */
+    void fill(WidgetsState out, long nowWallMs);
+
+    /** Widgets action thread: an extension action against the scene. */
+    void act(int action, int arg, @Nullable String text);
+
+    /** The debug car, or null (always null in a release build). */
+    @Nullable
+    static DebugCarHooks get() {
+        return Holder.INSTANCE;
+    }
+
+    /** Whether the debug car is driving the rails right now. */
+    static boolean on() {
+        DebugCarHooks h = Holder.INSTANCE;
+        return h != null && h.active();
+    }
+
+    final class Holder {
+        static final DebugCarHooks INSTANCE = load();
+
+        private Holder() {}
+
+        @Nullable
+        private static DebugCarHooks load() {
+            if (!com.overdrive.app.BuildConfig.DEBUG) return null;
+            try {
+                return (DebugCarHooks) Class.forName("com.overdrive.app.rails.widgets.DebugCar").getDeclaredConstructor().newInstance();
+            } catch (Throwable absent) {
+                return null;
+            }
+        }
+    }
+}

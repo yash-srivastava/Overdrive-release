@@ -2,7 +2,8 @@
 <!--
   Shell, portrait: the rail keeps its 80dp slot and expands as an overlay above the stage, so
   the stage never reflows. shellRailScrim exists only in this variant. The stage shows the
-  sub-page header only on nested destinations.
+  sub-page header only on nested destinations. No fitsSystemWindows on the root: see the
+  landscape variant.
 -->
 <androidx.coordinatorlayout.widget.CoordinatorLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
@@ -12,7 +13,6 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="?android:attr/colorBackground"
-    android:fitsSystemWindows="true"
     tools:context=".ui.MainActivity">
 
     <FrameLayout

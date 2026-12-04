@@ -274,6 +274,94 @@ class AdasCanCaptureMonitorTest {
     }
 
     @Test
+    fun aCaptureWaitsInPPausesOnlyAfterALongPAndResumesItsBudgetOutOfP() {
+        ego.gear = 1
+        monitor.open(null)
+        monitor.setAccOn(true)
+        flag.writeText("minutes=10")
+        for (t in listOf(1_000L, 3_000L, 5_000L)) tickAt(t)
+        assertTrue(sessions.isEmpty())
+        assertEquals(1, logs.count { it == "Capture armed: ids 291,295,36f,374,418, 10 min, cap 20 MB, 600 s left; waiting for the gear to leave P" })
+        var status = monitor.captureControl!!.status()
+        assertTrue(status.getBoolean("waitingForDrive"))
+        assertEquals("armed; starts when the gear leaves P", status.getString("note"))
+        assertEquals("drive", status.getJSONObject("request").getString("start"))
+
+        // An unknown gear does not start it either.
+        ego.gear = -1
+        tickAt(7_000)
+        assertTrue(sessions.isEmpty())
+
+        ego.gear = 4
+        tickAt(9_000)
+        assertEquals(1, sessions.size)
+        assertTrue(logs.toString(), logs.any { it.startsWith("Capture on: ids 291,295,36f,374,418, 10 min, cap 20 MB, 600 s left;") })
+        assertFalse(monitor.captureControl!!.status().getBoolean("waitingForDrive"))
+        now = 9_500
+        deliver(frame(0x418, 0, ByteArray(8)))
+        sessions[0].pump()
+
+        // A short P, or an unknown gear, keeps it recording.
+        ego.gear = 1
+        for (t in 11_000L..21_000L step 2_000L) tickAt(t)
+        ego.gear = -1
+        for (t in 23_000L..41_000L step 2_000L) tickAt(t)
+        ego.gear = 4
+        tickAt(43_000)
+        assertTrue(monitor.captureControl!!.status().getBoolean("active"))
+
+        // 15 s since the gear was last seen out of P pauses it with its time saved; the flag stays.
+        ego.gear = 1
+        for (t in 45_000L..57_000L step 2_000L) tickAt(t)
+        assertTrue(monitor.captureControl!!.status().getBoolean("active"))
+        tickAt(59_000)
+        assertTrue(logs.toString(), logs.contains("Capture off: the gear is in P; it resumes when the gear leaves P, after 50s"))
+        assertEquals("minutes=10\nmb=20\nids=291,295,36f,374,418\nspent=50000\n", flag.readText())
+        status = monitor.captureControl!!.status()
+        assertFalse(status.getBoolean("active"))
+        tickAt(61_000)
+        assertTrue(monitor.captureControl!!.status().getBoolean("waitingForDrive"))
+        assertTrue(logs.contains("Capture armed: ids 291,295,36f,374,418, 10 min, cap 20 MB, 550 s left; waiting for the gear to leave P"))
+
+        // Out of P again: a new session with what is left.
+        ego.gear = 2
+        tickAt(63_000)
+        assertEquals(2, sessions.size)
+        assertEquals(2, sessions[1].number)
+        assertTrue(logs.toString(), logs.any { it.startsWith("Capture on: ids 291,295,36f,374,418, 10 min, cap 20 MB, 550 s left;") })
+    }
+
+    @Test
+    fun startNowRecordsInPAndARemovedFlagDisarmsAWaitingCapture() {
+        ego.gear = 1
+        monitor.open(null)
+        monitor.setAccOn(true)
+        flag.writeText("minutes=10 start=now")
+        tickAt(1_000)
+        assertEquals(1, sessions.size)
+        assertTrue(logs.toString(), logs.any { it.startsWith("Capture on: ids 291,295,36f,374,418, 10 min, cap 20 MB, from ignition, 600 s left;") })
+        for (t in 3_000L..41_000L step 2_000L) tickAt(t)
+        assertTrue(monitor.captureControl!!.status().getBoolean("active"))
+
+        flag.writeText("minutes=10")
+        tickAt(43_000)
+        assertTrue(logs.contains("Capture off: the request changed, after 42s"))
+        assertTrue(monitor.captureControl!!.status().getBoolean("waitingForDrive"))
+        flag.delete()
+        tickAt(45_000)
+        assertTrue(logs.contains("Capture disarmed: the flag was removed before the gear left P"))
+        assertFalse(monitor.captureControl!!.status().getBoolean("waitingForDrive"))
+        ego.gear = 4
+        tickAt(47_000)
+        assertEquals(1, sessions.size)
+
+        val r = AdasCanCaptureApi.respond("POST", """{"action":"start","start":"now"}""", monitor)
+        assertEquals(r.json, 200, r.status)
+        assertEquals("minutes=20\nmb=20\nids=291,295,36f,374,418\nstart=now\n", flag.readText())
+        assertEquals(400, AdasCanCaptureApi.respond("POST", """{"action":"start","start":"later"}""", monitor).status)
+    }
+
+    @Test
     fun entriesACrashedCaptureLeftGoAtTheNextStartEvenWithTheIgnitionOff() {
         markers += CanKey(0x295, 5)
         markers += CanKey(0x291, 4)

@@ -108,8 +108,8 @@ internal object CaptureFormat {
 
 /**
  * What to capture: [minutes] of recording, [capBytes] for the whole capture folder, the report [ids] (any mux) and
- * single [keys], or [all] reports the monitor hears, and the [extra] research slots. [spentMs] is the recording time
- * already used and is not part of the request's identity.
+ * single [keys], or [all] reports the monitor hears, and the [extra] research slots, recorded only out of P unless
+ * [startOnDrive] is off. [spentMs] is the recording time already used and is not part of the request's identity.
  */
 internal class CaptureRequest(
     val minutes: Int = DEFAULT_MINUTES,
@@ -119,6 +119,8 @@ internal class CaptureRequest(
     val all: Boolean = false,
     val extra: Boolean = false,
     val spentMs: Long = 0L,
+    /** Records only while the gear is out of P (the default), so a parked test session never spends the budget. */
+    val startOnDrive: Boolean = true,
 ) {
     val budgetMs: Long get() = minutes * 60_000L
 
@@ -133,20 +135,22 @@ internal class CaptureRequest(
         append("mb=").append(capBytes / MB).append('\n')
         append("ids=").append(idsText()).append('\n')
         if (extra) append("extra=1\n")
+        if (!startOnDrive) append("start=now\n")
         if (spentMs > 0) append("spent=").append(spentMs).append('\n')
     }
 
     fun idsText(): String = if (all) "all" else (ids.sorted().map { Integer.toHexString(it) } +
         keys.sortedWith(compareBy({ it.id }, { it.sel })).map { it.toString() }).joinToString(",")
 
-    fun withSpent(ms: Long) = CaptureRequest(minutes, capBytes, ids, keys, all, extra, ms)
+    fun withSpent(ms: Long) = CaptureRequest(minutes, capBytes, ids, keys, all, extra, ms, startOnDrive)
 
     override fun equals(other: Any?) = other is CaptureRequest && minutes == other.minutes && capBytes == other.capBytes &&
-        ids == other.ids && keys == other.keys && all == other.all && extra == other.extra
+        ids == other.ids && keys == other.keys && all == other.all && extra == other.extra && startOnDrive == other.startOnDrive
 
-    override fun hashCode() = listOf(minutes, capBytes, ids, keys, all, extra).hashCode()
+    override fun hashCode() = listOf(minutes, capBytes, ids, keys, all, extra, startOnDrive).hashCode()
 
-    override fun toString() = "ids ${idsText()}, $minutes min, cap ${capBytes / MB} MB" + if (extra) ", extra slots" else ""
+    override fun toString() = "ids ${idsText()}, $minutes min, cap ${capBytes / MB} MB" + (if (extra) ", extra slots" else "") +
+        if (startOnDrive) "" else ", from ignition"
 
     companion object {
         const val MB = 1L shl 20
@@ -160,7 +164,8 @@ internal class CaptureRequest(
         val EXTRA_KEYS: List<CanKey> = (5..8).map { CanKey(0x295, it) } + (4..6).map { CanKey(0x291, it) }
 
         /**
-         * Parses `minutes=`, `mb=`, `ids=` (hex IDs, `id/mux` keys or `all`), `extra=1` and `spent=`, separated by
+         * Parses `minutes=`, `mb=`, `ids=` (hex IDs, `id/mux` keys or `all`), `extra=1`, `start=` (`drive`, the default:
+         * record only while the gear is out of P; `now`: from ignition, parked included) and `spent=`, separated by
          * whitespace, commas inside `ids`, `#` comments. An empty flag asks for the defaults; [problems] collects
          * what was ignored.
          */
@@ -173,6 +178,7 @@ internal class CaptureRequest(
             var all = false
             var extra = false
             var spent = 0L
+            var startOnDrive = true
             for (raw in normalized.lineSequence().map { it.substringBefore('#') }.flatMap { it.split(' ', '\t', ';').asSequence() }) {
                 val token = raw.trim()
                 if (token.isEmpty()) continue
@@ -186,10 +192,15 @@ internal class CaptureRequest(
                     "ids" -> parseIds(value)?.let { (i, k, a) -> ids = i; keys = k; all = a } ?: problems?.add("ids unreadable: $value")
                     "extra" -> extra = value == "1" || value.equals("true", ignoreCase = true) || value.equals("yes", ignoreCase = true)
                     "spent" -> spent = value.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+                    "start" -> when (value.lowercase(Locale.ROOT)) {
+                        "drive", "gear", "moving" -> startOnDrive = true
+                        "now", "ignition", "any", "park" -> startOnDrive = false
+                        else -> problems?.add("start must be drive or now: $value")
+                    }
                     else -> problems?.add("unknown setting $name")
                 }
             }
-            return CaptureRequest(minutes, mb * MB, ids, keys, all, extra, spent)
+            return CaptureRequest(minutes, mb * MB, ids, keys, all, extra, spent, startOnDrive)
         }
 
         /** IDs, single keys and whether all were asked for; null when any entry is unreadable or none is given. */

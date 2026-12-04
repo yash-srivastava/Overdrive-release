@@ -521,24 +521,98 @@ public class RecordingsApiHandler {
         sendThumbnailGenerating(out);
     }
 
-    private static void queueThumbnail(String key, File videoFile, File thumbFile) {
-        // A saturated queue leaves the key unreserved: the next 202 retry can try again.
-        thumbQueue.submit(key, () -> {
+    // ── lv2-sentry: the same stills for core itself (the OverDrive Launcher's Sentry card) ──────────────────────────
+    // No route: core hands them to the launcher over its rails, as read-only descriptors.
+
+    /** The Recordings page's thumbnail cache, where it keeps the frames it makes. */
+    public static File thumbnailCacheDir() {
+        return new File(getThumbnailCacheDir());
+    }
+
+    /**
+     * The hero JPEG of recording {@code recordingId}, as {@code /thumb/id} serves it: the frame its detection fired on,
+     * beside the clip. Null when it has none, or when the id is not an available indexed recording under the managed
+     * roots. One index lookup: never on a UI or encoder thread.
+     */
+    public static File heroStillById(String recordingId) {
+        RecordingsIndex.RecordingRef ref = managedRecording(recordingId);
+        if (ref == null || ref.heroThumbnail == null || ref.heroThumbnail.isEmpty()) return null;
+        return findRequestedMediaFile(ref.heroThumbnail,
+                new File(ref.file().getParentFile(), ref.heroThumbnail).getAbsolutePath(), false);
+    }
+
+    /**
+     * The frame of recording {@code recordingId} that the Recordings page caches ({@code thumbs/<id>.jpg}). With
+     * {@code make}, a missing one is made now by the page's own generator, on its one decoder queue at background
+     * priority, waiting at most {@code waitMs}. That decodes video: only a low-priority thread may ask, and never while
+     * a recording is being written. Null when there is none (yet).
+     */
+    public static File frameStillById(String recordingId, boolean make, long waitMs) {
+        if (!validRecordingId(recordingId)) return null;
+        File thumbFile = new File(getThumbnailCacheDir(), recordingId + ".jpg");
+        if (RemovableStorageFs.isFile(thumbFile) && RemovableStorageFs.length(thumbFile) > 0) return thumbFile;
+        if (!make) return null;
+        RecordingsIndex.RecordingRef ref = managedRecording(recordingId);
+        if (ref == null) return null;
+        File videoFile = ref.file();
+        if (!RemovableStorageFs.isFile(videoFile) || !RemovableStorageFs.canRead(videoFile)) return null;
+        File cacheDir = thumbFile.getParentFile();
+        if (!RemovableStorageFs.exists(cacheDir)) RemovableStorageFs.mkdirs(cacheDir);
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        // The /thumb/id key: a frame the page is making already is not made twice.
+        boolean queued = thumbQueue.submit(recordingId, () -> {
+            int priority = android.os.Process.getThreadPriority(android.os.Process.myTid());
             try {
-                // A previous request may have populated the cache before this job ran.
-                if (RemovableStorageFs.isFile(thumbFile) && RemovableStorageFs.length(thumbFile) > 0) {
-                    return;
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                writeThumbnail(videoFile, thumbFile);
+            } finally {
+                try {
+                    android.os.Process.setThreadPriority(priority);
+                } catch (RuntimeException ignored) {
+                    // the queue's thread keeps the background priority until it idles out
                 }
-                byte[] data = generateThumbnail(videoFile);
-                if (data != null) {
-                    try (FileOutputStream output = RemovableStorageFs.openOutput(thumbFile)) {
-                        output.write(data);
-                    }
-                }
-            } catch (Exception failure) {
-                CameraDaemon.log("Thumbnail generation failed: " + failure.getMessage());
+                done.countDown();
             }
         });
+        if (!queued) return null;
+        try {
+            done.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        return RemovableStorageFs.isFile(thumbFile) && RemovableStorageFs.length(thumbFile) > 0 ? thumbFile : null;
+    }
+
+    /** The index row of {@code recordingId} when it is available and under the managed roots. */
+    private static RecordingsIndex.RecordingRef managedRecording(String recordingId) {
+        if (!validRecordingId(recordingId)) return null;
+        RecordingsIndex index = RecordingsIndex.getInstance();
+        if (!index.isAvailable()) return null;
+        RecordingsIndex.RecordingRef ref = index.resolveById(recordingId);
+        return ref != null && indexPathAllowed(ref.file()) ? ref : null;
+    }
+
+    private static void queueThumbnail(String key, File videoFile, File thumbFile) {
+        // A saturated queue leaves the key unreserved: the next 202 retry can try again.
+        thumbQueue.submit(key, () -> writeThumbnail(videoFile, thumbFile));
+    }
+
+    /** The decoder queue's job: makes {@code thumbFile} from {@code videoFile}, unless an earlier job did. */
+    private static void writeThumbnail(File videoFile, File thumbFile) {
+        try {
+            // A previous request may have populated the cache before this job ran.
+            if (RemovableStorageFs.isFile(thumbFile) && RemovableStorageFs.length(thumbFile) > 0) {
+                return;
+            }
+            byte[] data = generateThumbnail(videoFile);
+            if (data != null) {
+                try (FileOutputStream output = RemovableStorageFs.openOutput(thumbFile)) {
+                    output.write(data);
+                }
+            }
+        } catch (Exception failure) {
+            CameraDaemon.log("Thumbnail generation failed: " + failure.getMessage());
+        }
     }
 
     /** True when the thumbnail source is a recording still being written. */
@@ -1638,9 +1712,13 @@ public class RecordingsApiHandler {
         // Cached thumbnail
         File thumbFile = new File(getThumbnailCacheDir(), stem + ".jpg");
         if (RemovableStorageFs.exists(thumbFile)) RemovableStorageFs.delete(thumbFile);
-        File idThumbFile = new File(getThumbnailCacheDir(),
-            RecordingIdentity.fromPath(mp4File.getAbsolutePath()).recordingId + ".jpg");
+        String recordingId = RecordingIdentity.fromPath(mp4File.getAbsolutePath()).recordingId;
+        File idThumbFile = new File(getThumbnailCacheDir(), recordingId + ".jpg");
         if (RemovableStorageFs.exists(idThumbFile)) RemovableStorageFs.delete(idThumbFile);
+        // lv2-sentry: the OverDrive Launcher's Sentry card copy of its hero goes with it
+        File cardStill = com.overdrive.app.rails.widgets.SentryStills.cardFile(
+            new File(getThumbnailCacheDir()), recordingId);
+        if (cardStill != null && RemovableStorageFs.exists(cardStill)) RemovableStorageFs.delete(cardStill);
 
         // v3 hero JPEG sibling: <base>.jpg next to the mp4.
         //

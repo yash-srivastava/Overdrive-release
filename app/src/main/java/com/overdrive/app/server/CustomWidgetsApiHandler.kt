@@ -96,7 +96,7 @@ object CustomWidgetsApiHandler {
         val roadState = com.overdrive.app.roadsense.warn.RoadSenseOverlayChannel.current()?.toJson()
         val road = GlassWidgetsFeed.road(roadState, System.currentTimeMillis())
         val calibrated = snap?.let { s -> learnedRange()?.let { GlassWidgetsFeed.calibrated(it, s.phev) } }
-        val m = CustomSignals.values(snap, road, live, calibrated)
+        val m = GlassWidgetsFeed.customValues(snap, road, live, calibrated)
         val values = JSONObject()
         for (k in m.keys.sorted()) {
             val v = m[k]

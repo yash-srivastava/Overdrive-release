@@ -42,6 +42,11 @@ internal object CaptureFlag {
  * resumes it until its budget is used, and then the flag goes. While no flag exists the cost is one stat every 2 s on
  * the monitor's tick and nothing on the frame path.
  *
+ * By default a request records only while the gear is out of P: it waits, armed, until the gear leaves P, pauses (its
+ * time saved) once the gear has been back in P for [PARK_PAUSE_MS], and resumes as a new session the next time the gear
+ * leaves P, so a parked test session with the ignition on spends nothing. An unknown gear never starts a session and
+ * never pauses one. `start=now` records from ignition instead.
+ *
  * Extra research slots (debug builds only) are first only routed, for 3 s: one that already delivers frames belongs to
  * another app and is recorded but never added or removed. The rest are added as owned, marked entries, and removed
  * before their routes go, when the capture stops or the reports go off; a crash leaves markers that the table reclaims.
@@ -89,6 +94,8 @@ internal class AdasCanCaptureControl(
     @Volatile var ownedExtras: Set<CanKey> = emptySet()
         private set
     @Volatile private var foreignExtras: Set<CanKey> = emptySet()
+    /** The request that is armed but waiting for the gear to leave P. */
+    @Volatile private var waitingFor: CaptureRequest? = null
 
     // Worker thread only.
     private var current: CaptureRequest? = null
@@ -101,11 +108,14 @@ internal class AdasCanCaptureControl(
     private var route: AutoCloseable? = null
     private var probeUntilMs = 0L
     private var heardAtProbe: Map<CanKey, Long> = emptyMap()
+    // When the running session last saw the gear out of P (or unknown).
+    private var outOfPAtMs = 0L
 
     /** One monitor tick while the reports are on. */
     fun tick(now: Long) {
         live = true
-        if (now >= nextCheckMs) {
+        val checking = now >= nextCheckMs
+        if (checking) {
             nextCheckMs = now + CHECK_MS
             check(now)
         }
@@ -114,6 +124,10 @@ internal class AdasCanCaptureControl(
         s.failure?.let { return stop(now, "write failed ($it)", removeFlag = true) }
         val used = spentAtStart + (now - startedAtMs)
         if (used >= request.budgetMs) return stop(now, "its ${request.minutes} min are recorded", removeFlag = true)
+        if (checking && request.startOnDrive && parkedLongEnough(now)) {
+            save(request, used, now)
+            return stop(now, "the gear is in P; it resumes when the gear leaves P", removeFlag = false)
+        }
         if (now - savedAtMs >= SAVE_MS) save(request, used, now)
         if (probing && now >= probeUntilMs) settleExtras()
     }
@@ -122,6 +136,7 @@ internal class AdasCanCaptureControl(
     fun end(now: Long) {
         live = false
         probing = false
+        waitingFor = null
         ownedExtras = emptySet()
         closeRoute()
         val s = session ?: return
@@ -152,6 +167,10 @@ internal class AdasCanCaptureControl(
             ignoredText = text
             log("Capture flag: ignored ${problems.joinToString("; ")}")
         }
+        if (wanted == null && waitingFor != null) {
+            waitingFor = null
+            log("Capture disarmed: the flag was removed before the gear left P")
+        }
         if (wanted == current && (wanted == null || wanted.spentMs > 0 || !saved)) return
         if (current != null) stop(now, if (wanted == null) "the flag was removed" else "the request changed", removeFlag = false)
         if (wanted != null) start(wanted, now)
@@ -169,6 +188,16 @@ internal class AdasCanCaptureControl(
             CaptureFlag.delete(flag)
             return
         }
+        if (request.startOnDrive && gearOutOfP() != true) {
+            // Retried on every check, so it starts within CHECK_MS of the gear leaving P.
+            if (waitingFor != request) {
+                waitingFor = request
+                log("Capture armed: $request, ${left / 1_000L} s left; waiting for the gear to leave P")
+            }
+            return
+        }
+        waitingFor = null
+        outOfPAtMs = now
         if (request.extra && !debugBuild) log("Capture extra slots need a debug build; recording without them")
         val extras = request.extra && debugBuild
         val files = CaptureFiles(dir, request.capBytes)
@@ -186,6 +215,25 @@ internal class AdasCanCaptureControl(
         host.demand(request.groups())
         log("Capture on: $request, ${left / 1_000L} s left; writing ${dir.path}/${CaptureFormat.name(s.number, 0).replace("-000.", "-*.")}")
         if (extras) startProbe(now)
+    }
+
+    /** True out of P, false in P, null while the gear is unknown. */
+    private fun gearOutOfP(): Boolean? {
+        val gear = try {
+            ego?.gear() ?: -1
+        } catch (_: Exception) {
+            -1
+        }
+        return if (gear < 0) null else gear != GEAR_P
+    }
+
+    // A session pauses only on a gear read as P for PARK_PAUSE_MS; a brief P or an unknown gear keeps it recording.
+    private fun parkedLongEnough(now: Long): Boolean {
+        if (gearOutOfP() != false) {
+            outOfPAtMs = now
+            return false
+        }
+        return now - outOfPAtMs >= PARK_PAUSE_MS
     }
 
     private fun startProbe(now: Long) {
@@ -267,7 +315,10 @@ internal class AdasCanCaptureControl(
         val files = CaptureFiles(dir, Long.MAX_VALUE).list()
         json.put("files", JSONArray(files.map { JSONObject().put("name", it.name).put("bytes", it.length()) }))
         json.put("totalBytes", files.sumOf { it.length() })
+        val waiting = waitingFor
+        json.put("waitingForDrive", s == null && waiting != null)
         if (text != null && s == null && !live) json.put("note", "starts once the ADAS reports are on (ignition on, DiLink 3/4)")
+        else if (s == null && waiting != null) json.put("note", "armed; starts when the gear leaves P")
         return json
     }
 
@@ -288,19 +339,25 @@ internal class AdasCanCaptureControl(
         const val RETRY_MS = 500L
         const val SAVE_MS = 30_000L
         const val PROBE_MS = 3_000L
+        /** How long the gear must stay in P before a drive-only session pauses. */
+        const val PARK_PAUSE_MS = 15_000L
+        /** The raw SDK gear for P (GearMonitor.GEAR_P). */
+        const val GEAR_P = 1
 
         fun requestJson(r: CaptureRequest): JSONObject = JSONObject()
             .put("minutes", r.minutes)
             .put("mb", r.capBytes / CaptureRequest.MB)
             .put("ids", r.idsText())
             .put("extraSlots", r.extra)
+            .put("start", if (r.startOnDrive) "drive" else "now")
             .put("spentMs", r.spentMs)
     }
 }
 
 /**
  * `GET /api/debug/adas/can-capture` returns the status. `POST` with `{"action":"start","minutes":20,"mb":20,
- * "ids":"295,291,418","extraSlots":true}` writes the flag (fields optional), `{"action":"stop"}` removes it. The server
+ * "ids":"295,291,418","extraSlots":true,"start":"drive"}` writes the flag (fields optional; `"start":"now"` records
+ * from ignition instead of only out of P), `{"action":"stop"}` removes it. The server
  * puts the POST behind a real session and a same-site origin; nothing here takes a path from the caller.
  */
 object AdasCanCaptureApi {
@@ -348,8 +405,10 @@ object AdasCanCaptureApi {
         val extra = json.opt("extraSlots") ?: false
         require(extra is Boolean) { "extraSlots must be true or false" }
         require(!extra || control.extraSlotsAllowed) { "extra slots need a debug build" }
+        val start = json.opt("start") ?: "drive"
+        require(start == "drive" || start == "now") { "start must be drive or now" }
         return CaptureRequest(minutes.toInt(), mb * CaptureRequest.MB, ids?.first ?: CaptureRequest.DEFAULT_IDS,
-            ids?.second ?: emptySet(), ids?.third ?: false, extra)
+            ids?.second ?: emptySet(), ids?.third ?: false, extra, startOnDrive = start == "drive")
     }
 
     private fun whole(json: JSONObject, name: String, default: Long): Long {
