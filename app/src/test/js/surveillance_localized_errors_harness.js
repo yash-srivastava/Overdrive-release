@@ -1,5 +1,6 @@
 // Run with: node app/src/test/js/surveillance_localized_errors_harness.js
-// The OEM dashcam card and the surveillance save toasts show catalog text, never the daemon's or WebView's English.
+// The OEM dashcam card and the surveillance save toasts show catalog text. Only an unmapped OEM start failure adds the
+// daemon's own reason after the generic text, so it is not hidden.
 'use strict';
 
 const assert = require('assert');
@@ -33,9 +34,10 @@ function test(name, fn) { return Promise.resolve(fn()).then(() => { passed++; co
         assert.strictEqual(r.status, 'T[oem_dashcam.start_error_prefix]T[oem_dashcam.start_error_id_panoramic]');
         assert.deepStrictEqual(r.toasts, [r.status]);
     });
-    await test('other start failures show the generic catalog reason', () => {
+    await test('other start failures show the generic catalog reason followed by the daemon reason', () => {
         const r = oemCard({ lastStartError: 'GL thread setup timed out', lastStartErrorCode: 'start_failed' });
-        assert.strictEqual(r.status, 'T[oem_dashcam.start_error_prefix]T[oem_dashcam.start_error_internal]');
+        assert.strictEqual(r.status,
+            'T[oem_dashcam.start_error_prefix]T[oem_dashcam.start_error_internal] (GL thread setup timed out)');
     });
     await test('disk writer aborts show the catalog disk reason', () => {
         const r = oemCard({ pipelineRunning: true, lastWriteError: 'rotation aborted (writerAbortedCorrupt latched)' });

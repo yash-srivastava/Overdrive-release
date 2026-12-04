@@ -30,14 +30,16 @@ BYD.oemDashcamSettings = {
         if (status) {
             if (errored) {
                 const message = data.lastWriteError || data.lastStartError || '';
-                // The daemon's reason is internal English: it goes to the log, the card shows catalog text.
+                // The panoramic refusal and disk aborts show catalog text. Any other start failure shows the
+                // generic text followed by the daemon's own (English) reason, so it is not hidden.
+                const knownStart = !writeErr && data.lastStartErrorCode === 'id_panoramic';
                 const reasonKey = writeErr ? 'oem_dashcam.write_error_disk'
-                    : data.lastStartErrorCode === 'id_panoramic' ? 'oem_dashcam.start_error_id_panoramic'
-                    : 'oem_dashcam.start_error_internal';
+                    : knownStart ? 'oem_dashcam.start_error_id_panoramic' : 'oem_dashcam.start_error_internal';
+                const detail = !writeErr && !knownStart && data.lastStartError ? ' (' + data.lastStartError + ')' : '';
                 // Keep the composed text when the language changes.
                 status.removeAttribute('data-i18n');
                 status.textContent = BYD.i18n.t(writeErr
-                    ? 'oem_dashcam.write_error_prefix' : 'oem_dashcam.start_error_prefix') + BYD.i18n.t(reasonKey);
+                    ? 'oem_dashcam.write_error_prefix' : 'oem_dashcam.start_error_prefix') + BYD.i18n.t(reasonKey) + detail;
                 if (message !== page._lastShownOemError) {
                     page._lastShownOemError = message;
                     console.warn('[OEM dashcam] ' + (writeErr ? 'write' : 'start') + ' error: ' + message);
