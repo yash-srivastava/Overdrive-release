@@ -477,6 +477,39 @@ class DiLink5InstrumentFullSessionTest {
     }
 
     @Test
+    fun savedFullWakeLeavesFullAloneWhileCarPlayHoldsTheCluster() {
+        // #1687: stopping while yielded to CarPlay must not step Full -> Off -> Full under CarPlay's map.
+        val io = FakeIo().apply { mode = 4 }
+        val lifecycle = Lifecycle(io)
+        val wake = owner.copy(savedFullWake = true)
+        val wakeClose = wake.copy(closing = true)
+        val wakePending = wakeClose.copy(savedFullPending = true)
+        assertTrue(lifecycle.start(owner.generation, owner.bootId) { true })
+
+        assertTrue(lifecycle.release(owner.generation, owner.bootId, carPlayHoldsCluster = true))
+        assertEquals(listOf(wake, wakeClose, wakePending, null), io.writes)
+        assertNull(io.marker)
+        assertEquals(4, io.mode)
+        assertEquals(0, io.lowerAttempts)
+        assertEquals(0, io.savedFullAttempts)
+    }
+
+    @Test
+    fun carPlayHoldingTheClusterDoesNotSkipASavedOffRestore() {
+        // A session that raised a saved Off to Full still puts the driver's Off back.
+        val io = FakeIo()
+        val lifecycle = Lifecycle(io)
+        assertTrue(lifecycle.start(owner.generation, owner.bootId) { true })
+        assertTrue(lifecycle.release(owner.generation, owner.bootId, carPlayHoldsCluster = true))
+        assertEquals(listOf(owner, owner.copy(closing = true)), io.commands)
+        assertNull(io.marker)
+        assertEquals(1, io.mode)
+        assertEquals(1, io.raiseAttempts)
+        assertEquals(1, io.savedOffAttempts)
+        assertEquals(0, io.lowerAttempts)
+    }
+
+    @Test
     fun savedFullWakeAcrossRebootBeforeLowerClearsOwnerWithoutSettingChanges() {
         for (closing in listOf(false, true)) {
             val wake = owner.copy(closing = closing, savedFullWake = true)
