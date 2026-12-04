@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="projection_cluster_back">Voltar</string>
+    <string name="projection_cluster_home">Início</string>
+    <string name="projection_cluster_volume_down">Volume −</string>
+    <string name="projection_cluster_volume_up">Volume +</string>
+    <string name="projection_cluster_control_unavailable">Controle do painel de instrumentos indisponível. Verifique a transmissão ativa e reinicie o daemon após atualizar.</string>
+</resources>

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="notif_channel_roadsense_overlay">Sobreposição do RoadSense</string>
+    <string name="notif_roadsense_overlay_text">Sobreposição de perigos ativa</string>
+    <string name="notif_channel_roadsense_imu">IMU do RoadSense</string>
+    <string name="notif_roadsense_imu_text">Monitoramento da via ativo</string>
+    <string name="notif_channel_onscreen_messages">Mensagens na tela</string>
+    <string name="notif_onscreen_message_title">Mensagem na tela</string>
+    <string name="notif_channel_parked_impact">Monitoramento de impactos com o carro estacionado</string>
+    <string name="notif_parked_impact_title">Vigilância</string>
+    <string name="notif_parked_impact_text">Monitorando impactos com o carro estacionado</string>
+    <string name="notif_network_hotspot">Rede e roteador</string>
+    <string name="notif_channel_media_playback">Reprodução de mídia</string>
+    <string name="notif_roadsense_chime_title">Aviso do RoadSense</string>
+    <string name="notif_roadsense_chime_text">Tocando um alerta sonoro de segurança</string>
+    <string name="notif_channel_location">Serviço de localização</string>
+    <string name="notif_channel_location_desc">Rastreamento por GPS para a vigilância</string>
+    <string name="notif_location_title">Localização ativa</string>
+    <string name="notif_location_text">Rastreamento por GPS em execução</string>
+    <string name="notif_vehicle_control">Controle do veículo</string>
+    <string name="notif_media_title">Reproduzindo áudio</string>
+    <string name="notif_media_text">Automação do OverDrive</string>
+    <string name="notif_channel_keepalive">Manutenção dos daemons</string>
+    <string name="notif_channel_keepalive_desc">Mantém os daemons em execução em segundo plano</string>
+    <string name="notif_channel_summary">Status do Overdrive</string>
+    <string name="notif_channel_summary_desc">Linha de status combinada dos serviços em segundo plano do Overdrive</string>
+    <string name="notif_channel_remote_voice">Voz remota</string>
+    <string name="notif_channel_status_overlay">Sobreposição de status</string>
+    <string name="notif_channel_status_overlay_desc">Sobreposição de status da gravação e da viagem</string>
+</resources>

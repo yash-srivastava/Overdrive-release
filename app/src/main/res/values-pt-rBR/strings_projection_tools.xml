@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="projection_app_density">DPI do aplicativo</string>
+    <string name="projection_app_keyboard">Teclado</string>
+    <string name="projection_app_guidance">Ferramentas do aplicativo</string>
+    <string name="projection_tools_select_app">Selecione primeiro um aplicativo transmitido.</string>
+    <string name="projection_tools_daemon_unavailable">O daemon do painel de instrumentos está indisponível. Tente novamente quando ele estiver conectado.</string>
+    <string name="projection_tools_save">Salvar</string>
+    <string name="projection_tools_save_failed">Não foi possível salvar a configuração. Tente novamente.</string>
+    <string name="projection_density_description">Densidade para %1$s na próxima transmissão. Use 0 para manter a densidade da tela, ou 96–480 DPI.\n\nA densidade afeta todos os mapas e sobreposições dessa tela durante a transmissão. Ao parar, a configuração anterior é restaurada quando a tela estiver disponível com segurança.</string>
+    <string name="projection_density_range">Digite 0 ou um número inteiro de 96 a 480.</string>
+    <string name="projection_density_saved">Salvo. Pare e transmita o aplicativo novamente para aplicar a densidade.</string>
+    <string name="projection_density_not_applied">A última transmissão não conseguiu aplicar esta densidade: %1$s</string>
+    <string name="projection_guidance_di3">Faixa do painel e orientação no para-brisa do DI3 (precisa de verificação no carro)</string>
+    <string name="projection_guidance_di5">Faixa experimental do painel de instrumentos do DI5</string>
+    <string name="projection_guidance_notifications">Acesso às notificações de mapas</string>
+    <string name="projection_guidance_setup">Salve e inicie a navegação no RoadSense. O Google Maps ou o Waze também precisam do acesso às notificações de mapas.\n\nMantenha o HUD do DI3 ligado e pare qualquer navegação nativa. Se o seu carro tiver uma configuração de HUD para conteúdo de navegação, ative-a; nem todo modelo tem. Esta opção não liga o HUD, e a exibição das setas ainda precisa ser verificada no carro.</string>
+    <string name="projection_guidance_setup_di5">Salve e inicie a navegação no RoadSense. O Google Maps ou o Waze também precisam do acesso às notificações de mapas.\n\nA faixa do painel de instrumentos do DI5 é experimental. Pare qualquer transmissão ou mapa em tela cheia no painel antes de testar. A orientação no para-brisa não está disponível no DI5.</string>
+    <string name="projection_keyboard_auto">Abrir automaticamente o teclado do DI5 em campos de texto do painel</string>
+    <string name="projection_guidance_saved">Salvo. A orientação no para-brisa é exclusiva do DI3; a exibição na faixa do DI5 ainda precisa ser verificada no carro.</string>
+    <string name="projection_tools_dialog_title">Ferramentas de projeção</string>
+    <string name="projection_tools_description">Configure navegação, tamanho dos aplicativos e entrada de texto para o painel de instrumentos.</string>
+    <string name="projection_tools_navigation">Orientação de navegação</string>
+    <string name="projection_tools_navigation_description">Escolha onde aparecem as instruções do RoadSense ou das notificações de mapas.</string>
+    <string name="projection_tools_density">Tamanho de exibição do aplicativo</string>
+    <string name="projection_tools_density_description">Ajusta a densidade de exibição do aplicativo selecionado na próxima transmissão.</string>
+    <string name="projection_tools_keyboard_description">Digite texto em um aplicativo transmitido e gerencie os avisos automáticos. Somente DI5.</string>
+    <string name="projection_tools_density_value">Densidade de exibição (DPI)</string>
+    <string name="projection_tools_density_default">0 mantém a densidade da tela · 96–480 define um tamanho personalizado</string>
+    <string name="projection_tools_di3_title">HUD e painel de instrumentos do DI3</string>
+    <string name="projection_tools_di3_description">Envia as instruções para o HUD do para-brisa e para a faixa do painel. Confirme a exibição das setas no carro.</string>
+    <string name="projection_tools_di3_only">Disponível no modo DI3.</string>
+    <string name="projection_tools_di5_title">Faixa do painel de instrumentos do DI5</string>
+    <string name="projection_tools_di5_description">Instruções experimentais na faixa do painel. A orientação no para-brisa não está disponível no DI5.</string>
+    <string name="projection_tools_di5_only">Disponível no modo DI5.</string>
+    <string name="projection_tools_setup">Primeiros passos</string>
+</resources>

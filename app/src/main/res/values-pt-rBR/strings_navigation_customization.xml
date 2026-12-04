@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_navigation_title">Navegação</string>
+    <string name="settings_navigation_subtitle">Escolha quais destinos opcionais ficam fixados na navegação à esquerda.</string>
+    <string name="settings_navigation_fixed_hint">Painel, Configurações e Sobre ficam sempre disponíveis.</string>
+    <string name="settings_navigation_reset">Restaurar padrão</string>
+    <string name="settings_navigation_reset_done">Navegação restaurada</string>
+    <string name="settings_navigation_shown">exibido</string>
+    <string name="settings_navigation_hidden">oculto</string>
+    <string name="settings_navigation_option_state">%1$s, %2$s na navegação</string>
+</resources>
