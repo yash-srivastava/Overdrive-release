@@ -1282,7 +1282,7 @@ BYD.surveillance = {
                 fpsEl.textContent = requested
                     ? this._survT('recording.fps_clamp_note', this.config.cameraFpsClampNote,
                         { actual: Math.round(actual), requested: requested })
-                    : (actual + ' fps');
+                    : this._survT('recording.unit_fps', actual + ' fps', { n: actual });
             }
         }
     },

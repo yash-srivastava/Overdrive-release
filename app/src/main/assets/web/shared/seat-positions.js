@@ -514,7 +514,9 @@ const SeatPositions = {
             if (p.source === 'captured' && profiles.indexOf(p.profile) === -1) profiles.push(p.profile);
         });
         profiles.forEach(prof => {
-            html += this.groupHead(this.t('seatpos.car_profile', 'Car profile') + ' · ' + prof);
+            // "default" is the stored id for an unknown account: only its label is translated.
+            const label = prof === 'default' ? this.t('seatpos.car_profile_default', 'Default') : prof;
+            html += this.groupHead(this.t('seatpos.car_profile', 'Car profile') + ' · ' + label);
             html += this.positions.filter(p => p.source === 'captured' && p.profile === prof)
                 .map(p => this.rowHtml(p)).join('');
         });

@@ -65,7 +65,11 @@ BYD.map = {
         BYD.theme.attachMapTiles(this.map);
         
         // Add zoom control to bottom right
-        L.control.zoom({ position: 'bottomright' }).addTo(this.map);
+        L.control.zoom({
+            position: 'bottomright',
+            zoomInTitle: this._t('map.zoom_in', null, 'Zoom in'),
+            zoomOutTitle: this._t('map.zoom_out', null, 'Zoom out')
+        }).addTo(this.map);
 
         // Follow-vehicle toggle (sits above the zoom buttons) and pause on
         // manual drag. 'dragstart' only fires for user drags, never for
