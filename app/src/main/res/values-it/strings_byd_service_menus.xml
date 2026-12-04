@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_security_byd_tools_title">Menu di servizio BYD</string>
+    <string name="settings_security_byd_tools_description">Apri gli strumenti di configurazione integrati della head unit.</string>
+    <string name="settings_security_byd_adb_title">ADB / Opzioni sviluppatore</string>
+    <string name="settings_security_byd_adb_hint">Apri Opzioni sviluppatore e abilita lì il debug USB.</string>
+    <string name="settings_security_byd_adb_unavailable">Le impostazioni ADB non sono disponibili su questo firmware.</string>
+    <string name="settings_security_country_code_title">Codice paese</string>
+    <string name="settings_security_country_code_warning">Apre le impostazioni paese/regione BYD. La modifica del codice paese può influire sui servizi regionali o richiedere il riavvio della head unit. Continua solo a veicolo fermo.</string>
+    <string name="settings_security_country_code_open">Apri impostazioni</string>
+    <string name="settings_security_country_code_unavailable">Il codice paese non è disponibile su questa head unit.</string>
+</resources>

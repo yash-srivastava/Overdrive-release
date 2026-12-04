@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="projection_cluster_back">Indietro</string>
+    <string name="projection_cluster_home">Home</string>
+    <string name="projection_cluster_volume_down">Volume −</string>
+    <string name="projection_cluster_volume_up">Volume +</string>
+    <string name="projection_cluster_control_unavailable">Controllo del quadro strumenti non disponibile. Controlla la proiezione attiva e riavvia il daemon dopo l\'aggiornamento.</string>
+</resources>

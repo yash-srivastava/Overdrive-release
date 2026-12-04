@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_navigation_title">Navigazione</string>
+    <string name="settings_navigation_subtitle">Scegli quali destinazioni facoltative restano fissate nella navigazione a sinistra.</string>
+    <string name="settings_navigation_fixed_hint">Dashboard, Impostazioni e Informazioni restano sempre disponibili.</string>
+    <string name="settings_navigation_reset">Ripristina predefiniti</string>
+    <string name="settings_navigation_reset_done">Navigazione ripristinata</string>
+    <string name="settings_navigation_shown">mostrato</string>
+    <string name="settings_navigation_hidden">nascosto</string>
+    <string name="settings_navigation_option_state">%1$s, %2$s nella navigazione</string>
+</resources>

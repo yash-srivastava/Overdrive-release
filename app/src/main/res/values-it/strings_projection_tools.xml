@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="projection_app_density">DPI app</string>
+    <string name="projection_app_keyboard">Tastiera</string>
+    <string name="projection_app_guidance">Strumenti app</string>
+    <string name="projection_tools_select_app">Seleziona prima un\'app proiettata.</string>
+    <string name="projection_tools_daemon_unavailable">Il daemon del quadro strumenti non è disponibile. Riprova quando è connesso.</string>
+    <string name="projection_tools_save">Salva</string>
+    <string name="projection_tools_save_failed">Impossibile salvare l\'impostazione. Riprova.</string>
+    <string name="projection_density_description">Densità per %1$s alla prossima proiezione. Usa 0 per mantenere la densità del display, oppure 96–480 DPI.\n\nLa densità influisce su ogni mappa e overlay su quel display durante la proiezione. Dopo l\'arresto, l\'override precedente viene ripristinato quando il display è disponibile in sicurezza.</string>
+    <string name="projection_density_range">Inserisci 0 o un numero intero da 96 a 480.</string>
+    <string name="projection_density_saved">Salvato. Arresta e proietta di nuovo l\'app per applicare la sua densità.</string>
+    <string name="projection_density_not_applied">L\'ultima proiezione non ha potuto applicare questa densità: %1$s</string>
+    <string name="projection_guidance_di3">Striscia del quadro strumenti DI3 e guida sul parabrezza (richiede verifica in auto)</string>
+    <string name="projection_guidance_di5">Striscia del quadro strumenti DI5 sperimentale</string>
+    <string name="projection_guidance_notifications">Accesso alle notifiche della mappa</string>
+    <string name="projection_guidance_setup">Salva, poi avvia la navigazione in RoadSense. Google Maps o Waze richiedono anche l\'accesso alle notifiche della mappa.\n\nTieni acceso l\'HUD DI3 e arresta qualsiasi navigazione integrata. Se la tua auto offre un\'impostazione HUD per i contenuti di navigazione, abilitala; non tutti i modelli ce l\'hanno. Questo interruttore non alimenta l\'HUD e il rendering delle frecce richiede ancora una verifica in auto.</string>
+    <string name="projection_guidance_setup_di5">Salva, poi avvia la navigazione in RoadSense. Google Maps o Waze richiedono anche l\'accesso alle notifiche della mappa.\n\nLa striscia del quadro strumenti DI5 è sperimentale. Arresta qualsiasi proiezione a pieno quadro o mappa prima di provarla. La guida sul parabrezza non è disponibile su DI5.</string>
+    <string name="projection_keyboard_auto">Apri automaticamente la tastiera DI5 sui campi di testo del quadro strumenti</string>
+    <string name="projection_guidance_saved">Salvato. La guida sul parabrezza è solo DI3; il rendering della striscia DI5 richiede ancora una verifica in auto.</string>
+    <string name="projection_tools_dialog_title">Strumenti di proiezione</string>
+    <string name="projection_tools_description">Configura navigazione, dimensione delle app e inserimento testo per il quadro strumenti.</string>
+    <string name="projection_tools_navigation">Guida di navigazione</string>
+    <string name="projection_tools_navigation_description">Scegli dove compaiono le indicazioni di RoadSense o delle notifiche della mappa.</string>
+    <string name="projection_tools_density">Dimensione display delle app</string>
+    <string name="projection_tools_density_description">Regola la densità del display dell\'app selezionata alla sua prossima proiezione.</string>
+    <string name="projection_tools_keyboard_description">Inserisci testo in un\'app proiettata e gestisci i suggerimenti automatici. Solo DI5.</string>
+    <string name="projection_tools_density_value">Densità del display (DPI)</string>
+    <string name="projection_tools_density_default">0 mantiene la densità del display · 96–480 imposta una dimensione personalizzata</string>
+    <string name="projection_tools_di3_title">HUD DI3 e quadro strumenti</string>
+    <string name="projection_tools_di3_description">Invia le indicazioni all\'HUD sul parabrezza e alla striscia del quadro strumenti. Verifica il rendering delle frecce in auto.</string>
+    <string name="projection_tools_di3_only">Disponibile in modalità DI3.</string>
+    <string name="projection_tools_di5_title">Striscia del quadro strumenti DI5</string>
+    <string name="projection_tools_di5_description">Indicazioni sperimentali sulla striscia del quadro strumenti. La guida sul parabrezza non è disponibile in DI5.</string>
+    <string name="projection_tools_di5_only">Disponibile in modalità DI5.</string>
+    <string name="projection_tools_setup">Per iniziare</string>
+</resources>
