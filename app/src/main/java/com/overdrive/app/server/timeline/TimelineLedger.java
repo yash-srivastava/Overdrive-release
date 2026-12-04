@@ -72,6 +72,8 @@ public final class TimelineLedger {
      */
     public static void onRowRemoving(Connection c, String recordingId) {
         FrameService.forget(recordingId);
+        // Before the early return below: the pairs go even when the row or span is already gone.
+        RecordingPairs.drop(c, recordingId);
         try {
             if (c == null || recordingId == null) return;
             String absPath;
