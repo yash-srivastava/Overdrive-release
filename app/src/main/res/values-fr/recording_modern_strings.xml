@@ -25,6 +25,7 @@
     <string name="cd_player_mute_audio">Couper le son</string>
     <string name="video_player_buffering">Chargement de la vidéo</string>
     <string name="video_player_error_title">Impossible de lire cet enregistrement</string>
+    <string name="video_player_error_decoder_hint">Pendant qu’OverDrive enregistre, l’écran multimédia peut manquer de décodeurs vidéo. La vue Chronologie peut quand même lire ce clip, plus lentement.</string>
     <string name="video_player_error_body">Le fichier est peut-être indisponible ou le périphérique de stockage s’est déconnecté.</string>
     <string name="video_player_retry">Réessayer</string>
     <string name="video_player_next">Enregistrement suivant</string>
