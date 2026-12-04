@@ -427,6 +427,11 @@ public class KeepAliveAccessibilityService extends AccessibilityService {
      * so a double-tap cannot double-run.
      */
     public void runAutoStartEnabler(final Callback callback) {
+        runAutoStartEnabler(callback, false);
+    }
+
+    /** {@code automatic}: {@link AutoStartReapply}'s own attempt, so the web dashboard can say it ran by itself. */
+    public void runAutoStartEnabler(final Callback callback, final boolean automatic) {
         try {
             final AutoStartEnabler enabler = new AutoStartEnabler(this);
             Thread worker = new Thread(() -> {
@@ -435,7 +440,7 @@ public class KeepAliveAccessibilityService extends AccessibilityService {
                     long install = AutoStartObservation.currentInstall(this);
                     result = enabler.run();
                     if (result != null) {
-                        AutoStartObservation.record(this, install, result);
+                        AutoStartObservation.record(this, install, result, automatic);
                     }
                 } catch (Throwable t) {
                     Log.w(TAG, "runAutoStartEnabler worker threw: " + t);
