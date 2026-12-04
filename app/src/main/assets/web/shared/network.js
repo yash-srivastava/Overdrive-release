@@ -30,6 +30,8 @@ const NetworkPage = {
     pendingEnable: false,
 
     init() {
+        // Default ports until /api/hotspot answers, so the HTML's English text never stays.
+        this.renderClientTunnelDesc();
         this.refresh();
         // Reinitialization must not multiply the HTTP and uptime timers.
         if (this.pollTimer === null) {
@@ -123,13 +125,7 @@ const NetworkPage = {
             this.chk('hsProxySystem', !!s.proxySystemWide);
             this.chk('hsProxyClients', !!s.proxyForClients);
             this.chk('hsClientTunnel', !!s.clientTunnel);
-            const ctd = document.getElementById('hsClientTunnelDesc');
-            if (ctd) {
-                ctd.textContent = this.t('network.client_tunnel_desc_fmt',
-                    "Sends connected devices' traffic through the encrypted tunnel before it leaves the car's SIM. Point devices at port {tp} instead of {rp}. Slower, since it adds a hop. Turning this off stops that port listening immediately.")
-                    .replace('{tp}', s.clientTunnelPort || 8122)
-                    .replace('{rp}', s.relayPort || 8121);
-            }
+            this.renderClientTunnelDesc(s.clientTunnelPort, s.relayPort);
 
             const pcd = document.getElementById('hsProxyClientsDesc');
             if (pcd) {
@@ -166,6 +162,16 @@ const NetworkPage = {
             secs = (s.uptimeSeconds || 0) + drift;
         }
         this.text('hsUptime', this.fmtDuration(secs));
+    },
+
+    renderClientTunnelDesc(tunnelPort, relayPort) {
+        const ctd = document.getElementById('hsClientTunnelDesc');
+        if (ctd) {
+            ctd.textContent = this.t('network.client_tunnel_desc_fmt',
+                "Sends connected devices' traffic through the encrypted tunnel before it leaves the car's SIM. Point devices at port {tp} instead of {rp}. Slower, since it adds a hop. Turning this off stops that port listening immediately.")
+                .replace('{tp}', tunnelPort || 8122)
+                .replace('{rp}', relayPort || 8121);
+        }
     },
 
     renderUsage(s) {

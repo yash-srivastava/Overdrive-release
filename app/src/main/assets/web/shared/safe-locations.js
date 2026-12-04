@@ -172,9 +172,14 @@ window.SafeLocations = {
         const zoom = this.currentGps ? 16 : 3;
 
         this.map = L.map('safeLocMap', {
-            zoomControl: true,
+            zoomControl: false,
             attributionControl: false
         }).setView(center, zoom);
+        // Own zoom control: Leaflet's default +/- titles and aria-labels are English.
+        L.control.zoom({
+            zoomInTitle: this.text('map.zoom_in', null, 'Zoom in'),
+            zoomOutTitle: this.text('map.zoom_out', null, 'Zoom out')
+        }).addTo(this.map);
 
         BYD.theme.attachMapTiles(this.map);
 

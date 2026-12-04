@@ -895,7 +895,8 @@ BYD.recording = {
             const note = BYD.i18n.t(key, { actual: Math.round(actual), requested: requested });
             el.textContent = (note && note !== key) ? note : (this.config.cameraFpsClampNote || (actual + ' fps'));
         } else {
-            el.textContent = actual + ' fps';
+            const unit = BYD.i18n.t('recording.unit_fps', { n: actual });
+            el.textContent = (unit && unit !== 'recording.unit_fps') ? unit : (actual + ' fps');
         }
     },
 

@@ -17,10 +17,12 @@ async function main() {
     const warning = { style: { display: 'none' } };
     const cap = { value: '', addEventListener: (name, handler) => { cap.edit = handler; } };
     const proxyDesc = { textContent: '' };
+    const tunnelDesc = { textContent: '' };
     const elements = { hsStateDesc: desc, hsStateBadge: badge, hsEnabled: toggle, hsWarn: warning, hsCap: cap,
-        hsProxyClientsDesc: proxyDesc };
+        hsProxyClientsDesc: proxyDesc, hsClientTunnelDesc: tunnelDesc };
     const context = vm.createContext({
-        BYD: { i18n: { t: key => key === 'network.enable_desc' && translated ? translated : key } },
+        BYD: { i18n: { t: key => key === 'network.enable_desc' && translated ? translated
+            : key === 'network.client_tunnel_desc_fmt' ? 'Tunnel {tp} / {rp}' : key } },
         performance: { now: () => 1000 },
         setInterval: () => 1,
         document: {
@@ -50,7 +52,9 @@ async function main() {
     await check({ enabled: false, dataCapMb: 256 }, 'Off', translated, 'hydrate after blur');
     assert.strictEqual(cap.value, '256');
     page._seeded = false;
+    tunnelDesc.textContent = 'English HTML default';
     page.init();
+    assert.strictEqual(tunnelDesc.textContent, 'Tunnel 8122 / 8121', 'init localizes the tunnel hint before any reply');
     cap.value = '512';
     cap.edit();
     await new Promise(resolve => setImmediate(resolve));
@@ -71,6 +75,7 @@ async function main() {
     await check({ enabled: true, gateway: '192.168.43.1', relayPort: 8123 }, 'On', fallback, 'gateway available');
     assert.match(proxyDesc.textContent, /192\.168\.43\.1/);
     assert.match(proxyDesc.textContent, /8123/);
+    assert.strictEqual(tunnelDesc.textContent, 'Tunnel 8122 / 8123', 'reply ports replace the defaults');
     await check({ enabled: false }, 'Off', fallback, 'gateway gone');
     assert.doesNotMatch(proxyDesc.textContent, /192\.168\.43\.1|8123/);
     assert.match(proxyDesc.textContent, /hostname and port/);
