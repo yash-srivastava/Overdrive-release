@@ -3114,7 +3114,10 @@ public class VehicleControlApiHandler {
                 }
             }
             CommandResult r = VehicleCommandRouter.getInstance().execute(cmd);
-            logger.info("Seat: action=" + action + " pos=" + seatPosName(position)
+            // "position"/"save" carry a memory slot, not a seat (#1794).
+            boolean memory = "position".equals(action) || "save".equals(action);
+            logger.info("Seat: action=" + action
+                    + (memory ? " slot=" + position : " pos=" + seatPosName(position))
                     + " level=" + levelValue + " " + r.outcome);
             JSONObject resp = routedResponse(r, action);
             resp.put("position", position);
