@@ -12,6 +12,12 @@
         return key;
     }
 
+    // Date and time in the app language and the head unit's 12/24 h setting.
+    function dateTime(ms) {
+        var lang = window.BYD && BYD.i18n && BYD.i18n.getLang ? BYD.i18n.getLang() : undefined;
+        return new Date(ms).toLocaleString(lang, window.BYD && BYD.clock ? BYD.clock.options({}) : {});
+    }
+
     var DEFAULT_URLS = {
         openai: 'https://api.openai.com',
         anthropic: 'https://api.anthropic.com',
@@ -1619,7 +1625,7 @@
                 meta.className = 'ai-result-meta';
                 var created = Number(pack.createdAt || 0);
                 meta.textContent = created > 0
-                    ? new Date(created).toLocaleString()
+                    ? dateTime(created)
                     : t('genai.pack_saved_local');
                 card.appendChild(meta);
                 var controls = document.createElement('div');
@@ -2606,7 +2612,7 @@
                 var metaParts = [];
                 if (when > 0) {
                     try {
-                        metaParts.push(new Date(when).toLocaleString());
+                        metaParts.push(dateTime(when));
                     } catch (error) {}
                 }
                 if (item.place) {

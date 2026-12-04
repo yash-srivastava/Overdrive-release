@@ -185,12 +185,12 @@ const MQTT = {
                 </div>
                 ${lastErr ? `<div style="font-size:12px;color:var(--danger);padding:8px 0;">${this.esc(lastErr)}</div>` : ''}
                 <div style="font-size:12px;color:var(--text-muted);display:flex;gap:16px;flex-wrap:wrap;">
-                    <span>${BYD.i18n.t('mqtt.label_qos')}: ${conn.qos}</span>
-                    <span>${BYD.i18n.t('mqtt.label_interval')}: ${this.fmtInterval(conn.minIntervalSeconds || conn.publishIntervalSeconds || 5)}–${this.fmtInterval(conn.maxIntervalSeconds || 300)}${conn.changeOnly !== false ? ' (' + BYD.i18n.t('mqtt.change_short') + ')' : ''}</span>
-                    ${(conn.parkedIntervalSeconds > 0 || conn.chargingIntervalSeconds > 0) ? '<span>' + BYD.i18n.t('mqtt.label_state_interval') + ': ' + (conn.parkedIntervalSeconds > 0 ? BYD.i18n.t('mqtt.state_parked_short') + ' ' + this.fmtInterval(conn.parkedIntervalSeconds) : '') + (conn.parkedIntervalSeconds > 0 && conn.chargingIntervalSeconds > 0 ? ' · ' : '') + (conn.chargingIntervalSeconds > 0 ? BYD.i18n.t('mqtt.state_charging_short') + ' ' + this.fmtInterval(conn.chargingIntervalSeconds) : '') + '</span>' : ''}
-                    <span>${BYD.i18n.t('mqtt.label_retain')}: ${conn.retainMessages ? BYD.i18n.t('common.yes') : BYD.i18n.t('common.no')}</span>
+                    <span>${this.labelValue(BYD.i18n.t('mqtt.label_qos'), conn.qos)}</span>
+                    <span>${this.labelValue(BYD.i18n.t('mqtt.label_interval'), this.fmtInterval(conn.minIntervalSeconds || conn.publishIntervalSeconds || 5) + '–' + this.fmtInterval(conn.maxIntervalSeconds || 300) + (conn.changeOnly !== false ? ' (' + BYD.i18n.t('mqtt.change_short') + ')' : ''))}</span>
+                    ${(conn.parkedIntervalSeconds > 0 || conn.chargingIntervalSeconds > 0) ? '<span>' + this.labelValue(BYD.i18n.t('mqtt.label_state_interval'), (conn.parkedIntervalSeconds > 0 ? BYD.i18n.t('mqtt.state_parked_short') + ' ' + this.fmtInterval(conn.parkedIntervalSeconds) : '') + (conn.parkedIntervalSeconds > 0 && conn.chargingIntervalSeconds > 0 ? ' · ' : '') + (conn.chargingIntervalSeconds > 0 ? BYD.i18n.t('mqtt.state_charging_short') + ' ' + this.fmtInterval(conn.chargingIntervalSeconds) : '')) + '</span>' : ''}
+                    <span>${this.labelValue(BYD.i18n.t('mqtt.label_retain'), conn.retainMessages ? BYD.i18n.t('common.yes') : BYD.i18n.t('common.no'))}</span>
                     ${conn.homeAssistantDiscovery ? '<span>' + BYD.i18n.t('mqtt.ha_short') + (conn.allowControl ? ' + ' + BYD.i18n.t('mqtt.control_short') : '') + '</span>' : ''}
-                    <span>${BYD.i18n.t('mqtt.label_proxy')}: ${s.proxyActive ? BYD.i18n.t('common.yes') : BYD.i18n.t('common.no')}</span>
+                    <span>${this.labelValue(BYD.i18n.t('mqtt.label_proxy'), s.proxyActive ? BYD.i18n.t('common.yes') : BYD.i18n.t('common.no'))}</span>
                 </div>
             </div>
         </div>`;
@@ -649,6 +649,12 @@ const MQTT = {
         const div = document.createElement('div');
         div.textContent = str;
         return div.innerHTML;
+    },
+
+    // "Label: value" from the catalog, so each language sets its own spacing.
+    labelValue(label, value) {
+        const v = BYD.i18n.t('common.label_value', { label: label, value: value });
+        return v && v !== 'common.label_value' ? v : label + ': ' + value;
     },
 
     toast(message, type) {

@@ -49,7 +49,8 @@
     if (d < hr) return tr('time_minutes', { n: Math.floor(d / min) });
     if (d < day) return tr('time_hours', { n: Math.floor(d / hr) });
     if (d < 30 * day) return tr('time_days', { n: Math.floor(d / day) });
-    try { return new Date(ms).toLocaleDateString(); } catch (e) { return ''; }
+    const lang = (window.BYD && BYD.i18n && BYD.i18n.getLang && BYD.i18n.getLang()) || undefined;
+    try { return new Date(ms).toLocaleDateString(lang); } catch (e) { return ''; }
   }
 
   function starsText(avg) {

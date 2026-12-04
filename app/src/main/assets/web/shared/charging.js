@@ -2038,8 +2038,14 @@ var CHARGING = {
         // outlined pills (the active selection shows via the calendar highlight).
         var fromLabel = this._t('charge.range_from', 'From');
         var toLabel = this._t('charge.range_to', 'To');
-        if (fromTxt) fromTxt.textContent = this._calFromKey ? (fromLabel + ': ' + fmt(this._calFromKey)) : fromLabel;
-        if (toTxt) toTxt.textContent = this._calToKey ? (toLabel + ': ' + fmt(this._calToKey)) : toLabel;
+        // "Label: value" from the catalog, so each language sets its own spacing.
+        var self = this;
+        var labelValue = function (label, key) {
+            var value = fmt(key);
+            return self._t('common.label_value', label + ': ' + value, { label: label, value: value });
+        };
+        if (fromTxt) fromTxt.textContent = this._calFromKey ? labelValue(fromLabel, this._calFromKey) : fromLabel;
+        if (toTxt) toTxt.textContent = this._calToKey ? labelValue(toLabel, this._calToKey) : toLabel;
     },
 
     // "YYYY-MM-DD" local date key.

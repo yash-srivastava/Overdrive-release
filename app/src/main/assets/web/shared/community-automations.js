@@ -1169,7 +1169,8 @@ BYD.communityAutomations = {
         if (diff < hr) return this._t('community.time_minutes').replace('{n}', Math.floor(diff / min));
         if (diff < day) return this._t('community.time_hours').replace('{n}', Math.floor(diff / hr));
         if (diff < 30 * day) return this._t('community.time_days').replace('{n}', Math.floor(diff / day));
-        try { return new Date(ms).toLocaleDateString(); } catch (e) { return ''; }
+        var lang = window.BYD && BYD.i18n && BYD.i18n.getLang ? BYD.i18n.getLang() : undefined;
+        try { return new Date(ms).toLocaleDateString(lang); } catch (e) { return ''; }
     },
 
     _t: function (key) {

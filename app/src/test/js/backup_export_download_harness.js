@@ -36,6 +36,10 @@ function fixture(options = {}) {
     }
     nodes.set('backupMount', element());
     const BYD = { utils: { toast: (message, kind) => toasts.push({ message, kind }) } };
+    if (options.catalog) {
+        BYD.i18n = { t: (key, vars) => key in options.catalog
+            ? options.catalog[key].replace(/\{(\w+)\}/g, (m, name) => vars[name]) : key };
+    }
     const document = {
         readyState: 'loading', head: element(), body: element(),
         createElement: element, getElementById: id => nodes.get(id) || null,
@@ -116,6 +120,10 @@ async function main() {
     f = fixture({ httpFails: true }); await f.export();
     assert.deepStrictEqual(f.toasts, [{ message: 'Export failed: HTTP 503', kind: 'error' }]);
     assert.strictEqual(f.clicks, 0); assert.strictEqual(f.opens, 0);
-    console.log('backup_export_download_harness: 6 scenarios passed');
+
+    // The "label: detail" separator comes from the catalog, so French gets its space before ':'.
+    f = fixture({ httpFails: true, catalog: { 'common.label_value': '{label} : {value}' } }); await f.export();
+    assert.deepStrictEqual(f.toasts, [{ message: 'Export failed : HTTP 503', kind: 'error' }]);
+    console.log('backup_export_download_harness: 7 scenarios passed');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1338,6 +1338,7 @@
     "download": "Download",
     "clear": "Clear",
     "duration": "Duration",
+    "label_value": "{label}: {value}",
     "more": "More",
     "less": "Less",
     "show": "Show",

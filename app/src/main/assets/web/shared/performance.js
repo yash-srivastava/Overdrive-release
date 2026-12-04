@@ -1468,6 +1468,12 @@ BYD.performance = {
         return day + ' ' + time;
     },
 
+    // "Label: value" from the catalog, so each language sets its own spacing.
+    _labelValue(label, value) {
+        const v = BYD.i18n.t('common.label_value', { label: label, value: value });
+        return v && v !== 'common.label_value' ? v : label + ': ' + value;
+    },
+
     /**
      * SOTA: Draw crosshair line and tooltip with values at hover position
      */
@@ -1821,11 +1827,11 @@ BYD.performance = {
             ctx.fillRect(hcx - slot / 2, padding.top, slot, chartHeight);
             var lines = [
                 (hd.date || ''),
-                BYD.i18n.t('performance.data_usage_total') + ': ' + this.formatBytes(hd.total),
-                BYD.i18n.t('performance.data_usage_wifi') + ': ' + this.formatBytes(hd.wifi),
-                BYD.i18n.t('performance.data_usage_mobile') + ': ' + this.formatBytes(hd.mobile)
+                this._labelValue(BYD.i18n.t('performance.data_usage_total'), this.formatBytes(hd.total)),
+                this._labelValue(BYD.i18n.t('performance.data_usage_wifi'), this.formatBytes(hd.wifi)),
+                this._labelValue(BYD.i18n.t('performance.data_usage_mobile'), this.formatBytes(hd.mobile))
             ];
-            if (hd.other > 0) lines.push(BYD.i18n.t('performance.data_usage_other') + ': ' + this.formatBytes(hd.other));
+            if (hd.other > 0) lines.push(this._labelValue(BYD.i18n.t('performance.data_usage_other'), this.formatBytes(hd.other)));
             ctx.font = '11px Inter, sans-serif';
             var boxW = 0;
             lines.forEach(function (l) { boxW = Math.max(boxW, ctx.measureText(l).width); });
@@ -3050,7 +3056,7 @@ BYD.performance = {
         var saveButton = document.getElementById('sohCapacityModalSave');
         var kwh = input ? parseFloat(input.value) : NaN;
         if (isNaN(kwh) || kwh < 5 || kwh > 120) {
-            alert(BYD.i18n.t('soh.modal_capacity_label') + ': 5 - 120');
+            alert(self._labelValue(BYD.i18n.t('soh.modal_capacity_label'), '5 - 120'));
             return;
         }
         var modelId = modelSel ? modelSel.value : '';
@@ -3225,7 +3231,7 @@ BYD.performance = {
                     lines.push('✓ ' + label + detail);
                 } else {
                     anyFailed = true;
-                    lines.push('✗ ' + label + ': ' + (r.error || BYD.i18n.t('performance.failed')));
+                    lines.push('✗ ' + this._labelValue(label, r.error || BYD.i18n.t('performance.failed')));
                 }
             }
 
