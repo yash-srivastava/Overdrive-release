@@ -300,7 +300,18 @@
     "carNudge": "The car draws here; the cluster will nudge this.",
     "carCoversAdas": "The car’s ADAS window can cover this while driver assistance shows.",
     "carCoversRange": "The car’s range strip can cover this while a low-charge or low-fuel lamp is lit.",
-    "carLampsUnavailable": "The car lamp map could not be loaded."
+    "carLampsUnavailable": "The car lamp map could not be loaded.",
+    "aiDescribe": "Describe it",
+    "aiTitle": "Describe your dashboard",
+    "aiPrompt": "What should it look like?",
+    "aiDesc": "Your AI assistant designs a dashboard for this panel from your description, using your own AI key (Assistant settings). Only your description and OverDrive’s list of instruments are sent. It opens here as a draft: check it, try it on the cluster, then save.",
+    "aiCreate": "Design it",
+    "aiWorking": "Your AI is designing the dashboard…",
+    "aiDone": "Drafted by your AI. Check it before saving.",
+    "aiNotConfigured": "Set up the AI assistant first: add your AI key in Assistant settings.",
+    "aiBusy": "The AI is already designing a dashboard. Try again in a moment.",
+    "aiInvalid": "The AI could not produce a valid dashboard. Try describing it differently.",
+    "aiProvider": "Your AI provider did not answer: {error}"
   },
   "tlview": {
     "tabList": "List",
