@@ -923,6 +923,7 @@ html.vc-mode-immersive .vc-view-to-3d { display: none; }
     -webkit-justify-content: center; justify-content: center;
     background: rgba(0, 0, 0, 0.38);
     opacity: 0;
+    pointer-events: none;
     -webkit-transition: opacity 0.22s ease;
     transition: opacity 0.22s ease;
 }
