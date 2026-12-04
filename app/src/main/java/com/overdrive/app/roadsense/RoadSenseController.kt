@@ -1525,8 +1525,9 @@ class RoadSenseController @JvmOverloads constructor(
         val dyn = cachedDynamics
 
         // 3) speed (from the reused snapshot; fall back to GPS speed if vehicle
-        //    data isn't ready). Feeds detector threshold + calibration gating.
-        val speedKmh = dyn?.speedKmh ?: (gpsBuffer.latest()?.speedMps?.times(3.6f) ?: 0f)
+        //    data isn't ready or its speed is unreadable). Feeds detector threshold
+        //    + calibration gating.
+        val speedKmh = resolveSpeedKmh(dyn?.speedKmh, gpsBuffer.latest()?.speedMps)
         val speedMps = speedKmh / 3.6f
         lastSeenSpeedKmh = speedKmh   // for the persistent IMU-flow heartbeat
         if (imuPeriodMs != null) imuStats.onAccel(sample.tMs, aVert, speedKmh, detector.thresholdAt(speedKmh))
@@ -2020,6 +2021,17 @@ class RoadSenseController @JvmOverloads constructor(
         internal fun isForwardGear(gear: Int): Boolean =
             VehicleStateGate.evaluate(accOn = true, accAuthoritative = true, gearMode = gear) ==
                 VehicleStateGate.Regime.DRIVING
+
+        /**
+         * Speed for the detector and calibrator: the vehicle speed when it's a real number,
+         * else GPS speed (m/s -> km/h), else 0. Some head units report the vehicle speed as
+         * NaN while the snapshot itself exists; a NaN here made every detector threshold NaN,
+         * so no event could ever open.
+         */
+        internal fun resolveSpeedKmh(vehicleKmh: Float?, gpsMps: Float?): Float =
+            vehicleKmh?.takeIf { it.isFinite() }
+                ?: gpsMps?.takeIf { it.isFinite() }?.times(3.6f)
+                ?: 0f
 
         internal fun resolveRawGear(monitorRunning: Boolean, monitorGear: Int, collectorGear: Int): Int {
             return if (monitorRunning && monitorGear > 0) monitorGear else collectorGear

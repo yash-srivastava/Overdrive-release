@@ -242,7 +242,9 @@ class EventDetector(
         // rejected by CONTEXT in RejectionFilter (Rule 4 not_forward_gear) + the
         // speed-aware threshold's own noise headroom, not by a speed cap. (Sub-1 km/h
         // behaviour is physics-reasoned; a fresh marked crawl drive should re-confirm.)
-        if (speedKmh < minSpeedKmh) {
+        // A non-finite speed (unreadable on some head units) also counts as near-stop,
+        // instead of turning the threshold below into NaN.
+        if (!speedKmh.isFinite() || speedKmh < minSpeedKmh) {
             if (active) resetEvent()
             // Let the re-arm / pair memory keep ageing so we don't get stuck
             // disarmed; treat a near-stop as quiet.
