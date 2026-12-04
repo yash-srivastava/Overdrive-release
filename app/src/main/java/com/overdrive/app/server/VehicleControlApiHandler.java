@@ -1587,6 +1587,11 @@ public class VehicleControlApiHandler {
             heatSupport.put(supported != null ? supported : JSONObject.NULL);
         }
         seats.put("heatSupportedBySeat", heatSupport);
+        // #1844: the SDK's seat positions are driver (1) / passenger (2); the page lays them out by
+        // side. Only the car's own setting moves the driver to the right: the app's driveSide
+        // defaults to "rhd" and would swap the tiles on every left-hand-drive car that never set it.
+        seats.put("rightHandDrive", carSaysRightHandDrive(
+                systemProperty("persist.vendor.byd.cfg.huc.steering.wheel.position")));
         Boolean wheelSupported = collector.getSteeringWheelHeatSupport();
         if (wheelSupported != null) seats.put("steeringHeatSupported", wheelSupported.booleanValue());
         android.content.Context runtime = collector.getRuntimeContext();
@@ -3041,6 +3046,21 @@ public class VehicleControlApiHandler {
      * the seat's current physical position into that slot. Both are driver-only,
      * SDK-only (no BYD cloud equivalent for seat memory).
      */
+    /** {@code persist.vendor.byd.cfg.huc.steering.wheel.position}: "1" is right-hand drive. */
+    static boolean carSaysRightHandDrive(String raw) {
+        return raw != null && "1".equals(raw.trim());
+    }
+
+    private static String systemProperty(String key) {
+        try {
+            Class<?> props = Class.forName("android.os.SystemProperties");
+            Object value = props.getMethod("get", String.class, String.class).invoke(null, key, "");
+            return value instanceof String ? (String) value : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     private static void handleSeat(OutputStream out, String body) throws Exception {
         JSONObject response = new JSONObject();
         try {

@@ -548,6 +548,12 @@ html.vc-mode-immersive .vc-view-to-3d { display: none; }
     -webkit-flex-wrap: wrap; flex-wrap: wrap;
 }
 .vc-panel-row > * { margin: 4px; }
+/* Right-hand drive (#1844): the driver's seat tiles (position 1) sit on the right. */
+#panelSeats.vc-seats-rhd > * { -webkit-order: 5; order: 5; }
+#panelSeats.vc-seats-rhd > #btnSeatHeat2 { -webkit-order: 1; order: 1; }
+#panelSeats.vc-seats-rhd > #btnSeatCool2 { -webkit-order: 2; order: 2; }
+#panelSeats.vc-seats-rhd > #btnSeatHeat1 { -webkit-order: 3; order: 3; }
+#panelSeats.vc-seats-rhd > #btnSeatCool1 { -webkit-order: 4; order: 4; }
 
 /* Sound panel: engine-sound sub-group (toggle + preset stepper) sits together
    on its own line below the tone tiles. */

@@ -4911,6 +4911,13 @@ public class BydDataCollector {
      *  {@code seatClimate} events use), or UNAVAILABLE on a miss. {@code heat=true} reads
      *  ventilation-OFF heating; {@code heat=false} reads cooling (ventilation). {@code area}
      *  is 1=driver, 2=passenger. Mirrors collectSettings' normalization exactly. */
+    /** SDK seat level 1 off / 2 low / 3 high as 0..2, or UNAVAILABLE for anything else. */
+    static int seatClimateLevel(Object raw) {
+        if (!(raw instanceof Number)) return BydVehicleData.UNAVAILABLE;
+        int norm = ((Number) raw).intValue() - 1;
+        return norm >= 0 && norm <= 2 ? norm : BydVehicleData.UNAVAILABLE;
+    }
+
     public int readSeatClimateNow(boolean heat, int area) {
         if (isDiLink5BridgeConsumer()) {
             BydVehicleData bridge = diLink5AutomationFallback();
@@ -4931,6 +4938,13 @@ public class BydDataCollector {
                 if (v instanceof Number) {
                     int norm = ((Number) v).intValue() - 1;
                     if (norm >= 0 && norm <= 2) return norm;
+                }
+                // #1844: on DiLink 5 the passenger's plain getter answers 0 (invalid) and the level
+                // lives in the "NotL1P" getter, same 1 off / 2 low / 3 high encoding.
+                if (area == 2 && isDiLink5Vehicle()) {
+                    int norm = seatClimateLevel(BydDeviceHelper.callGetter(settingDevice,
+                            heat ? "getSeatHeatingNotL1PState" : "getSeatVentilatingNotL1PState"));
+                    if (norm != BydVehicleData.UNAVAILABLE) return norm;
                 }
             } catch (Throwable t) { logger.debug("readSeatClimateNow error: " + t.getMessage()); }
         }
@@ -22757,22 +22771,13 @@ public class BydDataCollector {
                     logger.warn("setSeatMemoryPosition: another seat-memory operation is pending");
                     return false;
                 }
+                // #1844: DiLink 5 has no SET_LF_MEMORY_LOCATION_WAKE_SET; its setting adapter
+                // recalls the driver's seat (on whichever side it is) by slot.
+                return diLink5SeatMemoryWrite("resetSeatParamsDriver", position, confirmation, "recall");
             }
             Integer result = setSeatMemoryCommand(
                     BydFeatureIds.SETTING_LF_MEMORY_LOCATION_WAKE_SET, position);
-            // The DiLink 5 feature-id dispatcher returns an actual Integer and may
-            // use a positive acceptance code. Never manufacture success for a void
-            // or otherwise unexpected reflection result.
-            boolean accepted = result != null && result.intValue() >= 0;
-            if (!accepted || confirmation == null) return accepted;
-            long timeoutMs = diLink5CommandConfirmationTimeoutMs(
-                    VehicleActuatorBridge.currentDiLink5RequestDeadline(),
-                    SystemClock.elapsedRealtime());
-            if (!confirmation.await(timeoutMs)) {
-                logger.warn("setSeatMemoryPosition: recall result was not confirmed");
-                return false;
-            }
-            return isDiLink5SeatMemorySuccess(confirmation.code);
+            return result != null && result.intValue() >= 0;
         } catch (Exception e) {
             logger.debug("setSeatMemoryPosition failed: " + e.getMessage());
         } finally {
@@ -22846,25 +22851,15 @@ public class BydDataCollector {
                     logger.warn("setSeatMemorySave: another seat-memory operation is pending");
                     return false;
                 }
-                Object result = BydDeviceHelper.callMethod(
-                        settingDevice, "saveSeatParamsAll", position, 1);
-                boolean accepted = result instanceof Integer
-                        && ((Integer) result).intValue() >= 0;
-                if (!accepted) return false;
-                long timeoutMs = diLink5CommandConfirmationTimeoutMs(
-                        VehicleActuatorBridge.currentDiLink5RequestDeadline(),
-                        SystemClock.elapsedRealtime());
-                if (!confirmation.await(timeoutMs)) {
-                    logger.warn("setSeatMemorySave: save result was not confirmed");
-                    return false;
-                }
-                return isDiLink5SeatMemorySuccess(confirmation.code);
+                // #1844: the SL7 adapter has no saveSeatParamsAll(int, int); it saves the
+                // driver's seat by slot.
+                return diLink5SeatMemoryWrite("saveSeatParamsAllDriver", position, confirmation, "save");
             }
-            int result = setSeatMemoryCommand(
+            Integer result = setSeatMemoryCommand(
                     BydFeatureIds.SETTING_LF_MEMORY_LOCATION_SET, position);
             // See setSeatMemoryPosition: >= 0 is the correct success test (SDK
             // SUCCESS code is not guaranteed 0; -1/-2147482648 are the failures).
-            return result >= 0;
+            return result != null && result.intValue() >= 0;
         } catch (Exception e) {
             logger.debug("setSeatMemorySave failed: " + e.getMessage());
         } finally {
@@ -22877,10 +22872,64 @@ public class BydDataCollector {
     }
 
     private Integer setSeatMemoryCommand(int featureId, int position) {
-        return isDiLink5Vehicle()
-                ? BydDeviceHelper.sendSetCommandIntegerResult(
-                        settingDevice, featureId, position)
-                : BydDeviceHelper.callSetSingle(settingDevice, featureId, position);
+        // Both arms stay Integer: a mixed Integer/int ternary unboxes the DiLink 5 null into a
+        // NullPointerException (#1844).
+        if (isDiLink5Vehicle()) {
+            return BydDeviceHelper.sendSetCommandIntegerResult(settingDevice, featureId, position);
+        }
+        return Integer.valueOf(BydDeviceHelper.callSetSingle(settingDevice, featureId, position));
+    }
+
+    /**
+     * DiLink 5 seat memory through the setting adapter (#1844). {@code resetSeatParamsDriver(slot)}
+     * recalls and returns nothing, so only the car's {@code onRecoverOrSaveParamsChanged} callback
+     * can confirm it; {@code saveSeatParamsAllDriver(slot)} answers 0 when accepted, and a callback,
+     * if one comes, still decides. Success is never inferred from a void call alone.
+     */
+    private boolean diLink5SeatMemoryWrite(String method, int slot,
+            DiLink5Confirmation confirmation, String action) {
+        final Object[] raw = new Object[1];
+        DiLink5VehicleReadiness.Outcome outcome = dispatchDiLink5SdkWrite(
+                settingDevice,
+                "getSettingAdapterManager",
+                "setting",
+                () -> !drivingSafetyBlocked(DrivingSafetyGuard.GUARD_POSITIONING),
+                adapter -> {
+                    try {
+                        raw[0] = adapter.getClass().getMethod(method, int.class).invoke(adapter, slot);
+                    } catch (NoSuchMethodException missing) {
+                        raw[0] = "missing";
+                        return DiLink5VehicleReadiness.Outcome.REJECTED;
+                    } catch (Throwable failure) {
+                        raw[0] = failure.getClass().getSimpleName();
+                        return DiLink5VehicleReadiness.Outcome.UNCERTAIN;
+                    }
+                    return seatMemoryDispatchOutcome(raw[0]);
+                });
+        if (outcome != DiLink5VehicleReadiness.Outcome.ACCEPTED) {
+            logger.warn("seat memory " + action + ": " + method + "(" + slot + ") -> " + raw[0]
+                    + " outcome=" + outcome);
+            return false;
+        }
+        long timeoutMs = diLink5CommandConfirmationTimeoutMs(
+                VehicleActuatorBridge.currentDiLink5RequestDeadline(),
+                SystemClock.elapsedRealtime());
+        boolean confirmed = confirmation.await(timeoutMs);
+        logger.info("seat memory " + action + ": " + method + "(" + slot + ") -> " + raw[0]
+                + (confirmed ? " callback code=" + confirmation.code : " sent, no confirmation"));
+        return seatMemoryWriteSucceeded(raw[0], confirmed, confirmation.code);
+    }
+
+    /** A void adapter call that returned normally was dispatched; an int answer is classified. */
+    static DiLink5VehicleReadiness.Outcome seatMemoryDispatchOutcome(Object result) {
+        return result == null ? DiLink5VehicleReadiness.Outcome.ACCEPTED
+                : classifyDiLink5SdkResult(result);
+    }
+
+    /** The callback decides when it came; otherwise only an int 0 answer counts, never a void. */
+    static boolean seatMemoryWriteSucceeded(Object result, boolean confirmed, int callbackCode) {
+        if (confirmed) return isDiLink5SeatMemorySuccess(callbackCode);
+        return result instanceof Number && ((Number) result).intValue() == 0;
     }
 
     private int readDiLink5ChildPresenceDetection() {
