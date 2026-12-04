@@ -26,6 +26,13 @@ public final class VoiceOverlay {
     private final Context app;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable hideRunnable = this::hideNow;
+    /**
+     * Ticket of the newest show, finish or hide request, taken on the caller's thread. A show still
+     * queued on the main thread when a later hide was asked for must not run: its removeCallbacks
+     * would swallow that hide and leave the pill up (a briefing turn started and cancelled back to
+     * back at car start kept "Thinking…" on screen for a whole drive, 4 Dec).
+     */
+    private final java.util.concurrent.atomic.AtomicLong requests = new java.util.concurrent.atomic.AtomicLong();
     private Context themed;
     private WindowManager wm;
     private LinearLayout root;
@@ -69,7 +76,10 @@ public final class VoiceOverlay {
     }
 
     public void show(int orbState, CharSequence text) {
+        long ticket = requests.incrementAndGet();
         main.post(() -> {
+            // a later show, finish or hide was asked for meanwhile: it decides what is on screen
+            if (ticket != requests.get()) return;
             main.removeCallbacks(hideRunnable);
             if (!ensureAttached()) return;
             orb.setState(orbState);
@@ -80,7 +90,9 @@ public final class VoiceOverlay {
 
     /** Shows a terminal state and hides after {@code holdMs}. */
     public void finish(int orbState, CharSequence text, long holdMs) {
+        long ticket = requests.incrementAndGet();
         main.post(() -> {
+            if (ticket != requests.get()) return;
             main.removeCallbacks(hideRunnable);
             if (!ensureAttached()) return;
             orb.setState(orbState);
@@ -96,10 +108,12 @@ public final class VoiceOverlay {
     }
 
     public void hide() {
+        requests.incrementAndGet();
         main.post(hideRunnable);
     }
 
     public void release() {
+        requests.incrementAndGet();
         main.post(() -> {
             hideNow();
             root = null;
