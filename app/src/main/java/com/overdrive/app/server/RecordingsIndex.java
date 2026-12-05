@@ -863,12 +863,31 @@ public final class RecordingsIndex {
             logger.warn("Timeline schema unavailable: " + t.getMessage());
         }
         sortIndexAvailable = RecordingsIndexSchema.sortIndexExists(connection);
+        pairsTableAvailable = com.overdrive.app.server.timeline.TimelineSchema
+                .pairsTableExists(connection);
         invalidateQueryMemos();
     }
 
     // The USE INDEX hint is SQL error 42112 when the index is absent, which withRetry
     // would serve as an empty library — so it is only emitted once the index is seen.
     private volatile boolean sortIndexAvailable = false;
+
+    // A missing table is a closed-store error (isClosedStoreError), so a grouped query must
+    // never name recording_pairs before it is seen: the index would reopen and could latch down.
+    private volatile boolean pairsTableAvailable = false;
+
+    /** True when Events grouping can run on this store (recording_pairs exists). */
+    public boolean eventGroupsAvailable() {
+        return pairsTableAvailable;
+    }
+
+    /** The filter as run: Events grouping falls back to Videos without recording_pairs. */
+    private Filter effective(Filter f) {
+        if (f == null || !f.groupEvents || pairsTableAvailable) return f;
+        Filter videos = copyFilter(f);
+        videos.groupEvents = false;
+        return videos;
+    }
 
     /**
      * Force the sort index unless the filter is a date or parking session: those have
@@ -1992,6 +2011,8 @@ public final class RecordingsIndex {
         public Set<String> cameras;
         /** Minimum peak confidence of a non-static actor (0..1). null = no narrowing. */
         public Double minConfidence;
+        /** Events mode: hide dashcam clips whose owning 360 clip is listed, and attach them to it. */
+        public boolean groupEvents;
     }
 
     /**
@@ -2001,6 +2022,8 @@ public final class RecordingsIndex {
      * clients don't break.
      */
     public synchronized List<JSONObject> queryRecordings(Filter f, int limit, int offset) {
+        f = effective(f);
+        final boolean grouped = f != null && f.groupEvents;
         StringBuilder where = new StringBuilder();
         List<Object> args = new ArrayList<>();
         buildWhere(f, where, args);
@@ -2030,8 +2053,137 @@ public final class RecordingsIndex {
                     while (rs.next()) out.add(rowToJson(rs));
                 }
             }
+            // Same monitor hold, so the partners match the page.
+            if (grouped) attachEvents(out);
             return out;
         });
+    }
+
+    /**
+     * Events mode: adds partners (owned, available dashcam clips), spans and the event size to
+     * every row, or to none. Never throws: a 42102-42104 in withRetry would reopen the store.
+     */
+    private void attachEvents(List<JSONObject> rows) {
+        if (rows.isEmpty()) return;
+        try {
+            List<String> ids = new ArrayList<>();
+            for (JSONObject row : rows) ids.add(row.getString("id"));
+            String in = inList(ids.size());
+            Map<String, List<JSONObject>> owned = new HashMap<>();
+            // tl_* is read only through the ev_ aliases: dev stores still carry tl_* on recordings.
+            try (PreparedStatement ps = connection.prepareStatement("SELECT recordings.*,"
+                    + " EXISTS (SELECT 1 FROM recordings_watched w"
+                    + " WHERE w.recording_id = recordings.recording_id"
+                    + " AND w.size_bytes = recordings.size_bytes"
+                    + " AND w.mp4_mtime = recordings.mp4_mtime) AS watched,"
+                    + " p.leader_id AS ev_leader, ft.tl_start_ms AS ev_start, ft.tl_end_ms AS ev_end"
+                    + " FROM recording_pairs p"
+                    + " JOIN recordings ON recordings.recording_id = p.follower_id"
+                    + " LEFT JOIN recording_timeline ft ON ft.recording_id = p.follower_id"
+                    + " AND ft.tl_failed = FALSE"
+                    + " WHERE p.leader_id IN " + in + " AND recordings.is_available = TRUE"
+                    + " ORDER BY p.leader_id, recordings.filename, recordings.root_rank,"
+                    + " recordings.recording_id")) {
+                for (int i = 0; i < ids.size(); i++) ps.setString(i + 1, ids.get(i));
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        JSONObject partner = rowToJson(rs);
+                        putSpan(partner, rs, "ev_start", "ev_end");
+                        owned.computeIfAbsent(rs.getString("ev_leader"), k -> new ArrayList<>())
+                                .add(partner);
+                    }
+                }
+            }
+            Map<String, JSONObject> spans = new HashMap<>();
+            try (PreparedStatement ps = connection.prepareStatement("SELECT recording_id,"
+                    + " tl_start_ms, tl_end_ms FROM recording_timeline"
+                    + " WHERE recording_id IN " + in + " AND tl_failed = FALSE")) {
+                for (int i = 0; i < ids.size(); i++) ps.setString(i + 1, ids.get(i));
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        JSONObject span = new JSONObject();
+                        putSpan(span, rs, "tl_start_ms", "tl_end_ms");
+                        spans.put(rs.getString("recording_id"), span);
+                    }
+                }
+            }
+            List<JSONObject> fields = new ArrayList<>();
+            for (int i = 0; i < rows.size(); i++) {
+                fields.add(eventFields(rows.get(i), spans.get(ids.get(i)), owned.get(ids.get(i))));
+            }
+            // Applied once every row is built, so a failure leaves all rows untouched.
+            for (int i = 0; i < rows.size(); i++) {
+                for (java.util.Iterator<String> keys = fields.get(i).keys(); keys.hasNext(); ) {
+                    String key = keys.next();
+                    rows.get(i).put(key, fields.get(i).get(key));
+                }
+            }
+        } catch (Throwable t) {
+            long now = System.currentTimeMillis();
+            if (now - timelineFailLogAtMs > 60_000L) {
+                timelineFailLogAtMs = now;
+                logger.warn("Events partners unavailable: " + t.getMessage());
+            }
+        }
+    }
+
+    // One row's Events keys. A mirrored partner (same file name) shows once: the copy on the
+    // row's storage, else the lowest root_rank; the other copies go in copyIds.
+    private static JSONObject eventFields(JSONObject row, JSONObject span, List<JSONObject> owned)
+            throws Exception {
+        JSONObject out = span != null ? span : new JSONObject();
+        Map<String, List<JSONObject>> copies = new LinkedHashMap<>();
+        if (owned != null) {
+            for (JSONObject partner : owned) {
+                copies.computeIfAbsent(partner.getString("filename"), k -> new ArrayList<>())
+                        .add(partner);
+            }
+        }
+        String storage = row.optString("storage", "");
+        long size = row.optLong("size");
+        List<JSONObject> partners = new ArrayList<>();
+        for (List<JSONObject> group : copies.values()) {
+            JSONObject shown = group.get(0);
+            for (JSONObject copy : group) {
+                if (storage.equals(copy.optString("storage", null))) {
+                    shown = copy;
+                    break;
+                }
+            }
+            JSONArray copyIds = new JSONArray();
+            for (JSONObject copy : group) if (copy != shown) copyIds.put(copy.getString("id"));
+            if (copyIds.length() > 0) shown.put("copyIds", copyIds);
+            partners.add(shown);
+            size += shown.optLong("size");
+        }
+        partners.sort(java.util.Comparator
+                .comparingLong((JSONObject p) -> p.optLong("start", Long.MAX_VALUE))
+                .thenComparingLong(p -> p.optLong("timestamp")));
+        long eventStart = out.optLong("start");
+        long eventEnd = out.optLong("end");
+        for (JSONObject partner : partners) {
+            if (partner.has("start") && out.has("start")) {
+                partner.put("offsetMs", partner.getLong("start") - out.getLong("start"));
+                eventStart = Math.min(eventStart, partner.getLong("start"));
+            }
+            if (partner.has("end")) eventEnd = Math.max(eventEnd, partner.getLong("end"));
+        }
+        if (out.has("start") && out.has("end")) {   // both or neither: clients need the pair
+            out.put("eventStart", eventStart).put("eventEnd", eventEnd);
+        }
+        out.put("eventSize", size);
+        out.put("eventSizeFormatted", RecordingSizeFormatter.format(size, Locale.US));
+        out.put("partners", new JSONArray(partners));
+        return out;
+    }
+
+    // Own span keys; each is omitted when unknown (not enriched yet, or failed).
+    private static void putSpan(JSONObject target, ResultSet rs, String startColumn,
+                                String endColumn) throws Exception {
+        long start = rs.getLong(startColumn);
+        if (!rs.wasNull()) target.put("start", start);
+        long end = rs.getLong(endColumn);
+        if (!rs.wasNull()) target.put("end", end);
     }
 
     /** Stable status from the adjacent query; never confuse database errors with an end. */
@@ -2067,6 +2219,8 @@ public final class RecordingsIndex {
                 || (resume && recordingId != null) || (step != -1 && step != 1)) {
             return AdjacentResult.of(AdjacentResult.Status.MISSING_ANCHOR);
         }
+        f = effective(f);
+        final boolean grouped = f != null && f.groupEvents;
         StringBuilder where = new StringBuilder();
         List<Object> args = new ArrayList<>();
         buildWhere(f, where, args);
@@ -2111,6 +2265,7 @@ public final class RecordingsIndex {
                     }
                 }
             }
+            JSONObject found;
             try (PreparedStatement ps = connection.prepareStatement(sql)) {
                 int p = 1;
                 for (Object arg : args) bind(ps, p++, arg);
@@ -2125,11 +2280,12 @@ public final class RecordingsIndex {
                     ps.setString(p, recordingId);
                 }
                 try (ResultSet rs = ps.executeQuery()) {
-                    return rs.next()
-                            ? new AdjacentResult(AdjacentResult.Status.FOUND, rowToJson(rs))
-                            : AdjacentResult.of(AdjacentResult.Status.END);
+                    if (!rs.next()) return AdjacentResult.of(AdjacentResult.Status.END);
+                    found = rowToJson(rs);
                 }
             }
+            if (grouped) attachEvents(java.util.Collections.singletonList(found));
+            return new AdjacentResult(AdjacentResult.Status.FOUND, found);
         });
     }
 
@@ -2159,6 +2315,7 @@ public final class RecordingsIndex {
      * -1 means the destination fell out of the filtered list before this read.
      */
     public synchronized int positionOfRecording(Filter f, JSONObject recording) {
+        f = effective(f);
         if (recording == null) return -1;
         String id = recording.optString("id", "");
         if (!id.matches("[0-9a-f]{32}")) return -1;
@@ -2242,6 +2399,7 @@ public final class RecordingsIndex {
     }
 
     public synchronized int queryCount(Filter f) {
+        f = effective(f);
         StringBuilder where = new StringBuilder();
         List<Object> args = new ArrayList<>();
         buildWhere(f, where, args);
@@ -2269,6 +2427,7 @@ public final class RecordingsIndex {
     public synchronized List<PlaceBucket> queryPlaces(Filter f, int limit) {
         Filter copy = copyFilter(f);
         copy.place = null;
+        copy.groupEvents = false;   // places keep counting files
         StringBuilder where = new StringBuilder();
         List<Object> args = new ArrayList<>();
         buildWhere(copy, where, args);
@@ -2558,6 +2717,18 @@ public final class RecordingsIndex {
             clause.append(")");
             appendAnd(where, clause.toString());
         }
+        if (f.groupEvents) {
+            // Hidden only when its owner is available and matches the same filters. The owner's
+            // clauses are unqualified, so they bind to l (the inner scope): the outer row must stay
+            // the unaliased recordings. groupEvents=false on the copy ends the recursion.
+            Filter owner = copyFilter(f);
+            owner.groupEvents = false;
+            StringBuilder ownerWhere = new StringBuilder();
+            buildWhere(owner, ownerWhere, args);
+            appendAnd(where, "NOT EXISTS (SELECT 1 FROM recording_pairs p JOIN recordings l"
+                    + " ON l.recording_id = p.leader_id"
+                    + " WHERE p.follower_id = recordings.recording_id AND " + ownerWhere + ")");
+        }
     }
 
     private static void appendAnd(StringBuilder sb, String clause) {
@@ -2621,6 +2792,7 @@ public final class RecordingsIndex {
         c.parkingSessionId = f.parkingSessionId;
         c.cameras = f.cameras == null ? null : new HashSet<>(f.cameras);
         c.minConfidence = f.minConfidence;
+        c.groupEvents = f.groupEvents;
         return c;
     }
 

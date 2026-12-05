@@ -168,13 +168,23 @@ public class RecordingsApiHandler {
                 return true;
             }
             RecordingsIndex.Filter filter = buildFilter(params, true);
+            String group = applyGroup(params, filter, idx.eventGroupsAvailable());
             Set<String> skippedPrefixes = new HashSet<>();
             for (String prefix : new String[] {"dvr_p", "dvr_", "event_", "cam_"}) {
                 if ("1".equals(params.get("skip_" + prefix))) skippedPrefixes.add(prefix);
             }
+            int seek = Integer.parseInt(step);
+            boolean unwatchedOnly = "1".equals(params.get("unwatchedOnly"));
             RecordingsIndex.AdjacentResult found = idx.queryPlaylistRecording(filter, fromId,
-                    Integer.parseInt(step), resume, "1".equals(params.get("unwatchedOnly")),
-                    skippedPrefixes);
+                    seek, resume, unwatchedOnly, skippedPrefixes);
+            if ("event".equals(group) && found.status == RecordingsIndex.AdjacentResult.Status.FOUND
+                    && !eventsAttached(java.util.Collections.singletonList(found.recording))) {
+                // Same rule as the list: a grouped reply always carries partners.
+                filter.groupEvents = false;
+                group = "video";
+                found = idx.queryPlaylistRecording(filter, fromId, seek, resume, unwatchedOnly,
+                        skippedPrefixes);
+            }
             JSONObject response = new JSONObject();
             response.put("success", found.status == RecordingsIndex.AdjacentResult.Status.FOUND
                     || found.status == RecordingsIndex.AdjacentResult.Status.END);
@@ -198,6 +208,7 @@ public class RecordingsApiHandler {
                     }
                     response.put("page", position / size + 1);
                 }
+                if (group != null) response.put("group", group);   // not on 404/503 replies
                 HttpResponse.sendJson(out, response.toString());
             }
             return true;
@@ -965,6 +976,7 @@ public class RecordingsApiHandler {
         }
 
         RecordingsIndex.Filter f = buildFilter(params, true);
+        String group = applyGroup(params, f, idx.eventGroupsAvailable());
 
         int totalCount = idx.queryCount(f);
         int totalPages = (int) Math.ceil((double) totalCount / pageSize);
@@ -973,6 +985,15 @@ public class RecordingsApiHandler {
 
         int offset = (page - 1) * pageSize;
         List<JSONObject> rows = idx.queryRecordings(f, pageSize, offset);
+        if ("event".equals(group) && !eventsAttached(rows)) {
+            // Partners could not be attached (logged by the index): serve Videos so hidden clips
+            // never vanish. The Videos count is never lower, so the page stays in range.
+            f.groupEvents = false;
+            group = "video";
+            totalCount = idx.queryCount(f);
+            totalPages = Math.max(1, (int) Math.ceil((double) totalCount / pageSize));
+            rows = idx.queryRecordings(f, pageSize, offset);
+        }
 
         // Only raw, unfiltered first-page requests may trigger repair-on-read.
         // The non-empty drift check compares only scannable roots, not offline volumes.
@@ -987,6 +1008,8 @@ public class RecordingsApiHandler {
 
         JSONObject response = new JSONObject();
         response.put("success", true);
+        // A reconciling reply has no rows to read in a mode, so clients keep their last one.
+        if (group != null && !reconcileKicked) response.put("group", group);
         response.put("recordings", new JSONArray(rows));
         response.put("totalCount", totalCount);
         response.put("totalPages", totalPages);
@@ -1103,8 +1126,22 @@ public class RecordingsApiHandler {
         if (includeExactPlaceAndParking) {
             applyParkingExtras(f, params.get("parkingSessionId"),
                     params.get("camera"), params.get("minConfidence"));
+            f.groupEvents = "event".equals(params.get("group"));
         }
         return f;
+    }
+
+    /** The group echo: null without a group parameter, else the mode the index will apply. */
+    static String applyGroup(Map<String, String> params, RecordingsIndex.Filter f,
+                             boolean available) {
+        if (!params.containsKey("group")) return null;
+        if (!available) f.groupEvents = false;
+        return f.groupEvents ? "event" : "video";
+    }
+
+    /** attachEvents is all or nothing, so the first row tells whether partners were attached. */
+    static boolean eventsAttached(List<JSONObject> rows) {
+        return rows.isEmpty() || rows.get(0).has("partners");
     }
 
     /**
