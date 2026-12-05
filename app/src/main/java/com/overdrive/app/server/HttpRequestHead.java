@@ -1,5 +1,6 @@
 package com.overdrive.app.server;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -28,6 +29,8 @@ final class HttpRequestHead {
     static final int MAX_HEADER_LINE_BYTES = 16384;
     static final int MAX_HEAD_BYTES = 32768;
     static final int MAX_HEADER_FIELDS = 100;
+    /** Content-Length bodies up to this size are read whole, then decoded once. */
+    static final int BUFFERED_BODY_MAX_BYTES = 64 * 1024;
     private static final long MAX_HEAD_NANOS = 15_000_000_000L;
 
     private final InputStream input;
@@ -106,13 +109,32 @@ final class HttpRequestHead {
 
     /**
      * Decode exactly the Content-Length bytes, without guessing byte counts
-     * from character chunks (which can split multi-byte UTF-8 sequences).
-     * The bounded stream returns EOF at the declared length, so a decoding
-     * buffer cannot consume bytes belonging to another HTTP message.
+     * from character chunks (which can split multi-byte UTF-8 sequences), and
+     * without consuming any byte of another HTTP message. A small body (the
+     * relays, settings saves) is read whole and decoded once; a larger one is
+     * decoded while it streams in, so it is never held twice, as bytes and text.
      */
     static String readUtf8Body(InputStream input, int contentLength) throws IOException {
         if (contentLength < 0) throw new IllegalArgumentException("contentLength");
         if (contentLength == 0) return null;
+        if (contentLength > BUFFERED_BODY_MAX_BYTES) return readStreamedUtf8Body(input, contentLength);
+        byte[] bytes = new byte[contentLength];
+        int length = 0;
+        while (length < contentLength) {
+            int count = input.read(bytes, length, contentLength - length);
+            if (count < 0) throw new HeadException(400, "Incomplete request body");
+            // InputStreamReader's own guard, kept so a stream that cannot progress fails the same way.
+            if (count == 0) throw new IOException("Underlying input stream returned zero bytes");
+            length += count;
+        }
+        return decodeUtf8(bytes, length);
+    }
+
+    /**
+     * The bounded stream returns EOF at the declared length, so the decoding
+     * buffer cannot consume bytes belonging to another HTTP message.
+     */
+    private static String readStreamedUtf8Body(InputStream input, int contentLength) throws IOException {
         LimitedBodyStream limited = new LimitedBodyStream(input, contentLength);
         InputStreamReader decoder = new InputStreamReader(limited, StandardCharsets.UTF_8);
         char[] chars = new char[4096];
@@ -123,6 +145,28 @@ final class HttpRequestHead {
         }
         if (limited.remaining != 0) {
             throw new HeadException(400, "Incomplete request body");
+        }
+        return body.toString();
+    }
+
+    /** Body text exactly as an InputStreamReader over {@code bytes} reads it. */
+    static String decodeUtf8(byte[] bytes, int length) throws IOException {
+        for (int i = 0; i < length; i++) {
+            if (bytes[i] < 0) return decodeUtf8WithReader(bytes, length);
+        }
+        // ASCII decodes to the same chars in UTF-8 and ISO-8859-1; the latter copies without a decoder.
+        return new String(bytes, 0, length, StandardCharsets.ISO_8859_1);
+    }
+
+    // Non-ASCII bodies keep the InputStreamReader decoding, malformed-sequence replacement included.
+    private static String decodeUtf8WithReader(byte[] bytes, int length) throws IOException {
+        InputStreamReader decoder = new InputStreamReader(
+                new ByteArrayInputStream(bytes, 0, length), StandardCharsets.UTF_8);
+        char[] chars = new char[Math.min(length, 4096)];
+        StringBuilder body = new StringBuilder(Math.min(length, 4096));
+        int count;
+        while ((count = decoder.read(chars, 0, chars.length)) >= 0) {
+            if (count > 0) body.append(chars, 0, count);
         }
         return body.toString();
     }

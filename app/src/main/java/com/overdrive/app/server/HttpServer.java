@@ -14,7 +14,6 @@ import com.overdrive.app.surveillance.HardwareEventRecorderGpu;
 import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
-import java.io.BufferedOutputStream;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -87,6 +86,11 @@ public class HttpServer {
 
     /** Pending-connection backlog for the listening socket (see run loop). */
     static final int LISTEN_BACKLOG = 128;
+    /**
+     * Read-ahead for a request: a typical head and small body in one fill. Bulk body and
+     * WebSocket payload reads of at least this size bypass it, as with the former 8 KB.
+     */
+    static final int REQUEST_INPUT_BUFFER_BYTES = 2048;
 
     public HttpServer(int port) {
         this.port = port;
@@ -593,9 +597,11 @@ public class HttpServer {
             // Read network-controlled request lines/headers as bounded bytes,
             // without letting BufferedReader.readLine() allocate indefinitely.
             // Reuse this same stream for the body: no header-byte read-ahead is lost.
-            BufferedInputStream input = new BufferedInputStream(client.getInputStream(), 8192);
+            BufferedInputStream input = new BufferedInputStream(
+                    client.getInputStream(), REQUEST_INPUT_BUFFER_BYTES);
             HttpRequestHead head = new HttpRequestHead(input);
-            out = marked = new MarkerHeaderOutputStream(new BufferedOutputStream(client.getOutputStream()));
+            out = marked = new MarkerHeaderOutputStream(
+                    new GrowingBufferedOutputStream(client.getOutputStream()));
 
             String requestLine = head.readRequestLine();
             if (requestLine == null) {
