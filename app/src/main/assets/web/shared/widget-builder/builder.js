@@ -358,7 +358,7 @@
     const uf = unitFor(key);
     const d = uf && uf.fn === 'tyre' ? 0 : dec;
     src.text = '{' + (uf && uf.fn ? uf.fn + '(' + key + ')' : key) + (d ? ':' + d : '') + '}';
-    const unit = uf ? uf.unit : sigUnit(key);
+    const unit = uf ? uf.unit : unitLabel(sigUnit(key));
     if (unit) src.unit = unit; else delete src.unit;
   }
   // a sample reading as this widget would show it in the simulated units
@@ -374,6 +374,7 @@
   const tyreUnit = () => String((W && W.lookup('tyre_unit')) || 'psi');
   // a unit as shown: costs carry the currency the car reports
   function unitLabel(u) {
+    if (u === 'rpm') return trOr('unit_rpm', u);
     if (u !== 'currency') return u;
     const c = effective().currency;
     return typeof c === 'string' && c ? c : tr('currency_word');
