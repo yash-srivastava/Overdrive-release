@@ -815,6 +815,7 @@
                              the MCU readiness-gate toggle. Local settings only; no cloud leg. -->
                         <div class="vc-panel-row" id="panelRemoteKeyDiag" style="display:none;">
                             <div class="vc-safety-note" data-i18n="vehicle.rkdiag_intro">Diagnostics (experimental). These remote-key options help only on a car that does not respond to the current command format. A change takes effect on the next lock, unlock or power command.</div>
+                            <button type="button" class="vc-modal-btn" id="btnUnlockLocalOnly" data-i18n="vehicle.unlock_local_only">Unlock using local connection only</button>
                             <div class="vc-safety-status" id="vcRkdiagStatus" role="status" data-i18n="vehicle.rkdiag_loading">Loading diagnostics…</div>
                             <div class="vc-rkdiag-body" id="vcRkdiagBody" style="display:none;">
                                 <div class="vc-rkdiag-row">
@@ -961,7 +962,7 @@
                 '../shared/vendor/gsap.min.js?v=12'
             ];
             var chain = window.VC_LITE ? [] : window.VC_VENDOR_CHAIN.slice();
-            chain.push('../shared/vehicle-control.js?v=vclite58');
+            chain.push('../shared/vehicle-control.js?v=vclite59');
             for (var i = 0; i < chain.length; i++) {
                 var s = document.createElement('script');
                 s.src = chain[i];

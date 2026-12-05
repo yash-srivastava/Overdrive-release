@@ -52,11 +52,11 @@ public class VehicleControlApiHandlerDoorLockConfirmationTest {
         // … both call the confirming helper with today's command objects (UnlockCommand() keeps its
         // internal pre-read/readback/re-send, confirmLanded=true).
         String lock = method(source, "private static void handleLock(OutputStream out)");
-        String unlock = method(source, "private static void handleUnlock(OutputStream out)");
+        String unlock = method(source, "private static void handleUnlock(OutputStream out, boolean localOnly)");
         assertTrue(lock.contains("routeDoorLockWithLocalConfirmation(\n"
-                + "                new VehicleCommandRouter.LockCommand(), \"lock\", true)"));
+                + "                new VehicleCommandRouter.LockCommand(), false)"));
         assertTrue(unlock.contains("routeDoorLockWithLocalConfirmation(\n"
-                + "                new VehicleCommandRouter.UnlockCommand(), \"unlock\", false)"));
+                + "                new VehicleCommandRouter.UnlockCommand(), localOnly)"));
         assertEquals(3, count(source, "routeDoorLockWithLocalConfirmation("));
         // The helpers live right after handleUnlock, before handleFindCar; routedResponse is unchanged.
         String helpers = region(source, "private static JSONObject routeDoorLockWithLocalConfirmation(",
@@ -66,6 +66,20 @@ public class VehicleControlApiHandlerDoorLockConfirmationTest {
         assertTrue(method(source, "static JSONObject routedResponse(CommandResult r, String action)")
                 .contains("boolean success = r.outcome == VehicleCommandRouter.Outcome.SUCCESS;"));
         assertEquals(1, count(source, "static JSONObject routedResponse(CommandResult r, String action)"));
+    }
+
+    @Test
+    public void localOnlyUnlockSharesStepUpAndNeverRunsTheCloudLeg() throws IOException {
+        String source = readRepositoryFile(HANDLER);
+        String route = region(source, "boolean localOnlyUnlock =", "// POST /api/vehicle/trunk");
+        assertTrue(route.contains("cleanPath.equals(\"/api/vehicle/unlock/local-only\")"));
+        assertTrue(route.contains("(cleanPath.equals(\"/api/vehicle/unlock\") || localOnlyUnlock) && method.equals(\"POST\")"));
+        assertTrue(route.contains("if (!StepUpGate.require(StepUpGate.UNLOCK, out)) return true;\n"
+                + "            handleUnlock(out, localOnlyUnlock);"));
+        String helper = method(source, "private static JSONObject routeDoorLockWithLocalConfirmation(");
+        assertTrue(helper.contains("if (!localOnly && cloudLegDue) {\n            cloud = router.executeCloudOnly(cmd);"));
+        assertTrue(helper.contains("response.put(\"driverDoorAfter\", collector.readDoorLockState());"));
+        assertTrue(helper.contains("response.put(\"sdkOutcome\", sdk.outcome.name());"));
     }
 
     @Test
@@ -91,7 +105,7 @@ public class VehicleControlApiHandlerDoorLockConfirmationTest {
         // but unconfirmed one only with the switch on; never after a local confirmation.
         assertTrue(helper.contains("boolean cloudLegDue = !sdkAccepted || (cloudFallbackOn\n"
                 + "                && first != com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.Confirmation.CONFIRMED);"));
-        assertTrue(helper.contains("if (cloudLegDue) {\n            cloud = router.executeCloudOnly(cmd);"));
+        assertTrue(helper.contains("if (!localOnly && cloudLegDue) {\n            cloud = router.executeCloudOnly(cmd);"));
         // The second window only follows an acknowledged cloud command and is cut to the decision budget.
         assertTrue(helper.contains("if (cloud.outcome == VehicleCommandRouter.Outcome.SUCCESS) {\n"
                 + "                second = confirmDoorLockLocally("));

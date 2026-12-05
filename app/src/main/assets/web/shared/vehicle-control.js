@@ -2392,6 +2392,15 @@ var VC = {
             });
         });
 
+        this.bindBtn('btnUnlockLocalOnly', function() {
+            var button = this;
+            button.disabled = true;
+            self.apiPost('/api/vehicle/unlock/local-only').then(function(result) {
+                button.disabled = false;
+                self.toastFromResult(result, BYD.i18n.t('vehicle.car_unlocked'), BYD.i18n.t('vehicle.unlock_failed'));
+            });
+        });
+
         // Trunk open — use the local motor when the vehicle is awake; the
         // router only requests cloud if it actually needs the remote fallback.
         this.bindBtn('btnTrunkOpen', function() {

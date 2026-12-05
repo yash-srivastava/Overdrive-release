@@ -15,6 +15,19 @@ import org.junit.Test;
 public class VehicleControlAssetTest {
 
     @Test
+    public void diagnosticUnlockPostsOnlyToTheLocalRoute() throws Exception {
+        String html = readRepositoryFile("app/src/main/assets/web/local/vehicle-control.html");
+        String script = readRepositoryFile("app/src/main/assets/web/shared/vehicle-control.js");
+        assertTrue(html.contains("id=\"btnUnlockLocalOnly\""));
+        int binding = script.indexOf("this.bindBtn('btnUnlockLocalOnly'");
+        assertTrue(binding >= 0);
+        String handler = script.substring(binding, script.indexOf("\n        });", binding));
+        assertEquals(1, count(handler, "apiPost("));
+        assertTrue(handler.contains("self.apiPost('/api/vehicle/unlock/local-only')"));
+        assertFalse(handler.contains("offerCloudRemedyOnFailure"));
+    }
+
+    @Test
     public void tyreHeadersReuseSharedLegacyWebViewSpacing() throws IOException {
         String html = readRepositoryFile("app/src/main/assets/web/local/vehicle-control.html");
         String css = readRepositoryFile("app/src/main/assets/web/shared/vehicle-control.css");
@@ -637,7 +650,7 @@ public class VehicleControlAssetTest {
                 + count(html, "data-state=\"3\" disabled")
                 + count(html, "data-state=\"4\" disabled")
                 + count(html, "data-state=\"5\" disabled"));
-        assertTrue(html.contains("vehicle-control.js?v=vclite58"));
+        assertTrue(html.contains("vehicle-control.js?v=vclite59"));
         assertTrue(script.contains("fetch('/api/vehicle/ac-charge-current-limit')"));
         assertTrue(script.contains("self.apiPost('/api/vehicle/ac-charge-current-limit'"));
         assertTrue(script.contains("startAcChargeCurrentSync: function()"));

@@ -4171,6 +4171,7 @@
     "model_name_seagull": "BYD Seagull",
     "car_locked": "Car locked",
     "car_unlocked": "Car unlocked",
+    "unlock_local_only": "Unlock using local connection only",
     "lock_failed": "Lock failed",
     "unlock_failed": "Unlock failed",
     "unlocking_car": "Unlocking car...",

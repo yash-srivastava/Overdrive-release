@@ -36,6 +36,7 @@ import java.util.Map;
  *   GET  /api/vehicle/cloud-lock    — cached cloud lock state (REST refresh if stale)
  *   POST /api/vehicle/lock          — SDK_FIRST on the local rail, cloud as confirmed fallback
  *   POST /api/vehicle/unlock        — SDK_FIRST on the local rail, cloud as confirmed fallback
+ *   POST /api/vehicle/unlock/local-only — same unlock authorization and local confirmation, no cloud leg
  *   POST /api/vehicle/trunk         — SDK first with safe cloud fallback when parked
  *   POST /api/vehicle/window        — area=0 open/close SDK_FIRST with cloud fallback
  *   POST /api/vehicle/flash         — SDK_FIRST on the local rail, cloud as confirmed fallback
@@ -361,9 +362,11 @@ public class VehicleControlApiHandler {
         }
 
         // POST /api/vehicle/unlock
-        if (cleanPath.equals("/api/vehicle/unlock") && method.equals("POST")) {
+        // A distinct path fails closed on older servers that ignore an unknown request option.
+        boolean localOnlyUnlock = cleanPath.equals("/api/vehicle/unlock/local-only");
+        if ((cleanPath.equals("/api/vehicle/unlock") || localOnlyUnlock) && method.equals("POST")) {
             if (!StepUpGate.require(StepUpGate.UNLOCK, out)) return true;
-            handleUnlock(out);
+            handleUnlock(out, localOnlyUnlock);
             return true;
         }
 
@@ -1796,16 +1799,16 @@ public class VehicleControlApiHandler {
     private static void handleLock(OutputStream out) throws Exception {
         logLocalControlDiagnostics();
         HttpResponse.sendJson(out, routeDoorLockWithLocalConfirmation(
-                new VehicleCommandRouter.LockCommand(), "lock", true).toString());
+                new VehicleCommandRouter.LockCommand(), false).toString());
     }
 
     /**
      * Unlock the car: local rail first, confirmed by the car's own local readback, cloud fallback.
      */
-    private static void handleUnlock(OutputStream out) throws Exception {
+    private static void handleUnlock(OutputStream out, boolean localOnly) throws Exception {
         logLocalControlDiagnostics();
         HttpResponse.sendJson(out, routeDoorLockWithLocalConfirmation(
-                new VehicleCommandRouter.UnlockCommand(), "unlock", false).toString());
+                new VehicleCommandRouter.UnlockCommand(), localOnly).toString());
     }
 
     /**
@@ -1821,14 +1824,16 @@ public class VehicleControlApiHandler {
      * <p>Local leg accepted but unconfirmed and the {@code cloudFallback} setting on → ONE cloud
      * command through the router's cloud leg ({@code executeCloudOnly}, bounded by the command's
      * cloud timeout), then a second LOCAL window cut to the decision budget. Local leg refused →
-     * the cloud leg regardless of the setting (today's SDK_FIRST behaviour, J12). The verdict comes
+     * the cloud leg regardless of the setting (today's SDK_FIRST behaviour, J12). A local-only
+     * request skips the cloud leg for either local outcome. The verdict comes
      * from the pure table {@code DiLink5GateActuationPolicy.manualDoorLockVerdict}; {@code success}
      * is set from that verdict only. {@code BLOCKED_DRIVING} from the local leg returns today's
      * routed response unchanged.
      */
-    private static JSONObject routeDoorLockWithLocalConfirmation(VehicleCommand cmd, String action,
-                                                                 boolean lock) throws Exception {
+    private static JSONObject routeDoorLockWithLocalConfirmation(VehicleCommand cmd, boolean localOnly) throws Exception {
         long started = android.os.SystemClock.elapsedRealtime();
+        String action = cmd.name();
+        boolean lock = cmd instanceof VehicleCommandRouter.LockCommand;
         String logPrefix = lock ? "Lock: routed result=" : "Unlock: routed result=";
         int target = lock ? BydDataCollector.DOOR_STATE_LOCK : BydDataCollector.DOOR_STATE_UNLOCK;
         boolean diLink5 = com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected();
@@ -1836,6 +1841,7 @@ public class VehicleControlApiHandler {
         VehicleCommandRouter router = VehicleCommandRouter.getInstance();
         JSONObject remoteAccess = com.overdrive.app.remoteaccess.RemoteAccessSettings.read();
 
+        int before = localOnly ? collector.readDoorLockState() : 0;
         CommandResult sdk = router.executeSdkOnly(cmd);
         if (sdk.outcome == VehicleCommandRouter.Outcome.BLOCKED_DRIVING) {
             logger.info(logPrefix + sdk.outcome + " path=" + sdk.path
@@ -1852,14 +1858,14 @@ public class VehicleControlApiHandler {
             first = confirmDoorLockLocally(collector, diLink5, rail, target,
                     com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.confirmationWindowMs(rail));
         }
-        boolean cloudFallbackOn = com.overdrive.app.remoteaccess.RemoteAccessSettings.cloudFallback(remoteAccess);
+        boolean cloudFallbackOn = !localOnly && com.overdrive.app.remoteaccess.RemoteAccessSettings.cloudFallback(remoteAccess);
         // ONE cloud leg: after a refused local leg always (today's SDK_FIRST), after an accepted but
         // unconfirmed one only with the switch on; never after a local confirmation.
         boolean cloudLegDue = !sdkAccepted || (cloudFallbackOn
                 && first != com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.Confirmation.CONFIRMED);
         CommandResult cloud = null;
         com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.Confirmation second = null;
-        if (cloudLegDue) {
+        if (!localOnly && cloudLegDue) {
             cloud = router.executeCloudOnly(cmd);
             if (cloud.outcome == VehicleCommandRouter.Outcome.SUCCESS) {
                 second = confirmDoorLockLocally(collector, diLink5, rail, target,
@@ -1877,6 +1883,14 @@ public class VehicleControlApiHandler {
         long latencyMs = android.os.SystemClock.elapsedRealtime() - started;
         CommandResult lastLeg = cloud != null ? cloud : sdk;
         JSONObject response = doorLockResponse(verdict, lastLeg, action, latencyMs);
+        if (localOnly) {
+            // Snapshot values are observations, even on SDK refusal. Only the confirmation window decides success.
+            response.put("driverDoorBefore", before);
+            response.put("driverDoorAfter", collector.readDoorLockState());
+            response.put("sdkOutcome", sdk.outcome.name());
+            response.put("sdkMessage", sdk.displayMessage);
+            response.put("confirmationRail", rail == null ? "default" : rail.tag());
+        }
         logger.info(logPrefix + lastLeg.outcome + " path=" + response.optString("path")
                 + " confirmation=" + verdict.confirmation() + " outcome=" + verdict.outcome
                 + " latencyMs=" + latencyMs + " sdk=" + sdk.outcome
