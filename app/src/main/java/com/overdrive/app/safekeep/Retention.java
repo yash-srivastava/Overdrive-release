@@ -7,6 +7,7 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -166,6 +167,81 @@ public final class Retention {
         return false;
     }
 
+    /**
+     * The files not locked yet that fit, tried greedily in request order (so the first one wins):
+     * each must keep the lock quota and half of its category limit (0 = unknown, skipped).
+     * Already locked files add nothing and are not listed.
+     */
+    static List<Integer> fit(long[] sizes, String[] categories, boolean[] alreadyLocked, long lockedTotal,
+                             Map<String, Long> lockedByCategory, long cap, Map<String, Long> categoryLimits) {
+        List<Integer> out = new ArrayList<>();
+        long total = lockedTotal;
+        Map<String, Long> inCategory = new HashMap<>(lockedByCategory);
+        for (int i = 0; i < sizes.length; i++) {
+            if (alreadyLocked[i]) continue;
+            long s = Math.max(0, sizes[i]);
+            if (total + s > cap) continue;
+            Long used = inCategory.get(categories[i]);
+            long inCat = used == null ? 0 : used;
+            Long limit = categoryLimits.get(categories[i]);
+            if (limit != null && limit > 0 && inCat + s > limit * LOCK_SHARE) continue;
+            total += s;
+            inCategory.put(categories[i], inCat + s);
+            out.add(i);
+        }
+        return out;
+    }
+
+    /**
+     * Locks every path or none, with one save: refused (lock_quota) unless all the files not
+     * locked yet fit together; a failed save rolls all of them back (save_failed).
+     *
+     * @param categoryLimits each file's category limit, as for {@link #addLock}
+     * @param fitsOut        receives the indexes that fit (after a success: the files newly locked)
+     * @param alreadyOut     receives the indexes that were locked before this call
+     * @return null when every path is locked, else the error code
+     */
+    synchronized String addLocks(List<String> paths, long[] sizes, long[] categoryLimits,
+                                 List<Integer> fitsOut, List<Integer> alreadyOut) {
+        int n = paths.size();
+        String[] categories = new String[n];
+        boolean[] skip = new boolean[n];
+        List<Integer> fresh = new ArrayList<>();
+        Map<String, Long> limits = new HashMap<>();
+        Set<String> seen = new HashSet<>();
+        for (int i = 0; i < n; i++) {
+            String p = paths.get(i);
+            categories[i] = categoryOf(new File(p).getName());
+            boolean locked = locks.containsKey(p);
+            if (locked) alreadyOut.add(i);
+            skip[i] = locked || !seen.add(p); // a repeated path counts once
+            if (!skip[i]) fresh.add(i);
+            if (categoryLimits[i] > 0 && !limits.containsKey(categories[i])) limits.put(categories[i], categoryLimits[i]);
+        }
+        long total = 0;
+        Map<String, Long> byCategory = new HashMap<>();
+        for (Map.Entry<String, Entry> e : locks.entrySet()) {
+            long s = Math.max(0, e.getValue().size);
+            String cat = categoryOf(new File(e.getKey()).getName());
+            Long prev = byCategory.get(cat);
+            byCategory.put(cat, (prev == null ? 0 : prev) + s);
+            total += s;
+        }
+        List<Integer> fits = fit(sizes, categories, skip, total, byCategory, lockCapBytes, limits);
+        // Decided per file, not by count: every file not locked yet must have its own room.
+        if (!fits.containsAll(fresh)) {
+            fitsOut.addAll(fits);
+            return "lock_quota";
+        }
+        fitsOut.addAll(fresh);
+        if (fresh.isEmpty()) return null;
+        long now = System.currentTimeMillis();
+        for (int i : fresh) locks.put(paths.get(i), new Entry(Math.max(0, sizes[i]), now));
+        if (saveLocks()) return null;
+        for (int i : fresh) locks.remove(paths.get(i));
+        return "save_failed";
+    }
+
     /** StorageManager's rotation pool for a clip name (proximity clips rotate with recordings). */
     static String categoryOf(String name) {
         return name.startsWith("event_") ? "surveillance" : "recordings";
@@ -177,6 +253,18 @@ public final class Retention {
         Entry prev = locks.remove(path);
         if (prev == null || saveLocks()) return true;
         locks.put(path, prev);
+        return false;
+    }
+
+    /** Unlocks every path with one save; false when it could not be saved (all then stay locked). */
+    synchronized boolean removeLocks(List<String> paths) {
+        Map<String, Entry> removed = new HashMap<>();
+        for (String p : paths) {
+            Entry prev = p == null ? null : locks.remove(p);
+            if (prev != null) removed.put(p, prev);
+        }
+        if (removed.isEmpty() || saveLocks()) return true;
+        locks.putAll(removed);
         return false;
     }
 

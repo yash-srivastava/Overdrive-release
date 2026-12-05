@@ -43,6 +43,8 @@ public final class SafeKeepApi {
     private static final long TRIP_ROW_MAX_BYTES = 4L * 1024 * 1024;
     private static final long SETTINGS_MAX_BYTES = 8L * 1024 * 1024;
     private static final long SETTINGS_INFLATED_MAX_BYTES = 16L * 1024 * 1024;
+    /** lock-clips: one event's 360 clip and its dashcam clips. */
+    private static final int MAX_LOCK_CLIPS = 8;
 
     private SafeKeepApi() {}
 
@@ -127,6 +129,8 @@ public final class SafeKeepApi {
                     return post && uploadNow(e, body, out);
                 case "lock":
                     return post && lock(e, body, out);
+                case "lock-clips":
+                    return post && lockClips(e, body, out);
                 case "clips":
                     return post && clips(e, body, out);
                 case "backfill/trips":
@@ -556,6 +560,19 @@ public final class SafeKeepApi {
         String error = e.enqueuer.lock(j.optString("file"), j.optBoolean("locked", true));
         if (error != null) return json(out, err(error, codeMessage(error)));
         return json(out, ok());
+    }
+
+    /** An event's clips (1 to 8 names, the 360 clip first) locked together, all or none, or unlocked. */
+    private static boolean lockClips(Engine e, String body, OutputStream out) throws Exception {
+        JSONObject j = new JSONObject(safe(body));
+        JSONArray files = j.optJSONArray("files");
+        if (files == null || files.length() == 0) throw new IllegalStateException("file_required");
+        if (files.length() > MAX_LOCK_CLIPS) throw new IllegalStateException("too_many_files");
+        java.util.Set<String> names = new java.util.LinkedHashSet<>();
+        for (int i = 0; i < files.length(); i++) names.add(files.optString(i));
+        JSONObject r = e.enqueuer.lockFiles(new ArrayList<>(names), j.optBoolean("locked", true));
+        if (!r.optBoolean("success")) r.put("message", codeMessage(r.optString("error")));
+        return json(out, r);
     }
 
     private static boolean clips(Engine e, String body, OutputStream out) throws Exception {

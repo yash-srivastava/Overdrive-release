@@ -340,6 +340,74 @@ final class Enqueuer {
         return null;
     }
 
+    /**
+     * Locks several clips together (an event's 360 clip first, then its dashcam clips): all or
+     * none. A refusal says which files are locked already and which of the others would fit, so
+     * clients can tell "room for only 1" from "partly kept". Unlock releases, with one save, the
+     * clips that are still there and lists the missing ones.
+     */
+    JSONObject lockFiles(List<String> names, boolean lock) throws org.json.JSONException {
+        List<String> found = new ArrayList<>();
+        List<File> files = new ArrayList<>();
+        List<String> paths = new ArrayList<>();
+        JSONArray missing = new JSONArray();
+        for (String name : names) {
+            File f = resolveRecording(name);
+            if (f == null) {
+                missing.put(name);
+            } else {
+                found.add(name);
+                files.add(f);
+                paths.add(f.getAbsolutePath());
+            }
+        }
+        if (files.isEmpty() || (lock && missing.length() > 0)) {
+            return lockError("not_found").put("missing", missing);
+        }
+        if (!lock) {
+            if (!e.retention.removeLocks(paths)) return lockError("save_failed");
+            JSONObject done = lockDone(found, false);
+            return missing.length() > 0 ? done.put("missing", missing) : done;
+        }
+        int n = files.size();
+        long[] sizes = new long[n];
+        long[] limits = new long[n];
+        for (int i = 0; i < n; i++) {
+            sizes[i] = RemovableStorageFs.length(files.get(i));
+            limits[i] = categoryLimitBytes(files.get(i).getName());
+        }
+        List<Integer> fits = new ArrayList<>();
+        List<Integer> locked = new ArrayList<>();
+        String error = e.retention.addLocks(paths, sizes, limits, fits, locked);
+        if ("lock_quota".equals(error)) {
+            JSONArray already = new JSONArray();
+            JSONArray fitting = new JSONArray();
+            for (int i : locked) already.put(found.get(i));
+            for (int i : fits) fitting.put(found.get(i));
+            return lockError(error).put("needed", n - locked.size()).put("alreadyLocked", already)
+                    .put("fits", fitting);
+        }
+        if (error != null) return lockError(error);
+        for (int i : fits) {
+            File f = files.get(i);
+            Naming.Kind k = Naming.classify(f.getName());
+            if (k != null && k != Naming.Kind.EVENT_SIDECAR && k != Naming.Kind.CLIP_SIDECAR) {
+                e.runCtl(() -> enqueueMedia(f, k, false, false, true));
+            }
+        }
+        return lockDone(found, true);
+    }
+
+    private static JSONObject lockError(String code) throws org.json.JSONException {
+        return new JSONObject().put("success", false).put("error", code);
+    }
+
+    private static JSONObject lockDone(List<String> names, boolean locked) throws org.json.JSONException {
+        JSONArray out = new JSONArray();
+        for (String name : names) out.put(new JSONObject().put("file", name).put("locked", locked));
+        return new JSONObject().put("success", true).put("files", out);
+    }
+
     /** The rotation limit of the clip's category (0 when unknown). */
     static long categoryLimitBytes(String name) {
         try {
