@@ -955,6 +955,7 @@
     "climate_preset_fan_speed": "vitesse du ventilateur de clim",
     "climate_preset_driver_seat_heat": "chauffage du siège conducteur",
     "climate_preset_passenger_seat_heat": "chauffage du siège passager",
+    "climate_preset_steering_heat": "chauffage du volant",
     "airflow_mode_unsupported": "Ce mode de direction de l'air n'est pas pris en charge par ce véhicule"
   },
   "automation": {

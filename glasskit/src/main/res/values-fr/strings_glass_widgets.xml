@@ -61,7 +61,7 @@
     <string name="glass_ctl_open_boot">Ouvrir le coffre</string>
     <string name="glass_ctl_boot_open">Coffre ouvert</string>
     <string name="glass_ctl_boot">Coffre</string>
-    <string name="glass_ctl_flash">Phares</string>
+    <string name="glass_ctl_flash">Appel de phares</string>
     <string name="glass_ctl_park_to_use">En P uniquement</string>
     <string name="glass_ctl_seg_close">Fermer</string>
     <string name="glass_ctl_seg_vent">Entrouvrir</string>
@@ -131,7 +131,7 @@
     <string name="glass_sc_removed">Retirée</string>
     <string name="glass_sc_turned_off">Désactivée</string>
     <string name="glass_sc_hold_to_change">Maintenir pour changer</string>
-    <string name="glass_sc_off_in_automations">Voir Automatisations</string>
+    <string name="glass_sc_off_in_automations">Désactivée dans Automatisations</string>
     <string name="glass_sc_park_to_edit">En P pour modifier</string>
     <string name="glass_eff_engine">Avec moteur</string>
     <string name="glass_eff_hybrid">Hybride</string>
