@@ -4931,6 +4931,7 @@
     "step2": "URL :",
     "step3": "Appuyez sur « Afficher plus ». Méthode : POST. Ajoutez un en-tête avec la ligne ci-dessous (Clé : Authorization, Valeur : Bearer + jeton).",
     "step4": "Corps de la requête : JSON, avec ces champs (temp 17-31 °C, durationMinutes 10/15/20/25/30, driverHeat keep/off/low/high) :",
+    "step4_steering": "Facultatif : ajoutez steeringHeat keep/on/off pour régler le volant chauffant après le chauffage des sièges, par exemple driverHeat high avec steeringHeat off.",
     "step5": "Ajoutez éventuellement « Afficher le résultat », puis ajoutez le raccourci à votre écran d'accueil.",
     "empty": "Aucun jeton de raccourci.",
     "load_failed": "Impossible de charger les jetons.",
