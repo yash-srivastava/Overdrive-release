@@ -41,7 +41,7 @@ public class SafeKeepApiCodeMessageTest {
     @Test
     public void codesAPageShowsAreSentInTheAppLanguage() {
         for (String code : new String[] {"timeout", "destination_unavailable", "trips_unavailable",
-                "save_failed", "secure_store_failed", "not_found", "unsupported"}) {
+                "save_failed", "secure_store_failed", "not_found", "unsupported", "file_too_large"}) {
             String en = Messages.withLocale("en", () -> SafeKeepApi.codeMessage(code));
             String fr = Messages.withLocale("fr", () -> SafeKeepApi.codeMessage(code));
             assertNotEquals(code, en);

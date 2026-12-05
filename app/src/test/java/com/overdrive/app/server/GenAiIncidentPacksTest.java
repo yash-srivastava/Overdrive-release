@@ -214,6 +214,8 @@ public class GenAiIncidentPacksTest {
         assertTrue(readme.contains("Cameras with detections: front\n"));
         assertTrue(readme.contains("Peak severity: WARNING\n"));
         assertTrue(readme.contains("Peak proximity band: MID\n"));
+        assertTrue(readme.contains("Duration: 8.000s\n"));
+        assertTrue(readme.contains("Size: 23 bytes\n"));
         assertTrue(readme.contains(" · Person detection: Front camera"));
         assertFalse(readme.contains("12.345678"));
         assertArrayEquals(

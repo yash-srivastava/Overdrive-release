@@ -2404,7 +2404,9 @@ public class StreamingApiHandler {
                         effectiveStreamingQuality(broadwayDecoder);
                 pipeline.enableStreaming(q.width, q.height, q.fps, q.bitrate);
             } catch (Exception e) {
-                HttpResponse.sendJsonError(out, Messages.get("errors.streaming_enable_failed_with_detail", e.getMessage()));
+                // The pipeline's refusal text is English; it stays in the log, the page gets the catalog text.
+                CameraDaemon.log("handleStreamViewMode: enableStreaming failed: " + e.getMessage());
+                HttpResponse.sendJsonError(out, Messages.get("errors.streaming_enable_failed"));
                 return;
             }
         }
@@ -2548,7 +2550,8 @@ public class StreamingApiHandler {
             } catch (Exception e) {
                 JSONObject err = new JSONObject();
                 err.put("success", false); err.put("viewMode", 9);
-                err.put("errorCode", "stream_starting"); err.put("error", e.getMessage());
+                CameraDaemon.log("combined view: pano.enableStreaming failed: " + e.getMessage());
+                err.put("errorCode", "stream_starting"); err.put("error", Messages.get("errors.streaming_enable_failed"));
                 HttpResponse.sendJson(out, err.toString());
                 return;
             }

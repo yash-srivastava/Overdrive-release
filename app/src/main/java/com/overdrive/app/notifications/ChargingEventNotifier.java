@@ -437,6 +437,14 @@ public final class ChargingEventNotifier {
     }
 
     private static String formatKw(double kw) {
-        return String.format(java.util.Locale.US, "%.1f", Math.abs(kw));
+        // Decimal mark follows the push language once its title is translated.
+        java.util.Locale loc = java.util.Locale.US;
+        try {
+            if (Messages.hasOwnTranslation("notifications.charging_started")) {
+                loc = java.util.Locale.forLanguageTag(
+                        com.overdrive.app.server.LocaleManager.get());
+            }
+        } catch (Throwable ignored) { /* no catalog: keep "7.4" */ }
+        return String.format(loc, "%.1f", Math.abs(kw));
     }
 }

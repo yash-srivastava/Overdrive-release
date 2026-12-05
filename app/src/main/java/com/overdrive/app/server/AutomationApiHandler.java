@@ -436,7 +436,7 @@ public final class AutomationApiHandler {
         resp.put("allowShell",
                 com.overdrive.app.config.UnifiedConfigManager.isAutomationShellAllowed());
         resp.put("drivingSafety", DrivingSafetyGuard.getGuardSettings());
-        if (!ok) resp.put("error", "Failed to persist automation settings");
+        if (!ok) resp.put("error", Messages.get("errors.automation_settings_persist_failed"));
         HttpResponse.sendJson(out, resp.toString());
         return true;
     }
