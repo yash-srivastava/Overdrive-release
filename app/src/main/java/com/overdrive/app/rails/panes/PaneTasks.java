@@ -36,14 +36,29 @@ final class PaneTasks {
         @Nullable final ComponentName top;
         /** WindowConfiguration's activity type: 1 standard, 2 home, 3 recents, 4 assistant; 0 unknown. */
         final int activityType;
+        /** Its tasks' base activities as flattened component names (Android's task names); empty when unknown. */
+        final String[] names;
 
-        Root(int id, int displayId, boolean visible, int[] tasks, @Nullable ComponentName top, int activityType) {
+        Root(int id, int displayId, boolean visible, int[] tasks, @Nullable ComponentName top, int activityType,
+                String[] names) {
             this.id = id;
             this.displayId = displayId;
             this.visible = visible;
             this.tasks = tasks;
             this.top = top;
             this.activityType = activityType;
+            this.names = names;
+        }
+
+        /** Whether it holds a task of pane app {@code pkg} (its top activity's or a task's base activity's). */
+        boolean holdsPackage(@Nullable String pkg) {
+            if (pkg == null) return false;
+            if (top != null && pkg.equals(PaneMap.packageOf(top))) return true;
+            for (String n : names) {
+                ComponentName c = n == null ? null : ComponentName.unflattenFromString(n);
+                if (c != null && pkg.equals(PaneMap.packageOf(c))) return true;
+            }
+            return false;
         }
 
         /** An ordinary app's root: never a home, recents or assistant stack. */
@@ -113,6 +128,12 @@ final class PaneTasks {
         return atm != null ? atm : am;
     }
 
+    /** The activity task manager (Android 10+) or activity manager, for listener registration; null when absent. */
+    @Nullable
+    static Object service() {
+        return tasks();
+    }
+
     /** Every root task, top first per display; null when unreadable (never evidence of anything). */
     @Nullable
     static List<Root> roots() {
@@ -133,10 +154,13 @@ final class PaneTasks {
                 Object ids = field(info, "taskIds");
                 if (!(ids instanceof int[])) ids = field(info, "childTaskIds");
                 Object top = field(info, "topActivity");
+                Object names = field(info, "taskNames");
+                if (!(names instanceof String[])) names = field(info, "childTaskNames");
                 if (!(id instanceof Integer) || !(display instanceof Integer)) continue;
                 out.add(new Root((Integer) id, (Integer) display, Boolean.TRUE.equals(visible),
                         ids instanceof int[] ? (int[]) ids : new int[0],
-                        top instanceof ComponentName ? (ComponentName) top : null, activityType(info)));
+                        top instanceof ComponentName ? (ComponentName) top : null, activityType(info),
+                        names instanceof String[] ? (String[]) names : new String[0]));
             }
             return out;
         } catch (Throwable t) {
@@ -351,6 +375,45 @@ final class PaneTasks {
             return f.getInt(info) != 0;
         } catch (Throwable unknown) {
             return true;
+        }
+    }
+
+    /**
+     * Whether Android runs the activity in size compatibility mode: not resizeable, with a fixed orientation or aspect
+     * ratio ({@code ActivityRecord.shouldUseSizeCompatMode}). Android then keeps the size the activity got on the first
+     * display it ran on, on every display it moves to: started in a pane, it stays pane-sized full screen. Unknown
+     * counts as resizeable.
+     */
+    static boolean sizeCompat(@Nullable ActivityInfo info) {
+        if (info == null) return false;
+        try {
+            Object rz = ActivityInfo.class.getMethod("isResizeableMode", int.class)
+                    .invoke(null, ActivityInfo.class.getField("resizeMode").getInt(info));
+            if (!(rz instanceof Boolean) || (Boolean) rz) return false;
+            Object pip = ActivityInfo.class.getMethod("supportsPictureInPicture").invoke(info);
+            if (pip instanceof Boolean && (Boolean) pip) return false;
+        } catch (Throwable unknown) {
+            if (resizeable(info)) return false;
+        }
+        try {
+            Object fixed = ActivityInfo.class.getMethod("isFixedOrientation").invoke(info);
+            Object ratio = ActivityInfo.class.getMethod("hasFixedAspectRatio").invoke(info);
+            return Boolean.TRUE.equals(fixed) || Boolean.TRUE.equals(ratio);
+        } catch (Throwable unknown) {
+            switch (info.screenOrientation) {
+                case ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE:
+                case ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:
+                case ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE:
+                case ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT:
+                case ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE:
+                case ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT:
+                case ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE:
+                case ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT:
+                case ActivityInfo.SCREEN_ORIENTATION_LOCKED:
+                    return true;
+                default:
+                    return false;
+            }
         }
     }
 
