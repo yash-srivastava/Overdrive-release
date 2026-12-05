@@ -452,6 +452,161 @@ public class HttpServer {
     }
 
     /**
+     * Largest body read for a caller before its route's check has admitted it. Login bodies,
+     * relays and settings saves are far smaller; uploads (backups, audio, widgets) carry a session.
+     */
+    static final int PRE_AUTH_BODY_BYTES = 64 * 1024;
+    /** Bodies over PRE_AUTH_BODY_BYTES on public routes, where no credential is checked, in flight at once. */
+    static final long UNVERIFIED_BODY_BUDGET_BYTES = 8L * 1024 * 1024;
+    private static final java.util.concurrent.atomic.AtomicLong unverifiedBodyBytes =
+            new java.util.concurrent.atomic.AtomicLong();
+    private static volatile long lastBusyLogNs = 0L;
+
+    static boolean isWebSocketUpgrade(String wsPathOnly, String websocketKey, String upgradeHeader) {
+        return (wsPathOnly.equals("/ws")
+                || wsPathOnly.equals("/ws/communicate")
+                || wsPathOnly.equals("/ws/cabin-audio")
+                || wsPathOnly.equals(GenAiVoiceWebSocket.PATH)
+                || wsPathOnly.equals(GenAiChatWebSocket.PATH)
+                || wsPathOnly.equals(RemoteDevViewWebSocketStream.PATH))
+                && websocketKey != null
+                && "websocket".equalsIgnoreCase(upgradeHeader);
+    }
+
+    /**
+     * Promote a ?token= query param into a synthetic Authorization header so
+     * AuthMiddleware's existing Bearer-token path handles it (WebSocket upgrades only).
+     */
+    static String webSocketAuthHeader(String authHeader, String path) throws Exception {
+        String wsAuthHeader = authHeader;
+        if (wsAuthHeader == null && path.contains("?")) {
+            String query = path.substring(path.indexOf("?") + 1);
+            for (String param : query.split("&")) {
+                int eq = param.indexOf('=');
+                if (eq > 0 && "token".equals(param.substring(0, eq))) {
+                    wsAuthHeader = "Bearer " + java.net.URLDecoder.decode(
+                        param.substring(eq + 1), "UTF-8");
+                    break;
+                }
+            }
+        }
+        return wsAuthHeader;
+    }
+
+    /**
+     * Asked before a body is read past PRE_AUTH_BODY_BYTES. The caller's credential is checked
+     * the way its route checks it, and a caller the route would refuse gets the route's own
+     * refusal with the rest of the body unread. Where a route checks with checkJwtOnly this
+     * asks checkAuth, which admits everyone checkJwtOnly admits (plus the public, signed-token
+     * and loopback tiers), so no caller a route admits is refused here; a caller admitted here
+     * that its route then refuses is refused after the read, as before. Public routes keep
+     * reading, within UNVERIFIED_BODY_BUDGET_BYTES for all of them together.
+     */
+    static final class LargeBodyAdmission implements HttpRequestHead.LargeBodyGate {
+        private final String requestLine;
+        private final String cookieHeader;
+        private final String authHeader;
+        private final String websocketKey;
+        private final String upgradeHeader;
+        private final Socket client;
+        private final boolean hasTunnelHeaders;
+        private final String originHeader;
+        private final String hostHeader;
+        private final OutputStream out;
+        private int verdict; // 0 not asked yet, else ADMITTED, PUBLIC or REFUSED
+        private long reserved;
+
+        private static final int ADMITTED = 1;
+        private static final int PUBLIC = 2;
+        private static final int REFUSED = 3;
+
+        LargeBodyAdmission(String requestLine, String cookieHeader, String authHeader,
+                           String websocketKey, String upgradeHeader, Socket client,
+                           boolean hasTunnelHeaders, String originHeader, String hostHeader,
+                           OutputStream out) {
+            this.requestLine = requestLine;
+            this.cookieHeader = cookieHeader;
+            this.authHeader = authHeader;
+            this.websocketKey = websocketKey;
+            this.upgradeHeader = upgradeHeader;
+            this.client = client;
+            this.hasTunnelHeaders = hasTunnelHeaders;
+            this.originHeader = originHeader;
+            this.hostHeader = hostHeader;
+            this.out = out;
+        }
+
+        @Override
+        public boolean mayRead(long bodyBytes) throws java.io.IOException {
+            if (verdict == 0) verdict = decide();
+            if (verdict == ADMITTED) return true;
+            if (verdict == REFUSED) return false;
+            long more = bodyBytes - reserved;
+            if (more <= 0) return true;
+            if (unverifiedBodyBytes.addAndGet(more) > UNVERIFIED_BODY_BUDGET_BYTES) {
+                unverifiedBodyBytes.addAndGet(-more);
+                verdict = REFUSED;
+                long now = System.nanoTime();
+                if (lastBusyLogNs == 0L || now - lastBusyLogNs >= 10_000_000_000L) {
+                    lastBusyLogNs = now;
+                    CameraDaemon.log("WARN: HTTP refused a large body on a public route: "
+                            + "unverified bodies in flight are at their limit");
+                }
+                try {
+                    HttpResponse.sendError(out, 503, "Server busy");
+                } catch (Exception e) {
+                    throw new java.io.IOException(e);
+                }
+                return false;
+            }
+            reserved += more;
+            return true;
+        }
+
+        void release() {
+            if (reserved > 0) unverifiedBodyBytes.addAndGet(-reserved);
+            reserved = 0;
+        }
+
+        private int decide() {
+            String[] parts = requestLine.split(" ");
+            try {
+                if (parts.length < 2) {
+                    HttpResponse.sendError(out, 400, "Bad Request");
+                    return REFUSED;
+                }
+                String method = parts[0];
+                String path = parts[1];
+                String pathOnly = path.contains("?") ? path.substring(0, path.indexOf("?")) : path;
+                if (isWebSocketUpgrade(pathOnly, websocketKey, upgradeHeader)) {
+                    String wsAuthHeader;
+                    try {
+                        wsAuthHeader = webSocketAuthHeader(authHeader, path);
+                    } catch (Exception undecodable) {
+                        return ADMITTED; // fails as before, after the read
+                    }
+                    return checkAuth(pathOnly, wsAuthHeader) ? ADMITTED : REFUSED;
+                }
+                // Reached with no credential: auth endpoints, the login page, CORS preflight, public assets.
+                if (path.startsWith("/auth/") || pathOnly.equals("/login") || pathOnly.equals("/login.html")
+                        || method.equals("OPTIONS") || AuthMiddleware.isPublicPath(path)) {
+                    return PUBLIC;
+                }
+                return AuthMiddleware.isShortcutAuthorized(method, pathOnly, authHeader)
+                        || checkAuth(path, authHeader) ? ADMITTED : REFUSED;
+            } catch (Exception unexpected) {
+                return ADMITTED; // the route's own check runs after the read and fails as before
+            }
+        }
+
+        private boolean checkAuth(String path, String auth) throws Exception {
+            return AuthMiddleware.checkAuth(path, cookieHeader, auth, out,
+                    client.getRemoteSocketAddress(), hasTunnelHeaders,
+                    originHeader, client.getLocalPort(), hostHeader);
+        }
+    }
+
+    /**
      * Android binds 0.0.0.0 as the dual-stack [::], which also accepts IPv6 on every interface,
      * a cellular or Wi-Fi global address included. The callers are IPv4 LAN clients and loopback
      * (the app, the in-car UI and every tunnel connect to 127.0.0.1), so an IPv6 peer other than
@@ -616,6 +771,7 @@ public class HttpServer {
     private void handleClient(Socket client) {
         OutputStream out = null;
         MarkerHeaderOutputStream marked = null;
+        LargeBodyAdmission largeBody = null;
         int routinePoll = RoutinePollLog.NONE;
         String routineLine = null;
         // Only a routed HTTP request gets an error reply; idle or upgraded sockets do not.
@@ -808,9 +964,25 @@ public class HttpServer {
                 HttpResponse.sendError(out, 413, "Payload too large");
                 return;
             }
-            String body = framing.isChunked()
-                    ? HttpRequestHead.readChunkedUtf8Body(input, maxBodyBytes)
-                    : HttpRequestHead.readUtf8Body(input, contentLength);
+            // The body is read before routing; past 64 KB only for a caller its route admits.
+            if (contentLength > PRE_AUTH_BODY_BYTES || framing.isChunked()) {
+                largeBody = new LargeBodyAdmission(requestLine, cookieHeader, authHeader, websocketKey,
+                        upgradeHeader, client, hasTunnelHeaders, originHeader, hostHeader, out);
+            }
+            if (contentLength > PRE_AUTH_BODY_BYTES && !largeBody.mayRead(contentLength)) {
+                client.close();
+                return;
+            }
+            String body;
+            try {
+                body = framing.isChunked()
+                        ? HttpRequestHead.readChunkedUtf8Body(
+                                input, maxBodyBytes, PRE_AUTH_BODY_BYTES, largeBody)
+                        : HttpRequestHead.readUtf8Body(input, contentLength);
+            } catch (HttpRequestHead.BodyRefused refused) {
+                client.close();
+                return;
+            }
             routed = true;
 
             String[] parts = requestLine.split(" ");
@@ -840,14 +1012,7 @@ public class HttpServer {
             // tokens are supported because browser WebSocket clients cannot set
             // arbitrary Authorization headers.
             String wsPathOnly = path.contains("?") ? path.substring(0, path.indexOf("?")) : path;
-            if ((wsPathOnly.equals("/ws")
-                    || wsPathOnly.equals("/ws/communicate")
-                    || wsPathOnly.equals("/ws/cabin-audio")
-                    || wsPathOnly.equals(GenAiVoiceWebSocket.PATH)
-                    || wsPathOnly.equals(GenAiChatWebSocket.PATH)
-                    || wsPathOnly.equals(RemoteDevViewWebSocketStream.PATH))
-                    && websocketKey != null
-                    && "websocket".equalsIgnoreCase(upgradeHeader)) {
+            if (isWebSocketUpgrade(wsPathOnly, websocketKey, upgradeHeader)) {
                 routed = false;
                 if (GenAiRequestSecurity.isGenAiPath(wsPathOnly)
                         && !GenAiRequestSecurity.isAllowedOrigin(
@@ -856,20 +1021,7 @@ public class HttpServer {
                     client.close();
                     return;
                 }
-                // Promote ?token= query param into a synthetic Authorization header
-                // so AuthMiddleware's existing Bearer-token path handles it.
-                String wsAuthHeader = authHeader;
-                if (wsAuthHeader == null && path.contains("?")) {
-                    String query = path.substring(path.indexOf("?") + 1);
-                    for (String param : query.split("&")) {
-                        int eq = param.indexOf('=');
-                        if (eq > 0 && "token".equals(param.substring(0, eq))) {
-                            wsAuthHeader = "Bearer " + java.net.URLDecoder.decode(
-                                param.substring(eq + 1), "UTF-8");
-                            break;
-                        }
-                    }
-                }
+                String wsAuthHeader = webSocketAuthHeader(authHeader, path);
                 boolean wsAuthenticated = wsPathOnly.equals(RemoteDevViewWebSocketStream.PATH)
                         || GenAiRequestSecurity.isGenAiPath(wsPathOnly)
                     ? AuthMiddleware.checkJwtOnly(
@@ -1363,6 +1515,7 @@ public class HttpServer {
                 } catch (Exception ignored) { /* peer may have disconnected */ }
             }
         } finally {
+            if (largeBody != null) largeBody.release();
             if (routinePoll != RoutinePollLog.NONE) {
                 try { RoutinePollLog.onResponse(routinePoll, routineLine, marked != null ? marked.status() : -1); }
                 catch (Throwable ignored) {}

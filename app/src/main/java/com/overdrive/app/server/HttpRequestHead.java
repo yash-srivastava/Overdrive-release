@@ -172,11 +172,35 @@ final class HttpRequestHead {
     }
 
     /**
+     * Asked before a body is read past a size, with the size it would then reach: may it be read
+     * on? A gate that answers no has sent the reply itself.
+     */
+    interface LargeBodyGate {
+        boolean mayRead(long bodyBytes) throws IOException;
+    }
+
+    /** A {@link LargeBodyGate} refused the rest of the body; its reply is already sent. */
+    static final class BodyRefused extends IOException {
+        BodyRefused() {
+            super("Request body refused before it was read");
+        }
+    }
+
+    /**
      * Decode a {@code chunked} body (RFC 9112 §7.1) of at most {@code maxBytes};
      * chunk extensions and trailer fields are read and dropped. Returns null for an
      * empty body, as {@link #readUtf8Body} does for Content-Length 0.
      */
     static String readChunkedUtf8Body(InputStream input, int maxBytes) throws IOException {
+        return readChunkedUtf8Body(input, maxBytes, Integer.MAX_VALUE, null);
+    }
+
+    /**
+     * As above; {@code gate} is asked before each chunk that takes the body past
+     * {@code gatedAfterBytes}, before any of that chunk is read.
+     */
+    static String readChunkedUtf8Body(InputStream input, int maxBytes, int gatedAfterBytes,
+                                      LargeBodyGate gate) throws IOException {
         RequestBuffer body = null;
         LineBuffer line = new LineBuffer(16);
         byte[] buffer = null;
@@ -195,6 +219,9 @@ final class HttpRequestHead {
                 if (total + size > maxBytes) throw new HeadException(413, "Payload too large");
             }
             if (size == 0) break;
+            if (gate != null && total + size > gatedAfterBytes && !gate.mayRead(total + size)) {
+                throw new BodyRefused();
+            }
             // Tunnels can send body-less POSTs as chunked requests. Do not
             // allocate the payload buffers until a nonempty chunk arrives.
             if (body == null) {
