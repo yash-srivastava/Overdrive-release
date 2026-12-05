@@ -134,6 +134,18 @@ var VC = {
         { name: 'Storm Grey',   key: 'vehicle.paint_storm_grey', hex: '#5C5C66' }
     ],
 
+    // Interior colours of the car pictures (OverDrive Launcher, the app's dashboard): the
+    // seats, door cards and headliner take it; '' keeps the model's own interior.
+    interiorPresets: [
+        { name: "Model's own", key: 'vehicle.interior_default', hex: '' },
+        { name: 'Black',       key: 'vehicle.interior_black', hex: '#2B2B2E' },
+        { name: 'Grey',        key: 'vehicle.interior_grey', hex: '#8C8F94' },
+        { name: 'Tan',         key: 'vehicle.interior_tan', hex: '#93633F' },
+        { name: 'Blue-grey',   key: 'vehicle.interior_blue_grey', hex: '#5B6B7D' },
+        { name: 'Beige',       key: 'vehicle.interior_beige', hex: '#D9CFBD' }
+    ],
+    _savedInterior: '',
+
     // Active 3D model id — populated from manifest in loadSavedModel().
     // The default 'seal' is bundled in the APK; everything else is downloaded on demand
     // and persisted on the device, so re-selecting a model after first download is instant.
@@ -231,6 +243,8 @@ var VC = {
                 self._savedColor = selected.color;
                 self.applyColor(selected.color, true);
             }
+            self._savedInterior = selected && typeof selected.interior === 'string' ? selected.interior : '';
+            self._markInterior(self._savedInterior);
             // Server has already validated modelId against the manifest, so trust the response.
             var chosenId = (selected && selected.modelId) || self.manifest['default'] || 'seal';
             var sel = document.getElementById('modelPicker');
@@ -1537,7 +1551,109 @@ var VC = {
         });
         container.appendChild(custom);
 
+        // The interior colour: a seat button opening the choice (it colours the car pictures,
+        // not this 3D view).
+        var interior = document.createElement('button');
+        interior.type = 'button';
+        interior.className = 'vc-swatch-custom vc-swatch-interior';
+        interior.id = 'interiorSwatch';
+        interior.setAttribute('data-i18n-attr', 'title:vehicle.interior_title;aria-label:vehicle.interior_title');
+        interior.title = BYD.i18n.t('vehicle.interior_title');
+        interior.setAttribute('aria-label', interior.title);
+        interior.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+            'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+            '<path d="M7 4.5c0-.8.7-1.5 1.5-1.5h3c.8 0 1.4.6 1.5 1.4l.9 8.6H8.2L7 4.5z"/>' +
+            '<path d="M6 13h11a1.5 1.5 0 0 1 1.5 1.5V17H7.5A1.5 1.5 0 0 1 6 15.5V13z"/>' +
+            '<path d="M8.5 17v3.5M16 17v3.5"/></svg>';
+        interior.addEventListener('click', function(e) {
+            e.stopPropagation();
+            self.openInteriorModal();
+        });
+        container.appendChild(interior);
+
         this.initColorModal();
+        this.initInteriorModal();
+        this._markInterior(this._savedInterior);
+    },
+
+    /** The interior choice: one cell per preset, applied and saved on tap. */
+    initInteriorModal: function() {
+        var self = this;
+        var overlay = document.getElementById('interiorModal');
+        var grid = document.getElementById('interiorModalGrid');
+        if (!overlay || !grid || overlay._vcBound) return;
+        overlay._vcBound = true;
+        for (var i = 0; i < this.interiorPresets.length; i++) {
+            (function(preset) {
+                var cell = document.createElement('button');
+                cell.type = 'button';
+                cell.className = 'vc-interior-cell';
+                cell.setAttribute('role', 'radio');
+                cell.setAttribute('data-hex', preset.hex);
+                var dot = document.createElement('span');
+                dot.className = 'vc-interior-dot' + (preset.hex ? '' : ' vc-interior-dot--own');
+                if (preset.hex) dot.style.backgroundColor = preset.hex;
+                dot.setAttribute('aria-hidden', 'true');
+                var name = document.createElement('span');
+                name.className = 'vc-interior-name';
+                name.setAttribute('data-i18n', preset.key);
+                name.textContent = self.paintName(preset);
+                cell.appendChild(dot);
+                cell.appendChild(name);
+                cell.addEventListener('click', function(e) {
+                    e.stopPropagation();
+                    self.setInterior(preset.hex);
+                    self.closeInteriorModal();
+                });
+                grid.appendChild(cell);
+            })(this.interiorPresets[i]);
+        }
+        overlay.addEventListener('click', function(e) {
+            if (e.target === overlay) self.closeInteriorModal();
+        });
+        var close = document.getElementById('interiorModalClose');
+        if (close) close.addEventListener('click', function() { self.closeInteriorModal(); });
+    },
+
+    openInteriorModal: function() {
+        var overlay = document.getElementById('interiorModal');
+        if (!overlay) return;
+        this._markInterior(this._savedInterior);
+        overlay.classList.add('visible');
+    },
+
+    closeInteriorModal: function() {
+        var overlay = document.getElementById('interiorModal');
+        if (overlay) overlay.classList.remove('visible');
+    },
+
+    /** Saves the interior colour ('' for the model's own); the launcher and dashboard re-bake their car. */
+    setInterior: function(hex) {
+        this._savedInterior = hex || '';
+        this._markInterior(this._savedInterior);
+        this._saveSelected({ interior: this._savedInterior });
+    },
+
+    /** Marks the chosen interior cell, and shows the colour on the seat button. */
+    _markInterior: function(hex) {
+        var value = (hex || '').toLowerCase();
+        var cells = document.querySelectorAll('.vc-interior-cell');
+        for (var i = 0; i < cells.length; i++) {
+            var on = (cells[i].getAttribute('data-hex') || '').toLowerCase() === value;
+            cells[i].classList.toggle('active', on);
+            cells[i].setAttribute('aria-checked', on ? 'true' : 'false');
+        }
+        var button = document.getElementById('interiorSwatch');
+        if (!button) return;
+        button.classList.toggle('active', !!value);
+        button.style.backgroundColor = value ? hex : '';
+        // the seat drawn light on a dark colour, dark on a light one
+        var light = false;
+        if (value) {
+            var c = parseInt(value.slice(1), 16);
+            light = (0.299 * (c >> 16) + 0.587 * ((c >> 8) & 255) + 0.114 * (c & 255)) > 150;
+        }
+        button.style.color = value ? (light ? '#1A1A1E' : '#FFFFFF') : '';
     },
 
     /**
