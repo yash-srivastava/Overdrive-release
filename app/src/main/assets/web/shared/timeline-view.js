@@ -125,6 +125,12 @@
         }
         return v;
     }
+    // "Label: value" from the shared catalog, so each language sets its own spacing.
+    function labelValue(label, value) {
+        var v = null;
+        try { if (BYD.i18n && BYD.i18n.t) v = BYD.i18n.t('common.label_value', { label: label, value: value }); } catch (e) { v = null; }
+        return typeof v === 'string' && v !== 'common.label_value' ? v : label + ': ' + value;
+    }
     function reasonText(code) { return tr('reason.' + (EN.reason[code] ? code : 'unknown')); }
     function lang() {
         try { if (BYD.i18n && BYD.i18n.getLang) return BYD.i18n.getLang() || 'en'; } catch (e) { /* fall through */ }
@@ -1913,7 +1919,7 @@
         if (fams.length < 2) return;
         var label = tr(V.dashActive ? 'sourceDash' : (isOem(V.activeFamily || fams[0]) ? 'sourceOem' : 'sourceMosaic'));
         els.src.innerHTML = ICON.swap + '<span>' + esc(label) + '</span>';
-        els.src.setAttribute('aria-label', tr('sourceSwitch') + ': ' + label);
+        els.src.setAttribute('aria-label', labelValue(tr('sourceSwitch'), label));
     }
     // 360° -> Dashcam front -> Dashcam view (when on and offered) -> 360°; a choice made here lasts this session.
     function switchSource() {

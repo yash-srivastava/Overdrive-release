@@ -5630,6 +5630,8 @@
     "signage_confidence": "confiance {p} %",
     "signage_level": "Niveau {n}",
     "signage_roof": "Toit",
+    "signage_ground": "Rez-de-chaussée",
+    "signage_basement": "Niveau -{n}",
     "signage_zone": "Zone {zone}",
     "signage_bay": "Place {bay}",
     "signage_state_pending": "En attente",

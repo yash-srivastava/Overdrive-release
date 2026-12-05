@@ -766,6 +766,8 @@
     "signage_confidence": "confidence {p}%",
     "signage_level": "Level {n}",
     "signage_roof": "Roof",
+    "signage_ground": "G",
+    "signage_basement": "B{n}",
     "signage_zone": "Zone {zone}",
     "signage_bay": "Bay {bay}",
     "signage_state_pending": "Pending",

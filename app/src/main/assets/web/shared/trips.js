@@ -1858,12 +1858,14 @@ const TRIPS = {
             var hs = BYD.units.hourSuffix(false);
             return h > 0 ? h + hs + ' ' + (m < 10 ? '0' : '') + m + s : m + s;
         };
-        // Built from level / zone / bay like the "Parked" push; stored values stay English ("Level 2", "Roof", "B2").
+        // Built from level / zone / bay like the "Parked" push; stored values stay English ("Level 2", "Roof", "G", "B2").
         const signageLabel = sig => {
             const tr = (k, v) => { const r = BYD.i18n.t(k, v); return r && r !== k ? r : null; };
-            const parts = [], lv = sig.level || '', m = /^Level (\d+)$/.exec(lv);
+            const parts = [], lv = sig.level || '', m = /^Level (\d+)$/.exec(lv), b = /^B(\d+)$/.exec(lv);
             if (m) parts.push(tr('parking.signage_level', { n: m[1] }) || lv);
             else if (lv === 'Roof') parts.push(tr('parking.signage_roof') || lv);
+            else if (lv === 'G') parts.push(tr('parking.signage_ground') || lv);
+            else if (b) parts.push(tr('parking.signage_basement', { n: b[1] }) || lv);
             else if (lv) parts.push(lv);
             if (sig.zone) parts.push(tr('parking.signage_zone', { zone: sig.zone }) || 'Zone ' + sig.zone);
             if (sig.bay) parts.push(tr('parking.signage_bay', { bay: sig.bay }) || 'Bay ' + sig.bay);

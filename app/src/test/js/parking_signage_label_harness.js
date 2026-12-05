@@ -9,6 +9,7 @@ const src = fs.readFileSync(path.resolve(__dirname, '../../main/assets/web/share
 const now = Date.UTC(2026, 2, 29, 12);
 const FR = {
     'parking.signage_level': 'Niveau {n}', 'parking.signage_roof': 'Toit',
+    'parking.signage_ground': 'Rez-de-chaussée', 'parking.signage_basement': 'Niveau -{n}',
     'parking.signage_zone': 'Zone {zone}', 'parking.signage_bay': 'Place {bay}', 'vehicle.day_compact': 'j'
 };
 
@@ -55,6 +56,14 @@ async function row(catalog, signage, hours) {
     html = await row(FR, { found: true, level: 'Roof', label: 'Roof' }, 1);
     assert.ok(html.includes('<span>Toit</span>'), html);
     html = await row(FR, { found: true, level: 'B2', bay: '7', label: 'B2 · Bay 7' }, 1);
-    assert.ok(html.includes('<span>B2 · Place 7</span>'), html);
+    assert.ok(html.includes('<span>Niveau -2 · Place 7</span>'), html);
+    html = await row({}, { found: true, level: 'B2', bay: '7', label: 'B2 · Bay 7' }, 1);
+    assert.ok(html.includes('<span>B2 · Bay 7</span>'), html);
+    html = await row(FR, { found: true, level: 'G', label: 'G' }, 1);
+    assert.ok(html.includes('<span>Rez-de-chaussée</span>'), html);
+    html = await row({}, { found: true, level: 'G', label: 'G' }, 1);
+    assert.ok(html.includes('<span>G</span>'), html);
+    html = await row(FR, { found: true, level: 'LG', label: 'LG' }, 1);
+    assert.ok(html.includes('<span>LG</span>'), html);
     console.log('parking_signage_label_harness: signage labels and day durations passed');
 })().catch(err => { console.error(err); process.exitCode = 1; });

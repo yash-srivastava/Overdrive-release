@@ -48,6 +48,7 @@
         'parking.signage_state_pending': 'Pending', 'parking.signage_state_done': 'Not found', 'parking.signage_state_skipped': 'No frames',
         'parking.signage_reading': 'Reading signs…', 'parking.signage_state_reading': 'Reading',
         'parking.signage_level': 'Level {n}', 'parking.signage_roof': 'Roof', 'parking.signage_zone': 'Zone {zone}', 'parking.signage_bay': 'Bay {bay}',
+        'parking.signage_ground': 'G', 'parking.signage_basement': 'B{n}',
         'vehicle.day_compact': 'd',
         'parking.signage_state_unavailable': 'No models', 'status.on': 'ON', 'status.off': 'OFF',
         'parking.no_neighbours': 'No neighbouring vehicles were tracked. Sentry must be armed for this.',
@@ -112,11 +113,13 @@
         if (s.gps && s.gps.lat != null && s.gps.lng != null) return s.gps.lat.toFixed(5) + ', ' + s.gps.lng.toFixed(5);
         return null;
     }
-    // Built from level / zone / bay like the "Parked" push; stored values stay English ("Level 2", "Roof", "B2").
+    // Built from level / zone / bay like the "Parked" push; stored values stay English ("Level 2", "Roof", "G", "B2").
     function signageLabel(sig) {
-        var parts = [], lv = sig.level || '', m = /^Level (\d+)$/.exec(lv);
+        var parts = [], lv = sig.level || '', m = /^Level (\d+)$/.exec(lv), b = /^B(\d+)$/.exec(lv);
         if (m) parts.push(t('parking.signage_level', { n: m[1] }));
         else if (lv === 'Roof') parts.push(t('parking.signage_roof'));
+        else if (lv === 'G') parts.push(t('parking.signage_ground'));
+        else if (b) parts.push(t('parking.signage_basement', { n: b[1] }));
         else if (lv) parts.push(lv);
         if (sig.zone) parts.push(t('parking.signage_zone', { zone: sig.zone }));
         if (sig.bay) parts.push(t('parking.signage_bay', { bay: sig.bay }));

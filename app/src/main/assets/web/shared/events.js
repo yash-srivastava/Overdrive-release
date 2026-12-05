@@ -250,6 +250,28 @@ BYD.events = {
             : rec.timeFormatted || '';
     },
 
+    // Size from the raw bytes with the daemon's decimal steps, in the page language ("12,3 Mo");
+    // the daemon's US-English text (sizeFormatted) is only the fallback when the bytes are missing.
+    _sizeText(bytes, fallback) {
+        if (typeof bytes !== 'number' || !isFinite(bytes) || bytes < 0) return fallback || '';
+        let unit = 'B', value = bytes;
+        if (bytes >= 1e9) { unit = 'GB'; value = bytes / 1e9; }
+        else if (bytes >= 1e6) { unit = 'MB'; value = bytes / 1e6; }
+        else if (bytes >= 1e3) { unit = 'KB'; value = bytes / 1e3; }
+        const digits = unit === 'B' ? 0 : 1;
+        let n;
+        try {
+            n = value.toLocaleString(BYD.i18n.getLang(),
+                { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false });
+        } catch (e) {
+            n = value.toFixed(digits);
+        }
+        const key = 'storage.unit_' + unit.toLowerCase();
+        let v = null;
+        try { v = BYD.i18n.t(key, { n: n }); } catch (e) { /* English below */ }
+        return v && v !== key ? v : n + ' ' + unit;
+    },
+
     findRecording(key) {
         return this.recordings.find(rec => this.recordingKey(rec) === key)
             || this.recordings.find(rec => rec.filename === key);
@@ -1348,7 +1370,8 @@ BYD.events = {
         });
         if (this.placeContainsQuery) {
             const qLabel = this._evLabel('events.filter_place_search', 'Place search');
-            const label = qLabel + ': ' + this.placeContainsQuery;
+            const qText = BYD.i18n && BYD.i18n.t ? BYD.i18n.t('common.label_value', { label: qLabel, value: this.placeContainsQuery }) : null;
+            const label = qText && qText !== 'common.label_value' ? qText : qLabel + ': ' + this.placeContainsQuery;
             html += '<span class="events-active-filter-chip" data-filter-kind="placeContains">'
                 + '<span>' + this._esc(label) + '</span>'
                 + '<button type="button" class="events-active-filter-chip-remove"'
@@ -1699,7 +1722,7 @@ BYD.events = {
                 return;
             }
             if (data.success) {
-                document.getElementById('storageUsed').textContent = data.totalSizeFormatted;
+                document.getElementById('storageUsed').textContent = this._sizeText(data.totalSize, data.totalSizeFormatted);
                 const usedPercent = data.totalSpace > 0 ? (data.totalSize / data.totalSpace) * 100 : 0;
                 document.getElementById('storageFill').style.width = Math.min(usedPercent, 100) + '%';
                 // Prefer the structured byType block; fall back to legacy
@@ -2280,7 +2303,7 @@ BYD.events = {
 
             // Thumbnail meta (mock .clip-dur): duration when the server sends one, and the file size.
             const thumbMeta = (rec.duration ? '<span class="duration-badge">' + rec.duration + '</span>' : '') +
-                (rec.sizeFormatted ? '<span>' + rec.sizeFormatted + '</span>' : '');
+                (rec.sizeFormatted ? '<span>' + this._sizeText(rec.size, rec.sizeFormatted) + '</span>' : '');
 
             return dayHead + '<div class="recording-card' + (isSelected ? ' selected' : '') + (sevClass ? ' ' + sevClass : '') + (rec.watched ? ' watched' : '') + '" data-recording-key="' + this._esc(recordingKey) + '" data-filename="' + this._esc(rec.filename) + '" onclick="' + this._esc(cardClick) + '">' +
                 checkbox +
@@ -2584,7 +2607,7 @@ BYD.events = {
         document.getElementById('videoTitle').textContent = rec.filename;
         document.getElementById('videoDate').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg> ' + this._recDate(rec);
         document.getElementById('videoTime').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> ' + this._recTime(rec);
-        document.getElementById('videoSize').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> ' + (rec.sizeFormatted || '');
+        document.getElementById('videoSize').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> ' + this._sizeText(rec.size, rec.sizeFormatted);
         
         const downloadBtn = document.getElementById('downloadBtn');
         downloadBtn.href = rec.videoUrl;
