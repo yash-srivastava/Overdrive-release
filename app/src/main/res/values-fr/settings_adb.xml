@@ -27,6 +27,6 @@
     <string name="settings_adb_recovery_confirm_body">La récupération locale utilise l’autorisation de modifier les paramètres déjà accordée, sans Wi-Fi. DiLink 5 peut aussi utiliser un Wi-Fi validé et une clé déjà autorisée. Cela peut ouvrir ou restaurer l’accès ADB réseau sur le port 5555, potentiellement accessible par d’autres appareils du réseau du véhicule. Continuez uniquement sur un réseau fiable. L’authentification par clé ADB reste active.</string>
     <string name="settings_adb_recovery_permission_missing">L’autorisation de modifier les paramètres manque. Si ADB est aussi indisponible, utilisez d’abord Activer ADB ou les Options pour les développeurs, puis terminez à nouveau la configuration ADB.</string>
     <string name="settings_adb_recovery_setting_enabled">Le réglage ADB est activé. Aucune connexion ADB authentifiée n’a été confirmée.</string>
-    <string name="settings_adb_recovery_setting_failed">Le réglage ADB n’a pas pu être activé et vérifié. Le micrologiciel peut refuser la modification.</string>
+    <string name="settings_adb_recovery_setting_failed">Le réglage ADB n’a pas pu être activé et vérifié. Ce firmware peut refuser la modification.</string>
     <string name="settings_adb_recovery_save_failed">La préférence de récupération automatique n’a pas pu être enregistrée. Vérifiez ADB et réessayez.</string>
 </resources>

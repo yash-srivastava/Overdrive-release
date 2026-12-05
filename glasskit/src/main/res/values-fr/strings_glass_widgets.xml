@@ -56,12 +56,12 @@
     <string name="glass_ctl_unlock">Déverrouiller</string>
     <string name="glass_ctl_lock">Verrouiller</string>
     <string name="glass_ctl_climate">Climatisation</string>
-    <string name="glass_ctl_cooling">Refroidissement · %1$d°</string>
-    <string name="glass_ctl_climate_on">Climatisation active</string>
+    <string name="glass_ctl_cooling">Clim · %1$d°</string>
+    <string name="glass_ctl_climate_on">Clim active</string>
     <string name="glass_ctl_open_boot">Ouvrir le coffre</string>
     <string name="glass_ctl_boot_open">Coffre ouvert</string>
     <string name="glass_ctl_boot">Coffre</string>
-    <string name="glass_ctl_flash">Appel de phares</string>
+    <string name="glass_ctl_flash">Phares</string>
     <string name="glass_ctl_park_to_use">En P uniquement</string>
     <string name="glass_ctl_seg_close">Fermer</string>
     <string name="glass_ctl_seg_vent">Entrouvrir</string>
@@ -90,7 +90,7 @@
     <string name="glass_picker_empty_hint">Créez-en une dans OverDrive → Automatisations</string>
     <string name="glass_automation">Automatisation</string>
     <string name="glass_mode_manual">Manuel</string>
-    <string name="glass_mode_off">Arrêt</string>
+    <string name="glass_mode_off">Désactivé</string>
     <string name="glass_mode_auto">Auto</string>
     <string name="glass_charging_power">Puissance de recharge</string>
     <string name="glass_state_driving">En conduite</string>
@@ -131,7 +131,7 @@
     <string name="glass_sc_removed">Retirée</string>
     <string name="glass_sc_turned_off">Désactivée</string>
     <string name="glass_sc_hold_to_change">Maintenir pour changer</string>
-    <string name="glass_sc_off_in_automations">Désactivée dans Automatisations</string>
+    <string name="glass_sc_off_in_automations">Voir Automatisations</string>
     <string name="glass_sc_park_to_edit">En P pour modifier</string>
     <string name="glass_eff_engine">Avec moteur</string>
     <string name="glass_eff_hybrid">Hybride</string>
@@ -159,9 +159,9 @@
     <string name="glass_seats_park">Passez en P pour régler les sièges</string>
     <string name="glass_seats_unnamed">Position de siège</string>
     <string name="glass_seats_position_n">Position %1$d</string>
-    <string name="glass_seats_car_off">Allumez d\'abord la voiture</string>
+    <string name="glass_seats_car_off">Allumez d’abord la voiture</string>
     <string name="glass_seats_unreachable">Voiture injoignable</string>
-    <string name="glass_seats_not_moved">Le siège n\'a pas bougé</string>
+    <string name="glass_seats_not_moved">Le siège n’a pas bougé</string>
     <string name="glass_seats_confirm">Confirmez sur la page Positions des sièges</string>
     <string name="glass_seats_pick_hint">Touchez-en une pour régler le siège</string>
 </resources>
