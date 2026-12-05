@@ -5193,7 +5193,7 @@ public class AccSentryDaemon {
             // OPT-IN (default OFF): holding the bearer up costs battery and data on
             // firmware that doesn't need it, so the probe only runs when the user
             // enabled it. Then snapshot the switch ONCE at session start: only when
-            // the user had data ON do we re-assert it each tick, mirroring
+            // the user had data ON do we keep it on while parked, mirroring
             // ensureWifiEnabled. A user who deliberately keeps data off (no plan /
             // roaming cost) is never force-enabled — unlike WiFi, turning data on can
             // cost money, so this keep-alive preserves state rather than imposing it.
@@ -5202,11 +5202,19 @@ public class AccSentryDaemon {
                             .isMobileDataKeepAliveEnabled();
             final boolean cellularKeepAliveArmed = cellularKeepAliveEnabled
                     && isMobileDataOnAtSentryEntry(transitionGeneration);
+            String cellularGate = "";
+            MobileDataKeepAliveGate dataAtStart =
+                    cellularKeepAliveArmed ? readKeepAliveDataState(transitionGeneration) : null;
+            if (dataAtStart != null) {
+                keepAliveDataOffLogged = !dataAtStart.isAllOn();
+                cellularGate = "; gate: " + dataAtStart + (dataAtStart.isAllOn()
+                        ? ", blind every 30 ticks" : ", runs every tick until both read 1");
+            }
             log("Cellular keep-alive " + (!cellularKeepAliveEnabled
                     ? "disabled (setting off — default)"
                     : cellularKeepAliveArmed
                     ? "armed (mobile data was ON at sentry entry)"
-                    : "not armed (mobile data OFF/unknown at sentry entry)"));
+                    : "not armed (mobile data OFF/unknown at sentry entry)") + cellularGate);
             int wifiAtStart = readKeepAliveWifiState();
             keepAliveWifiOffLogged = !WifiKeepAliveGate.isOnOrEnabling(wifiAtStart);
             log("Wi-Fi keep-alive gate: state " + WifiKeepAliveGate.stateName(wifiAtStart)
@@ -5235,7 +5243,7 @@ public class AccSentryDaemon {
                     ensureWifiEnabled(transitionGeneration, tick);
                     if (cellularKeepAliveArmed) {
                         if (!isKeepAliveCommitCurrent(transitionGeneration)) break;
-                        ensureMobileDataEnabled(transitionGeneration);
+                        ensureMobileDataEnabled(transitionGeneration, tick);
                     }
                     if (!isKeepAliveCommitCurrent(transitionGeneration)) break;
                     reconcileParkedBluetoothKeepAlive();
@@ -6660,16 +6668,59 @@ public class AccSentryDaemon {
         }
     }
 
+    // One "not on" log line, re-armed only when both reads say on at a blind tick.
+    private static boolean keepAliveDataOffLogged;
+    // The telephony read goes to the phone process: bounded, so a stuck phone can't stall the loop.
+    private static final BoundedLatestCallLane boundedDataStateLane =
+            new BoundedLatestCallLane("KeepAliveDataState");
+
+    /** Fails open (only an exact 1 is on). Null when the always-on read was canceled. */
+    private static MobileDataKeepAliveGate readKeepAliveDataState(long transitionGeneration) {
+        String telephony = MobileDataKeepAliveGate.UNREADABLE;
+        try {
+            // User data setting of the default data subscription (mobile_data<subId> on multi-SIM),
+            // the one svc writes. Not read on Android 11+: TelephonyManager there needs an init
+            // that only ActivityThread.main runs, never this daemon, so the shell runs as before.
+            Context context = appContext;
+            android.telephony.TelephonyManager tm = context == null
+                    || android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R ? null
+                    : (android.telephony.TelephonyManager)
+                            context.getSystemService(Context.TELEPHONY_SERVICE);
+            // The lane runs it on its own thread: generation, not commit check.
+            BoundedCallResult<Boolean> enabled = tm == null ? null : boundedDataStateLane.invoke(
+                    "isDataEnabled", 2000L,
+                    () -> isKeepAliveGenerationCurrent(transitionGeneration), tm::isDataEnabled,
+                    null);
+            if (enabled != null && enabled.value != null) telephony = enabled.value ? "1" : "0";
+        } catch (Throwable ignored) {
+        }
+        if (!"1".equals(telephony)) {
+            // The shell runs anyway and rewrites always-on: no need to read it.
+            return new MobileDataKeepAliveGate(telephony, "not read");
+        }
+        // cmd directly: the settings script would add one more sh.
+        ShellResult alwaysOn = execShellResult(
+                "cmd settings get global mobile_data_always_on",
+                DEFAULT_SHELL_TIMEOUT_MS,
+                () -> isKeepAliveCommitCurrent(transitionGeneration));
+        if (alwaysOn.canceled) {
+            return null;
+        }
+        return new MobileDataKeepAliveGate(telephony,
+                alwaysOn.success ? alwaysOn.output.trim() : MobileDataKeepAliveGate.UNREADABLE);
+    }
+
     /**
      * Cellular counterpart of {@link #ensureWifiEnabled} (issue #209). On some firmware
      * (reported on Seal 2025 / system 2506) the system flips the mobile-data master
      * switch off at ACC-OFF even though the sentry rail hold keeps the modem powered —
      * so parked recording works but cellular connectivity (Tailscale etc.) drops while
-     * WiFi survives. Re-asserts each tick:
+     * WiFi survives. Re-asserts, as one shell invocation:
      *   svc data enable                                — repair the master switch
      *   settings put global mobile_data_always_on 1   — keep the bearer up even when
      *                                                    the framework would drop it
-     * Both are idempotent and cheap; they run as one shell invocation (one spawn per tick).
+     * Both are no-ops while already on, and svc cold-starts an ART VM, so they run only
+     * when a read says not on or is unreadable, plus blindly every 30 ticks.
      *
      * <p>Only called when the session was ARMED — the user opted in via the
      * "Keep mobile data awake while parked" setting AND mobile data was ON at sentry
@@ -6677,7 +6728,7 @@ public class AccSentryDaemon {
      * radio rule that turns data off mid-park is honoured via the same suppression-flag
      * pattern as WiFi.
      */
-    private static void ensureMobileDataEnabled(long transitionGeneration) {
+    private static void ensureMobileDataEnabled(long transitionGeneration, long tick) {
         // Respect a user's explicit "data off" automation / key-mapping, exactly like
         // the WiFi flag above. Fail-open (read error → false → we re-enable).
         if (com.overdrive.app.config.UnifiedConfigManager.isDataKeepAliveSuppressed()) {
@@ -6686,12 +6737,24 @@ public class AccSentryDaemon {
         if (!isKeepAliveCommitCurrent(transitionGeneration)) {
             return;
         }
-        ShellResult result = execShellResult(
-                CMD_DATA_ENABLE() + "; " + CMD_DATA_ALWAYS_ON(),
-                DEFAULT_SHELL_TIMEOUT_MS,
-                () -> isKeepAliveCommitCurrent(transitionGeneration));
-        if (!result.success && !result.canceled) {
-            log("Mobile-data keepalive command failed: " + result.describeFailure());
+        MobileDataKeepAliveGate state = readKeepAliveDataState(transitionGeneration);
+        if (state == null) {
+            return;
+        }
+        if (!state.isAllOn() && !keepAliveDataOffLogged) {
+            keepAliveDataOffLogged = true;
+            log("Mobile-data keep-alive: " + state + ", re-enabling");
+        } else if (state.isAllOn() && tick % WifiKeepAliveGate.BLIND_EVERY_TICKS == 0) {
+            keepAliveDataOffLogged = false;
+        }
+        if (state.shouldRunEnable(tick)) {
+            ShellResult result = execShellResult(
+                    CMD_DATA_ENABLE() + "; " + CMD_DATA_ALWAYS_ON(),
+                    DEFAULT_SHELL_TIMEOUT_MS,
+                    () -> isKeepAliveCommitCurrent(transitionGeneration));
+            if (!result.success && !result.canceled) {
+                log("Mobile-data keepalive command failed: " + result.describeFailure());
+            }
         }
     }
 
