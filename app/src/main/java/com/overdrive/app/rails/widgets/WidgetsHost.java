@@ -561,6 +561,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     /** The owner's Widget Builder widgets (core's store) and the ready-made ones the app ships. */
     static final class WidgetDocs {
         private static final String TEMPLATES = "web/shared/widget-builder/templates/";
+        private static final String I18N = "web/i18n/";
         private static final int MAX_JSON = 32 * 1024;
 
         static long version() {
@@ -634,12 +635,27 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
                     String stem = id.substring("bundled:".length());
                     if (!stem.matches("[A-Za-z0-9_-]{1,64}")) return null;
                     String s = read(new File(com.overdrive.app.util.ScratchRoot.path(TEMPLATES + stem + ".json")));
+                    // the words it draws in the app's language, as the Widget Builder shows them
+                    if (s != null) s = com.overdrive.app.overlay.glass.TemplateWords.localize(
+                            s, com.overdrive.app.server.LocaleManager.get(), WidgetDocs::catalog);
                     return s != null && s.length() <= MAX_JSON ? s : null;
                 }
             } catch (Throwable t) {
                 logger.warn("Widgets: doc " + id + " unreadable: " + t);
             }
             return null;
+        }
+
+        /** The served web catalog for {@code lang} (web/i18n), where the ready-made widgets' words are; null when unreadable. */
+        @Nullable
+        private static String catalog(String lang) {
+            try {
+                File f = new File(com.overdrive.app.util.ScratchRoot.path(I18N + lang + ".json"));
+                if (!f.isFile() || f.length() > 4 * 1024 * 1024) return null;
+                return new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            } catch (Throwable t) {
+                return null;
+            }
         }
 
         @Nullable
