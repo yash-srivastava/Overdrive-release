@@ -127,6 +127,92 @@ public class KeyFobD50fExperimentTest {
                 + "|| com.overdrive.app.remoteaccess.KeyFobD50fExperiment.active());"));
     }
 
+    @Test public void sdkClassesAttachTheSdkOnAMissAndRetryAtMostEveryThirtySeconds() throws Exception {
+        int[] attaches = {0};
+        boolean[] attached = {false};
+        KeyFobD50fExperiment.SdkClasses sdk = new KeyFobD50fExperiment.SdkClasses(() -> {
+            attaches[0]++;
+            return attached[0];
+        });
+        KeyFobD50fExperiment.ClassLookup lookup = name -> {
+            if (!attached[0]) throw new ClassNotFoundException(name);
+            return String.class;
+        };
+        // Not attached yet and the attach finds nothing: the miss is reported, and retried only later.
+        assertMissing(sdk, lookup, 1_000L);
+        assertEquals(1, attaches[0]);
+        assertMissing(sdk, lookup, 1_000L + KeyFobD50fExperiment.SdkClasses.RETRY_MS - 1);
+        assertEquals("no rescan inside the retry window", 1, attaches[0]);
+        // The next status poll after the window attaches the SDK and resolves the class.
+        attached[0] = true;
+        assertEquals(String.class, sdk.resolve("x", name -> {
+            if (attaches[0] < 2) throw new ClassNotFoundException(name);
+            return String.class;
+        }, 1_000L + KeyFobD50fExperiment.SdkClasses.RETRY_MS));
+        assertEquals(2, attaches[0]);
+        // A class already visible never triggers an attach.
+        assertEquals(String.class, sdk.resolve("x", lookup, 2_000_000L));
+        assertEquals(2, attaches[0]);
+    }
+
+    private static void assertMissing(KeyFobD50fExperiment.SdkClasses sdk,
+                                      KeyFobD50fExperiment.ClassLookup lookup, long now) {
+        try {
+            sdk.resolve("android.hardware.bydauto.BYDAutoFeatureIds", lookup, now);
+            throw new AssertionError("expected a miss");
+        } catch (ClassNotFoundException expected) {
+            assertEquals("android.hardware.bydauto.BYDAutoFeatureIds", expected.getMessage());
+        }
+    }
+
+    @Test public void keyFobLockSavesWithTheOptInInOneRequestOnEveryModel() throws Exception {
+        JSONObject patch = new JSONObject().put("keyFobD50fExperiment", true).put("enabled", true)
+                .put("keyFobEnabled", true).put("keyFobLockEnabled", true);
+        for (boolean optIn : new boolean[]{false, true}) {
+            JSONObject saved = RemoteAccessSettings.fromPersisted(RemoteAccessSettings.merge(
+                    RemoteAccessSettings.defaults(), new JSONObject(patch.toString()).put("keyFobD50fExperiment", optIn)));
+            assertTrue("optIn=" + optIn, saved.getBoolean("keyFobLockEnabled"));
+            assertTrue(saved.getBoolean("keyFobEnabled"));
+            assertEquals(optIn, KeyFobD50fExperiment.active("D50F_LC", saved));
+            assertFalse(KeyFobD50fExperiment.active("DiLink3", saved));
+            assertFalse(KeyFobD50fExperiment.active("BYD100F", saved));
+        }
+        // A lock rule without detection is still refused, opt-in or not.
+        try {
+            RemoteAccessSettings.merge(RemoteAccessSettings.defaults(), new JSONObject()
+                    .put("keyFobD50fExperiment", true).put("keyFobLockEnabled", true));
+            throw new AssertionError("lock without detection must be rejected");
+        } catch (IllegalArgumentException expected) {
+            assertEquals("Enable key fob detection before key fob locking", expected.getMessage());
+        }
+    }
+
+    @Test public void capabilityIsOneFreshProbeAndTheD50fProbeAttachesTheSdk() throws Exception {
+        String monitor = read("app/src/main/java/com/overdrive/app/remoteaccess/KeyFobAccessMonitor.java");
+        // Only the D50F experiment attaches the SDK; every other platform resolves the ids as before.
+        assertTrue(monitor.contains("Class<?> ids = d50f\n"
+                + "                ? D50F_SDK.resolve(FEATURE_IDS_CLASS, name -> Class.forName(name, true, loader),\n"
+                + "                        SystemClock.elapsedRealtime())\n"
+                + "                : Class.forName(FEATURE_IDS_CLASS);"));
+        assertTrue(monitor.contains("() -> com.overdrive.app.byd.dilink5.Dilink5SdkInjector.ensure(null)"));
+        assertTrue(monitor.contains("if (KeyFobD50fExperiment.active()) platformFailure();"));
+        assertTrue(monitor.contains("return platformFailure() == null;"));
+        String handler = read("app/src/main/java/com/overdrive/app/server/RemoteAccessApiHandler.java");
+        int status = handler.indexOf("private static JSONObject status() throws Exception {\n        refreshSettings();");
+        int probe = handler.indexOf("String keyFobPlatformFailure = KeyFobAccessMonitor.platformFailure();");
+        assertTrue("the probe follows the settings refresh in status()", status >= 0 && probe > status);
+        assertEquals(1, count(handler, "KeyFobAccessMonitor.platformFailure()"));
+        assertTrue(handler.contains(".put(\"keyFob\", keyFobPlatform)\n"
+                + "                        .put(\"keyFobLock\", keyFobPlatform)"));
+        // The SDK attach runs before the state lock: on a status read and before the save response.
+        assertTrue(handler.contains("KeyFobAccessMonitor.prepareD50fProbe();\n"
+                + "            long after = queryLong(path, \"after\", -1);\n"
+                + "            synchronized (STATE) {"));
+        assertTrue(handler.contains("KeyFobAccessMonitor.prepareD50fProbe();\n"
+                + "            synchronized (STATE) { HttpResponse.sendJson(out, status().toString()); }"));
+        assertTrue(handler.contains("String line = \"capability keyFob=\" + keyFobPlatform"));
+    }
+
     private static int count(String haystack, String needle) {
         int count = 0;
         for (int at = haystack.indexOf(needle); at >= 0; at = haystack.indexOf(needle, at + 1)) count++;

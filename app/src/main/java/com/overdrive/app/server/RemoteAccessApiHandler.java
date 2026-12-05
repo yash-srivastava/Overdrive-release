@@ -126,7 +126,8 @@ public final class RemoteAccessApiHandler {
             "D50F keyfob experiment: key absence confirmed, but this experiment never locks the car from the key alone";
     // #1860: D50F experiment state lines, logged once per change.
     private static final com.overdrive.app.remoteaccess.KeyFobD50fExperiment.ChangeLog D50F_APP_LOG = new com.overdrive.app.remoteaccess.KeyFobD50fExperiment.ChangeLog(),
-            D50F_RECEIVER_LOG = new com.overdrive.app.remoteaccess.KeyFobD50fExperiment.ChangeLog(), D50F_SEARCH_LOG = new com.overdrive.app.remoteaccess.KeyFobD50fExperiment.ChangeLog();
+            D50F_RECEIVER_LOG = new com.overdrive.app.remoteaccess.KeyFobD50fExperiment.ChangeLog(), D50F_SEARCH_LOG = new com.overdrive.app.remoteaccess.KeyFobD50fExperiment.ChangeLog(),
+            D50F_CAPABILITY_LOG = new com.overdrive.app.remoteaccess.KeyFobD50fExperiment.ChangeLog();
     private static String presenceModeGeneration;
     private static String lastKeyFobDiagnostic = "";
     private static long nextKeyFobDiagnosticAt;
@@ -329,6 +330,7 @@ public final class RemoteAccessApiHandler {
         if ("GET".equals(method) && route.equals("/api/remote-access/status")) {
             // Perform the bounded app read before taking the proximity state lock.
             BluetoothRadioStatusReader.refreshIfNeeded();
+            KeyFobAccessMonitor.prepareD50fProbe();
             long after = queryLong(path, "after", -1);
             synchronized (STATE) {
                 refreshSettings();
@@ -465,6 +467,7 @@ public final class RemoteAccessApiHandler {
                 mergeApplied(applied);
                 event("settings", next.optBoolean("enabled") ? "Proximity monitoring enabled" : "Master switch off");
             }
+            KeyFobAccessMonitor.prepareD50fProbe();
             synchronized (STATE) { HttpResponse.sendJson(out, status().toString()); }
             publishProximityAutomation();
         }
@@ -2638,6 +2641,10 @@ public final class RemoteAccessApiHandler {
                     && lastObservedPower == 0;
             departureOnly = walkAwayLockConfirmed && parkedBluetoothDepartureOnly;
         }
+        // One platform probe per status, after refreshSettings() above: on D50F it reads the opt-in
+        // just saved, so the save response already reports the keyfob as available.
+        String keyFobPlatformFailure = KeyFobAccessMonitor.platformFailure();
+        boolean keyFobPlatform = keyFobPlatformFailure == null;
         JSONObject result = new JSONObject().put("success", true).put("sequence", sequence).put("sessionId", SESSION_ID)
                 .put("config", new JSONObject(effectiveConfig.toString()))
                 .put("savedConfig", new JSONObject(config.toString())).put("signal", value).put("signals", signals)
@@ -2663,12 +2670,19 @@ public final class RemoteAccessApiHandler {
                 .put("capabilities", new JSONObject()
                         .put("bluetooth", BluetoothPlatformSupport.connectedRssiSupported())
                         .put("bluetoothReconnect", BluetoothPlatformSupport.reconnectSupported())
-                        .put("keyFob", KeyFobAccessMonitor.platformSupported())
-                        .put("keyFobLock", KeyFobAccessMonitor.platformSupported())
+                        .put("keyFob", keyFobPlatform)
+                        .put("keyFobLock", keyFobPlatform)
                         .put("keyFobUnlockOnly", false).put("maxPhones", 8)
                         .put("actionsLocked", RemoteAccessSettings.actionsLocked()));
         // #1860: the D50F keyfob experiment switch is offered on D50F only.
-        if (com.overdrive.app.remoteaccess.KeyFobD50fExperiment.isD50f()) result.getJSONObject("capabilities").put("keyFobD50fExperiment", true);
+        if (com.overdrive.app.remoteaccess.KeyFobD50fExperiment.isD50f()) {
+            result.getJSONObject("capabilities").put("keyFobD50fExperiment", true);
+            // The page greys the keyfob switches from this capability; log why, once per change.
+            String line = "capability keyFob=" + keyFobPlatform
+                    + " reason=" + (keyFobPlatform ? "ok" : keyFobPlatformFailure);
+            if (D50F_CAPABILITY_LOG.changed(line))
+                com.overdrive.app.daemon.CameraDaemon.log(com.overdrive.app.remoteaccess.KeyFobD50fExperiment.LOG_PREFIX + line);
+        }
         return result;
     }
 
