@@ -471,6 +471,58 @@ class AdasCanStateTest {
         assertEquals(4, state.snapshot(20_000).targets.size)
     }
 
+    @Test
+    fun lateReportsWithholdEveryReadingAndTheBlindSpotCheckUntilTheyCatchUp() {
+        var at = 0L
+        var counter = 0
+        val sign = frame(0x2b4, 0, Bits().put(24, 8, 19).put(5, 3, 1))
+        val ahead = frame(0x295, 2, Bits().put(0, 8, 2).put(8, 8, 125).put(40, 11, 350).put(20, 4, 2).put(19, 1, 1))
+        fun blindSpot(t: Long) = state.accept(frame(0x418, 0, Bits().put(8, 2, 1).put(52, 4, counter++ and 0xF)), t)
+        // On time, every 50 ms, long enough for the counter to be trusted.
+        repeat(60) { at += 50; blindSpot(at) }
+        state.accept(sign, at)
+        state.accept(ahead, at)
+        assertEquals(1, state.snapshot(at, tsrOnChange = true).targets.size)
+        assertNotNull(state.snapshot(at, tsrOnChange = true).sign)
+        assertNotNull(state.blindSpotLevels(at))
+        assertEquals(0L, state.lagMs())
+
+        // The queue falls behind: every frame still arrives, in order, but every 100 ms.
+        repeat(40) {
+            at += 100
+            blindSpot(at)
+            state.accept(ahead, at)
+            // The car's own blind-spot state reads idle meanwhile: late frames must not distrust CAN for the ignition.
+            state.noteBlindSpotAggregate(canWarns = true, aggregate = 1, nowMs = at)
+        }
+        assertTrue(state.lagging())
+        assertEquals(2_000.0, state.lagMs().toDouble(), 100.0)
+        val late = state.snapshot(at, tsrOnChange = true)
+        assertTrue(late.targets.isEmpty())
+        assertNull(late.sign)
+        assertNull(late.bsd)
+        assertNull(state.blindSpotLevels(at))
+        assertNull(state.blindSpotReading(at, onChange = false))
+        assertTrue(late.demoted.isEmpty())
+        assertEquals(1, logs.count { it.startsWith("CAN reports arrive ") && it.endsWith(" s after the car sent them: every reading is withheld until they catch up") })
+
+        // The queue drains, frames 10 ms apart: under half a second late, the readings come back.
+        repeat(45) { at += 10; blindSpot(at) }
+        assertFalse(state.lagging())
+        state.accept(ahead, at)
+        assertEquals(1, state.snapshot(at, tsrOnChange = true).targets.size)
+        assertNotNull(state.snapshot(at, tsrOnChange = true).sign)
+        assertEquals(1, logs.count { it.startsWith("CAN reports on time again after ") })
+        assertTrue(logs.none { it.startsWith("Distrusting") })
+
+        // The ignition ends: nothing is withheld at the next start.
+        repeat(40) { at += 100; blindSpot(at) }
+        assertTrue(state.lagging())
+        state.endIgnitionCycle()
+        assertFalse(state.lagging())
+        assertEquals(0L, state.lagMs())
+    }
+
     private fun feedEverything(at: Long) {
         state.accept(frame(0x2b4, 0, Bits().put(24, 8, 19).put(5, 3, 1)), at)
         state.accept(frame(0x32d, 0, Bits().put(44, 4, 3).put(0, 9, 220).put(13, 3, 2)), at)

@@ -202,6 +202,26 @@ class CanReceiveTable internal constructor(
         return sent
     }
 
+    /**
+     * Asks for an owned on-change entry's current frame: the entry is removed and added again, keeping its marker. A
+     * second add of an entry that is still there was never answered on the Seal (0 of 59 on 2026-12-05), while every
+     * first add after a removal brought the current frame. A refused removal still sends the add. A refused add leaves
+     * the entry unaccepted, so the next [watchdog] or [own] adds it again with the usual backoff.
+     */
+    @Synchronized
+    fun requery(key: CanKey): Boolean {
+        val entry = owned[key] ?: return false
+        send(key, REMOVE)
+        val sent = send(key, ADD)
+        entry.accepted = sent
+        if (sent) {
+            markAdded(key)
+        } else {
+            entry.nextAttemptMs = 0L
+        }
+        return sent
+    }
+
     /** Whether an owned periodic entry has stopped delivering and not resumed ([watchdog]). */
     @Synchronized
     fun stalled(): Boolean = owned.values.any { it.stalled }

@@ -89,6 +89,8 @@ class AdasCanMonitor internal constructor(
     // Listener errors since the monitor was made; the first of each period with the reports on is logged.
     private val listenerErrors = AtomicInteger()
     private var listenerErrorLogged = false
+    // Set when the SDK's queued events were dropped (onSdkEventsDropped); the next sign check treats it as a stall edge.
+    private val eventsDropped = java.util.concurrent.atomic.AtomicBoolean()
 
     // The running capture, read once per frame.
     @Volatile private var recorder: CaptureSession? = null
@@ -159,6 +161,17 @@ class AdasCanMonitor internal constructor(
 
     /** The ignition cycle ended: demotions and readings are cleared. */
     fun endIgnitionCycle() = state.endIgnitionCycle()
+
+    /**
+     * The SDK's queued events were dropped, [lateMs] behind (BydDispatchWatch): a sign change frame may have gone with
+     * them, and the frames resume an unknown number of counter steps on. The lag estimate starts over, and the next
+     * tick asks for the signs again and drops a held one that no frame confirms within 1.5 s. Any thread.
+     */
+    fun onSdkEventsDropped(lateMs: Long) {
+        if (!live) return
+        state.restartLag()
+        eventsDropped.set(true)
+    }
 
     /** Removes the entries and the listener. The monitor can be opened again. */
     fun close() {
@@ -310,7 +323,8 @@ class AdasCanMonitor internal constructor(
         crossCheckCruise(now)
         if (now - diagnosticsAtMs >= DIAGNOSTICS_MS) {
             diagnosticsAtMs = now
-            logDiagnostics(now)
+            // A fresh time: frames that arrived while this tick ran would otherwise read as from the future.
+            logDiagnostics(clock.asLong)
         }
         captureControl?.tick(now)
     }
@@ -336,19 +350,22 @@ class AdasCanMonitor internal constructor(
      * Keeps a held on-change sign (AdasCanState.snapshot) true to its report. Both field logs of 2026-12-02 show every
      * periodic entry silent at once for 3-7 s with no listener error (the Seal at 10:43:26, the DiLink 3 at 18:29:30), and
      * a sign's change frame lost in such a stall is never sent again; the watchdog re-adds only periodic entries. So when
-     * a stall starts or ends, the owned on-change sign entries are added again, and a sign frame by the first tick 1.5 s
-     * after the latest add confirms the reading; with none since a stall started, the held sign goes. One stalled entry
-     * is enough, which fails safe: the sign goes missing rather than stale. A pause shorter than the watchdog's 2 s goes
-     * unseen.
+     * a stall starts or ends, or the SDK's queued events were dropped (onSdkEventsDropped), the owned on-change sign
+     * entries are asked for again, and a sign frame by the first tick 1.5 s after the latest ask confirms the reading;
+     * with none since a stall started or events were dropped, the held sign goes. One stalled entry is enough, which
+     * fails safe: the sign goes missing rather than stale. A pause shorter than the watchdog's 2 s goes unseen.
      *
-     * A sign report silent for a minute is added again too, and that add only ever renews the hold: in those logs an add
-     * brought a 0x2B4 frame within 2 s five times out of six (the sixth, 8 s into an ignition, none for 69 s), and no log
-     * shows a second add of an entry that was still there, so silence after one is no evidence. The diagnostics line
-     * counts the adds and those a sign frame answered within 1.5 s.
+     * A sign report silent for a minute is asked for again too, and that ask only ever renews the hold. An ask removes
+     * the entry and adds it again (CanReceiveTable.requery): on the Seal a second add of an entry that was still there
+     * was never answered (0 of 59 on 2026-12-05, 0 of 36 on 12-04), while each first add after a removal brought the
+     * camera's current sign, so silence after a plain add was no evidence. The diagnostics line counts the asks and
+     * those a sign frame answered within 1.5 s.
      */
     private fun checkSignHold(now: Long) {
         val stalled = table.stalled()
-        val edge = stalled != stallWas
+        // Dropped SDK events may have held a change frame, as a stall may: an edge that drops, like a stall's start.
+        val dropped = eventsDropped.getAndSet(false)
+        val edge = stalled != stallWas || dropped
         stallWas = stalled
         // The entries whose readings are held (holdsSign), once they have delivered.
         val keys = SIGN_KEYS.filter { holdsSign(it) && table.lastFrameMs(it) >= 0 }
@@ -372,15 +389,16 @@ class AdasCanMonitor internal constructor(
             signCheckFromMs = now
             signCheckDrops = false
         }
-        // A stall that starts makes the open check one that drops; its end or a refresh leaves it as it is.
-        if (edge && stalled) signCheckDrops = true
+        // A stall that starts, or dropped events, make the open check one that drops; a stall's end or a refresh leaves
+        // it as it is.
+        if ((edge && stalled) || dropped) signCheckDrops = true
         // An add before the last one was counted cuts that one's window short.
         if (signAddUncountedMs >= 0) countSignAdd(keys)
         signCheckAddMs = now
         signAddAtMs = now
         signAddUncountedMs = now
         signAdds++
-        for (key in keys) table.refresh(key)
+        for (key in keys) table.requery(key)
     }
 
     // Answered: a sign frame came within 1.5 s of the add, and before any later add.
@@ -406,6 +424,7 @@ class AdasCanMonitor internal constructor(
             attachment = reports.attach(boundContext, ALL_KEYS, client)
             reportsFailed = false
             table.restartWatch(now)
+            state.restartLag()
             if (attachFailureLogged) log("Report listener attached")
             // The first error of each period with the reports on; the diagnostics line counts them all.
             if (afterError && !listenerErrorLogged) {
@@ -495,9 +514,11 @@ class AdasCanMonitor internal constructor(
         )
         val unknown = state.drainUnknownClasses()
         val errors = listenerErrors.get()
+        val lagMs = state.lagMs()
         log("Diagnostics: Hz [$rates]; groups ${subscribed.sorted().joinToString(",")}; owned ${table.ownedKeys().size}; " +
             "fresh ${fresh.joinToString(",").ifEmpty { "none" }}; stalls ${table.stalls}; re-adds ${table.reAdds}; " +
-            "demoted ${state.demotions().keys.joinToString(",").ifEmpty { "none" }}" +
+            "demoted ${state.demotions().keys.joinToString(",").ifEmpty { "none" }}; " +
+            "lag $lagMs ms" + (if (state.lagging()) " (readings withheld)" else "") +
             (if (unknown != 0) "; unknown classes 0x${Integer.toHexString(unknown)}" else "") +
             (if (signAdds > 0) "; sign adds $signAdds, $signAnswers answered within 1.5 s" else "") +
             (if (errors > 0) "; listener errors $errors" else ""))

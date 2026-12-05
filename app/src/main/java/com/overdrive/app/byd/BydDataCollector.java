@@ -25990,6 +25990,19 @@ public class BydDataCollector {
         if (monitor == null) {
             monitor = AdasCanMonitor.create(this::readCruiseLampsNow, new AdasCaptureEgo());
             adasCanMonitor = monitor;
+            // Every SDK event reaches this process through one queue on the main looper; the watch bounds how late it
+            // runs (2026-12-05: minutes late for a whole drive) and has the monitor ask for its signs again after a drop.
+            try {
+                com.overdrive.app.byd.BydDispatchWatch watch = com.overdrive.app.byd.BydDispatchWatch.startInDaemon();
+                watch.addListener(monitor::onSdkEventsDropped);
+                // The drive-mode report arrives only on change too.
+                watch.addListener(lateMs -> {
+                    DriveModeReportMonitor driveMode = driveModeReportMonitor;
+                    if (driveMode != null) driveMode.onSdkEventsDropped();
+                });
+            } catch (Throwable unavailable) {
+                logger.warn("BYD SDK event queue watch unavailable: " + unavailable.getClass().getSimpleName());
+            }
         }
         monitor.open(context);
     }

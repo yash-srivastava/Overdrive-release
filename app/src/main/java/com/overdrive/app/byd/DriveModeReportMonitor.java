@@ -93,6 +93,16 @@ final class DriveModeReportMonitor {
         release();
     }
 
+    /**
+     * The SDK's queued events were dropped (BydDispatchWatch): a mode change frame may have gone with them. The mode
+     * reads unknown until the next power update subscribes afresh, and the first frame of that brings the current mode.
+     * Any thread.
+     */
+    void onSdkEventsDropped() {
+        Observation active = current;
+        if (active != null) active.fail();
+    }
+
     private void release() {
         try {
             if (connection.needsCleanup()) connection.unsubscribe();
