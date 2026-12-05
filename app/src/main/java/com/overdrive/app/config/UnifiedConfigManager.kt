@@ -2709,8 +2709,8 @@ object UnifiedConfigManager {
 
     /** Whether the parked cellular keep-alive is enabled (Surveillance → General).
      *  On some models the data module sleeps a while after the car is switched off;
-     *  when this is ON, AccSentryDaemon re-asserts the mobile-data master switch each
-     *  parked tick so cellular stays reachable. Defaults FALSE — holding the bearer up
+     *  when this is ON, AccSentryDaemon turns the mobile-data master switch back on
+     *  when a parked tick reads it off. Defaults FALSE — holding the bearer up
      *  costs battery and data on firmware that doesn't need it, so it is opt-in.
      *  Fail-CLOSED on read error (returns false → no keep-alive), the opposite of the
      *  suppression flag above: a config glitch must never start spending power. */
