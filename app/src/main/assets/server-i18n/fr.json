@@ -450,6 +450,7 @@
   },
   "notifications": {
     "charging_started": "Recharge démarrée",
+    "charging_soc_percent": "{0} %",
     "charging_stopped": "Recharge arrêtée",
     "charging_complete": "Recharge terminée",
     "charging_fault": "Défaut de recharge",
@@ -990,6 +991,7 @@
     "set_sunshade_description": "Commande du pare-soleil. Arrêter fera cesser l'ouverture/fermeture du pare-soleil et le maintiendra dans sa position actuelle. Cette commande ne fonctionne pas lorsque le véhicule est hors tension.",
     "close": "Fermer",
     "closed": "Fermé",
+    "state_open": "Ouvert",
     "open": "Ouvrir",
     "stop": "Arrêter",
     "set_sunroof": "Contrôler le toit ouvrant",

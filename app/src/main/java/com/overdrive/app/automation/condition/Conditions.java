@@ -54,7 +54,7 @@ public class Conditions {
         addCondition(new EventCondition(
                 new Label("windowState", "automation.window_state"),
                 "automation.window_state_description",
-                new EnumType(new Label("state", "automation.state"), new Label("open", "automation.open"), new Label("closed", "automation.closed")),
+                new EnumType(new Label("state", "automation.state"), new Label("open", "automation.state_open"), new Label("closed", "automation.closed")),
                 new EnumType(
                         new Label("area", "automation.area"),
                         new Label("all", "automation.area_all"),
@@ -71,7 +71,7 @@ public class Conditions {
                 new Label("sunshadeState", "automation.sunshade_state"),
                 "automation.sunshade_state_description",
                 new EnumType(new Label("state", "automation.state"),
-                        new Label("open", "automation.open"),
+                        new Label("open", "automation.state_open"),
                         new Label("closed", "automation.closed"))));
         addCondition(new EventCondition(
                 new Label("batteryLevel", "automation.battery_level"),
@@ -471,7 +471,7 @@ public class Conditions {
         addCondition(new EventCondition(
                 new Label("doorState", "automation.door_state"),
                 "automation.door_state_description",
-                new EnumType(new Label("state", "automation.state"), new Label("open", "automation.open"), new Label("closed", "automation.closed")),
+                new EnumType(new Label("state", "automation.state"), new Label("open", "automation.state_open"), new Label("closed", "automation.closed")),
                 new EnumType(
                         new Label("area", "automation.area"),
                         new Label("any", "automation.area_any"),
