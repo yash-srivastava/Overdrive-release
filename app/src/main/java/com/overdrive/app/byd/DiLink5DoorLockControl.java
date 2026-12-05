@@ -164,7 +164,7 @@ final class DiLink5DoorLockControl {
     static ReadResult readDriverLock(Object device, BooleanSupplier sourceCurrent, Clock clock) {
         try {
             if (!current(sourceCurrent)) return unknownRead(clock, "source expired or mode changed");
-            return readDriverLock(new ReflectivePort(device), sourceCurrent, clock);
+            return readDriverLock(new ReflectivePort(device, false), sourceCurrent, clock);
         } catch (Exception unavailable) {
             return unknownRead(clock, "typed door-lock rail unavailable ("
                     + unavailable.getClass().getSimpleName() + ")");
@@ -208,8 +208,12 @@ final class DiLink5DoorLockControl {
         return state == LOCK ? UNLOCK : state == UNLOCK ? LOCK : state;
     }
 
-    /** True only when DiLink 5 is active and the user explicitly selected {@code sealion7}. */
-    static boolean isSealion7InvertedWriteModel() {
+    /**
+     * True only when DiLink 5 is active and the user explicitly selected {@code sealion7}.
+     * Gates both inverted {@code setAllDoorsLock(int)} polarity and the OTA
+     * {@code getLFDoorLockStatus()} readback fallback so other DiLink 5 models are untouched.
+     */
+    static boolean isSealion7DoorLockModel() {
         try {
             if (!com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) return false;
             org.json.JSONObject vehicle = com.overdrive.app.config.UnifiedConfigManager.getVehicle();
@@ -239,8 +243,8 @@ final class DiLink5DoorLockControl {
     static Result setLocked(Object device, boolean locked, BooleanSupplier requestCurrent,
                             BooleanSupplier beforeWrite) {
         try {
-            return apply(new ReflectivePort(device), locked, requestCurrent, beforeWrite,
-                    systemClock());
+            return apply(new ReflectivePort(device, isSealion7DoorLockModel()), locked,
+                    requestCurrent, beforeWrite, systemClock());
         } catch (Exception unavailable) {
             return failed("typed door-lock rail unavailable ("
                     + unavailable.getClass().getSimpleName() + ")");
@@ -425,12 +429,16 @@ final class DiLink5DoorLockControl {
         private final Method ready;
 
         ReflectiveOtaLfReader(Object otaDevice) throws Exception {
+            this(otaDevice, isSealion7DoorLockModel());
+        }
+
+        ReflectiveOtaLfReader(Object otaDevice, boolean allowStatusFallback) throws Exception {
             if (otaDevice == null) throw new IllegalArgumentException("ota device missing");
             Class<?> type = otaDevice.getClass();
             verifyOtaDeviceShape(type, OTA_DEVICE_CLASS);
             device = otaDevice;
             getter = type.getMethod("getLFDoorLockState");
-            statusGetter = resolveOptionalStatusGetter(type);
+            statusGetter = resolveOptionalStatusGetter(type, allowStatusFallback);
             manager = declaredField(type, "mManagerImpl").get(otaDevice);
             if (manager == null) throw new IllegalStateException("ota manager missing");
             sdkManager = declaredField(manager.getClass(), "mSdkManager");
@@ -455,7 +463,8 @@ final class DiLink5DoorLockControl {
             return value;
         }
 
-        private static Method resolveOptionalStatusGetter(Class<?> type) {
+        static Method resolveOptionalStatusGetter(Class<?> type, boolean allowStatusFallback) {
+            if (!allowStatusFallback || type == null) return null;
             try {
                 Method candidate = type.getMethod(DiLink5OtaLockProbe.FALLBACK_GETTER);
                 return candidate.getReturnType() == int.class ? candidate : null;
@@ -513,8 +522,9 @@ final class DiLink5DoorLockControl {
                                   BooleanSupplier requestCurrent, BooleanSupplier beforeWrite) {
         if (otaDevice == null) return failed("typed door-lock rail unavailable (ota device missing)");
         try {
-            return apply(new OtaReadPort(new ReflectivePort(doorLockDevice),
-                            new ReflectiveOtaLfReader(otaDevice), systemClock()),
+            boolean sealion7 = isSealion7DoorLockModel();
+            return apply(new OtaReadPort(new ReflectivePort(doorLockDevice, sealion7),
+                            new ReflectiveOtaLfReader(otaDevice, sealion7), systemClock()),
                     locked, requestCurrent, beforeWrite, systemClock());
         } catch (Exception unavailable) {
             return failed("typed door-lock rail unavailable ("
@@ -540,8 +550,9 @@ final class DiLink5DoorLockControl {
                                              long gateObservedElapsedMs, BooleanSupplier requestCurrent,
                                              BooleanSupplier beforeWrite) {
         try {
-            return applyWithDelegatedEvidence(new ReflectivePort(doorLockDevice), locked, gateStateApp,
-                    gateObservedElapsedMs, requestCurrent, beforeWrite, systemClock());
+            return applyWithDelegatedEvidence(
+                    new ReflectivePort(doorLockDevice, isSealion7DoorLockModel()), locked,
+                    gateStateApp, gateObservedElapsedMs, requestCurrent, beforeWrite, systemClock());
         } catch (Exception unavailable) {
             return failed("typed door-lock rail unavailable ("
                     + unavailable.getClass().getSimpleName() + ")");
@@ -620,10 +631,6 @@ final class DiLink5DoorLockControl {
         private final Method cabinManager;
         private final Field forTest;
         private final boolean invertWritePolarity;
-
-        ReflectivePort(Object device) throws Exception {
-            this(device, isSealion7InvertedWriteModel());
-        }
 
         ReflectivePort(Object device, boolean invertWritePolarity) throws Exception {
             if (device == null || !device.getClass().getName().equals(

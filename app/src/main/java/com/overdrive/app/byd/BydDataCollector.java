@@ -19424,7 +19424,7 @@ public class BydDataCollector {
                         VehicleActuatorBridge::confirmProximityBeforeDiLink5Write);
                 if (result.outcome == DiLink5DoorLockControl.Result.Outcome.FAILED
                         && gateRail == null && otaDevice != null
-                        && DiLink5DoorLockControl.isSealion7InvertedWriteModel()) {
+                        && DiLink5DoorLockControl.isSealion7DoorLockModel()) {
                     result = DiLink5DoorLockControl.setLockedViaOta(doorLockDevice, otaDevice, locked,
                             requestCurrent, VehicleActuatorBridge::confirmProximityBeforeDiLink5Write);
                 }
@@ -19862,7 +19862,8 @@ public class BydDataCollector {
             try {
                 Object value = getter.invoke(device);
                 raw = value instanceof Number ? ((Number) value).intValue() : Integer.MIN_VALUE;
-                if (DiLink5OtaLockDebounce.mapOtaRaw(raw) == DOOR_STATE_INVALID) {
+                if (DiLink5OtaLockDebounce.mapOtaRaw(raw) == DOOR_STATE_INVALID
+                        && DiLink5DoorLockControl.isSealion7DoorLockModel()) {
                     java.lang.reflect.Method fallback =
                             DiLink5OtaLockProbe.fallbackLockGetter(device.getClass());
                     if (fallback != null) {
