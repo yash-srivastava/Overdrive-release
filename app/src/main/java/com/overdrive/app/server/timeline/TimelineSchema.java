@@ -1,6 +1,8 @@
 package com.overdrive.app.server.timeline;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.Statement;
 
 /**
@@ -51,6 +53,19 @@ public final class TimelineSchema {
                     + "follower_id VARCHAR(64) PRIMARY KEY, leader_id VARCHAR(64) NOT NULL,"
                     + " overlap_ms BIGINT NOT NULL)");
             st.execute("CREATE INDEX IF NOT EXISTS idx_pairs_leader ON recording_pairs(leader_id)");
+        }
+    }
+
+    /** True when recording_pairs exists on this store; false on any error. */
+    public static boolean pairsTableExists(Connection c) {
+        try (PreparedStatement ps = c.prepareStatement(
+                "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME = ?")) {
+            ps.setString(1, "RECORDING_PAIRS");
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() && rs.getInt(1) > 0;
+            }
+        } catch (Exception e) {
+            return false;
         }
     }
 }

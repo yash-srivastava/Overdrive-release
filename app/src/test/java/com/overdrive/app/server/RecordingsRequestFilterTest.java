@@ -96,4 +96,25 @@ public class RecordingsRequestFilterTest {
         assertEquals(30, RecordingsApiHandler.pageSize(Map.of("pageSize", "30")));
         assertEquals(200, RecordingsApiHandler.pageSize(Map.of("pageSize", "201")));
     }
+
+    @Test
+    public void groupEventIsAListAndPlaylistModeNotAFilter() {
+        Map<String, String> params = new HashMap<>();
+        params.put("group", "event");
+        assertTrue(RecordingsApiHandler.buildFilter(params, true).groupEvents);
+        // Place chips keep counting files.
+        assertFalse(RecordingsApiHandler.buildFilter(params, false).groupEvents);
+        // Repair-on-read still runs for an unfiltered Events list.
+        assertTrue(RecordingsApiHandler.isUnfilteredRequest(params));
+        // The echo is the mode applied: "video" when recording_pairs is missing.
+        RecordingsIndex.Filter f = RecordingsApiHandler.buildFilter(params, true);
+        assertEquals("event", RecordingsApiHandler.applyGroup(params, f, true));
+        assertEquals("video", RecordingsApiHandler.applyGroup(params, f, false));
+        assertFalse(f.groupEvents);
+        // No group parameter: no echo, so today's replies stay byte for byte the same.
+        assertNull(RecordingsApiHandler.applyGroup(new HashMap<>(), f, true));
+        params.put("group", "video");
+        assertFalse(RecordingsApiHandler.buildFilter(params, true).groupEvents);
+        assertEquals("video", RecordingsApiHandler.applyGroup(params, f, true));
+    }
 }
