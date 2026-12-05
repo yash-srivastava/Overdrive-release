@@ -150,6 +150,7 @@ public class VehicleControlApiHandlerContractTest {
         assertTrue(source.contains("Integer requestedPercent = hasPercent ? jsonInteger(req, \"percent\") : null"));
         assertTrue(source.contains("setChargeCapPercentAndEnabledWithResult(percent, enabled)"));
         assertTrue(source.contains("\"/api/vehicle/ac-charge-current-limit\""));
+        assertTrue(source.contains("cleanPath.equals(V2lApiHandler.PATH)"));
         assertTrue(source.contains("state must be an integer from 1 to 5"));
         assertTrue(source.contains("new VehicleCommandRouter.AcChargeCurrentLimitCommand("));
         assertTrue(source.contains("collector.getAcChargingCurrentLimitStatus()"));

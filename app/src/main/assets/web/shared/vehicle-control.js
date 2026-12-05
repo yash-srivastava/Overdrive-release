@@ -79,7 +79,9 @@ var VC = {
             supported: null,
             available: false,
             checked: false
-        }
+        },
+        // GET /api/vehicle/v2l: { supported, state, adapterConnected, remainingMinutes }.
+        v2l: {}
     },
 
     pollInterval: null,
@@ -111,6 +113,7 @@ var VC = {
     _acChargeCurrentRevision: 0,
     _acChargeCurrentFetchRevision: 0,
     _acChargeCurrentPendingRevision: 0,
+    _v2lPending: false,
     _chargingScheduleRevision: 0,
     _chargingScheduleFetchRevision: 0,
     _scheduleDirty: false,
@@ -2258,6 +2261,7 @@ var VC = {
             this.fetchChargingSchedule();
             this.fetchChargeCap();
             this.fetchAcChargeCurrentLimit();
+            this.fetchV2l();
         }
         if (panelId === 'panelClimate') {
             this.fetchClimateSchedule();
@@ -2989,6 +2993,27 @@ var VC = {
             })(currentSegments[currentIndex]);
         }
         this.updateAcChargeCurrentUI();
+
+        // === V2L (SDK_ONLY, parked only) ===
+        // Starts or stops V2L. The car keeps its own timer; a start needs the adapter plugged in.
+        this.bindBtn('btnV2lToggle', function() {
+            var v2l = self.vehicleState.v2l || {};
+            if (self._v2lPending || v2l.supported !== true) return;
+            var start = v2l.state !== 'running' && v2l.state !== 'starting';
+            self._v2lPending = true;
+            self.updateV2lUI();
+            self.apiPost('/api/vehicle/v2l', { action: start ? 'start' : 'stop' }).then(function(result) {
+                self._v2lPending = false;
+                if (result && result.v2l) self.vehicleState.v2l = result.v2l;
+                self.updateV2lUI();
+                self.toastFromResult(result, null, null);
+                // The car takes a few seconds to settle from starting or stopping.
+                var state = self.vehicleState.v2l.state;
+                if (state === 'starting' || state === 'stopping') {
+                    setTimeout(function() { self.fetchV2l(); }, 3000);
+                }
+            });
+        });
 
         // === CLIMATE CONTROLS ===
         function submitClimateValue(field, next, request) {
@@ -3953,6 +3978,7 @@ var VC = {
         } else if (panel === 'panelCharging') {
             this.fetchChargingSchedule();
             this.fetchChargeCap();
+            this.fetchV2l();
         } else if (panel === 'panelClimate') {
             this.fetchClimateSchedule();
         } else if (panel === 'panelSound') {
@@ -6291,6 +6317,44 @@ var VC = {
                 || state.supported !== true
                 || state.available !== true;
         }
+    },
+
+    /** Shows the V2L block only on cars that answer, with the state and the car's time left. */
+    updateV2lUI: function() {
+        var v2l = this.vehicleState.v2l || {};
+        var section = document.getElementById('v2lSection');
+        if (section) section.style.display = v2l.supported === true ? '' : 'none';
+        var on = v2l.state === 'running' || v2l.state === 'starting';
+        var btn = document.getElementById('btnV2lToggle');
+        if (btn) {
+            if (on) btn.classList.add('on'); else btn.classList.remove('on');
+            btn.disabled = !!this._v2lPending || v2l.supported !== true
+                || v2l.state === 'unknown' || (!on && v2l.adapterConnected !== true);
+        }
+        var readout = document.getElementById('v2lReadout');
+        if (!readout) return;
+        var minutes = v2l.remainingMinutes;
+        if (v2l.state === 'running' && typeof minutes === 'number') {
+            readout.textContent = BYD.i18n.t('vehicle_control.v2l_running_left',
+                { h: Math.floor(minutes / 60), m: minutes % 60 });
+        } else if (v2l.state === 'off' && v2l.adapterConnected === false) {
+            readout.textContent = BYD.i18n.t('vehicle_control.v2l_no_adapter');
+        } else if (/^(off|starting|running|stopping)$/.test(v2l.state || '')) {
+            readout.textContent = BYD.i18n.t('vehicle_control.v2l_' + v2l.state);
+        } else {
+            readout.textContent = '—';
+        }
+    },
+
+    fetchV2l: function() {
+        var self = this;
+        fetch('/api/vehicle/v2l').then(function(resp) {
+            return resp.json();
+        }).then(function(data) {
+            if (self._v2lPending || !data || !data.success) return;
+            self.vehicleState.v2l = data;
+            self.updateV2lUI();
+        }).catch(function(e) { console.debug('[VC] V2L GET threw', e); });
     },
 
     startAcChargeCurrentSync: function() {

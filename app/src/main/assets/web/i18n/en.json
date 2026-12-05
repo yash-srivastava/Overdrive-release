@@ -3825,7 +3825,15 @@
     "section_charge_cap": "Charge limit",
     "start_charge": "Start now",
     "section_ac_current": "AC current",
-    "ac_max": "Max"
+    "ac_max": "Max",
+    "section_v2l": "V2L",
+    "v2l_title": "Power devices from the charge port",
+    "v2l_off": "Off",
+    "v2l_starting": "Starting",
+    "v2l_running": "On",
+    "v2l_running_left": "On, {h} h {m} min left",
+    "v2l_stopping": "Stopping",
+    "v2l_no_adapter": "Adapter not plugged in"
   },
   "performance": {
     "tab_battery": "Battery",
