@@ -6911,6 +6911,8 @@
     "unlock_near_note": "Unlock accepts a confirmed Near signal, including first connection or reconnection. Power and closures are checked.",
     "departure_not_required": "Prior departure not required",
     "keyfob_approach": "Keyfob detection",
+    "keyfob_d50f_experiment": "Experimental: keyfob detection on this head unit (D50F)",
+    "keyfob_d50f_experiment_desc": "Tries the DiLink 100 keyfob path on this D50F head unit so you can test it and send us a Camera log. Turn this on and save, then turn on Keyfob detection above. Detection only for locking: in this experiment a missing key never locks the car, even with keyfob locking on (which only runs the key search for the log). Automatic unlock follows your unlock setting; keep Monitor preview on for the first test.",
     "keyfob_approach_desc": "Detect your fob while parked for automatic unlock and optional departure locking.",
     "keyfob_lock": "Use keyfob departure for locking",
     "keyfob_lock_desc": "With Automatic lock on, search for the key every 10 seconds and confirm absence after detecting it present. Every enabled phone must also be Away.",

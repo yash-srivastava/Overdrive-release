@@ -117,6 +117,12 @@ public final class RemoteAccessApiHandler {
             "A trusted phone is near the car; phone priority blocks keyfob locking";
     static final String FOB_UNLOCK_KEY_INSIDE_TEXT =
             "The key was left inside after a phone lock; unlock with a trusted phone";
+    /** #1860: the D50F keyfob experiment is detection-only for locking. */
+    static final String FOB_LOCK_D50F_EXPERIMENT_TEXT =
+            "D50F keyfob experiment: key absence confirmed, but this experiment never locks the car from the key alone";
+    // #1860: D50F experiment state lines, logged once per change.
+    private static final com.overdrive.app.remoteaccess.KeyFobD50fExperiment.ChangeLog D50F_APP_LOG = new com.overdrive.app.remoteaccess.KeyFobD50fExperiment.ChangeLog(),
+            D50F_RECEIVER_LOG = new com.overdrive.app.remoteaccess.KeyFobD50fExperiment.ChangeLog(), D50F_SEARCH_LOG = new com.overdrive.app.remoteaccess.KeyFobD50fExperiment.ChangeLog();
     private static String presenceModeGeneration;
     private static String lastKeyFobDiagnostic = "";
     private static long nextKeyFobDiagnosticAt;
@@ -848,8 +854,8 @@ public final class RemoteAccessApiHandler {
                     && config.optLong("revision") == revision;
         }
         if (!valid) power = BydVehicleData.UNAVAILABLE;
-        int driverLock = valid && bodywork && com.overdrive.app.camera.DiLink100Platform.isByd100f()
-                ? readDriverLockNow() : -1;
+        int driverLock = valid && bodywork && (com.overdrive.app.camera.DiLink100Platform.isByd100f()
+                || com.overdrive.app.remoteaccess.KeyFobD50fExperiment.active()) ? readDriverLockNow() : -1;
         JSONObject response = new JSONObject().put("success", valid)
                 .put("command", bodywork ? "remoteAccessBodyworkPowerResponse"
                         : "remoteAccessPowerResponse").put("requestId", requestId)
@@ -893,12 +899,17 @@ public final class RemoteAccessApiHandler {
             allowed = effectiveConfig.optBoolean("enabled") && effectiveConfig.optBoolean("keyFobEnabled")
                     && effectiveConfig.optLong("revision") == revision
                     && !com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity")
-                    && com.overdrive.app.camera.DiLink100Platform.isByd100f();
+                    && (com.overdrive.app.camera.DiLink100Platform.isByd100f() || com.overdrive.app.remoteaccess.KeyFobD50fExperiment.active());
         }
         // The BYD registration runs outside STATE, like every other SDK call here.
         JSONObject receiver = com.overdrive.app.remoteaccess.KeyFobDaemonReceiver.renew(
                 com.overdrive.app.daemon.CameraDaemon.getAppContext(), wanted && allowed,
                 request.optLong("receiverGeneration", -1L), request.optLong("afterSequence", 0L));
+        if (com.overdrive.app.remoteaccess.KeyFobD50fExperiment.isD50f()) {
+            String line = com.overdrive.app.remoteaccess.KeyFobD50fExperiment.receiverState(wanted, allowed, receiver);
+            if (D50F_RECEIVER_LOG.changed(line))
+                com.overdrive.app.daemon.CameraDaemon.log(com.overdrive.app.remoteaccess.KeyFobD50fExperiment.LOG_PREFIX + line);
+        }
         JSONObject response = new JSONObject().put("success", allowed || !wanted)
                 .put("command", "remoteAccessKeyFobReceiverResponse").put("requestId", requestId)
                 .put("revision", revision).put("receiver", receiver)
@@ -929,12 +940,17 @@ public final class RemoteAccessApiHandler {
                     && effectiveConfig.optBoolean("keyFobLockEnabled")
                     && effectiveConfig.optLong("revision") == revision
                     && !com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity")
-                    && com.overdrive.app.camera.DiLink100Platform.isByd100f();
+                    && (com.overdrive.app.camera.DiLink100Platform.isByd100f() || com.overdrive.app.remoteaccess.KeyFobD50fExperiment.active());
         }
         // The BYD search runs outside STATE, like every other SDK call here.
         JSONObject search = com.overdrive.app.remoteaccess.KeyFobDaemonSearch.tick(
                 com.overdrive.app.daemon.CameraDaemon.getAppContext(), wanted && allowed,
                 request.optBoolean("parkedLocked"), intervalMs);
+        if (com.overdrive.app.remoteaccess.KeyFobD50fExperiment.isD50f()) {
+            String line = com.overdrive.app.remoteaccess.KeyFobD50fExperiment.searchState(wanted, allowed, search);
+            if (D50F_SEARCH_LOG.changed(line))
+                com.overdrive.app.daemon.CameraDaemon.log(com.overdrive.app.remoteaccess.KeyFobD50fExperiment.LOG_PREFIX + line);
+        }
         JSONObject response = new JSONObject().put("success", allowed || !wanted)
                 .put("command", "remoteAccessKeyFobSearchResponse").put("requestId", requestId)
                 .put("revision", revision).put("search", search)
@@ -988,6 +1004,11 @@ public final class RemoteAccessApiHandler {
                                    OutputStream out) throws Exception {
         KeyFobEventEvaluator.Observation observation;
         KeyFobPresenceEvaluator.Observation presenceObservation;
+        if (com.overdrive.app.remoteaccess.KeyFobD50fExperiment.isD50f()) {
+            String line = com.overdrive.app.remoteaccess.KeyFobD50fExperiment.appState(authenticated.request);
+            if (D50F_APP_LOG.changed(line))
+                com.overdrive.app.daemon.CameraDaemon.log(com.overdrive.app.remoteaccess.KeyFobD50fExperiment.LOG_PREFIX + line);
+        }
         try {
             observation = KeyFobEventEvaluator.Observation.parse(authenticated.request);
             presenceObservation = KeyFobPresenceEvaluator.Observation.parse(authenticated.request, observation);
@@ -1048,7 +1069,11 @@ public final class RemoteAccessApiHandler {
                 if (failed instanceof InterruptedException) Thread.currentThread().interrupt();
             }
         }
-        if (presence.lockCandidate) {
+        if (presence.lockCandidate && com.overdrive.app.remoteaccess.KeyFobD50fExperiment.isD50f()) {
+            // #1860: on D50F the key search is diagnostics only; its absence never locks the car.
+            if (presence.event == ProximityEvaluator.Event.DEPARTURE)
+                recordAction("lock", "blocked", FOB_LOCK_D50F_EXPERIMENT_TEXT);
+        } else if (presence.lockCandidate) {
             try {
                 performKeyFobPresence(presenceObservation, settings,
                         presence.event == ProximityEvaluator.Event.DEPARTURE);
@@ -2597,7 +2622,7 @@ public final class RemoteAccessApiHandler {
                     && lastObservedPower == 0;
             departureOnly = walkAwayLockConfirmed && parkedBluetoothDepartureOnly;
         }
-        return new JSONObject().put("success", true).put("sequence", sequence).put("sessionId", SESSION_ID)
+        JSONObject result = new JSONObject().put("success", true).put("sequence", sequence).put("sessionId", SESSION_ID)
                 .put("config", new JSONObject(effectiveConfig.toString()))
                 .put("savedConfig", new JSONObject(config.toString())).put("signal", value).put("signals", signals)
                 .put("runtime", currentRuntime)
@@ -2626,6 +2651,9 @@ public final class RemoteAccessApiHandler {
                         .put("keyFobLock", KeyFobAccessMonitor.platformSupported())
                         .put("keyFobUnlockOnly", false).put("maxPhones", 8)
                         .put("actionsLocked", RemoteAccessSettings.actionsLocked()));
+        // #1860: the D50F keyfob experiment switch is offered on D50F only.
+        if (com.overdrive.app.remoteaccess.KeyFobD50fExperiment.isD50f()) result.getJSONObject("capabilities").put("keyFobD50fExperiment", true);
+        return result;
     }
 
     /** The same aged snapshot is available to integrations without starting a sampler. */

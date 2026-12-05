@@ -69,7 +69,10 @@ public final class KeyFobAccessMonitor {
     private boolean removeAttempted;
     private boolean listenerCleanupAttempted;
     // BYD100F: the shell daemon owns listener and table, this worker leases them.
-    private final boolean daemonReceiver = com.overdrive.app.camera.DiLink100Platform.isByd100f();
+    private final boolean daemonReceiver;
+    // #1860: the D50F experiment takes the same daemon-owned path (fixed per worker; a toggle restarts it).
+    private final boolean d50fExperiment;
+    private volatile String d50fPlatform = "ok";
     private boolean daemonRequested;
     private long daemonGeneration = -1L, daemonSequence, daemonCheckedMs = -1L;
 
@@ -77,6 +80,9 @@ public final class KeyFobAccessMonitor {
         Context app = context.getApplicationContext();
         this.context = app != null ? app : context;
         this.config = settings;
+        d50fExperiment = KeyFobD50fExperiment.active(Build.MODEL, settings);
+        daemonReceiver = com.overdrive.app.camera.DiLink100Platform.isByd100f() || d50fExperiment;
+        if (d50fExperiment) Log.i(TAG, "D50F experiment: daemon-owned receiver and key search");
         marker = this.context.getSharedPreferences(MARKER_PREFS, Context.MODE_PRIVATE);
         cleanupPending = marker.getBoolean(MARKER, false);
         worker = new Thread(this::collect, "OverDrive-Proximity-KeyFob");
@@ -163,6 +169,8 @@ public final class KeyFobAccessMonitor {
     /** The rules this worker is built from: consent, the locking opt-in and the effective window. */
     static boolean sameFobRules(JSONObject first, JSONObject second) {
         return consent(first) == consent(second)
+                && KeyFobD50fExperiment.active(Build.MODEL, first)
+                    == KeyFobD50fExperiment.active(Build.MODEL, second)
                 && first.optBoolean("keyFobLockEnabled") == second.optBoolean("keyFobLockEnabled")
                 && lockWindowMs(first) == lockWindowMs(second);
     }
@@ -218,8 +226,10 @@ public final class KeyFobAccessMonitor {
                             if (!removeAbandonedTable())
                                 throw new IllegalStateException("cleanup_failed");
                             initialized = true;
+                            if (d50fExperiment) d50fPlatform = "ok";
                             nextScope = 0;
                         } catch (Throwable unavailable) {
+                            if (d50fExperiment) d50fPlatform = "initialize_" + KeyFobD50fExperiment.failureCode(unavailable);
                             retireSource("cleanup_failed".equals(unavailable.getMessage())
                                     ? "cleanup_failed" : "receiver_unavailable");
                             pending = null;
@@ -332,6 +342,7 @@ public final class KeyFobAccessMonitor {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         } catch (Throwable unavailable) {
+            if (d50fExperiment) d50fPlatform = KeyFobD50fExperiment.failureCode(unavailable);
             reason = "cleanup_failed".equals(unavailable.getMessage())
                     ? "cleanup_failed" : "receiver_unavailable";
             Log.w(TAG, "Receiver stopped: " + unavailable.getClass().getSimpleName());
@@ -365,24 +376,29 @@ public final class KeyFobAccessMonitor {
         if (otaDevice == null) throw new UnsupportedOperationException();
     }
 
-    /** Android 10 (DiLink 3/4) and BYD100F expose the same CAN-FD OTA table. */
+    /**
+     * Android 10 (DiLink 3/4) and BYD100F expose the same CAN-FD OTA table; a D50F joins only
+     * with the #1860 experiment on (see {@link KeyFobD50fExperiment#admits}).
+     */
     static boolean nativePlatform() {
-        return Build.VERSION.SDK_INT == 29 || com.overdrive.app.camera.DiLink100Platform.isByd100f();
+        return Build.VERSION.SDK_INT == 29 || com.overdrive.app.camera.DiLink100Platform.isByd100f()
+                || KeyFobD50fExperiment.active();
     }
 
     private static void verifyPlatform() throws Exception {
-        if (!nativePlatform()) throw new UnsupportedOperationException();
+        if (!nativePlatform()) throw new UnsupportedOperationException("not_native_platform");
         // BYD100F: the feature ids are hidden API, so without the exemption getField reports them missing.
-        if (com.overdrive.app.camera.DiLink100Platform.isByd100f()) try { com.overdrive.app.shell.HiddenApiBypass.INSTANCE.bypass(); } catch (Throwable ignored) { }
+        // The D50F experiment (Android 13) needs the same exemption.
+        if (com.overdrive.app.camera.DiLink100Platform.isByd100f() || KeyFobD50fExperiment.active()) try { com.overdrive.app.shell.HiddenApiBypass.INSTANCE.bypass(); } catch (Throwable ignored) { }
         Class<?> properties = Class.forName("android.os.SystemProperties");
         Method property = properties.getMethod("get", String.class, String.class);
         if (!"CANFD".equals(property.invoke(null, "sys.car.protocol", ""))
                 && !"CANFD".equals(property.invoke(null, "persist.sys.protocol.record", "")))
-            throw new UnsupportedOperationException();
+            throw new UnsupportedOperationException("protocol_not_canfd");
         Class<?> ids = Class.forName("android.hardware.bydauto.BYDAutoFeatureIds");
         if (ids.getField("OTA_DYNAMIC_DATA_CALLBACK").getInt(null) != CALLBACK
                 || ids.getField("OTA_SENT_MONITOR_TABLE_SET").getInt(null) != TABLE_FEATURE)
-            throw new UnsupportedOperationException();
+            throw new UnsupportedOperationException("feature_ids_mismatch");
     }
 
     /** Native shape check only: no worker, device handle or receive table is acquired. */
@@ -404,6 +420,9 @@ public final class KeyFobAccessMonitor {
                 driverLock = (Integer) value;
         } catch (Throwable unavailable) {
             // The BYD service refuses this uid on BYD100F; the daemon read rides on the power relay.
+            // D50F experiment: the app's own power read may succeed, so ask the daemon for the lock.
+            if (d50fExperiment && DiLink5DaemonPowerReader.recentDriverLock(
+                    DiLink5DaemonPowerReader.MAX_SAMPLE_AGE_MS) < 0) DiLink5DaemonPowerReader.readNow();
             if (daemonReceiver) driverLock = DiLink5DaemonPowerReader.recentDriverLock(DiLink5DaemonPowerReader.MAX_SAMPLE_AGE_MS);
         }
         scopeObservedMs = SystemClock.elapsedRealtime();
@@ -686,12 +705,16 @@ public final class KeyFobAccessMonitor {
                 && scopeAllowsReceiver()
                 && scopeObservedMs >= 0 && now - scopeObservedMs <= MAX_SCOPE_AGE_MS
                 && (!daemonReceiver || (daemonCheckedMs >= 0 && now - daemonCheckedMs <= MAX_SCOPE_AGE_MS));
-        return new JSONObject().put("active", healthy).put("registered", registered)
+        JSONObject snapshot = new JSONObject().put("active", healthy).put("registered", registered)
                 .put("tableRegistered", tableRegistered).put("reason", stopping ? "stopping" : reason)
                 .put("stopping", stopping)
                 .put("cleanupPending", hasCleanupFailure() || stopping)
                 .put("sourceGeneration", generation)
                 .put("presenceSearch", presenceSearch.runtime());
+        // #1860: the daemon logs this once per change, so a car test log shows the chosen path.
+        if (d50fExperiment) snapshot.put("d50fExperiment", new JSONObject()
+                .put("path", "daemon_owned").put("platform", d50fPlatform));
+        return snapshot;
     }
 
     private boolean publish(KeyFobEventQueue.Event event) {
