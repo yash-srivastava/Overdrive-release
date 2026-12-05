@@ -1,5 +1,6 @@
 package com.overdrive.app.telemetry;
 
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -43,6 +44,34 @@ public class DiLink5OverlayGearContractTest {
         assertTrue(overlay.contains(
                 "if (isUnknownOnDiLink5(snap.gearValid, snap.gearReadElapsedRealtimeMs, snap)) {"));
         assertTrue(overlay.contains("c.drawText(\"-\", x, 54, gearPaint);"));
+    }
+
+    /**
+     * #1869: the held speed and gear are the renderer's display state only. The collector's snapshot
+     * (which GearMonitor reuses) still clears gear validity on a gap, the trip file's gear comes from
+     * GearMonitor's fresh reading, and the hold ends at the overlay's existing 12 s unknown window.
+     */
+    @Test
+    public void theDiLink5HoldStaysInTheRenderer() throws Exception {
+        String overlay = read(
+                "app/src/main/java/com/overdrive/app/telemetry/OverlayBitmapRenderer.java");
+        assertTrue(overlay.contains(
+                "frameHeldGear = diLink5Hold.heldGear(nowEl, isDiLink5Moving(snap, nowEl, quarantined));"));
+        assertTrue(overlay.contains(
+                "boolean stale = frameSpeedHeld || isStaleOnDiLink5(snap.speedReadElapsedRealtimeMs);"));
+        assertTrue(overlay.contains("DILINK5_UNKNOWN_AFTER_MS = 12_000L;"));
+        String hold = read(
+                "app/src/main/java/com/overdrive/app/telemetry/DiLink5OverlayHold.java");
+        assertTrue(hold.contains("SPEED_HOLD_MS = 12_000L;"));
+        assertTrue(hold.contains("GEAR_HOLD_MS = 15_000L;"));
+        String collector = read(
+                "app/src/main/java/com/overdrive/app/telemetry/TelemetryDataCollector.java");
+        assertFalse(collector.contains("DiLink5OverlayHold"));
+        String recorder = read(
+                "app/src/main/java/com/overdrive/app/trips/TripTelemetryRecorder.java");
+        assertTrue(recorder.contains(
+                "int gearMode = GearMonitor.getInstance().getCurrentGear();"));
+        assertFalse(recorder.contains("DiLink5OverlayHold"));
     }
 
     private static String read(String relative) throws Exception {

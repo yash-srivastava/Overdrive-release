@@ -56,6 +56,10 @@ class GlassDriveView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
     private val lineSrc = Path()
     private val speedSrc = Path()
     private val speedFillSrc = Path()
+    // short unknown-speed stretches, bridged by a faint dashed straight segment (#1869)
+    private val speedBridgeSrc = Path()
+    private val speedBridgeDst = Path()
+    private val bridgeDash = android.graphics.DashPathEffect(floatArrayOf(3f, 4f), 0f)
     private val fillDst = Path()
     private val speedFillDst = Path()
     private val pos = FloatArray(CAP)
@@ -98,6 +102,7 @@ class GlassDriveView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
     private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND }
     private val speed = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND }
     private val speedFill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val speedBridge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.BUTT; pathEffect = bridgeDash }
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val s = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val r = RectF()
@@ -184,16 +189,17 @@ class GlassDriveView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
         count = 0; next = 0; newest = 0L; lastKw = Float.NaN
         kwText = ""; kmhText = ""
         legendPower = ""; legendRegen = ""; legendSpeed = ""; lastSpeedShown = Int.MAX_VALUE
-        fillSrc.rewind(); lineSrc.rewind(); speedSrc.rewind(); speedFillSrc.rewind()
+        fillSrc.rewind(); lineSrc.rewind(); speedSrc.rewind(); speedFillSrc.rewind(); speedBridgeSrc.rewind()
     }
 
     private fun at(i: Int) = (next - count + i + CAP) % CAP
 
     // rebuilds the source paths from the samples in the window: a monotone curve through each run
-    // (a gap or a missing reading starts a new run), so the trace never overshoots the data
+    // (a gap or a missing reading starts a new run), so the trace never overshoots the data; a short
+    // unknown stretch of speed is bridged by a dashed segment instead (GlassSpeedTrace)
     private fun rebuild() {
-        fillSrc.rewind(); lineSrc.rewind(); speedSrc.rewind(); speedFillSrc.rewind()
-        var nPos = 0; var nNeg = 0; var peakKmh = 60f
+        fillSrc.rewind(); lineSrc.rewind(); speedSrc.rewind(); speedFillSrc.rewind(); speedBridgeSrc.rewind()
+        var nPos = 0; var nNeg = 0
         val from = newest - WINDOW_MS - LAG_MS - 2000L
         var n = 0
         var lastT = Long.MIN_VALUE
@@ -212,20 +218,8 @@ class GlassDriveView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
         }
         flush(n, true)
         // speed
-        n = 0; lastT = Long.MIN_VALUE
-        for (i in 0 until count) {
-            val j = at(i)
-            val t = tA[j]
-            if (t < from) continue
-            val v = kmhA[j]
-            if (v.isNaN() || (n > 0 && t - lastT > GAP_MS)) { flush(n, false); n = 0 }
-            if (!v.isNaN()) {
-                xs[n] = (t - newest).toFloat(); ys[n] = max(0f, v); n++
-                if (v > peakKmh) peakKmh = v
-            }
-            lastT = t
-        }
-        flush(n, false)
+        speedN = 0; peakKmh = 60f
+        GlassSpeedTrace.plan(tA, kmhA, at(0), count, CAP, from, GAP_MS, speedSink)
         // scaled to the bulk of the readings, not the odd spike: a hard launch clips at the top instead
         // of flattening five minutes of ordinary driving
         val drive = max(30f, percentile(pos, nPos) * 1.3f)
@@ -235,6 +229,20 @@ class GlassDriveView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
         kmhScale.set((Y_BOT - Y_TOP - 6f) / (peakKmh * 1.12f), instant)
     }
 
+    private var speedN = 0
+    private var peakKmh = 60f
+    private val speedSink = object : GlassSpeedTrace.Sink {
+        override fun point(t: Long, kmh: Float) {
+            xs[speedN] = (t - newest).toFloat(); ys[speedN] = kmh; speedN++
+            if (kmh > peakKmh) peakKmh = kmh
+        }
+        override fun endRun(bridged: Boolean) { flush(speedN, false, bridged); speedN = 0 }
+        override fun bridge(t0: Long, kmh0: Float, t1: Long, kmh1: Float) {
+            speedBridgeSrc.moveTo((t0 - newest).toFloat(), kmh0)
+            speedBridgeSrc.lineTo((t1 - newest).toFloat(), kmh1)
+        }
+    }
+
     private fun percentile(a: FloatArray, n: Int): Float {
         if (n == 0) return 0f
         java.util.Arrays.sort(a, 0, n)
@@ -242,11 +250,13 @@ class GlassDriveView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
     }
 
     // Fritsch–Carlson tangents, then one cubic per span
-    private fun flush(n: Int, power: Boolean) {
+    // a lone reading is a short stub, unless a dashed bridge already reaches it
+    private fun flush(n: Int, power: Boolean, bridged: Boolean = false) {
         if (n <= 0) return
         val target = if (power) lineSrc else speedSrc
         val area = if (power) fillSrc else speedFillSrc
         if (power && n == 1) kwTan[idxs[0]] = 0f
+        if (n == 1 && bridged) return
         if (n == 1) {
             target.moveTo(xs[0] - 500f, ys[0]); target.lineTo(xs[0], ys[0])
             area.moveTo(xs[0] - 500f, 0f); area.lineTo(xs[0] - 500f, ys[0]); area.lineTo(xs[0], ys[0]); area.lineTo(xs[0], 0f); area.close()
@@ -359,6 +369,13 @@ class GlassDriveView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
         speedSrc.transform(mx, speedDst)
         speed.strokeWidth = 1.2f
         c.drawPath(speedDst, speed)
+        if (!speedBridgeSrc.isEmpty) {
+            speedBridgeSrc.transform(mx, speedBridgeDst)
+            speedBridge.shader = speed.shader
+            speedBridge.alpha = BRIDGE_ALPHA
+            speedBridge.strokeWidth = 1.2f
+            c.drawPath(speedBridgeDst, speedBridge)
+        }
         mx.setScale(pxPerMs, -kwScale.value); mx.postTranslate(xOff, Y_ZERO)
         fillSrc.transform(mx, fillDst)
         c.drawPath(fillDst, fill)
@@ -509,6 +526,8 @@ class GlassDriveView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
         private const val WINDOW_MS = 300_000L
         private const val LAG_MS = 1500L
         private const val GAP_MS = 6000L
+        // the dashed bridge over a short unknown stretch of speed: fainter than the speed line itself
+        private const val BRIDGE_ALPHA = 150
         private const val STALE_MS = 8000L
         private const val FRAME_MS = 50L
         private const val X0 = 204f
