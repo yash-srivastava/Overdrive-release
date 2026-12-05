@@ -148,6 +148,28 @@ public class DiLink5PlatformTest {
     }
 
     @Test
+    public void markerLinesSplitLikeBufferedReader() throws Exception {
+        Path marker = Files.createTempFile("dilink5-lines", ".txt");
+        String[][] cases = {
+            {"dilink5\nabc\n", "dilink5", "abc"},
+            {"dilink5\r\nabc", "dilink5", "abc"},
+            {"dilink5\rabc\r\n", "dilink5", "abc"},
+            {"dilink5\n\nabc", "dilink5", ""},
+            {"dilink5", "dilink5", null},
+            {"\n", "", null},
+        };
+        for (String[] c : cases) {
+            Files.write(marker, c[0].getBytes(StandardCharsets.UTF_8));
+            java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.StringReader(c[0]));
+            String[] lines = DiLink5Platform.readMarkerLines(marker.toFile(), 2);
+            assertEquals(c[1], lines[0]);
+            assertEquals(c[2], lines[1]);
+            assertEquals(reader.readLine(), lines[0]);
+            assertEquals(reader.readLine(), lines[1]);
+        }
+    }
+
+    @Test
     public void crossProcessGenerationFailsClosedForMissingOrCorruptMarkers()
             throws Exception {
         Path missing = Files.createTempDirectory("dilink5-mode")

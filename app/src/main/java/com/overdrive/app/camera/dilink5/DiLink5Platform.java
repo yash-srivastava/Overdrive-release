@@ -9,7 +9,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
-import java.io.InputStreamReader;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 
@@ -432,9 +431,9 @@ public final class DiLink5Platform {
                 || file.length() > MODE_MARKER_MAX_BYTES) {
             return null;
         }
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                new FileInputStream(file), StandardCharsets.UTF_8))) {
-            return normalizeMode(reader.readLine());
+        try {
+            String[] lines = readMarkerLines(file, 1);
+            return normalizeMode(lines[0]);
         } catch (Exception ignored) {
             return null;
         }
@@ -447,10 +446,10 @@ public final class DiLink5Platform {
                 || file.length() > MODE_MARKER_MAX_BYTES) {
             return null;
         }
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                new FileInputStream(file), StandardCharsets.UTF_8))) {
-            if (normalizeMode(reader.readLine()) == null) return null;
-            String generation = reader.readLine();
+        try {
+            String[] lines = readMarkerLines(file, 2);
+            if (normalizeMode(lines[0]) == null) return null;
+            String generation = lines[1];
             if (generation == null) return null;
             generation = generation.trim();
             if (generation.isEmpty() || generation.length() > 128) return null;
@@ -459,6 +458,37 @@ public final class DiLink5Platform {
         } catch (Exception ignored) {
             return null;
         }
+    }
+
+    /**
+     * The first [count] lines of a small marker file, split as BufferedReader.readLine splits them
+     * ("\n", "\r" or "\r\n"); a missing line is null. A reader over the file allocated 24 KB of
+     * buffers per call, and the key-fob relay asks for the generation on every request.
+     */
+    static String[] readMarkerLines(File file, int count) throws java.io.IOException {
+        byte[] bytes;
+        try (FileInputStream in = new FileInputStream(file)) {
+            byte[] buf = new byte[(int) MODE_MARKER_MAX_BYTES + 1];
+            int len = 0;
+            int n;
+            while (len < buf.length && (n = in.read(buf, len, buf.length - len)) > 0) len += n;
+            bytes = java.util.Arrays.copyOf(buf, len);
+        }
+        String text = new String(bytes, StandardCharsets.UTF_8);
+        String[] lines = new String[count];
+        int pos = 0;
+        int len = text.length();
+        for (int i = 0; i < count && pos < len; i++) {
+            int end = pos;
+            while (end < len && text.charAt(end) != '\n' && text.charAt(end) != '\r') end++;
+            lines[i] = text.substring(pos, end);
+            if (end < len) {
+                char terminator = text.charAt(end++);
+                if (terminator == '\r' && end < len && text.charAt(end) == '\n') end++;
+            }
+            pos = end;
+        }
+        return lines;
     }
 
     public static final class ModeMarkerSnapshot {
