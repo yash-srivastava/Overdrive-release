@@ -84,7 +84,7 @@ class HomeRecoveryActivity : AppCompatActivity() {
         busy = true
         result.visibility = View.GONE
         last?.let { render(it) }
-        c.request(action) { code, detail, view ->
+        c.request(action) { code, _, view ->
             if (view != null) last = view
             if (code == BundleContract.RESULT_OK && action == BundleContract.ACTION_RESTORE_HOME &&
                 Build.VERSION.SDK_INT < 30
@@ -97,15 +97,15 @@ class HomeRecoveryActivity : AppCompatActivity() {
                     } catch (_: Throwable) {
                         false
                     }
-                    runOnUiThread { done(action, code, detail, view, ok) }
+                    runOnUiThread { done(action, code, view, ok) }
                 }, "HomeRecoveryBar").start()
                 return@request
             }
-            done(action, code, detail, view, barOk = true)
+            done(action, code, view, barOk = true)
         }
     }
 
-    private fun done(action: Int, code: Int, detail: String?, view: BundleClient.Report?, barOk: Boolean) {
+    private fun done(action: Int, code: Int, view: BundleClient.Report?, barOk: Boolean) {
         busy = false
         last?.let { render(it) }
         val stock = view?.stockLabel ?: getString(R.string.settings_launcher_byd_home)
@@ -121,11 +121,7 @@ class HomeRecoveryActivity : AppCompatActivity() {
                 BundleContract.ACTION_KEEP_CURRENT_HOME -> getString(R.string.home_recovery_done_kept)
                 else -> getString(R.string.settings_launcher_done_checked)
             }
-            BundleContract.RESULT_INVALID -> getString(R.string.home_recovery_needs_core)
-            BundleContract.RESULT_NO_STOCK_HOME -> getString(R.string.settings_launcher_no_stock)
-            BundleContract.RESULT_FOREIGN -> getString(R.string.settings_launcher_foreign)
-            BundleContract.RESULT_UNAVAILABLE -> getString(R.string.settings_launcher_failed_core)
-            else -> getString(R.string.settings_launcher_failed, detail ?: BundleContract.resultName(code))
+            else -> getString(LauncherResultText.failure(action, code, recovery = true))
         }
         showResult(text)
         if (code == BundleContract.RESULT_OK) HomeNotices.cancel(applicationContext)

@@ -595,9 +595,10 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
                     JSONObject t = list.optJSONObject(i);
                     String file = t != null ? t.optString("file", "") : "";
                     if (!file.endsWith(".json") || file.contains("/") || file.contains("..")) continue;
+                    String stem = file.substring(0, file.length() - 5);
                     WidgetDocInfo d = new WidgetDocInfo();
-                    d.id = "bundled:" + file.substring(0, file.length() - 5);
-                    d.name = t.optString("name", "");
+                    d.id = "bundled:" + stem;
+                    d.name = templateName(stem, t.optString("name", ""));
                     d.updatedMs = new File(com.overdrive.app.util.ScratchRoot.path(TEMPLATES + file)).lastModified();
                     d.bundled = true;
                     out.add(d);
@@ -606,6 +607,17 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
                 logger.warn("Widgets: templates unreadable: " + t);
             }
             return out;
+        }
+
+        /** A ready-made widget's name in the app's language (server-i18n widget_templates), else index.json's. */
+        private static String templateName(String stem, String english) {
+            String key = "widget_templates." + stem;
+            try {
+                String s = com.overdrive.app.server.Messages.get(key);
+                return s == null || s.isEmpty() || s.equals(key) ? english : s;
+            } catch (Throwable t) {
+                return english;
+            }
         }
 
         @Nullable

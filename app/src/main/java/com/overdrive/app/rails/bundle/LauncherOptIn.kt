@@ -26,6 +26,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.overdrive.app.R
 import com.overdrive.app.onboarding.OnboardingState
 import com.overdrive.app.overlay.SetupGuideDialog
+import com.overdrive.app.util.AppLocaleContext
 import com.overdrive.rails.bundle.BundleContract
 import com.overdrive.rails.bundle.BundleStatus
 
@@ -320,7 +321,9 @@ internal class LauncherOptIn private constructor(
 
     private fun toast(message: Int) {
         try {
-            Toast.makeText(activity.applicationContext, message, Toast.LENGTH_LONG).show()
+            // The app's language: below Android 13 the application context keeps the system's.
+            val app = activity.applicationContext
+            Toast.makeText(app, AppLocaleContext.of(app).getString(message), Toast.LENGTH_LONG).show()
         } catch (_: Throwable) {
             // No toast; the Settings card tells the same.
         }

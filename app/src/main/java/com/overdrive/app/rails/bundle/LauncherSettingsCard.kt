@@ -131,7 +131,7 @@ object LauncherSettingsCard {
                 busy = false
                 if (held) {
                     client?.refresh()
-                    showResult(BundleContract.ACTION_MAKE_DEFAULT, BundleContract.RESULT_OK, null, last, barOk = true)
+                    showResult(BundleContract.ACTION_MAKE_DEFAULT, BundleContract.RESULT_OK, last, barOk = true)
                 } else {
                     // Refused, or the head unit has no role dialog: core's own path.
                     request(BundleContract.ACTION_MAKE_DEFAULT)
@@ -150,7 +150,7 @@ object LauncherSettingsCard {
             result.visibility = View.GONE
             homeSettings.visibility = View.GONE
             last?.let { render(it) }
-            c.request(action) { code, detail, view ->
+            c.request(action) { code, _, view ->
                 if (view != null) last = view
                 if (then != null) {
                     // A step of a longer flow (lv2-fixcore): the flow shows the outcome.
@@ -167,7 +167,7 @@ object LauncherSettingsCard {
                 }
                 busy = false
                 last?.let { render(it) }
-                showResult(action, code, detail, view, barOk = true)
+                showResult(action, code, view, barOk = true)
             }
         }
 
@@ -183,7 +183,7 @@ object LauncherSettingsCard {
                 card.post {
                     busy = false
                     last?.let { render(it) }
-                    showResult(action, BundleContract.RESULT_OK, null, view, ok)
+                    showResult(action, BundleContract.RESULT_OK, view, ok)
                 }
             }, "LauncherBarRepair").start()
         }
@@ -226,7 +226,7 @@ object LauncherSettingsCard {
                 }
                 s.updateDue() && s.lastAction == BundleContract.ACTION_CHECK &&
                     s.lastResult != BundleContract.RESULT_OK -> {
-                    noteText = context.getString(R.string.settings_launcher_refused, s.lastDetail ?: "")
+                    noteText = context.getString(R.string.settings_launcher_refused_plain)
                     action = R.string.settings_launcher_try_again
                 }
                 s.installed && s.bundled && s.installedVersionCode > s.bundledVersionCode ->
@@ -275,7 +275,7 @@ object LauncherSettingsCard {
                 ((s.installed && s.enabled) || s.defaultHome || s.homeEligible || s.homePackage == null)
         }
 
-        private fun showResult(action: Int, code: Int, detail: String?, view: BundleClient.Report?, barOk: Boolean) {
+        private fun showResult(action: Int, code: Int, view: BundleClient.Report?, barOk: Boolean) {
             val stock = view?.stockLabel ?: context.getString(R.string.settings_launcher_byd_home)
             val text = when (code) {
                 BundleContract.RESULT_OK -> when (action) {
@@ -288,11 +288,7 @@ object LauncherSettingsCard {
                     )
                     else -> installedText(view?.status)
                 }
-                BundleContract.RESULT_NO_STOCK_HOME -> context.getString(R.string.settings_launcher_no_stock)
-                BundleContract.RESULT_FOREIGN -> context.getString(R.string.settings_launcher_foreign)
-                BundleContract.RESULT_NEWER_INSTALLED -> context.getString(R.string.settings_launcher_newer)
-                BundleContract.RESULT_UNAVAILABLE -> context.getString(R.string.settings_launcher_failed_core)
-                else -> context.getString(R.string.settings_launcher_failed, detail ?: BundleContract.resultName(code))
+                else -> context.getString(LauncherResultText.failure(action, code))
             }
             result.text = text
             result.visibility = View.VISIBLE

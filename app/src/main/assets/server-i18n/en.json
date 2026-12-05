@@ -2453,6 +2453,15 @@
   "ipc": {
     "surveillance_stopped": "Surveillance stopped"
   },
+  "widget_templates": {
+    "charge-ring": "Charge ring",
+    "tyres-regen": "Tyres & regen",
+    "hazard-ahead": "Hazard ahead",
+    "battery-pack": "Battery pack",
+    "speed-power": "Speed & power",
+    "efficiency": "Trip efficiency",
+    "battery-rebuilt": "Battery cell"
+  },
   "pwa": {
     "name": "OverDrive Dashboard",
     "description": "Vehicle dashboard, surveillance, and alerts for your BYD"

@@ -1081,6 +1081,7 @@
     <string name="settings_launcher_not_yet">Le lanceur s’installe tout seul peu après le démarrage d’OverDrive.</string>
     <string name="settings_launcher_retry_at">L’installation n’a pas abouti. OverDrive réessaiera à %1$s.</string>
     <string name="settings_launcher_refused">Le lanceur inclus dans cette appli n’a pas passé les vérifications, il n’a donc pas été installé : %1$s</string>
+    <string name="settings_launcher_refused_plain">Le lanceur inclus dans cette appli n’a pas passé les vérifications, il n’a donc pas été installé.</string>
     <string name="settings_launcher_foreign">Le lanceur installé n’est pas signé par OverDrive : OverDrive n’y touche pas.</string>
     <string name="settings_launcher_newer">Le lanceur installé est plus récent que celui inclus dans cette appli.</string>
     <string name="settings_launcher_install_now">Installer maintenant</string>
@@ -1101,6 +1102,13 @@
     <string name="settings_launcher_done_installed">La version %1$s du lanceur est installée.</string>
     <string name="settings_launcher_no_stock">Aucun autre écran d’accueil n’est installé : OverDrive Launcher doit rester l’accueil.</string>
     <string name="settings_launcher_failed">Cela n’a pas fonctionné : %1$s</string>
+    <string name="settings_launcher_failed_on">Impossible d’activer le lanceur. Réessayez.</string>
+    <string name="settings_launcher_failed_off">Impossible de désactiver le lanceur. Réessayez ou utilisez « Rétablir l’accueil BYD ».</string>
+    <string name="settings_launcher_failed_default">Android n’a pas accepté OverDrive Launcher comme accueil. Réessayez ou choisissez-le dans les paramètres Android.</string>
+    <string name="settings_launcher_failed_restore">Impossible de rétablir l’accueil BYD. Réessayez.</string>
+    <string name="settings_launcher_failed_install">Impossible d’installer le lanceur. Réessayez plus tard.</string>
+    <string name="settings_launcher_failed_not_installed">OverDrive Launcher n’est pas installé.</string>
+    <string name="settings_launcher_failed_generic">Cela n’a pas fonctionné. Réessayez.</string>
     <string name="settings_launcher_failed_core">Impossible de joindre le service OverDrive. Réessayez dans un instant.</string>
     <string name="settings_launcher_open_home_settings">Choisir l’appli d’accueil dans les paramètres Android</string>
     <string name="settings_launcher_recovery">L’accueil n’a pas démarré ? Options de récupération</string>
@@ -1131,6 +1139,8 @@
     <string name="home_recovery_done_reset">Le lanceur a été réinitialisé et repart de zéro.</string>
     <string name="home_recovery_done_kept">OverDrive ne proposera plus de rétablir son accueil, sauf si vous le définissez de nouveau comme accueil par défaut.</string>
     <string name="home_recovery_needs_core">Cette action nécessite une version plus récente du service OverDrive. Mettez à jour OverDrive et réessayez.</string>
+    <string name="home_recovery_failed_restart">Impossible de redémarrer le lanceur. Essayez « Réinitialiser le lanceur » ou « Rétablir l’accueil BYD ».</string>
+    <string name="home_recovery_failed_reset">Impossible de réinitialiser le lanceur. Essayez « Rétablir l’accueil BYD ».</string>
     <string name="home_recovery_restore_failed">Impossible de rétablir l’accueil OverDrive. Essayez « Redémarrer le lanceur » ou « Rétablir l’accueil BYD ».</string>
     <string name="launcher_optin_title">Essayez OverDrive Launcher</string>
     <string name="launcher_optin_body">OverDrive inclut un écran d’accueil conçu pour votre voiture. Tout ce que vous utilisez le plus, lisible en un coup d’œil.</string>

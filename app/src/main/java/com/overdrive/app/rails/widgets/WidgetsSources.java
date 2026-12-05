@@ -444,11 +444,20 @@ final class WidgetsSources {
         }
     }
 
-    private static int kindOf(String name) {
+    // The owner's own zone names, English or French (the French app names a new zone "Domicile").
+    private static final String[] HOME_NAMES = {"home", "domicile", "maison"};
+    private static final String[] WORK_NAMES = {"work", "travail", "bureau"};
+
+    static int kindOf(String name) {
         String n = name.toLowerCase(Locale.ROOT);
-        if (n.equals("home") || n.startsWith("home ")) return WidgetsState.PLACE_HOME;
-        if (n.equals("work") || n.equals("office") || n.startsWith("work ")) return WidgetsState.PLACE_WORK;
+        if (named(n, HOME_NAMES)) return WidgetsState.PLACE_HOME;
+        if (n.equals("office") || named(n, WORK_NAMES)) return WidgetsState.PLACE_WORK;
         return WidgetsState.PLACE_SAVED;
+    }
+
+    private static boolean named(String n, String[] words) {
+        for (String w : words) if (n.equals(w) || n.startsWith(w + " ")) return true;
+        return false;
     }
 
     // ── SHORTCUTS ────────────────────────────────────────────────────────────────────────────────────────────────
