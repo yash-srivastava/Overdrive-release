@@ -12,9 +12,9 @@ package com.overdrive.rails.bar;
 public final class BarContract {
     /**
      * Contract version. Parcels only ever append fields; IRailsBar only ever appends calls. 2: launchCore. 3:
-     * renewSurface.
+     * renewSurface. 4: {@link BarState#screenOff}.
      */
-    public static final int VERSION = 3;
+    public static final int VERSION = 4;
 
     /** {@link IRailsBar#launchCore}: the extra the main app's MainActivity reads its page from. */
     public static final String EXTRA_CORE_PAGE = "navigate_to";
@@ -76,8 +76,21 @@ public final class BarContract {
     public static final int KEY_BACK = 1;
     public static final int KEY_HOME = 2;
     public static final int KEY_RECENTS = 3;
-    /** The panel off; a touch wakes it. */
+    /**
+     * The panel's backlight off while the head unit stays awake, as BYD's own bar does it; a touch or a key brings it
+     * back. Only where {@link BarState#screenOff} is {@link #SCREEN_OFF_BACKLIGHT}: never the head unit to sleep.
+     */
     public static final int KEY_SCREEN_OFF = 4;
+
+    // ── Screen off ({@link BarState#screenOff}) ────────────────────────────────────────────────────────────────────
+    /** Core can't turn the panel off on this head unit (or is older than VERSION 4): the launcher dims its own screen. */
+    public static final int SCREEN_OFF_NONE = 0;
+    /**
+     * {@link #KEY_SCREEN_OFF} turns the backlight off through BYD's power manager. The car's input policy turns it on
+     * again at the next touch (which does nothing else) or key; core does too for a gear change, a call, another app in
+     * front, a blind-spot or camera view, ACC on, and after a while.
+     */
+    public static final int SCREEN_OFF_BACKLIGHT = 1;
 
     // ── Auto-hide ──────────────────────────────────────────────────────────────────────────────────────────────────
     public static final int AUTOHIDE_OFF = 0;
