@@ -33,6 +33,10 @@ import static com.overdrive.rails.VehicleSnapshot.YES;
  * <p>{@link #sample} runs on the feed thread and reads memory only. {@link #readSlow} runs on the reader thread and does
  * everything that can block or allocate: SDK getters, databases, config and sysfs, each on its own period. A hung SDK
  * call there stalls those fields, never the feed. Nothing is guessed: a value without a source stays unknown.
+ *
+ * <p>The speed, brake pedal, stop lamp and turn lamps come from the collector's signal hub when it holds them fresh:
+ * pushed by the car (BydEvents), or read by another feed within the reader's own period. A getter is called only when
+ * it does not.
  */
 final class DaemonVehicleSource implements RailsHost.Source {
     static final String ADAS_OWNER = "launcherRails";
@@ -679,7 +683,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         }
         int raw;
         try {
-            raw = collector.readStopLightRawNow();
+            raw = collector.readStopLightRawNow(SPEED_DRIVING_MS);
         } catch (Throwable unavailable) {
             raw = BydVehicleData.UNAVAILABLE;
         }
@@ -757,7 +761,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
     private void readTurn(BydDataCollector collector, long now) {
         int packed = -1;
         try {
-            packed = collector != null ? collector.readTurnNow() : -1;
+            packed = collector != null ? collector.readTurnNow(TURN_MS) : -1;
         } catch (Throwable unavailable) {
             packed = -1;
         }
