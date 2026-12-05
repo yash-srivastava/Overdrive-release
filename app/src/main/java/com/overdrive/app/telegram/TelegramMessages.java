@@ -38,23 +38,33 @@ public final class TelegramMessages {
         return l.startsWith("he") || l.startsWith("iw");
     }
 
+    private static boolean isFrench() {
+        String language = LocaleManager.get();
+        return language != null
+                && language.toLowerCase(Locale.ROOT).startsWith("fr");
+    }
+
     /**
      * Locales whose chat must not fall back to raw English backend text:
      * known failures are mapped to catalog strings instead (PT-BR and Hebrew).
+     * These chats also skip the English release notes in /update; French keeps them.
      */
     public static boolean mapsTechnicalDetails() {
         return isPortuguese() || isHebrew();
     }
 
     /**
-     * Keep backend/exception details from reintroducing English into a PT-BR or
-     * Hebrew chat. English keeps the original diagnostic detail; PT-BR and Hebrew map
-     * known failures and fall back to a localized pointer to the device logs.
+     * Keep backend/exception details from reintroducing English into a PT-BR,
+     * Hebrew or French chat. English keeps the original diagnostic detail; PT-BR and
+     * Hebrew map known failures and fall back to a localized pointer to the device logs.
+     * French maps the same known failures but keeps any other detail as-is, since its
+     * server messages do not always carry an accent.
      */
     public static String technicalDetail(String detail) {
         String value = detail == null ? "" : detail.trim();
         if (value.isEmpty()) return get("common.unknown_error");
-        if (!mapsTechnicalDetails()) return escapeMarkdown(value);
+        boolean french = isFrench();
+        if (!mapsTechnicalDetails() && !french) return escapeMarkdown(value);
 
         // Codes, percentages, paths, versions, and numeric values are
         // language-neutral and remain useful as-is.
@@ -66,6 +76,9 @@ public final class TelegramMessages {
             return escapeMarkdown(value);
         }
         if (isHebrew() && value.matches("(?s).*[\\u05D0-\\u05EA].*")) {
+            return escapeMarkdown(value);
+        }
+        if (french && lower.matches("(?s).*[àâäçéèêëîïôöùûüÿœæ].*")) {
             return escapeMarkdown(value);
         }
         if (lower.equals("unknown") || lower.startsWith("unknown (")) {
@@ -127,7 +140,7 @@ public final class TelegramMessages {
         if (lower.contains("unknown daemon")) {
             return get("error_details.unknown_daemon");
         }
-        return get("error_details.generic");
+        return french ? escapeMarkdown(value) : get("error_details.generic");
     }
 
     private static String escapeMarkdown(String value) {
