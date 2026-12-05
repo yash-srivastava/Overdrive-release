@@ -12811,12 +12811,22 @@ public class BydDataCollector {
             case "kpa":
                 return kPa + " " + Messages.get("units.kpa");
             case "bar":
-                return String.format(java.util.Locale.US, "%.2f", kPa / 100.0)
+                return String.format(tyreNumberLocale(), "%.2f", kPa / 100.0)
                         + " " + Messages.get("units.bar");
             case "psi":
             default:
-                return String.format(java.util.Locale.US, "%.1f", kPa * 0.1450377)
+                return String.format(tyreNumberLocale(), "%.1f", kPa * 0.1450377)
                         + " " + Messages.get("units.psi");
+        }
+    }
+
+    /** The app language's decimal mark once its catalog words the tyre lines; English (US) before that. */
+    private static java.util.Locale tyreNumberLocale() {
+        try {
+            if (!Messages.hasOwnTranslation("notifications.tyre_wheel_reading")) return java.util.Locale.US;
+            return java.util.Locale.forLanguageTag(com.overdrive.app.server.LocaleManager.get());
+        } catch (Throwable t) {
+            return java.util.Locale.US;
         }
     }
 

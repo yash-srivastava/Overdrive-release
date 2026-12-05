@@ -2124,8 +2124,8 @@ public final class GenAiIncidentPacks {
         long seconds = (safe / 1_000L) % 60L;
         long millis = safe % 1_000L;
         return String.format(
-                Locale.US, "%02d:%02d.%03d",
-                minutes, seconds, millis);
+                Locale.US, "%02d:%02d%c%03d",
+                minutes, seconds, decimalMark(), millis);
     }
 
     private static byte[] pdfReport(byte[] readableText) {
