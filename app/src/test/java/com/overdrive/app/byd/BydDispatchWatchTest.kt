@@ -24,9 +24,11 @@ class BydDispatchWatchTest {
     ).apply { addListener { told += it } }
 
     /** The SDK's queue: probes wait until the main thread gets to them ([deliver]). */
-    private inner class FakeQueue : BydDispatchWatch.Queue {
+    private inner class FakeQueue(private val thread: String = "BydEvents") : BydDispatchWatch.Queue {
         val pending = ArrayList<Runnable>()
         var dropped = 0
+
+        override fun describe() = thread
 
         override fun post(probe: Runnable): Boolean {
             pending += probe
@@ -61,7 +63,7 @@ class BydDispatchWatchTest {
         assertEquals(0, queue.dropped)
         assertTrue(told.isEmpty())
         // A quiet minute logs nothing: only the start line.
-        assertEquals(listOf("Watching the BYD SDK's event queue: events later than 3 s are dropped"), logs)
+        assertEquals(listOf("Watching the BYD SDK's event queue on BydEvents: events later than 3 s are dropped"), logs)
     }
 
     @Test
@@ -127,7 +129,49 @@ class BydDispatchWatchTest {
         tickAt(179_000)
         assertEquals(121, resolves)
         assertEquals(1, queue.pending.size)
-        assertEquals("Watching the BYD SDK's event queue: events later than 3 s are dropped", logs.last())
+        assertEquals("Watching the BYD SDK's event queue on BydEvents: events later than 3 s are dropped", logs.last())
+    }
+
+    @Test
+    fun aHandlerThatMovesToAnotherThreadIsFollowedWithinAMinute() {
+        val moved = FakeQueue("main")
+        var current: BydDispatchWatch.Queue = moved
+        val follower = BydDispatchWatch(resolve = { current }, clock = LongSupplier { now }, log = logs::add)
+        now = 0
+        follower.tick()
+        assertEquals(1, moved.pending.size)
+        // The SDK's Handler is moved to BydEvents: the next minute's look finds it, and the probes go there.
+        current = queue
+        for (s in 1L..59L) {
+            now = s * 1_000
+            follower.tick()
+        }
+        assertTrue(queue.pending.isEmpty())
+        now = 60_000
+        follower.tick()
+        assertEquals("Watching the BYD SDK's event queue on BydEvents now (it was on main)", logs.last { it.startsWith("Watching") })
+        assertEquals(1, queue.pending.size)
+        queue.deliver(60_010)
+        assertEquals(10L, follower.delayMs)
+        // The probe left behind on the old queue changes nothing when it finally runs.
+        assertEquals(1, moved.pending.size)
+        moved.deliver(61_000)
+        assertEquals(10L, follower.delayMs)
+        assertEquals(0, queue.dropped)
+    }
+
+    @Test
+    fun theMainThreadWatchNamesItsSubjectAndOnlyMeasures() {
+        val mainQueue = FakeQueue("main")
+        val mainWatch = BydDispatchWatch(resolve = { mainQueue }, clock = LongSupplier { now }, log = logs::add,
+            dropAllowed = { false }, subject = "Main-thread tasks", queueName = "the main thread's queue")
+        for (s in 0L..60L) {
+            now = s * 1_000
+            mainWatch.tick()
+        }
+        assertEquals("Watching the main thread's queue on main: measured only", logs.first())
+        assertEquals(0, mainQueue.dropped)
+        assertTrue(logs.any { it.startsWith("Main-thread tasks up to 60000 ms late in the last 60 s") })
     }
 
     @Test

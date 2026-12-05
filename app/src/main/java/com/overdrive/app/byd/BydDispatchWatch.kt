@@ -14,24 +14,29 @@ import java.util.function.LongSupplier
  * How late the BYD SDK delivers its events in this process, and a bound on it.
  *
  * The SDK's device manager posts every device event (each CAN report frame, speed, gear, blind spot, lamps...) to one
- * Handler on the process's main looper, and the listeners run there. A MessageQueue is a list that every post walks to
- * its end under the queue's lock, so once the main thread falls behind, each event costs more to queue and the main
- * thread waits longer for the lock, and the queue never drains while the reports run. On the Seal on 2026-12-05 the
- * daemon fell behind at 11:16:40, a minute into the drive, and every report then arrived at about half its rate and
- * later and later, 2.4 minutes late at 11:21 and over 8 minutes at 11:35, until the ignition went off: the radar
- * traffic, the blind spot, the sign and the lanes were all minutes old, and nothing was ever dropped.
+ * Handler, and the listeners run on its Looper: the main thread until BydEventThread bound it to its own. A
+ * MessageQueue is a list that every post walks to its end under the queue's lock, so once that thread falls behind,
+ * each event costs more to queue and the thread waits longer for the lock, and the queue never drains while the
+ * reports run. On the Seal on 2026-12-05 the daemon's main thread fell behind at 11:16:40, a minute into the drive, and
+ * every report then arrived at about half its rate and later and later, 2.4 minutes late at 11:21 and over 8 minutes at
+ * 11:35, until the ignition went off: the radar traffic, the blind spot, the sign and the lanes were all minutes old,
+ * and nothing was ever dropped.
  *
- * Every second the watch posts a probe behind the SDK's queued events. The probe's delay is how late an event queued
- * now is delivered. When a probe still waits after [DROP_MS], every event the SDK has queued is removed (only the SDK
- * handler's messages: the daemon's own main-thread work stays) and the listeners are told, so that readings that only
- * arrive on change can be asked for again. Late minutes and every drop are logged. `setprop debug.od.byddrop 0` keeps
- * the measuring and the log but never drops.
+ * Every second the watch posts a probe behind the SDK's queued events, on whichever thread its Handler is (looked up
+ * again every minute, so a moved Handler is followed). The probe's delay is how late an event queued now is
+ * delivered. When a probe still waits after [DROP_MS], every event the SDK has queued is removed (only the SDK
+ * handler's messages: other work on that thread stays) and the listeners are told, so that readings that only arrive on
+ * change can be asked for again. Late minutes and every drop are logged. `setprop debug.od.byddrop 0` keeps the
+ * measuring and the log but never drops. A second watch measures the daemon's main thread and never drops.
  */
 class BydDispatchWatch internal constructor(
     private val resolve: () -> Queue?,
     private val clock: LongSupplier,
     private val log: (String) -> Unit,
     private val dropAllowed: () -> Boolean = { true },
+    /** What the log lines are about, and the queue's name in them. */
+    private val subject: String = "BYD SDK events",
+    private val queueName: String = "the BYD SDK's event queue",
 ) {
     /** The SDK's event queue. */
     internal interface Queue {
@@ -40,6 +45,12 @@ class BydDispatchWatch internal constructor(
 
         /** Removes every event the SDK has queued and not delivered yet (a pending probe goes with them). */
         fun dropAll()
+
+        /** What is watched: an SDK Handler that moved to another thread is another queue. */
+        val key: Any get() = this
+
+        /** The thread the queue runs on, for the log. */
+        fun describe(): String = "its thread"
     }
 
     /** Told on the watch thread after queued SDK events were dropped, [lateMs] behind. Must not block. */
@@ -53,6 +64,7 @@ class BydDispatchWatch internal constructor(
     private var resolveTries = 0
     private var nextResolveMs = 0L
     private var missingLogged = false
+    private var followAtMs = 0L
     // The probe in flight, guarded by lock: its number, and when it was posted (-1 while none is).
     private var probeSeq = 0L
     private var probePostedMs = -1L
@@ -78,7 +90,7 @@ class BydDispatchWatch internal constructor(
     /** One check, every [TICK_MS] on the watch thread. */
     internal fun tick() {
         val now = clock.asLong
-        val q = queue ?: resolveQueue(now) ?: return
+        val q = (queue ?: resolveQueue(now) ?: return).let { follow(it, now) }
         var droppedLateMs = -1L
         var postNow = false
         synchronized(lock) {
@@ -104,8 +116,8 @@ class BydDispatchWatch internal constructor(
                 log("Could not drop the SDK's queued events: ${failed.javaClass.simpleName}")
             }
             drops++
-            log(String.format(Locale.ROOT, "BYD SDK events were %.1f s behind: dropped every queued SDK event (drop %d); " +
-                "on-change readings are asked for again", droppedLateMs / 1000.0, drops))
+            log(String.format(Locale.ROOT, "%s were %.1f s behind: dropped every queued SDK event (drop %d); " +
+                "on-change readings are asked for again", subject, droppedLateMs / 1000.0, drops))
             for (listener in listeners) {
                 try {
                     listener.onSdkEventsDropped(droppedLateMs)
@@ -153,8 +165,8 @@ class BydDispatchWatch internal constructor(
         val line = synchronized(lock) {
             if (windowStartMs < 0 || now - windowStartMs < WINDOW_MS) return
             val text = if (windowMaxMs >= LATE_MS || windowDrops > 0) {
-                String.format(Locale.ROOT, "BYD SDK events up to %d ms late in the last %d s: %d of %d probes over %d ms, " +
-                    "%d queue drops (%d so far)", windowMaxMs, (now - windowStartMs) / 1000, windowLate, windowProbes,
+                String.format(Locale.ROOT, "%s up to %d ms late in the last %d s: %d of %d probes over %d ms, " +
+                    "%d queue drops (%d so far)", subject, windowMaxMs, (now - windowStartMs) / 1000, windowLate, windowProbes,
                     LATE_MS, windowDrops, drops)
             } else null
             windowStartMs = now
@@ -179,7 +191,9 @@ class BydDispatchWatch internal constructor(
         }
         if (found != null) {
             queue = found
-            log("Watching the BYD SDK's event queue: events later than ${DROP_MS / 1000} s are dropped")
+            followAtMs = now + FOLLOW_MS
+            log("Watching $queueName on ${found.describe()}: " +
+                if (dropAllowed()) "events later than ${DROP_MS / 1000} s are dropped" else "measured only")
             return found
         }
         resolveTries++
@@ -193,10 +207,33 @@ class BydDispatchWatch internal constructor(
         return null
     }
 
+    // Once a minute the queue is looked up again: the SDK's Handler moves to BydEvents if the manager was made first.
+    private fun follow(current: Queue, now: Long): Queue {
+        if (now < followAtMs) return current
+        followAtMs = now + FOLLOW_MS
+        val found = try {
+            resolve()
+        } catch (unavailable: Exception) {
+            null
+        } catch (unavailable: LinkageError) {
+            null
+        } ?: return current
+        if (found.key === current.key) return current
+        synchronized(lock) {
+            probePostedMs = -1L
+            probeSeq++
+        }
+        queue = found
+        log("Watching $queueName on ${found.describe()} now (it was on ${current.describe()})")
+        return found
+    }
+
     /** The SDK's own dispatch handler: its messages are only the SDK's events. */
     internal class SdkHandlerQueue(private val handler: Handler) : Queue {
         override fun post(probe: Runnable) = handler.post(probe)
         override fun dropAll() = handler.removeCallbacksAndMessages(null)
+        override val key: Any get() = handler
+        override fun describe(): String = handler.looper.thread.name
     }
 
     companion object {
@@ -212,12 +249,14 @@ class BydDispatchWatch internal constructor(
          */
         private const val START_DELAY_MS = 15_000L
         private const val WINDOW_MS = 60_000L
+        private const val FOLLOW_MS = 60_000L
         private const val EAGER_TRIES = 120
         private const val RETRY_MS = 60_000L
         private const val DROP_PROPERTY = "debug.od.byddrop"
         private const val MANAGER = "android.hardware.bydauto.BYDAutoDeviceManager"
 
         @Volatile private var shared: BydDispatchWatch? = null
+        @Volatile private var main: BydDispatchWatch? = null
 
         /**
          * Starts the daemon's watch once and returns it; later calls return the same one. Legacy (bydauto) units only:
@@ -233,18 +272,45 @@ class BydDispatchWatch internal constructor(
                     log = { logger.info(it) },
                     dropAllowed = { readProperty(DROP_PROPERTY) != "0" },
                 )
-                val executor = ScheduledThreadPoolExecutor(1) { task -> Thread(task, "BydDispatchWatch").apply { isDaemon = true } }
-                executor.scheduleWithFixedDelay({
-                    try {
-                        watch.tick()
-                    } catch (unexpected: RuntimeException) {
-                        // A periodic task that throws is cancelled for good.
-                        logger.warn("Dispatch watch tick failed: ${unexpected.javaClass.simpleName}")
-                    }
-                }, START_DELAY_MS, TICK_MS, TimeUnit.MILLISECONDS)
+                schedule(watch, logger)
                 shared = watch
                 watch
             }
+        }
+
+        /**
+         * The daemon's main thread, measured the same way and never dropped: once the SDK's events run on BydEvents
+         * it keeps the daemon's other work (broadcasts, lifecycle tasks), and a late main thread then shows here alone.
+         */
+        @JvmStatic
+        fun startMainInDaemon(): BydDispatchWatch = main ?: synchronized(this) {
+            main ?: run {
+                val logger = DaemonLogger.getInstance(TAG)
+                val handler = Handler(android.os.Looper.getMainLooper())
+                val watch = BydDispatchWatch(
+                    resolve = { SdkHandlerQueue(handler) },
+                    clock = LongSupplier { SystemClock.uptimeMillis() },
+                    log = { logger.info(it) },
+                    dropAllowed = { false },
+                    subject = "Main-thread tasks",
+                    queueName = "the main thread's queue",
+                )
+                schedule(watch, logger)
+                main = watch
+                watch
+            }
+        }
+
+        private fun schedule(watch: BydDispatchWatch, logger: DaemonLogger) {
+            val executor = ScheduledThreadPoolExecutor(1) { task -> Thread(task, "BydDispatchWatch").apply { isDaemon = true } }
+            executor.scheduleWithFixedDelay({
+                try {
+                    watch.tick()
+                } catch (unexpected: RuntimeException) {
+                    // A periodic task that throws is cancelled for good.
+                    logger.warn("Dispatch watch tick failed: ${unexpected.javaClass.simpleName}")
+                }
+            }, START_DELAY_MS, TICK_MS, TimeUnit.MILLISECONDS)
         }
 
         /**
