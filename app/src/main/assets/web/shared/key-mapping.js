@@ -1058,6 +1058,21 @@ window.KM = (function () {
         return tr('keymap.clip_summary_after', { after: afterSeconds });
     }
 
+    // A stored payload as its picker label ('OPEN' → "Open"); a value the list doesn't have stays as stored.
+    function payloadLabel(c, v) {
+        var list = (c && c.payloads) || [];
+        for (var i = 0; i < list.length; i++) {
+            if (String(list[i].v) === String(v)) return tr(list[i].i18n) || String(v);
+        }
+        return v;
+    }
+
+    // "Label: value" with the language's spacing before the colon.
+    function labelValue(label, value) {
+        var v = tr('common.label_value', { label: label, value: value });
+        return v && v !== 'common.label_value' ? v : label + ': ' + value;
+    }
+
     // Human summary of a fire-payload, used when a binding has no stored label.
     function describeAction(a) {
         if (!a) return '';
@@ -1074,7 +1089,7 @@ window.KM = (function () {
         if (a.kind === 'catalog') {
             var c = curatedById(a.key);
             var name = c ? tr(c.i18n) : a.key;
-            return a.payload ? (name + ' — ' + a.payload) : name;
+            return a.payload ? (name + ' — ' + payloadLabel(c, a.payload)) : name;
         }
         if (a.kind === 'api') {
             if (a.id === 'climate_preset') return tr('keymap.climate_preset_action');
@@ -1107,7 +1122,7 @@ window.KM = (function () {
                 }
             } else if (a.body && a.body.indexOf('"mode"') >= 0) {
                 var m = a.body.match(/"mode"\s*:\s*"([^"]*)"/);
-                if (m) v = m[1];
+                if (m) v = payloadLabel(ca, m[1]);
             } else if (a.body && a.body.indexOf('"position"') >= 0) {
                 // Seat recall/save: the slot lives in the body as "position":N, and
                 // the path is the constant /api/vehicle/seat — surface the slot so
@@ -1141,10 +1156,10 @@ window.KM = (function () {
         if (a.kind === 'automation') {
             // Prefer the live picker name (current, in the app language), then the name saved with
             // the binding, then the id. The daemon always resolves by id, not this label.
-            return tr('keymap.act_run_automation') + ': ' + (automationNames[a.id] || a.name || a.id || '');
+            return labelValue(tr('keymap.act_run_automation'), automationNames[a.id] || a.name || a.id || '');
         }
         if (a.kind === 'actionGroup') {
-            return tr('keymap.act_run_action_group') + ': ' + (a.name || a.id || '');
+            return labelValue(tr('keymap.act_run_action_group'), a.name || a.id || '');
         }
         if (a.kind === 'radio') {
             var rc = matchCuratedByRadio(a.radio);
@@ -1155,9 +1170,10 @@ window.KM = (function () {
         if (a.kind === 'openApp') {
             var appName = a.label || a['package'] || '';
             var suffix = a.split ? ' (' + tr('keymap.split_screen') + ')' : '';
-            return tr('keymap.kind_open_app') + ': ' + appName + suffix;
+            return labelValue(tr('keymap.kind_open_app'), appName + suffix);
         }
-        if (a.kind === 'shell') return tr('keymap.kind_shell') + ': ' + (a.cmd || '');
+        // kind_shell already holds a colon ("Advanced: shell"), so the command follows a dash like the other kinds.
+        if (a.kind === 'shell') return tr('keymap.kind_shell') + ' — ' + (a.cmd || '');
         if (a.kind === 'sequence') {
             var steps = a.steps || [];
             var parts = [];

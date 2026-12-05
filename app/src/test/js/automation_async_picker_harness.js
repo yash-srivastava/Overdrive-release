@@ -49,9 +49,9 @@ const cases = [
         { id: 'id', name: 'Seat', source: 'user' }, { id: 'other', source: 'captured', profile: 'A' },
         { id: 'third', name: 'Slot', source: 'captured', profile: 'B' }
     ], ['Seat', 'other', 'Slot'], 'gone (automation.position_missing)'],
-    ['audio', 'loadAudioList', 'audio', [{ name: 'id' }, { name: 'other' }], ['id', 'other'], 'gone (missing)'],
-    ['actionGroup', 'loadActionGroups', 'action-group', [{ id: 'id', name: 'Group' }, { id: 'other', name: 'Other' }], ['Group', 'Other'], 'gone (missing)'],
-    ['automationRef', 'loadAutomationRefs', 'automation-ref', [{ id: 'id', name: 'Rule' }, { id: 'other', name: 'Other' }], ['Rule', 'Other'], 'gone (missing)']
+    ['audio', 'loadAudioList', 'audio', [{ name: 'id' }, { name: 'other' }], ['id', 'other'], 'gone automation.cond_signal_missing'],
+    ['actionGroup', 'loadActionGroups', 'action-group', [{ id: 'id', name: 'Group' }, { id: 'other', name: 'Other' }], ['Group', 'Other'], 'gone automation.cond_signal_missing'],
+    ['automationRef', 'loadAutomationRefs', 'automation-ref', [{ id: 'id', name: 'Rule' }, { id: 'other', name: 'Other' }], ['Rule', 'Other'], 'gone automation.cond_signal_missing']
 ];
 
 (async () => {
