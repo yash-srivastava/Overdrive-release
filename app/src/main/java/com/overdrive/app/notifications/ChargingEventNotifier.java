@@ -303,7 +303,9 @@ public final class ChargingEventNotifier {
         }
         if (isFinite(socPercent)) {
             if (body.length() > 0) body.append(" • ");
-            body.append((int) Math.round(socPercent)).append("%");
+            // The catalog places the percent sign ("56%", French "56 %"); digits stay as before.
+            body.append(Messages.get("notifications.charging_soc_percent",
+                    String.valueOf((int) Math.round(socPercent))));
         }
 
         JSONObject data = new JSONObject();
@@ -330,7 +332,8 @@ public final class ChargingEventNotifier {
         String reason = stateLabel(stateCode);
         StringBuilder body = new StringBuilder(reason);
         if (isFinite(socPercent)) {
-            body.append(" • ").append((int) Math.round(socPercent)).append("%");
+            body.append(" • ").append(Messages.get("notifications.charging_soc_percent",
+                    String.valueOf((int) Math.round(socPercent))));
         }
 
         JSONObject data = new JSONObject();

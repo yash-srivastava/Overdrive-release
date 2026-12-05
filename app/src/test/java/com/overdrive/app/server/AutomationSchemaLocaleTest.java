@@ -71,6 +71,22 @@ public class AutomationSchemaLocaleTest {
     }
 
     @Test
+    public void openConditionStateIsWordedApartFromTheOpenActionVerb() throws Exception {
+        JSONArray french = requestSchema("fr");
+        for (String condition : new String[] {"windowState", "sunshadeState", "doorState"}) {
+            JSONObject value = findOption(french, "conditions", condition).getJSONObject("value");
+            assertEquals(condition, "Ouvert", findLabel(value.getJSONArray("options"), "open"));
+        }
+        JSONObject payload = findOption(french, "actions", "sunshade")
+                .getJSONArray("variables").getJSONObject(0);
+        assertEquals("Ouvrir", findLabel(payload.getJSONArray("options"), "open"));
+
+        JSONObject english = findOption(requestSchema("en"), "conditions", "windowState")
+                .getJSONObject("value");
+        assertEquals("Open", findLabel(english.getJSONArray("options"), "open"));
+    }
+
+    @Test
     public void nestedLocaleOverridesRestoreTheOuterRequest() {
         String rendered = Messages.withLocale("pt-BR", () ->
                 Messages.get("automation.action") + "|"
@@ -124,6 +140,14 @@ public class AutomationSchemaLocaleTest {
             if (optionId.equals(option.optString("id"))) return option;
         }
         throw new AssertionError("Missing " + sectionId + " option: " + optionId);
+    }
+
+    private static String findLabel(JSONArray options, String id) throws Exception {
+        for (int i = 0; i < options.length(); i++) {
+            JSONObject option = options.getJSONObject(i);
+            if (id.equals(option.optString("id"))) return option.getString("label");
+        }
+        throw new AssertionError("Missing enum option: " + id);
     }
 
     private static JSONObject readCatalog(String lang) throws Exception {
