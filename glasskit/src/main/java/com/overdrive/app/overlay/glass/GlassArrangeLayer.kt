@@ -1307,9 +1307,9 @@ class GlassArrangeLayer(
         }
     }
 
-    // a built-in's label as it is; a custom widget's name cut to its tile's width (design units) once
+    // a built-in's or ready-made widget's label as it is; a saved custom widget's name cut to its tile's width (design units) once
     private fun nameOf(id: String, w: Float): String {
-        if (!GlassWidgets.isCustom(id)) return GlassWidgets.label(id)
+        if (!GlassWidgets.isCustom(id) || id.startsWith(GlassWidgets.BUNDLED)) return GlassWidgets.label(id)
         return names.getOrPut(id) {
             val full = GlassWidgets.label(id)
             if (caption.measureText(full) <= w) full

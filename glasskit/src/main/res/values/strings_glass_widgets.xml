@@ -15,6 +15,14 @@
     <string name="glass_w_controls">Vehicle controls</string>
     <string name="glass_w_shortcuts">Shortcuts</string>
     <string name="glass_w_seats">Seat positions</string>
+    <!-- The ready-made widgets' names in the tray (web/shared/widget-builder/templates) -->
+    <string name="glass_tpl_charge_ring">Charge ring</string>
+    <string name="glass_tpl_tyres_regen">Tyres &amp; regen</string>
+    <string name="glass_tpl_hazard_ahead">Hazard ahead</string>
+    <string name="glass_tpl_battery_pack">Battery pack</string>
+    <string name="glass_tpl_speed_power">Speed &amp; power</string>
+    <string name="glass_tpl_efficiency">Trip efficiency</string>
+    <string name="glass_tpl_battery_rebuilt">Battery cell</string>
     <string name="glass_arrange_title">Edit widgets</string>
     <string name="glass_arrange_hint">Drag to move · pull a corner or pinch to resize</string>
     <string name="glass_arrange_add">Add widget</string>
@@ -75,6 +83,8 @@
     <string name="glass_dyn_brake">BRAKE</string>
     <string name="glass_dyn_gforce">G-FORCE</string>
     <string name="glass_dyn_live_note">Live while you drive</string>
+    <!-- %1$d: the motor's revolutions per minute, e.g. "5400 rpm" -->
+    <string name="glass_dyn_rpm">%1$d rpm</string>
     <string name="glass_dyn_slowing">slowing</string>
     <string name="glass_dyn_speeding_up">speeding up</string>
     <string name="glass_picker_failed">Couldn\'t load automations</string>

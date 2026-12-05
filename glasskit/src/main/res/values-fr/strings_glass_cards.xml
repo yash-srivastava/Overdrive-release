@@ -58,6 +58,10 @@
     <string name="glass_card_sentry_armed">Surveillance activée</string>
     <string name="glass_card_reached_by">Atteint vers %1$s</string>
     <string name="glass_card_tyres">Pneus</string>
+    <string name="glass_card_tyre_fl">AVG</string>
+    <string name="glass_card_tyre_fr">AVD</string>
+    <string name="glass_card_tyre_rl">ARG</string>
+    <string name="glass_card_tyre_rr">ARD</string>
     <string name="glass_card_target_unknown">Non transmis par la voiture</string>
     <string name="glass_card_keep_cabin">Puis habitacle à %1$d°</string>
     <string name="glass_card_until_back">jusqu’à votre retour</string>

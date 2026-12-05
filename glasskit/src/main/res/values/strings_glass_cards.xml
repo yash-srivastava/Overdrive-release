@@ -66,6 +66,11 @@
     <string name="glass_card_reached_by">Reached by %1$s</string>
     <!-- lv2-fixmisc: the Tyres card -->
     <string name="glass_card_tyres">Tyres</string>
+    <!-- The Tyres strip's corner tags before each pressure: front left, front right, rear left, rear right -->
+    <string name="glass_card_tyre_fl">FL</string>
+    <string name="glass_card_tyre_fr">FR</string>
+    <string name="glass_card_tyre_rl">RL</string>
+    <string name="glass_card_tyre_rr">RR</string>
     <!-- lv2-fixmisc: the Charge target card when the car doesn't report its charge limit -->
     <string name="glass_card_target_unknown">Not reported by the car</string>
     <string name="glass_card_keep_cabin">Then keep cabin at %1$d°</string>

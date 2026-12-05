@@ -181,7 +181,7 @@ class SentryFace(ctx: Context) : CardFace(ctx) {
             rawSub = ""
         }
         if (compact) {
-            rawTitle = str(if (armed) R.string.glass_card_armed_word else R.string.glass_card_off_word)
+            rawTitle = str(if (armed) R.string.glass_card_armed_word else R.string.glass_card_sentry_off)
             rawSub = count
         }
         cam.clear()
@@ -378,12 +378,14 @@ class TyresFace(ctx: Context) : CardFace(ctx) {
     private val valueP = textPaint()
     private val tempP = textPaint()
     private val tagP = textPaint()
+    private val tags = Array(4) { "" }
     private var unitW = 0f
 
     override fun hasData(data: GlassDataSource) = data.card(CardKeys.TYRES)?.kpa?.any { it != NONE } == true
 
     override fun layout() {
         clearRegions()
+        for (i in 0 until 4) tags[i] = str(TAGS[i])
         type(valueP, SEMIBOLD, if (compact) 20f else 30f)
         type(tempP, SEMIBOLD, if (compact) 13f else 15f); tempP.color = t.ink3
         type(tagP, BOLD, 12f, 0.1f); tagP.color = t.ink3
@@ -441,7 +443,7 @@ class TyresFace(ctx: Context) : CardFace(ctx) {
 
     override fun describe(): CharSequence {
         val b = StringBuilder(labelText)
-        for (i in 0 until 4) b.append(' ').append(TAGS[i]).append(' ').append(values[i])
+        for (i in 0 until 4) b.append(' ').append(str(TAGS[i])).append(' ').append(values[i])
         return b.append(' ').append(unitTxt).toString()
     }
 
@@ -457,9 +459,9 @@ class TyresFace(ctx: Context) : CardFace(ctx) {
                 val base = valueP.baselineFor(h / 2f)
                 for (i in 0 until 4) {
                     val x = pad + i * each
-                    c.drawText(TAGS[i], x, base, tagP)
+                    c.drawText(tags[i], x, base, tagP)
                     valueP.color = stateColor(i)
-                    values[i].draw(c, x + tagP.measureText(TAGS[i]) + 6f * u, base, valueP)
+                    values[i].draw(c, x + tagP.measureText(tags[i]) + 6f * u, base, valueP)
                 }
             }
             return
@@ -497,6 +499,6 @@ class TyresFace(ctx: Context) : CardFace(ctx) {
     }
 
     private companion object {
-        val TAGS = arrayOf("FL", "FR", "RL", "RR")
+        val TAGS = intArrayOf(R.string.glass_card_tyre_fl, R.string.glass_card_tyre_fr, R.string.glass_card_tyre_rl, R.string.glass_card_tyre_rr)
     }
 }

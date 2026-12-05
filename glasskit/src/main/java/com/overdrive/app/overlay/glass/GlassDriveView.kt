@@ -13,7 +13,6 @@ import android.graphics.PorterDuff
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -163,7 +162,7 @@ class GlassDriveView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
             val v = abs(kw)
             // regen reads as a negative figure as well as in its own hue
             val sign = if (kw <= -0.05f) "−" else ""
-            val num = if (v < 10f) String.format(Locale.US, "%.1f", v) else v.roundToInt().toString()
+            val num = if (v < 10f) GlassStrings.fixed(v.toDouble(), 1) else v.roundToInt().toString()
             kwText = sign + num
             // the key carries the figure under whichever trace it belongs to, without a sign
             legendPower = if (sign.isEmpty()) "$num kW" else ""
@@ -293,7 +292,7 @@ class GlassDriveView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
         val key = if (v < 100f) (v * 10f).roundToInt() else -v.roundToInt() - 1
         if (key == shownKm) return
         shownKm = key
-        text.setValue(if (key >= 0) "${key / 10}.${key % 10}" else v.roundToInt().toString(), GlassUnits.distUnit(env.miles))
+        text.setValue(if (key >= 0) "${key / 10}${GlassStrings.decimalSeparator}${key % 10}" else v.roundToInt().toString(), GlassUnits.distUnit(env.miles))
     }
 
     private fun duration(min: Int) = if (min < 60) gs(R.string.glass_dur_min, min) else if (min % 60 == 0) gs(R.string.glass_dur_h, min / 60) else gs(R.string.glass_dur_h_min, min / 60, min % 60)

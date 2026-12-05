@@ -119,8 +119,12 @@ class GlassText(context: Context, private val theme: () -> GlassTheme) {
  */
 internal class IntText(private val lo: Int, hi: Int, private val make: (Int) -> String) {
     private val made = arrayOfNulls<String>(hi - lo + 1)
+    private var separator = GlassStrings.decimalSeparator
 
     operator fun get(v: Int): String {
+        // figures made with another language's decimal separator are made again
+        val d = GlassStrings.decimalSeparator
+        if (d != separator) { separator = d; made.fill(null) }
         val i = v - lo
         if (i < 0 || i >= made.size) return make(v)
         return made[i] ?: make(v).also { made[i] = it }

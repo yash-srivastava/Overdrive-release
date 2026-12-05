@@ -198,7 +198,7 @@ abstract class CtlFace(ctx: Context) : CardFace(ctx) {
             val level = if (k.want >= 0) k.want else b.windows
             when (level) { NONE -> DASH; 0 -> str(R.string.glass_card_closed); 1 -> str(R.string.glass_card_vented); else -> str(R.string.glass_card_open) }
         }
-        SENTRY -> str(if (k.on) R.string.glass_card_armed else R.string.glass_card_off_word)
+        SENTRY -> str(if (k.on) R.string.glass_card_armed else R.string.glass_card_sentry_off)
         FLASH -> str(R.string.glass_card_lights)
         // the single tile has room for "Flash and horn"; a key says what it adds to Flash
         else -> str(if (keyed) R.string.glass_card_with_horn else R.string.glass_card_find_hint)
