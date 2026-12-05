@@ -44,7 +44,7 @@
     <string name="cluster_layouts_pane_app">Volet %1$d · %2$s</string>
     <string name="cluster_layouts_template_intro">Choisissez comment diviser le combiné, puis attribuez une application à chaque volet.</string>
     <string name="cluster_layouts_use_template">Utiliser cette disposition</string>
-    <string name="cluster_layouts_editor_intro">Choisissez une application différente pour chaque volet. Touchez l’aperçu pour accéder aux réglages d’un volet.</string>
+    <string name="cluster_layouts_editor_intro">Choisissez une application différente pour chaque volet. Appuyez sur l’aperçu pour accéder aux réglages d’un volet.</string>
     <string name="cluster_layouts_preview_title">Aperçu du combiné</string>
     <string name="cluster_layouts_preview_description">Aperçu du combiné : %1$s</string>
     <string name="cluster_layouts_preview_pane">%1$d · %2$s</string>

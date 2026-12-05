@@ -13,7 +13,7 @@
     <string name="glass_card_power">Puissance</string>
     <string name="glass_card_controls">Commandes du véhicule</string>
     <string name="glass_card_shortcuts">Raccourcis</string>
-    <string name="glass_card_seats">Positions des sièges</string>
+    <string name="glass_card_seats">Sièges</string>
     <string name="glass_card_climate">Climatisation</string>
     <string name="glass_card_music">Musique</string>
     <string name="glass_card_phone">Téléphone</string>
@@ -27,7 +27,7 @@
     <string name="glass_card_lock">Verrouiller</string>
     <string name="glass_card_boot">Coffre</string>
     <string name="glass_card_windows">Vitres</string>
-    <string name="glass_card_find_car">Localiser la voiture</string>
+    <string name="glass_card_find_car">Localiser</string>
     <string name="glass_card_app">Appli</string>
     <string name="glass_card_12v_ok">12 V OK</string>
     <string name="glass_card_12v_low">12 V faible</string>
