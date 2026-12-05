@@ -118,6 +118,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         int chargePortOpen = UNKNOWN;
         int climateAuto = UNKNOWN;
         int sync = UNKNOWN;
+        int climateZones = UNKNOWN;
         int defrostFront = UNKNOWN;
         int defrostRear = UNKNOWN;
         int sentryArmed = UNKNOWN;
@@ -148,6 +149,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
             chargeTargetPct = o.chargeTargetPct; sohPct = o.sohPct; locked = o.locked; lockScope = o.lockScope;
             doorsOpen = o.doorsOpen; doorsKnown = o.doorsKnown; bootOpen = o.bootOpen;
             chargePortOpen = o.chargePortOpen; climateAuto = o.climateAuto; sync = o.sync;
+            climateZones = o.climateZones;
             defrostFront = o.defrostFront; defrostRear = o.defrostRear; sentryArmed = o.sentryArmed;
             recording = o.recording; sentryEventsToday = o.sentryEventsToday;
             sentryLastEventKind = o.sentryLastEventKind; sentryLastEventAtMs = o.sentryLastEventAtMs;
@@ -199,6 +201,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         out.mirrorsFolded = UNKNOWN; // no verified fold-state read on these cars yet
         out.climateAuto = s.climateAuto;
         out.sync = s.sync;
+        out.climateZones = s.climateZones;
         out.defrostFront = s.defrostFront;
         out.defrostRear = s.defrostRear;
         out.sentryArmed = s.sentryArmed;
@@ -888,6 +891,11 @@ final class DaemonVehicleSource implements RailsHost.Source {
 
     private void readClimateLive(BydDataCollector collector, BydVehicleData vd, boolean di5) {
         boolean powered = vd != null && vd.powerLevel != BydVehicleData.UNAVAILABLE && vd.powerLevel >= 2;
+        // The climate's zones while powered: DiLink 3/4's control register, else both setpoints reading (DiLink 5).
+        int zones = collector == null || !(powered || di5) || vd == null ? BydVehicleData.UNAVAILABLE
+                : BydDataCollector.climateZones(di5 ? BydVehicleData.UNAVAILABLE
+                        : readInt(collector::readAcTemperatureControlModeNow), vd.acSetpointDriver, vd.acSetpointPassenger);
+        next.climateZones = zones == 1 || zones == 2 ? zones : UNKNOWN;
         // DiLink 3/4 only, while powered, as vehicle control reads them.
         if (collector == null || di5 || !powered) {
             next.climateAuto = UNKNOWN;
@@ -904,6 +912,18 @@ final class DaemonVehicleSource implements RailsHost.Source {
 
     private interface BoolRead {
         Boolean read();
+    }
+
+    private interface IntRead {
+        int read();
+    }
+
+    private static int readInt(IntRead r) {
+        try {
+            return r.read();
+        } catch (Throwable unavailable) {
+            return BydVehicleData.UNAVAILABLE;
+        }
     }
 
     private static int yesNo(BoolRead r) {
