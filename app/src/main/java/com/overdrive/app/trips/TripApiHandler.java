@@ -98,6 +98,9 @@ public class TripApiHandler {
                 case "/api/trips/recover/status":
                     if ("GET".equals(method)) return handleRecoverStatus();
                     break;
+                case "/api/trips/current":
+                    if ("GET".equals(method)) return handleGetCurrentTrip();
+                    break;
                 case "/api/trips/fuel-fills":
                     if ("GET".equals(method)) return handleGetFuelFills(params);
                     if ("POST".equals(method)) return handleAddFuelFill(body);
@@ -1412,6 +1415,55 @@ public class TripApiHandler {
                 trip.tripCost = recomputed;
             }
         }
+    }
+
+    // ==================== LIVE TRIP ====================
+
+    /** GET /api/trips/current: the trip under way with its cost so far, or active false when there is none. */
+    private JSONObject handleGetCurrentTrip() throws Exception {
+        TripRecord trip = null;
+        try {
+            trip = manager.getPricedLiveTripSnapshot();
+        } catch (Exception e) {
+            logger.debug("Live trip unavailable: " + e.getMessage());
+        }
+        return currentTripJson(trip);
+    }
+
+    /** The live trip card's figures: distance, time, energy, fuel and cost so far. */
+    static JSONObject currentTripJson(TripRecord trip) throws Exception {
+        JSONObject response = new JSONObject();
+        response.put("success", true);
+        response.put("active", trip != null);
+        if (trip == null) return response;
+        double kwh = trip.getResolvedEnergyKwh();
+        JSONObject live = new JSONObject();
+        live.put("startTime", trip.startTime);
+        live.put("durationSeconds", trip.durationSeconds);
+        live.put("distanceKm", roundTo(trip.distanceKm, 2));
+        live.put("energyKwh", roundTo(kwh, 2));
+        live.put("whPerKm", trip.energyPerKm > 0 ? Math.round(trip.energyPerKm * 1000.0) : 0);
+        live.put("litres", roundTo(trip.litresUsed, 2));
+        live.put("electricCost", roundTo(trip.electricCost, 2));
+        live.put("fuelCost", roundTo(trip.fuelCost, 2));
+        live.put("cost", roundTo(trip.tripCost, 2));
+        // below 100 m one counter step swings the rate wildly
+        live.put("costPerKm", trip.distanceKm >= 0.1 ? roundTo(trip.tripCost / trip.distanceKm, 3) : 0);
+        live.put("currency", trip.currency != null ? trip.currency : "");
+        live.put("electricityRate", roundTo(trip.electricityRate, 4));
+        live.put("fuelPricePerL", roundTo(trip.fuelPricePerL, 3));
+        live.put("isPhev", trip.isPhev);
+        live.put("socStart", roundTo(trip.socStart, 1));
+        live.put("socNow", roundTo(trip.socEnd, 1));
+        response.put("trip", live);
+        return response;
+    }
+
+    /** Round a figure for the response; anything negative or not finite reads as 0. */
+    private static double roundTo(double value, int places) {
+        if (!Double.isFinite(value) || value <= 0) return 0;
+        double scale = Math.pow(10, places);
+        return Math.round(value * scale) / scale;
     }
 
     // ==================== FUEL FILLS ====================

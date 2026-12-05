@@ -320,6 +320,7 @@ const TRIPS = {
         }
         this._openRangeCalibrationFromLink();
         this._startStorageRefresh();
+        this._startLiveTrip();
         // Repaint when the unit preference changes elsewhere (core.js's /status
         // poll, or another page). Idempotent guard: init() can run more than once.
         if (!this._unitListenerBound) {
@@ -663,6 +664,87 @@ const TRIPS = {
         } catch (e) {
             console.warn('[Trips] Save cost config failed:', e);
             return false;
+        }
+    },
+
+    // ==================== LIVE TRIP ====================
+
+    /** Read the trip under way now and every 5 seconds while the page shows. Idempotent. */
+    _startLiveTrip() {
+        if (this._liveTripTimer) return;
+        this._liveTripTimer = setInterval(() => {
+            if (document.visibilityState === 'visible') this.loadCurrentTrip();
+        }, 5000);
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') this.loadCurrentTrip();
+        });
+        this.loadCurrentTrip();
+    },
+
+    /** Read /api/trips/current; a failed read keeps what the card shows. */
+    async loadCurrentTrip() {
+        if (this._liveTripLoading) return;
+        this._liveTripLoading = true;
+        try {
+            const resp = await fetch('/api/trips/current', { cache: 'no-store' });
+            // an older build has no such route: the card stays hidden
+            if (resp.status === 404) { this.renderCurrentTrip(null); return; }
+            const data = await resp.json();
+            if (resp.ok && data && data.success) this.renderCurrentTrip(data.active ? data.trip : null);
+        } catch (e) {
+            // offline: the next read tries again
+        } finally {
+            this._liveTripLoading = false;
+        }
+    },
+
+    /** Fill the live card, or hide it when parked. When a trip ends the list reads again so it appears. */
+    renderCurrentTrip(trip) {
+        const card = document.getElementById('liveTripCard');
+        if (!card) return;
+        if (!trip) {
+            card.style.display = 'none';
+            if (this._liveTripShown) {
+                this._liveTripShown = false;
+                // the finished row is written a moment after the trip ends
+                setTimeout(() => this._reloadTripsAfterRepricing(), 8000);
+            }
+            return;
+        }
+        this._liveTripShown = true;
+        card.style.display = '';
+        const t = (k, v) => BYD.i18n.t(k, v);
+        const cur = trip.currency || this.currency || '$';
+        const money = (n) => BYD.units.money(Number(n || 0), cur, 2);
+        const priced = trip.cost > 0 || trip.electricityRate > 0 || trip.fuelPricePerL > 0;
+        const mi = BYD.units.mode === 'mi';
+        const gal = this.fuelUnit === 'gal';
+
+        this.setEl('liveTripSince', trip.startTime ? t('trip.live.since', {
+            time: new Date(trip.startTime).toLocaleTimeString(BYD.i18n.getLang(), BYD.clock.options({ hour: '2-digit', minute: '2-digit' }))
+        }) : '');
+        this.setEl('liveTripCost', priced ? money(trip.cost) : '--');
+        this.setEl('liveTripDistance', BYD.units.dist(trip.distanceKm || 0, 1));
+        this.setEl('liveTripTime', trip.durationSeconds >= 60 ? this.formatDuration(trip.durationSeconds) : t('trip.live.just_started'));
+        this.setEl('liveTripEnergy', trip.energyKwh > 0 ? BYD.units.num(Number(trip.energyKwh), 1) : '--');
+        const fuelTile = document.getElementById('liveTripFuelTile');
+        if (fuelTile) fuelTile.style.display = trip.isPhev ? '' : 'none';
+        if (trip.isPhev) {
+            const volume = gal ? trip.litres / this.LITRES_PER_GAL : trip.litres;
+            this.setEl('liveTripFuel', trip.litres > 0 ? BYD.units.num(volume, 1) + ' ' + (gal ? 'gal' : 'L') : '--');
+        }
+        // cost per shown distance unit: a mile is longer, so it costs more
+        const perDist = mi ? trip.costPerKm / BYD.units.KM_TO_MI : trip.costPerKm;
+        this.setEl('liveTripPerDist', priced && perDist > 0 ? BYD.units.money(perDist, cur, 2) : '--');
+        this.setEl('liveTripPerDistLabel', t('trip.live.per_dist', { unit: BYD.units.distLabel() }));
+
+        const split = document.getElementById('liveTripSplit');
+        if (split) {
+            let text = '';
+            if (!priced) text = t('trip.live.no_rate');
+            else if (trip.isPhev && trip.fuelCost > 0) text = t('trip.live.split', { electric: money(trip.electricCost), fuel: money(trip.fuelCost) });
+            split.textContent = text;
+            split.style.display = text ? '' : 'none';
         }
     },
 

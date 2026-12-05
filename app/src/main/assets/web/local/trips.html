@@ -694,6 +694,37 @@
             .summary-stat-value { font-size: 20px; }
         }
 
+        /* Live trip: the trip under way and its cost so far, on the period tiles. */
+        .live-trip-head {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 10px;
+            font-size: 16px;
+            font-weight: 600;
+            color: var(--on-surface);
+        }
+        .live-trip-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: var(--success);
+            animation: live-trip-pulse 2s ease-in-out infinite;
+        }
+        .live-trip-since {
+            margin-inline-start: auto;
+            font-size: var(--fs-caption);
+            font-weight: 500;
+            color: var(--on-surface-variant);
+        }
+        .live-trip-split {
+            margin: 8px 0 0;
+            font-size: var(--fs-caption);
+            color: var(--on-surface-variant);
+        }
+        @keyframes live-trip-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+        @media (prefers-reduced-motion: reduce) { .live-trip-dot { animation: none; } }
+
         /* ===== PERIOD FILTER (mock .toolbar): day seg + Custom date chip, wrapping
            row (negative-margin toolbar, no flex gap), the From → To row below. ===== */
         body.trips-page {
@@ -2136,6 +2167,24 @@
                         </div>
                     </div>
 
+                    <!-- The trip under way: trips.js reads /api/trips/current every 5 s while the page shows. -->
+                    <section class="summary-card live-trip-card" data-tab="trips" id="liveTripCard" style="display:none;" aria-labelledby="liveTripTitle">
+                        <div class="live-trip-head">
+                            <span class="live-trip-dot" aria-hidden="true"></span>
+                            <span id="liveTripTitle" data-i18n="trip.live.title">Driving now</span>
+                            <span class="live-trip-since" id="liveTripSince"></span>
+                        </div>
+                        <div class="summary-grid" role="group" aria-labelledby="liveTripTitle">
+                            <div class="summary-stat"><div class="summary-stat-value" id="liveTripCost">--</div><div class="summary-stat-label" data-i18n="trip.live.cost">Cost so far</div></div>
+                            <div class="summary-stat"><div class="summary-stat-value" id="liveTripDistance">--</div><div class="summary-stat-label" data-i18n="trip.live.distance">Distance</div></div>
+                            <div class="summary-stat"><div class="summary-stat-value" id="liveTripTime">--</div><div class="summary-stat-label" data-i18n="trip.live.time">Time</div></div>
+                            <div class="summary-stat"><div class="summary-stat-value" id="liveTripEnergy">--</div><div class="summary-stat-label" data-i18n="trip.summary.kwh">kWh</div></div>
+                            <div class="summary-stat" id="liveTripFuelTile" style="display:none;"><div class="summary-stat-value" id="liveTripFuel">--</div><div class="summary-stat-label" data-i18n="trip.summary.litres">Petrol</div></div>
+                            <div class="summary-stat"><div class="summary-stat-value" id="liveTripPerDist">--</div><div class="summary-stat-label" id="liveTripPerDistLabel">Per km</div></div>
+                        </div>
+                        <p class="live-trip-split" id="liveTripSplit" style="display:none;"></p>
+                    </section>
+
                     <!-- Period filters (sticky); custom range sits below, outside the sticky shell. -->
                     <div class="trips-top-bar trips-period-sticky" data-tab="trips" id="tripFilters">
                         <!-- trips.js finds the buttons with #tripFilters .filter-tab. -->
@@ -2653,7 +2702,7 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/storage-budget.js?v=9"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/trips.js?v=routebatch1-calendar1-ratesave2-metrics1-cdrstorage1-i18nlabels1-rangei18n1-signagei18n1-numfmt1-decimals1-fuelfills1"></script>
+    <script src="../shared/trips.js?v=routebatch1-calendar1-ratesave2-metrics1-cdrstorage1-i18nlabels1-rangei18n1-signagei18n1-numfmt1-decimals1-fuelfills1-livecost1"></script>
     <script>
         // ES5-only — Chrome 58 / Android 7.1 head-unit floor.
         // Per-trip GPX / KML / CSV download (served on demand; no background work).

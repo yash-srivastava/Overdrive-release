@@ -2263,6 +2263,17 @@
     "dna": {
       "title": "Driving DNA"
     },
+    "live": {
+      "title": "Driving now",
+      "since": "Since {time}",
+      "cost": "Cost so far",
+      "distance": "Distance",
+      "time": "Time",
+      "just_started": "Just started",
+      "per_dist": "Per {unit}",
+      "split": "Electric {electric} · Petrol {fuel}",
+      "no_rate": "Set your electricity rate under Settings to see what this trip costs."
+    },
     "period_summary": "Period Summary",
     "load_more": "Load More Trips",
     "unlock_range": "Drive more trips to unlock personalized range estimates",
