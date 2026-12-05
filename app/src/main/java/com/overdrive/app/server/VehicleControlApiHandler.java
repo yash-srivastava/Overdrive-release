@@ -2307,6 +2307,7 @@ public class VehicleControlApiHandler {
         try {
             req = new JSONObject(body == null ? "{}" : body);
         } catch (Exception e) {
+            logger.info("Climate preset rejected: the request body is not valid JSON");
             HttpResponse.sendJsonError(out, "Invalid JSON");
             return;
         }
@@ -2356,7 +2357,10 @@ public class VehicleControlApiHandler {
             return;
         }
 
-        if (!StepUpGate.require(StepUpGate.POWER_ON, out)) return;
+        if (!StepUpGate.require(StepUpGate.POWER_ON, out)) {
+            logger.info("Climate preset rejected: the Face ID / fingerprint lock for power-on is on");
+            return;
+        }
 
         VehicleCommandRouter router = VehicleCommandRouter.getInstance();
         CommandResult climateResult;
@@ -4928,6 +4932,8 @@ public class VehicleControlApiHandler {
 
     private static void sendClimateInputError(OutputStream out, JSONObject response, String error)
             throws Exception {
+        // #1483: a Shortcut or automation that sends a bad body otherwise leaves no trace.
+        logger.info("Climate request rejected: " + error);
         response.put("success", false);
         response.put("error", error);
         HttpResponse.sendJson(out, response.toString());
