@@ -5726,7 +5726,10 @@ window.BydCloud = {
             if (pushLock) {
                 if (cp.lockState && cp.lockState !== 'unknown') {
                     var lockIcon = cp.lockState === 'locked' ? '\uD83D\uDD12' : '\uD83D\uDD13';
-                    pushLock.textContent = lockIcon + ' ' + cp.lockState;
+                    // lockState is a protocol value; show its catalog text.
+                    var lockLabel = cp.lockState === 'locked' ? BYD.i18n.t('vehicle.locked')
+                        : cp.lockState === 'unlocked' ? BYD.i18n.t('vehicle.unlocked') : cp.lockState;
+                    pushLock.textContent = lockIcon + ' ' + lockLabel;
                 } else if (cp.connected && cp.lastMessageAge < 0) {
                     pushLock.textContent = BYD.i18n.t('surveillance.byd_waiting_tbox');
                 } else {
@@ -5974,12 +5977,9 @@ window.BydCloud = {
         this._mergeWritesPending++;
         if (toggle) toggle.disabled = true;
         const run = async () => {
-            const resp = await fetch('/api/bydcloud/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ cloudDataMerge: enabled })
-            });
-            const data = await resp.json();
+            // No reply or a non-JSON page: catalog text, not the browser's English error.
+            const resp = await BYD.surveillance._postRequest('/api/bydcloud/settings', { cloudDataMerge: enabled });
+            const data = await BYD.surveillance._readJsonReply(resp);
             if (!resp.ok || !data || data.success !== true) {
                 throw new Error((data && data.error)
                     || BydCloud._bydT('byd_cloud.setting_save_failed', 'Could not save setting'));

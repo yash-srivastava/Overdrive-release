@@ -522,6 +522,10 @@
 
     <!-- fragment_webview -->
     <string name="webview_loading">Loading…</string>
+    <!-- Error text a web page shows when the OverDrive service gave no reply. -->
+    <string name="webview_daemon_no_reply">Couldn\'t reach the OverDrive service. Try again in a moment.</string>
+    <!-- Same, when the reply took too long; the action may still be running. -->
+    <string name="webview_daemon_slow_reply">The OverDrive service didn\'t answer in time. The action may still go through.</string>
     <string name="webview_camera_daemon_not_running">Camera Daemon Not Running</string>
     <string name="webview_start_camera_daemon">Start the Camera Daemon from the Daemons screen to access this page.</string>
 

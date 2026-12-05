@@ -1,6 +1,6 @@
 // Run with: node app/src/test/js/surveillance_localized_errors_harness.js
-// The OEM dashcam card and the surveillance save toasts show catalog text. Only an unmapped OEM start failure adds the
-// daemon's own reason after the generic text, so it is not hidden.
+// The OEM dashcam card, the surveillance save toasts and the BYD Cloud merge switch show catalog text. Only an unmapped
+// OEM start failure adds the daemon's own reason after the generic text, so it is not hidden.
 'use strict';
 
 const assert = require('assert');
@@ -56,5 +56,27 @@ function test(name, fn) { return Promise.resolve(fn()).then(() => { passed++; co
         await assert.rejects(ctx.BYD.surveillance._fetchJson('/api/surveillance/config', {}),
             (e) => e.message === 'T[offline.car_unreachable]');
     });
-    console.log(passed + '/4 localized surveillance error tests passed');
+    await test('the BYD Cloud merge switch shows catalog text when the car gives no usable reply', async () => {
+        const mergeStatus = async (reply) => {
+            const els = {};
+            const doc = { getElementById: (id) => els[id] || (els[id] = { style: {}, textContent: '' }),
+                querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, readyState: 'loading', body: {} };
+            const ctx = { document: doc, console: { warn() {}, log() {} }, setTimeout() {}, clearTimeout() {},
+                addEventListener() {}, location: { search: '' },
+                localStorage: { getItem() { return null; }, setItem() {} }, fetch: reply, BYD: { i18n: { t } } };
+            ctx.window = ctx.globalThis = ctx;
+            vm.createContext(ctx);
+            vm.runInContext(fs.readFileSync(path.join(shared, 'surveillance.js'), 'utf8'), ctx);
+            ctx.BydCloud._mergeReady = true;
+            await ctx.BydCloud.toggleCloudDataMerge(true);
+            assert.strictEqual(els.bydCloudMergeToggle.checked, false);
+            return els.bydCloudStatus.textContent;
+        };
+        assert.strictEqual(await mergeStatus(() => Promise.reject(new TypeError('Failed to fetch'))),
+            '✗ T[offline.car_unreachable]');
+        assert.strictEqual(await mergeStatus(() => Promise.resolve(
+            { ok: false, status: 502, text: () => Promise.resolve('<html>Bad gateway</html>') })),
+            '✗ T[byd_cloud.setting_save_failed]');
+    });
+    console.log(passed + '/5 localized surveillance error tests passed');
 })().catch((e) => { console.error(e); process.exit(1); });
