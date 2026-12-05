@@ -135,7 +135,8 @@ class VehicleCalibrator(
      */
     fun onSample(aVert: Float, speedKmh: Float, inEvent: Boolean, eventsPerSec: Float = 0f) {
         if (inEvent) return
-        if (speedKmh < MIN_CALIBRATION_SPEED_KMH) return
+        // Skip a non-finite speed too: NaN < x is false, so it would learn while stopped.
+        if (!speedKmh.isFinite() || speedKmh < MIN_CALIBRATION_SPEED_KMH) return
         // Don't learn on a rough/eventful stretch — only genuinely quiet road.
         if (eventsPerSec > MAX_CALIBRATION_EVENT_RATE) return
         // Reject samples that are themselves bump-sized — even outside a formally
