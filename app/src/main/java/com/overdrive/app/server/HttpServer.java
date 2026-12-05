@@ -71,6 +71,8 @@ public class HttpServer {
     // Accept-loop only (single thread): throttle for the capacity warning.
     private long lastCapacityWarnNs = 0L;
     private int suppressedCapacityWarns = 0;
+    private long lastRefusedPeerLogNs = 0L;
+    private int suppressedRefusedPeers = 0;
     private final ExecutorService threadPool = new ThreadPoolExecutor(
             HTTP_WORKER_THREADS,
             HTTP_WORKER_THREADS,
@@ -372,6 +374,11 @@ public class HttpServer {
                 while (running && CameraDaemon.isRunning() && !boundSocket.isClosed()) {
                     try {
                         Socket client = boundSocket.accept();
+                        if (refusesPeer(client.getInetAddress())) {
+                            try { client.close(); } catch (Exception ignored) {}
+                            logRefusedPeer(client.getInetAddress());
+                            continue;
+                        }
                         // (Removed per-accept "HTTP client:" log — it fired for
                         // EVERY request including the blind-spot overlay's 250ms
                         // /api/stream/turn poll, flooding the daemon log. The
@@ -442,6 +449,28 @@ public class HttpServer {
         }
         
         CameraDaemon.log("HTTP server stopped");
+    }
+
+    /**
+     * Android binds 0.0.0.0 as the dual-stack [::], which also accepts IPv6 on every interface,
+     * a cellular or Wi-Fi global address included. The callers are IPv4 LAN clients and loopback
+     * (the app, the in-car UI and every tunnel connect to 127.0.0.1), so an IPv6 peer other than
+     * ::1 is refused before anything is read. IPv4 peers arrive as Inet4Address.
+     */
+    static boolean refusesPeer(InetAddress peer) {
+        return peer instanceof java.net.Inet6Address && !peer.isLoopbackAddress();
+    }
+
+    private void logRefusedPeer(InetAddress peer) {
+        long nowNs = System.nanoTime();
+        if (lastRefusedPeerLogNs == 0L || nowNs - lastRefusedPeerLogNs >= 60_000_000_000L) {
+            CameraDaemon.log("WARN: HTTP refused an IPv6 connection from " + peer.getHostAddress()
+                    + (suppressedRefusedPeers > 0 ? " (+" + suppressedRefusedPeers + " more)" : ""));
+            lastRefusedPeerLogNs = nowNs;
+            suppressedRefusedPeers = 0;
+        } else {
+            suppressedRefusedPeers++;
+        }
     }
 
     public void stop() {
