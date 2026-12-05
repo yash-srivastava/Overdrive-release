@@ -127,6 +127,11 @@ public class TelemetrySnapshot {
      * 1→'P', 2→'R', 3→'N', 4→'D', 5→'M', 6→'S', default→'?'
      */
     public char getGearChar() {
+        return gearChar(gearMode);
+    }
+
+    /** {@link #getGearChar()} for a gear mode constant. */
+    public static char gearChar(int gearMode) {
         switch (gearMode) {
             case 1: return 'P';
             case 2: return 'R';

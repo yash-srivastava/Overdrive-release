@@ -210,7 +210,7 @@ public class TelemetryDataCollector {
     private long speedContradictionSinceElapsedRealtimeMs = -1L;
     private long lastContradictingGpsFixId = -1L;
     private int distinctContradictingGpsFixes = 0;
-    private boolean speedSourceInvalidated = false;
+    private volatile boolean speedSourceInvalidated = false;
     private int invalidatedFrozenSpeedKmh = -1;
 
     // Backstop for a stalled reader: a healthy DI5 observation ages up to 2 s dump TTL + 1 s poll +
@@ -1116,6 +1116,14 @@ public class TelemetryDataCollector {
         return known == null || (index < known.length && known[index]);
     }
 
+    /**
+     * Whether the speed source is quarantined as frozen (sustained live GPS disagreement). The DI5
+     * overlay never holds a speed through a gap then (#1869).
+     */
+    public boolean isSpeedSourceQuarantined() {
+        return speedSourceInvalidated;
+    }
+
     private void applyDiLink5Dynamics() {
         requestDiLink5Dynamics();
         long now = SystemClock.elapsedRealtime();
@@ -1521,7 +1529,7 @@ public class TelemetryDataCollector {
     }
 
     /** DI5: a fix from the live sidecar, at most 5 s old, within the hold check's accuracy gate. */
-    private static boolean isLiveDiLink5Fix(GpsMonitor.GpsFixSnapshot fix, long nowElapsedMs) {
+    static boolean isLiveDiLink5Fix(GpsMonitor.GpsFixSnapshot fix, long nowElapsedMs) {
         if (fix == null || fix.loadedFromCache
                 || !(fix.accuracy > 0f) || fix.accuracy > DILINK5_HOLD_FIX_MAX_ACCURACY_M) {
             return false;

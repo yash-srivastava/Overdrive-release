@@ -165,6 +165,11 @@ public class OverlayBitmapRenderer {
     // (blink = (tick/3)%2). Must NOT reuse the GL frame counter — the worker is
     // decoupled from the render cadence now.
     private int workerTick = 0;
+    // DI5 (#1869): the last speed and gear drawn as known, held grey through a short source gap.
+    // Worker-thread state, set per frame before the segments draw.
+    private final DiLink5OverlayHold diLink5Hold = new DiLink5OverlayHold();
+    private boolean frameSpeedHeld = false;
+    private int frameHeldGear = 0;
 
     public OverlayBitmapRenderer() {
         logger = DaemonLogger.getInstance("OverlayRenderer");
@@ -397,11 +402,34 @@ public class OverlayBitmapRenderer {
                         com.overdrive.app.byd.BydDataCollector.getInstance();
                 milesMode = collector != null && collector.isMilesMode();
             } catch (Throwable ignored) {}
-            String spd = isUnknownOnDiLink5(snap.speedValid, snap.speedReadElapsedRealtimeMs, snap)
+            boolean speedUnknown = isUnknownOnDiLink5(snap.speedValid, snap.speedReadElapsedRealtimeMs, snap);
+            int shownKmh = snap.speedKmh;
+            frameSpeedHeld = false;
+            frameHeldGear = 0;
+            if (diLink5) {
+                long nowEl = android.os.SystemClock.elapsedRealtime();
+                boolean quarantined = isSpeedQuarantined();
+                if (!speedUnknown) {
+                    diLink5Hold.speedKnown(snap.speedKmh, snap.speedReadElapsedRealtimeMs);
+                } else {
+                    int held = diLink5Hold.heldSpeed(nowEl, quarantined);
+                    if (held >= 0) {
+                        shownKmh = held;
+                        frameSpeedHeld = true;
+                        speedUnknown = false;
+                    }
+                }
+                if (!isUnknownOnDiLink5(snap.gearValid, snap.gearReadElapsedRealtimeMs, snap)) {
+                    diLink5Hold.gearKnown(snap.gearMode, snap.gearReadElapsedRealtimeMs);
+                } else if (fields.has(Field.GEAR)) {
+                    frameHeldGear = diLink5Hold.heldGear(nowEl, isDiLink5Moving(snap, nowEl, quarantined));
+                }
+            }
+            String spd = speedUnknown
                 ? "--"
                 : milesMode
-                    ? String.valueOf((int) Math.round(snap.speedKmh * KM_TO_MI))
-                    : String.valueOf(snap.speedKmh);
+                    ? String.valueOf((int) Math.round(shownKmh * KM_TO_MI))
+                    : String.valueOf(shownKmh);
             String spdUnit = milesMode ? "mph" : "km/h";
 
             float contentW = 0f;
@@ -567,7 +595,7 @@ public class OverlayBitmapRenderer {
         switch (f) {
             case SPEED:
                 if (canText) {
-                    boolean stale = isStaleOnDiLink5(snap.speedReadElapsedRealtimeMs);
+                    boolean stale = frameSpeedHeld || isStaleOnDiLink5(snap.speedReadElapsedRealtimeMs);
                     if (stale) speedPaint.setColor(STALE_COLOR);
                     c.drawText(spd, x, 54, speedPaint);
                     if (stale) speedPaint.setColor(Color.WHITE);
@@ -578,8 +606,12 @@ public class OverlayBitmapRenderer {
             case GEAR:
                 if (canText) {
                     // DI5: an unknown gear is drawn as a gray dash, like an unknown speed,
-                    // instead of burning in the collector's initial P.
-                    if (isUnknownOnDiLink5(snap.gearValid, snap.gearReadElapsedRealtimeMs, snap)) {
+                    // instead of burning in the collector's initial P. A driving gear held through a
+                    // short source gap while the car moves (#1869) is drawn grey, as not current.
+                    if (frameHeldGear != 0) {
+                        gearPaint.setColor(STALE_COLOR);
+                        c.drawText(String.valueOf(TelemetrySnapshot.gearChar(frameHeldGear)), x, 54, gearPaint);
+                    } else if (isUnknownOnDiLink5(snap.gearValid, snap.gearReadElapsedRealtimeMs, snap)) {
                         gearPaint.setColor(STALE_COLOR);
                         c.drawText("-", x, 54, gearPaint);
                     } else {
@@ -899,6 +931,35 @@ public class OverlayBitmapRenderer {
         long now = android.os.SystemClock.elapsedRealtime();
         return !valid || now - readAtElapsedMs > DILINK5_UNKNOWN_AFTER_MS
                 || now - snap.elapsedRealtimeMs > 3_000L;
+    }
+
+    /** DI5: whether the collector quarantined its speed as frozen (never held then). */
+    private boolean isSpeedQuarantined() {
+        TelemetryDataCollector c = workerCollector;
+        return c != null && c.isSpeedSourceQuarantined();
+    }
+
+    /**
+     * DI5: whether the car is seen moving now, for holding a gear: the real current speed reading
+     * (not a held one), else a live GPS fix's Doppler.
+     */
+    private static boolean isDiLink5Moving(TelemetrySnapshot snap, long nowEl, boolean quarantined) {
+        boolean speedCurrent = snap.speedValid && !quarantined
+                && nowEl - snap.speedReadElapsedRealtimeMs >= 0L
+                && nowEl - snap.speedReadElapsedRealtimeMs <= DiLink5OverlayHold.SPEED_CURRENT_MS
+                && nowEl - snap.elapsedRealtimeMs <= 3_000L;
+        boolean gpsLive = false;
+        double gpsKmh = 0.0;
+        try {
+            com.overdrive.app.monitor.GpsMonitor.GpsFixSnapshot fix =
+                    com.overdrive.app.monitor.GpsMonitor.getInstance().getFixSnapshot();
+            if (TelemetryDataCollector.isLiveDiLink5Fix(fix, nowEl)
+                    && fix.speed >= 0f && !Float.isInfinite(fix.speed)) {
+                gpsLive = true;
+                gpsKmh = fix.speed * 3.6;
+            }
+        } catch (Throwable ignored) {}
+        return DiLink5OverlayHold.isMoving(speedCurrent, snap.speedKmh, gpsLive, gpsKmh);
     }
 
     /** DI5: a value observed over 4 s ago (a slow dump) is drawn gray, as not current. */
