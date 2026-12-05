@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="projection_app_density">앱 DPI</string>
+    <string name="projection_app_keyboard">키보드</string>
+    <string name="projection_app_guidance">앱 도구</string>
+    <string name="projection_tools_select_app">먼저 캐스트할 앱을 선택하세요.</string>
+    <string name="projection_tools_daemon_unavailable">클러스터 데몬을 사용할 수 없습니다. 연결된 후 다시 시도하세요.</string>
+    <string name="projection_tools_save">저장</string>
+    <string name="projection_tools_save_failed">설정을 저장할 수 없습니다. 다시 시도하세요.</string>
+    <string name="projection_density_description">%1$s의 다음 캐스트 시 적용할 화면 밀도(DPI)입니다. 디스플레이 기본 밀도를 유지하려면 0을, 사용자 지정하려면 96~480 DPI를 입력하세요.\n\n화면 밀도는 캐스트 중 해당 디스플레이의 모든 지도 및 오버레이에 영향을 줍니다. 캐스트를 중지하면 디스플레이가 안전하게 사용 가능할 때 이전 설정으로 복원됩니다.</string>
+    <string name="projection_density_range">0 또는 96에서 480 사이의 정수를 입력하세요.</string>
+    <string name="projection_density_saved">저장되었습니다. 화면 밀도를 적용하려면 앱을 중지하고 다시 캐스트하세요.</string>
+    <string name="projection_density_not_applied">마지막 캐스트에서 이 화면 밀도를 적용할 수 없습니다: %1$s</string>
+    <string name="projection_guidance_di3">DI3 클러스터 스트립 및 앞유리 안내 (차량 내 확인 필요)</string>
+    <string name="projection_guidance_di5">실험적 DI5 클러스터 스트립</string>
+    <string name="projection_guidance_notifications">지도 알림 접근 권한</string>
+    <string name="projection_guidance_setup">저장한 후 RoadSense에서 내비게이션을 시작하세요. Google Maps 또는 Waze의 경우 지도 알림 접근 권한도 필요합니다.\n\nDI3 HUD를 켜 둔 상태에서 순정 내비게이션을 중지하세요. 차량에 내비게이션 콘텐츠용 HUD 설정이 있다면 활성화하세요(모든 모델에 제공되지는 않음). 이 토글은 HUD 전원을 켜는 것이 아니며, 화살표 렌더링은 여전히 차량 내 확인이 필요합니다.</string>
+    <string name="projection_guidance_setup_di5">저장한 후 RoadSense에서 내비게이션을 시작하세요. Google Maps 또는 Waze의 경우 지도 알림 접근 권한도 필요합니다.\n\nDI5 클러스터 스트립은 실험적 기능입니다. 테스트하기 전에 전체 화면 클러스터 캐스트 또는 지도를 중지하세요. DI5에서는 앞유리 안내를 사용할 수 없습니다.</string>
+    <string name="projection_keyboard_auto">클러스터 텍스트 필드에서 DI5 키보드 자동 열기</string>
+    <string name="projection_guidance_saved">저장되었습니다. 앞유리 안내는 DI3 전용입니다. DI5 스트립 렌더링은 차량 내 확인이 필요합니다.</string>
+    <string name="projection_tools_dialog_title">프로젝션 도구</string>
+    <string name="projection_tools_description">클러스터의 내비게이션, 앱 크기 및 텍스트 입력을 설정합니다.</string>
+    <string name="projection_tools_navigation">내비게이션 안내</string>
+    <string name="projection_tools_navigation_description">RoadSense 또는 지도 알림의 길안내 방향이 표시될 위치를 선택하세요.</string>
+    <string name="projection_tools_density">앱 디스플레이 크기</string>
+    <string name="projection_tools_density_description">다음 캐스트 시 선택한 앱의 디스플레이 밀도를 조절합니다.</string>
+    <string name="projection_tools_keyboard_description">캐스트된 앱에 텍스트를 입력하고 자동 프롬프트를 관리합니다. DI5 전용.</string>
+    <string name="projection_tools_density_value">디스플레이 밀도 (DPI)</string>
+    <string name="projection_tools_density_default">0은 기본 디스플레이 밀도 유지 · 96~480은 사용자 지정 크기</string>
+    <string name="projection_tools_di3_title">DI3 HUD 및 클러스터</string>
+    <string name="projection_tools_di3_description">앞유리 HUD와 클러스터 스트립으로 길안내 방향을 전송합니다. 화살표 렌더링을 차량 내에서 확인하세요.</string>
+    <string name="projection_tools_di3_only">DI3 모드에서 사용 가능합니다.</string>
+    <string name="projection_tools_di5_title">DI5 클러스터 스트립</string>
+    <string name="projection_tools_di5_description">클러스터 스트립의 실험적 길안내 방향 표시. DI5에서는 앞유리 안내를 사용할 수 없습니다.</string>
+    <string name="projection_tools_di5_only">DI5 모드에서 사용 가능합니다.</string>
+    <string name="projection_tools_setup">시작하기</string>
+</resources>

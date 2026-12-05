@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="daemon_name_wireguard">WireGuard 터널</string>
+    <string name="daemon_config_no_wireguard">WireGuard 설정 없음</string>
+    <string name="daemon_status_wireguard_connected">연결됨 · %1$s</string>
+    <string name="daemon_status_wireguard_connecting">%1$s에 연결 중…</string>
+    <string name="daemon_status_wireguard_error">오류: %1$s</string>
+</resources>
