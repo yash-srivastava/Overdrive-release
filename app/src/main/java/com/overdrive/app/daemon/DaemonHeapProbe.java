@@ -15,15 +15,25 @@ import java.nio.file.Files;
  *
  * <p>An app_process daemon has no ActivityThread, so {@code am dumpheap} cannot reach it and
  * ART's SIGUSR1 only forces a GC. Write one line into {@code od_heap_probe.req} in the scratch
- * root instead: {@code hprof} writes {@code od_heap_<ms>.hprof}; {@code alloc <seconds>} (max
- * 120) turns on ART's recent-allocation tracker for that long and writes its DDMS "REAL" chunk
- * to {@code od_allocs_<ms>.bin}. Outputs are 0600. The request file is deleted first, so a
- * failed probe never repeats.
+ * root instead: {@code hprof} writes {@code od_heap_<ms>.hprof}; {@code alloc <seconds>} samples
+ * ART's recent-allocation tracker over that many seconds (max 600) and writes the windows to
+ * {@code od_allocs_<ms>.bin}. Outputs are 0600. The request file is deleted first, so a failed
+ * probe never repeats.
+ *
+ * <p>ART keeps only the last 65,535 allocations, about 3 s of a driving daemon, so a long window
+ * shows the last few seconds only. The sample therefore records a short window (1 s) every few
+ * seconds (5 s) and keeps each one: {@code alloc 60} is twelve 1 s windows spread over a minute.
+ * {@code alloc 60 window 500 every 2000} picks other spacing (ms). Each window says how long it
+ * ran, so rates per second come out right, and a window that filled the tracker is marked.
+ * The file is "ODA1", then per window: 'W', start (elapsedRealtime ms, long), length (ms, int),
+ * chunk size (int), the DDMS "REAL" chunk.
  */
 final class DaemonHeapProbe {
 
     static final String REQUEST = "od_heap_probe.req";
-    private static final int MAX_ALLOC_SECONDS = 120;
+    private static final int MAX_ALLOC_SECONDS = 600;
+    private static final int DEFAULT_WINDOW_MS = 1_000;
+    private static final int DEFAULT_EVERY_MS = 5_000;
     private static final DaemonLogger LOG = DaemonLogger.getInstance("HeapProbe");
     private static final java.util.concurrent.atomic.AtomicBoolean BUSY =
             new java.util.concurrent.atomic.AtomicBoolean();
@@ -53,7 +63,7 @@ final class DaemonHeapProbe {
                 if (request.equals("hprof")) {
                     dumpHeap(new File(ScratchRoot.path("od_heap_" + now + ".hprof")));
                 } else if (request.startsWith("alloc")) {
-                    sampleAllocations(parseSeconds(request),
+                    sampleAllocations(AllocPlan.parse(request),
                             new File(ScratchRoot.path("od_allocs_" + now + ".bin")));
                 } else {
                     LOG.warn("Heap probe: unknown request '" + request + "'");
@@ -68,17 +78,45 @@ final class DaemonHeapProbe {
         worker.start();
     }
 
-    static int parseSeconds(String cmd) {
-        String[] parts = cmd.trim().split("\\s+");
-        int seconds = 30;
-        if (parts.length > 1) {
+    /** {@code alloc <seconds> [window <ms>] [every <ms>]}. */
+    static final class AllocPlan {
+        final int totalMs;
+        final int windowMs;
+        final int everyMs;
+
+        AllocPlan(int totalMs, int windowMs, int everyMs) {
+            this.totalMs = totalMs;
+            this.windowMs = windowMs;
+            this.everyMs = everyMs;
+        }
+
+        int windows() {
+            return Math.max(1, (totalMs + everyMs - 1) / everyMs);
+        }
+
+        static AllocPlan parse(String cmd) {
+            String[] parts = cmd.trim().split("\\s+");
+            int seconds = 30;
+            int window = DEFAULT_WINDOW_MS;
+            int every = DEFAULT_EVERY_MS;
+            if (parts.length > 1) seconds = parseInt(parts[1], seconds);
+            for (int i = 2; i + 1 < parts.length; i += 2) {
+                if (parts[i].equals("window")) window = parseInt(parts[i + 1], window);
+                else if (parts[i].equals("every")) every = parseInt(parts[i + 1], every);
+            }
+            int total = Math.max(1, Math.min(MAX_ALLOC_SECONDS, seconds)) * 1000;
+            window = Math.max(100, Math.min(window, total));
+            every = Math.max(window, every);
+            return new AllocPlan(total, window, every);
+        }
+
+        private static int parseInt(String s, int fallback) {
             try {
-                seconds = Integer.parseInt(parts[1]);
-            } catch (NumberFormatException ignored) {
-                // keep the default
+                return Integer.parseInt(s);
+            } catch (NumberFormatException e) {
+                return fallback;
             }
         }
-        return Math.max(1, Math.min(MAX_ALLOC_SECONDS, seconds));
     }
 
     private static void dumpHeap(File out) throws Exception {
@@ -89,28 +127,52 @@ final class DaemonHeapProbe {
                 + (System.nanoTime() - start) / 1_000_000 + " ms");
     }
 
-    private static void sampleAllocations(int seconds, File out) throws Exception {
+    private static void sampleAllocations(AllocPlan plan, File out) throws Exception {
         Class<?> ddm = Class.forName("org.apache.harmony.dalvik.ddmc.DdmVmInternal");
         Method enable = ddm.getMethod("enableRecentAllocations", boolean.class);
         Method get = ddm.getMethod("getRecentAllocations");
-        LOG.info("Heap probe: tracking allocations for " + seconds + " s");
-        enable.invoke(null, true);
-        byte[] chunk;
-        try {
-            Thread.sleep(seconds * 1000L);
-            chunk = (byte[]) get.invoke(null);
-        } finally {
-            enable.invoke(null, false);
-        }
-        if (chunk == null) {
-            LOG.warn("Heap probe: no allocation records");
-            return;
-        }
-        try (FileOutputStream fos = new FileOutputStream(out)) {
-            fos.write(chunk);
+        int windows = plan.windows();
+        LOG.info("Heap probe: sampling allocations, " + windows + " window(s) of " + plan.windowMs
+                + " ms every " + plan.everyMs + " ms");
+        int capped = 0;
+        long bytes = 4;
+        try (java.io.DataOutputStream data = new java.io.DataOutputStream(
+                new java.io.BufferedOutputStream(new FileOutputStream(out)))) {
+            data.writeBytes("ODA1");
+            for (int i = 0; i < windows; i++) {
+                long windowStart = android.os.SystemClock.elapsedRealtime();
+                byte[] chunk;
+                // Re-enabling starts an empty tracker, so each window holds only its own records.
+                enable.invoke(null, true);
+                try {
+                    Thread.sleep(plan.windowMs);
+                    chunk = (byte[]) get.invoke(null);
+                } finally {
+                    enable.invoke(null, false);
+                }
+                int ran = (int) (android.os.SystemClock.elapsedRealtime() - windowStart);
+                if (chunk != null) {
+                    if (recordCount(chunk) >= 65_535) capped++;
+                    data.writeByte('W');
+                    data.writeLong(windowStart);
+                    data.writeInt(ran);
+                    data.writeInt(chunk.length);
+                    data.write(chunk);
+                    bytes += 17 + chunk.length;
+                }
+                long rest = windowStart + plan.everyMs - android.os.SystemClock.elapsedRealtime();
+                if (i + 1 < windows && rest > 0) Thread.sleep(rest);
+            }
         }
         privatise(out);
-        LOG.info("Heap probe: wrote " + out.getName() + " (" + chunk.length / 1024 + " KB)");
+        LOG.info("Heap probe: wrote " + out.getName() + " (" + bytes / 1024 + " KB, " + windows
+                + " window(s)" + (capped > 0 ? ", " + capped + " filled the tracker" : "") + ")");
+    }
+
+    /** Number of records in a DDMS "REAL" chunk (header byte 3-4). */
+    static int recordCount(byte[] chunk) {
+        if (chunk.length < 5) return 0;
+        return ((chunk[3] & 0xff) << 8) | (chunk[4] & 0xff);
     }
 
     private static void privatise(File f) {
