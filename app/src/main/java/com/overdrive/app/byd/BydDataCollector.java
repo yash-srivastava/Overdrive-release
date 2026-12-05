@@ -1777,9 +1777,30 @@ public class BydDataCollector {
      * Null off DiLink 5, without a fresh bridge snapshot, or when the producer has no reading.
      */
     public int[] readDiLink5SeatbeltsForOverlay() {
-        BydVehicleData bridge = diLink5AutomationFallback();
+        return bridgedSeatbelts(diLink5AutomationFallback());
+    }
+
+    /** The bridge's seatbelt pair, gated by the occupancy it carries (#1868); null if none. */
+    private static int[] bridgedSeatbelts(BydVehicleData bridge) {
         if (bridge == null || bridge.seatbeltStatus == null) return null;
-        return bridge.seatbeltStatus.clone();
+        return gatePassengerBeltByOccupancy(bridge.seatbeltStatus, bridge.passengerDetection);
+    }
+
+    /**
+     * Copy of {@code belts} where the passenger belt (index 1) is never "buckled" while the
+     * front-passenger occupancy (index 0 of {@code occupancy}) says the seat is empty (#1868).
+     * The app producer already applies this rule; the bridge consumer applies it again so the
+     * overlay and the daemon's automation state stay correct even if the two fields come from a
+     * producer that did not. A missing or unknown occupancy leaves the pair unchanged.
+     */
+    static int[] gatePassengerBeltByOccupancy(int[] belts, int[] occupancy) {
+        if (belts == null) return null;
+        int[] out = belts.clone();
+        if (out.length > 1 && out[1] == 1
+                && occupancy != null && occupancy.length > 0 && occupancy[0] == 0) {
+            out[1] = BydVehicleData.UNAVAILABLE;
+        }
+        return out;
     }
 
     private BydVehicleData diLink5DynamicFallback() {
@@ -11402,7 +11423,8 @@ public class BydDataCollector {
                 BydDeviceHelper.callGet(instrumentDevice, featureId, Integer.class));
     }
 
-    /** Read the dedicated belt device. A real 0/1 here is authoritative. */
+    /** Read the dedicated belt device. A real 0/1 is authoritative for the driver; the
+     *  passenger value still goes through {@link PassengerSeatbeltTracker} (#1868). */
     static int readDedicatedSeatbeltState(Object device, int area) {
         Object value = BydDeviceHelper.callGetter(device, "getSafetyBeltStatus", area);
         return value instanceof Number
@@ -11426,8 +11448,8 @@ public class BydDataCollector {
         // Either device can provide belt state; occupancy still comes from SafetyBelt.
         if (safetyBeltDevice != null || instrumentDevice != null) {
             try {
-                // Single shared read (see readSeatbeltPair): authoritative dedicated source,
-                // with the guarded Instrument path as fallback.
+                // Single shared read (see readSeatbeltPair): dedicated source first, with the
+                // Instrument path as fallback; the passenger is guarded on both (#1868).
                 // Only publish when at least one seat gave a real reading, so a trim that doesn't
                 // expose these feature-ids leaves seatbeltStatus null (unseeded) rather than a pair
                 // of UNAVAILABLE sentinels.
@@ -11465,25 +11487,20 @@ public class BydDataCollector {
      */
     public int[] readSeatbeltsNow() {
         if (isDiLink5BridgeConsumer()) {
-            BydVehicleData bridge = diLink5AutomationFallback();
-            return bridge != null && bridge.seatbeltStatus != null
-                    ? java.util.Arrays.copyOf(
-                            bridge.seatbeltStatus, bridge.seatbeltStatus.length)
-                    : null;
+            return bridgedSeatbelts(diLink5AutomationFallback());
         }
         int[] direct = readSeatbeltPair();
         if (direct != null) return direct;
-        BydVehicleData bridge = diLink5AutomationFallback();
-        return bridge != null && bridge.seatbeltStatus != null
-                ? java.util.Arrays.copyOf(bridge.seatbeltStatus, bridge.seatbeltStatus.length)
-                : null;
+        return bridgedSeatbelts(diLink5AutomationFallback());
     }
 
     /**
      * THE single seatbelt read — shared by the 5s telemetry poll ({@link #collectSafetyBelt})
      * and the 500ms fast poll ({@link #readSeatbeltsNow} → {@code SeatbeltEvent}) so both paths
-     * publish identical edges. Prefers the dedicated belt device; only its Instrument fallback
-     * needs the ambiguity guards below.
+     * publish identical edges. Prefers the dedicated belt device. Its driver reading is used
+     * as is; its passenger reading goes through the same session tracker as the Instrument
+     * fallback and is unknown on a confirmed-empty seat (#1868). The remaining guards below
+     * apply to the Instrument fallback only.
      *
      * <ol>
      *   <li><b>Driver best-effort mapping</b> ({@link #sanitizeSeatbelt(int, boolean)} with
@@ -11681,6 +11698,19 @@ public class BydDataCollector {
             PassengerSeatbeltTracker.Reading passengerReading = null;
             if (passenger != BydVehicleData.UNAVAILABLE) {
                 passengerEmptyStreak = 0;
+                // #1868: the dedicated getter is NOT authoritative for the passenger. On a DiLink
+                // 5 Sealion 7 it reads 1 (buckled) on an empty seat and 0 only once someone sits
+                // down. Apply the same session rule as the Instrument fallback (a 1 counts only
+                // after a closed-door 0), and report a confirmed-empty seat as unknown.
+                passengerRaw = passenger;
+                passengerOccupant = resolvePassengerOccupancy(
+                        directFrontPassengerOccupancy(),
+                        seatbeltReminderActive(REMINDER_BIT_PASSENGER),
+                        BydVehicleData.UNAVAILABLE,
+                        false);
+                passengerReading = passengerSeatbeltTracker.resolveDedicated(
+                        passenger, passengerOccupant);
+                passenger = passengerReading.automationState;
             } else if (instrumentDevice != null) {
                 passengerRaw = readInstrumentSeatbelt(
                         2, BydFeatureIds.INSTRUMENT_DD_DEPUTY_SAFETYBELT_STATE);
@@ -11724,9 +11754,10 @@ public class BydDataCollector {
                         + (driverDedicated ? "dedicated"
                             : instrumentDevice != null ? "instrument" : "unavailable")
                         + ", raw=" + driverRaw + "), passenger=" + passenger + " (source="
-                        + (passengerDedicated ? "dedicated"
-                            : passengerReading == null ? "unavailable"
-                            : passengerReading.callbackAuthoritative ? "callback" : "instrument")
+                        + (passengerReading == null ? "unavailable"
+                            : passengerReading.callbackAuthoritative ? "callback"
+                            : passengerDedicated ? "dedicated"
+                            : "instrument")
                         + ", raw=" + passengerRaw + ", tracker="
                         + passengerSeatbeltTracker.diagnosticState() + "), passengerOccupant="
                         + passengerOccupant + " (driverInvalidStreak=" + driverInvalidStreak
@@ -11853,8 +11884,10 @@ public class BydDataCollector {
             int independentPassengerOccupancy) {
         int dedicated = readDedicatedSeatbeltState(safetyBeltDevice, 2);
         if (dedicated != BydVehicleData.UNAVAILABLE) {
-            return new PassengerSeatbeltTracker.Reading(
-                    dedicated, dedicated, true, false);
+            // #1868: an empty seat can read 1 here, so an untrusted 1 must not estimate
+            // "occupied". Same session rule as readSeatbeltPairUncached.
+            return passengerSeatbeltTracker.resolveDedicated(
+                    dedicated, independentPassengerOccupancy);
         }
         int state = BydVehicleData.UNAVAILABLE;
         if (instrumentDevice != null) {

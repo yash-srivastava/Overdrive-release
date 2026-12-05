@@ -96,6 +96,31 @@ final class PassengerSeatbeltTracker {
     }
 
     /**
+     * Resolve the dedicated belt device's front-passenger value (#1868).
+     *
+     * <p>The dedicated {@code getSafetyBeltStatus(2)} getter has the same empty-seat ambiguity as
+     * the Instrument getter: on a DiLink 5 Sealion 7 it reads {@code 1} with nobody in the seat and
+     * {@code 0} only once someone sits down. So it goes through the same session rule as
+     * {@link #resolveGetter}: a {@code 1} is reported as buckled only after a closed-door
+     * {@code 0} in the current passenger session. On top of that, a confirmed-empty seat makes the
+     * belt not applicable: both values are reported as unknown, never buckled or unbuckled.
+     */
+    synchronized Reading resolveDedicated(int dedicatedState, int independentOccupancy) {
+        return resolveDedicated(dedicatedState, independentOccupancy, monotonicMs());
+    }
+
+    synchronized Reading resolveDedicated(
+            int dedicatedState, int independentOccupancy, long nowMs) {
+        Reading reading = resolveGetter(dedicatedState, independentOccupancy, nowMs);
+        if (independentOccupancy != 0) return reading;
+        return new Reading(
+                reading.beltState,
+                BydVehicleData.UNAVAILABLE,
+                false,
+                reading.callbackAuthoritative);
+    }
+
+    /**
      * Record a typed SDK belt edge.
      *
      * @return true when the callback value changed within the current passenger session
