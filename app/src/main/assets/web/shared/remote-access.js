@@ -27,7 +27,7 @@ var RemoteAccess = (function () {
         'raUnlockOnArrival', 'raLockOnDeparture', 'raKeepBluetoothOn',
         'raNotifyPush', 'raNotifyTelegram', 'raAdvancedMode', 'raUnlockTrigger', 'raKeyFobEnabled', 'raKeyFobLockEnabled',
         'raKeyFobLockSamples', 'raLockWaitsForKeyAbsence',
-        'raPhonePriority', 'raLockWithKeyInside',
+        'raPhonePriority', 'raLockWithKeyInside', 'raKeyFobD50fExperiment',
         'raParkedBluetoothSafeZones', 'raParkedPhoneAudioOff',
         'raKeyFobLockSeconds', 'raRestrictLockSafeZones', 'raRestrictUnlockSafeZones', 'raCloudFallback',
         'raConfirmWithVehicle', 'raRelockGraceSeconds', 'raPostLockQuietSeconds',
@@ -234,6 +234,7 @@ var RemoteAccess = (function () {
         el('raUnlockOnArrival').checked = !!config.unlockEnabled;
         el('raUnlockTrigger').value = config.unlockTrigger === 'near' ? 'near' : 'away_to_near';
         el('raKeyFobEnabled').checked = config.keyFobEnabled === true;
+        el('raKeyFobD50fExperiment').checked = config.keyFobD50fExperiment === true;
         el('raKeyFobLockEnabled').checked = config.keyFobEnabled === true && config.keyFobLockEnabled === true;
         el('raPhonePriority').checked = config.keyFobEnabled === true && config.phonePriority === true;
         el('raLockWithKeyInside').checked = config.keyFobEnabled === true && config.lockWithKeyInside === true;
@@ -706,6 +707,8 @@ var RemoteAccess = (function () {
         config.notifyTelegram = el('raNotifyTelegram').checked;
         config.advancedMode = el('raAdvancedMode').checked;
         config.cloudFallback = el('raCloudFallback').checked;
+        // #1860: sent only where the server offers the D50F experiment switch.
+        if (d50fExperimentOffered()) config.keyFobD50fExperiment = el('raKeyFobD50fExperiment').checked;
         config.phones = state.phones.map(copy);
         if (!config.advancedMode) {
             // Basic mode runs server defaults while retaining the user's
@@ -796,6 +799,8 @@ var RemoteAccess = (function () {
         el('raUnlockTrigger').disabled = !state.ready || state.saving || !el('raUnlockOnArrival').checked ||
             !el('raAdvancedMode').checked;
         var fobDraft = el('raKeyFobEnabled').checked;
+        el('raKeyFobD50fRule').hidden = !d50fExperimentOffered();
+        el('raKeyFobD50fExperiment').disabled = !state.ready || state.saving || !d50fExperimentOffered();
         var fob = fobDraft && supports('keyFob');
         var fobLock = fob && supports('keyFobLock') && el('raKeyFobLockEnabled').checked;
         // Keep saved preferences intact, but allow unavailable sources to be turned off.
@@ -868,6 +873,9 @@ var RemoteAccess = (function () {
             tr('lock_active_phone_disconnection_detail', 'Every active phone must be freshly Away. Confirmed disconnection counts as Away; Near or unconfirmed signals pause phone-only locking.') +
                 (fob ? ' ' + tr('lock_keyfob_near_veto_detail', 'A fresh nearby keyfob also blocks phone-only locking.') : '') :
             tr('lock_no_active_sources', 'Departure locking is inactive. Enable parked Bluetooth with an approved phone, or enable keyfob departure locking.');
+    }
+    function d50fExperimentOffered() {
+        return !!(state.status && state.status.capabilities && state.status.capabilities.keyFobD50fExperiment === true);
     }
     function keyFobOnlySetupAvailable() {
         return state.ready && !state.saving && !!(state.status && state.status.capabilities &&

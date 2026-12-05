@@ -117,13 +117,20 @@ public final class RemoteAccessSettings {
      * drops media audio, so calls and music stay on the phone. Restored at power-on.
      */
     public static final String PARKED_PHONE_AUDIO_OFF_KEY = "parkedPhoneAudioOff";
+    /**
+     * #1860 opt-in: try the BYD100F-style keyfob path on a D50F head unit. Default off; read only on
+     * D50F ({@link KeyFobD50fExperiment#active()}), so the saved value does nothing on other units.
+     * Not in {@link #defaults()} (implicitly false).
+     */
+    public static final String KEY_FOB_D50F_EXPERIMENT_KEY = "keyFobD50fExperiment";
     private static final String[] BOOLEAN_KEYS = {
             "enabled", "unlockEnabled", "lockEnabled", "dryRun", "keepBluetoothOn", "notifyPush", "notifyTelegram",
             "advancedMode", "keyFobEnabled", "keyFobLockEnabled",
             "restrictLockToOutsideSafeZones", "restrictUnlockToOutsideSafeZones", "parkedBluetoothSafeZoneEnabled", CLOUD_FALLBACK_KEY,
             DI5_LOCK_SETTINGS_EXPLICIT_KEY, CONFIRM_WITH_VEHICLE_KEY, TIMING_EXPLICIT_KEY,
             UNLOCK_TRIGGER_EXPLICIT_KEY, LOCK_WAITS_FOR_KEY_ABSENCE_KEY, KEY_FOB_LOCK_EXPLICIT_KEY,
-            PHONE_PRIORITY_KEY, LOCK_WITH_KEY_INSIDE_KEY, PARKED_PHONE_AUDIO_OFF_KEY
+            PHONE_PRIORITY_KEY, LOCK_WITH_KEY_INSIDE_KEY, PARKED_PHONE_AUDIO_OFF_KEY,
+            KEY_FOB_D50F_EXPERIMENT_KEY
     };
     private static final String[] NUMBER_KEYS = {
             "nearThreshold", "awayThreshold", "windowMs", "dwellMs", "nearWindowMs", "nearDwellMs",
@@ -249,6 +256,11 @@ public final class RemoteAccessSettings {
     /** Parked call and media audio stay on the phone; needs the parked Bluetooth link to matter. */
     public static boolean parkedPhoneAudioOff(JSONObject settings) {
         return settings != null && settings.optBoolean(PARKED_PHONE_AUDIO_OFF_KEY, false);
+    }
+
+    /** #1860 D50F keyfob experiment opt-in as saved; false for a null object or anything but true. */
+    public static boolean keyFobD50fExperiment(JSONObject settings) {
+        return settings != null && Boolean.TRUE.equals(settings.opt(KEY_FOB_D50F_EXPERIMENT_KEY));
     }
 
     /** Lock-with-key-inside consent; only with keyfob detection on. */

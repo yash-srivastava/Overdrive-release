@@ -103,6 +103,10 @@ public final class KeyFobDaemonReceiver {
         generation++;
         final Frames current = new Frames(generation);
         frames = current;
+        // #1860: the D50F frame layout is unknown, so only exact known lengths decode and the first
+        // callback buffers are logged raw. BYD100F keeps its own decoder.
+        final KeyFobD50fExperiment.FrameLog d50fFrames = KeyFobD50fExperiment.isD50f()
+                ? new KeyFobD50fExperiment.FrameLog(generation) : null;
         try {
             if (context == null) throw new IllegalStateException("receiver_unavailable");
             manager = context.getSystemService("auto");
@@ -123,7 +127,13 @@ public final class KeyFobDaemonReceiver {
                                 && args[1] != null) {
                             try {
                                 Object frame = args[1].getClass().getField("bufferDataValue").get(args[1]);
-                                int mask = KeyFobCanDecoder.decodeTimeCountedMask(frame instanceof byte[] ? (byte[]) frame : null);
+                                byte[] bytes = frame instanceof byte[] ? (byte[]) frame : null;
+                                int mask = d50fFrames != null ? KeyFobCanDecoder.decodeExactLayout(bytes)
+                                        : KeyFobCanDecoder.decodeTimeCountedMask(bytes);
+                                if (d50fFrames != null) {
+                                    String line = d50fFrames.line(bytes, mask);
+                                    if (line != null) com.overdrive.app.daemon.CameraDaemon.log(line);
+                                }
                                 if (mask != -2) current.record(mask, SystemClock.elapsedRealtime());
                             } catch (ReflectiveOperationException | RuntimeException invalid) {
                                 current.fail();
