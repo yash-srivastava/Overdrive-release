@@ -44,7 +44,10 @@ interface IRailsBar {
     /** Answers IBarCallback.onPing(token) from the launcher's main thread. */
     oneway void pong(IBarCallback callback, long token);
 
-    /** Injects BarContract.KEY_* on display 0. */
+    /**
+     * Injects BarContract.KEY_BACK, KEY_HOME or KEY_RECENTS on display 0. KEY_SCREEN_OFF turns the panel's backlight
+     * off where BarState.screenOff says core can (from BarContract.VERSION 4; before, it put the head unit to sleep).
+     */
     oneway void key(IBarCallback callback, int key);
 
     /** Starts packageName's launcher activity on display 0; the result follows on onLaunchResult(requestId, ...). */

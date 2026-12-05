@@ -211,6 +211,11 @@ public final class VehicleSnapshot implements Parcelable {
     /** PM2.5, µg/m³. */
     public int pm25In;
     public int pm25Out;
+    /**
+     * Temperature zones the front climate has, as the car reports them: 1 (one temperature for the cabin), 2 (driver
+     * and passenger), or {@link #UNKNOWN} (not reported, or the car is off).
+     */
+    public int climateZones;
 
     // ── ADAS ─────────────────────────────────────────────────────────────────────────────────────────────────────
     /** Adaptive cruise engaged. */
@@ -312,7 +317,7 @@ public final class VehicleSnapshot implements Parcelable {
             sync = UNKNOWN; fanLevel = UNKNOWN; acCompressor = UNKNOWN; recirc = UNKNOWN; ventOnly = UNKNOWN;
             airDirection = UNKNOWN; fill(seatHeat, UNKNOWN); fill(seatVent, UNKNOWN); steeringHeat = UNKNOWN;
             defrostFront = UNKNOWN; defrostRear = UNKNOWN; cabinTempC = Float.NaN; outsideTempC = Float.NaN;
-            pm25In = UNKNOWN; pm25Out = UNKNOWN;
+            pm25In = UNKNOWN; pm25Out = UNKNOWN; climateZones = UNKNOWN;
         }
         if ((groups & GROUP_ADAS) != 0) {
             accActive = UNKNOWN; accSetKmh = UNKNOWN; laneAssist = UNKNOWN; laneWarn = UNKNOWN;
@@ -370,6 +375,7 @@ public final class VehicleSnapshot implements Parcelable {
             System.arraycopy(o.seatHeat, 0, seatHeat, 0, 2); System.arraycopy(o.seatVent, 0, seatVent, 0, 2);
             steeringHeat = o.steeringHeat; defrostFront = o.defrostFront; defrostRear = o.defrostRear;
             cabinTempC = o.cabinTempC; outsideTempC = o.outsideTempC; pm25In = o.pm25In; pm25Out = o.pm25Out;
+            climateZones = o.climateZones;
         }
         if ((groups & GROUP_ADAS) != 0) {
             accActive = o.accActive; accSetKmh = o.accSetKmh; laneAssist = o.laneAssist; laneWarn = o.laneWarn;
@@ -440,7 +446,7 @@ public final class VehicleSnapshot implements Parcelable {
                 || airDirection != o.airDirection || !same(seatHeat, o.seatHeat) || !same(seatVent, o.seatVent)
                 || steeringHeat != o.steeringHeat || defrostFront != o.defrostFront || defrostRear != o.defrostRear
                 || !same(cabinTempC, o.cabinTempC) || !same(outsideTempC, o.outsideTempC) || pm25In != o.pm25In
-                || pm25Out != o.pm25Out) {
+                || pm25Out != o.pm25Out || climateZones != o.climateZones) {
             mask |= GROUP_CLIMATE;
         }
         if (accActive != o.accActive || accSetKmh != o.accSetKmh || laneAssist != o.laneAssist
@@ -540,6 +546,7 @@ public final class VehicleSnapshot implements Parcelable {
                 ParcelGroups.writeInts(p, seatHeat); ParcelGroups.writeInts(p, seatVent);
                 p.writeInt(steeringHeat); p.writeInt(defrostFront); p.writeInt(defrostRear);
                 p.writeFloat(cabinTempC); p.writeFloat(outsideTempC); p.writeInt(pm25In); p.writeInt(pm25Out);
+                p.writeInt(climateZones); // appended
                 break;
             case GROUP_ADAS:
                 p.writeInt(accActive); p.writeInt(accSetKmh); p.writeInt(laneAssist); p.writeInt(laneWarn);
@@ -613,6 +620,7 @@ public final class VehicleSnapshot implements Parcelable {
                 defrostRear = ParcelGroups.readInt(p, end, u); cabinTempC = ParcelGroups.readFloat(p, end, n);
                 outsideTempC = ParcelGroups.readFloat(p, end, n); pm25In = ParcelGroups.readInt(p, end, u);
                 pm25Out = ParcelGroups.readInt(p, end, u);
+                climateZones = ParcelGroups.readInt(p, end, u);
                 break;
             case GROUP_ADAS:
                 accActive = ParcelGroups.readInt(p, end, u); accSetKmh = ParcelGroups.readInt(p, end, u);

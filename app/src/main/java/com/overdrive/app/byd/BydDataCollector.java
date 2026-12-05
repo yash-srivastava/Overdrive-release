@@ -17811,6 +17811,32 @@ public class BydDataCollector {
         return mode == 0 ? Boolean.TRUE : mode == 1 ? Boolean.FALSE : null;
     }
 
+    /**
+     * BYDAutoAcDevice's AC_TEMPCTRL_RANGE_SINGLE: the temperature-control register's value on a front climate with one
+     * zone, beside AC_TEMPCTRL_SEPARATE_OFF 0 (sync) and _ON 1 (split), which only a two-zone climate reports.
+     */
+    public static final int AC_TEMPCTRL_RANGE_SINGLE = 3;
+
+    /** The temperature-control register (getAcTemperatureControlMode), or UNAVAILABLE (DiLink 5, no AC device). */
+    public int readAcTemperatureControlModeNow() {
+        return readAcGetterNow("getAcTemperatureControlMode", null);
+    }
+
+    /**
+     * The front climate's temperature zones: 1, 2 or UNAVAILABLE. The control register decides when it reads; else
+     * both setpoints reading means two. A passenger setpoint missing on its own proves nothing (a read can miss), so it
+     * never makes one.
+     */
+    public static int climateZones(int controlMode, int driverSetpoint, int passengerSetpoint) {
+        if (controlMode == AC_TEMPCTRL_RANGE_SINGLE) return 1;
+        if (controlMode == 0 || controlMode == 1) return 2;
+        if (inferUnitFromSetpoint(driverSetpoint) != BydVehicleData.UNAVAILABLE
+                && inferUnitFromSetpoint(passengerSetpoint) != BydVehicleData.UNAVAILABLE) {
+            return 2;
+        }
+        return BydVehicleData.UNAVAILABLE;
+    }
+
     /** AUTO: true for AC_CTRLMODE_AUTO 0, false for MANUAL 1, null when unknown. */
     public Boolean readAcAutoModeNow() {
         int mode = readAcGetterNow("getAcControlMode", null);
