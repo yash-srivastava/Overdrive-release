@@ -508,7 +508,7 @@ public class SocHistoryDatabase {
                     
                     // Tune H2 for embedded daemon use
                     try (Statement stmt = connection.createStatement()) {
-                        stmt.execute("SET CACHE_SIZE 8192");  // 8MB cache
+                        stmt.execute("SET CACHE_SIZE 2048");  // H2 caches every page it writes, so a store's cache fills to this cap over hours of commits
                     }
                     
                     // Create tables

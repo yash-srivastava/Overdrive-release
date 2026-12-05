@@ -228,7 +228,7 @@ public class DataUsageMonitor {
             try {
                 connection = DriverManager.getConnection(JDBC_URL, "sa", "");
                 try (Statement st = connection.createStatement()) {
-                    st.execute("SET CACHE_SIZE 2048");
+                    st.execute("SET CACHE_SIZE 1024");
                 }
                 createTables();
                 isInitialized = true;
@@ -662,7 +662,7 @@ public class DataUsageMonitor {
         try {
             connection = DriverManager.getConnection(JDBC_URL, "sa", "");
             try (Statement st = connection.createStatement()) {
-                st.execute("SET CACHE_SIZE 2048");
+                st.execute("SET CACHE_SIZE 1024");
             }
             createTables();
             return true;
