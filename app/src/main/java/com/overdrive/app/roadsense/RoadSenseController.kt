@@ -531,9 +531,8 @@ class RoadSenseController @JvmOverloads constructor(
         // thread (so the relocated lastSyncMs/lastUploadCursor/tileCursor/store/UCM work
         // stays serialized exactly as it was when it ran inline on the one tick thread),
         // daemon thread so it never blocks daemon shutdown.
-        syncExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
-            Thread(r, "roadsense-sync").apply { isDaemon = true }
-        }
+        syncExecutor = java.util.concurrent.Executors.newSingleThreadExecutor(
+            com.overdrive.app.daemon.DaemonThreads.factory("roadsense-sync", com.overdrive.app.daemon.DaemonThreads.Work.CLOUD))
         ticker?.scheduleWithFixedDelay({
             try { onVehicleStatePoll(); onWarningTick() }
             catch (t: Throwable) { Log.w(TAG, "tick error: ${t.message}") }

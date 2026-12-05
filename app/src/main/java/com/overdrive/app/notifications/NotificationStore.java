@@ -174,11 +174,7 @@ public final class NotificationStore {
         ScheduledExecutorService sched;
         synchronized (lock) {
             if (scheduler != null || !isRunning) return;
-            sched = Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "NotifStorePrune");
-                t.setDaemon(true);
-                return t;
-            });
+            sched = Executors.newSingleThreadScheduledExecutor(com.overdrive.app.daemon.DaemonThreads.factory("NotifStorePrune", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING));
             scheduler = sched;
         }
         try {

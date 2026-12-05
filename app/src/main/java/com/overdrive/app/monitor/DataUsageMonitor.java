@@ -17,7 +17,6 @@ import java.sql.Statement;
 import java.util.TimeZone;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -194,13 +193,8 @@ public class DataUsageMonitor {
             logger.warn("DataUsageMonitor: DB not initialized — sampler not started");
             return;
         }
-        scheduler = Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
-            @Override public Thread newThread(Runnable r) {
-                Thread t = new Thread(r, "DataUsageSampler");
-                t.setDaemon(true);
-                return t;
-            }
-        });
+        scheduler = Executors.newSingleThreadScheduledExecutor(
+                com.overdrive.app.daemon.DaemonThreads.factory("DataUsageSampler", com.overdrive.app.daemon.DaemonThreads.Work.TELEMETRY));
         isRunning = true;
         // First tick after one interval — start() only seeds the baseline (the
         // first sampleTick with a fresh/stale baseline records a zero delta).

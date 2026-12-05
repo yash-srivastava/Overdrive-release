@@ -34,11 +34,7 @@ public class TelegramNotifier {
     
     // Background executor for the text/photo IPC calls (notifyMotion,
     // notifyMotionFinalized, notifyTunnelUrl). Single-thread, FIFO.
-    private static final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "TelegramNotifierIPC");
-        t.setDaemon(true);
-        return t;
-    });
+    private static final ExecutorService executor = Executors.newSingleThreadExecutor(com.overdrive.app.daemon.DaemonThreads.factory("TelegramNotifierIPC", com.overdrive.app.daemon.DaemonThreads.Work.CLOUD));
 
     // Dedicated lane for VIDEO uploads. A surveillance clip is the slowest send
     // in the system (multi-MB multipart + up to a 60s 429 sleep daemon-side),
@@ -46,22 +42,14 @@ public class TelegramNotifier {
     // slow clip never sits in front of the NEXT event's motion text / hero
     // photo — the head-of-line block that made notifications late & stale when
     // video sending is on. Single-thread so clips stay FIFO among themselves.
-    private static final ExecutorService videoExecutor = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "TelegramNotifierVideo");
-        t.setDaemon(true);
-        return t;
-    });
+    private static final ExecutorService videoExecutor = Executors.newSingleThreadExecutor(com.overdrive.app.daemon.DaemonThreads.factory("TelegramNotifierVideo", com.overdrive.app.daemon.DaemonThreads.Work.CLOUD));
 
     // Dedicated lane for time-critical alerts (CRITICAL category: proximity,
     // low-battery, manual). A burst of motion notifications on the main
     // `executor` (each blocking up to the connect+read timeout when the daemon
     // is slow) must not delay a collision/critical alert behind it — head-of-
     // line isolation. Single-thread so CRITICAL alerts stay mutually ordered.
-    private static final ExecutorService criticalExecutor = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "TelegramNotifierCrit");
-        t.setDaemon(true);
-        return t;
-    });
+    private static final ExecutorService criticalExecutor = Executors.newSingleThreadExecutor(com.overdrive.app.daemon.DaemonThreads.factory("TelegramNotifierCrit", com.overdrive.app.daemon.DaemonThreads.Work.CONTROL));
 
     /**
      * Notification category — chosen at the emit site so the gate can run

@@ -106,10 +106,7 @@ public final class GeocodingResolver {
     private GeocodingResolver() {
         AtomicInteger seq = new AtomicInteger(0);
         ThreadFactory tf = r -> {
-            Thread t = new Thread(r, "Geocoder-" + seq.incrementAndGet());
-            t.setDaemon(true);
-            t.setPriority(Thread.MIN_PRIORITY);
-            return t;
+            return com.overdrive.app.daemon.DaemonThreads.thread("Geocoder-" + seq.incrementAndGet(), com.overdrive.app.daemon.DaemonThreads.Work.CLOUD, r);
         };
         // Bounded queue + discard-aware oldest eviction: a 1000-recording burst all
         // missing cache (locale switch, fresh install, road trip) cannot

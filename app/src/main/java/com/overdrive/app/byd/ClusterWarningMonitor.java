@@ -32,11 +32,9 @@ final class ClusterWarningMonitor {
 
     ClusterWarningMonitor(IntUnaryOperator readWarnings, LongSupplier elapsedMs) {
         this(readWarnings, elapsedMs, new ThreadPoolExecutor(0, 1, 10, TimeUnit.SECONDS,
-                new LinkedBlockingQueue<>(), task -> {
-                    Thread thread = new Thread(task, "ClusterAdasWarnings");
-                    thread.setDaemon(true);
-                    return thread;
-                }));
+                new LinkedBlockingQueue<>(),
+                // It feeds the Custom Layouts fast frame's warnings: above normal, with the feed.
+                com.overdrive.app.daemon.DaemonThreads.factory("ClusterAdasWarnings", com.overdrive.app.daemon.DaemonThreads.Work.FEED)));
     }
 
     ClusterWarningMonitor(IntUnaryOperator readWarnings, LongSupplier elapsedMs, Executor worker) {

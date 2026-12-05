@@ -1633,6 +1633,8 @@ public class CameraDaemon {
         // every 5 minutes.
         startPeriodicMemoryLogging();
         com.overdrive.app.updater.AutoUpdateScheduler.start(getAppContext());
+        // Library and SDK threads (H2 writers, MQTT, OkHttp, the BYD SDK's event thread) onto their tiers.
+        DaemonThreads.startSweep();
 
         // RESILIENT LOOPER: BYD framework listeners (gearbox, bodywork, etc.) can throw
         // uncaught exceptions from their internal processing (e.g., learningEPB → CarSettings
@@ -2656,11 +2658,7 @@ public class CameraDaemon {
         // a stuck geocode tick on it would stall those. Its own single thread keeps
         // the blocking I/O off the watchdog's cadence. Same try/catch guard so one
         // bad tick (flapping SD, network burp) can't cancel the recurring task.
-        geoBackfillScheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "GeoBackfill");
-            t.setDaemon(true);
-            return t;
-        });
+        geoBackfillScheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(com.overdrive.app.daemon.DaemonThreads.factory("GeoBackfill", com.overdrive.app.daemon.DaemonThreads.Work.CLOUD));
         geoBackfillScheduler.scheduleAtFixedRate(() -> {
             try {
                 com.overdrive.app.geo.GeoBackfillSweep.run();
@@ -4373,10 +4371,7 @@ public class CameraDaemon {
         // Set before the startup sweeps run so they keep every journaled orphan for the passes.
         com.overdrive.app.surveillance.SegmentRecovery.beginStartupPasses();
         Thread t = new Thread(() -> {
-            try {
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
-            } catch (Throwable ignored) {
-            }
+            com.overdrive.app.daemon.DaemonThreads.apply(com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING);
             try {
                 // Re-read the folders each pass: an SD/USB card can mount after startup.
                 long[] delaysMs = {0L, 15_000L, 60_000L, 180_000L};
@@ -10930,7 +10925,7 @@ public class CameraDaemon {
             if (capacitySohSnapshotForMigration != null
                     && capacitySohSnapshotForMigration.getNominalCapacityKwh() > 0
                     && capacitySohSnapshotForMigration.getNominalCapacityKwh() < 30.0) {
-                Thread migration = new Thread(() -> {
+                Thread migration = com.overdrive.app.daemon.DaemonThreads.thread("SocHistoryMigration", com.overdrive.app.daemon.DaemonThreads.Work.DATABASE, () -> {
                     try {
                         long t0 = System.currentTimeMillis();
                         log("Fixing stale kWh records for PHEV (nominal="
@@ -10945,9 +10940,7 @@ public class CameraDaemon {
                     } catch (Throwable t) {
                         log("Stale kWh migration failed: " + t.getMessage());
                     }
-                }, "SocHistoryMigration");
-                migration.setDaemon(true);
-                migration.setPriority(Thread.MIN_PRIORITY);
+                });
                 migration.start();
             }
 

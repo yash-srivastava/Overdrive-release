@@ -5259,10 +5259,6 @@ public class HardwareEventRecorderGpu {
         inFlightFinalizers.incrementAndGet();
         final Runnable work = () -> {
             try {
-                try {
-                    android.os.Process.setThreadPriority(
-                            android.os.Process.THREAD_PRIORITY_BACKGROUND);
-                } catch (Throwable ignored) {}
                 finalizeClosedSegment(seg);
             } catch (Throwable t) {
                 logger.error("Close finalizer failed unexpectedly: " + t.getMessage(), t);
@@ -5281,9 +5277,9 @@ public class HardwareEventRecorderGpu {
                 }
             }
         };
-        Thread t = new Thread(work, "GpuSegmentFinalizer-close-" + seg.segmentNumber);
-        t.setDaemon(true);
-        t.setPriority(Thread.NORM_PRIORITY - 1);
+        // The recording's own file work: muxer stop, rename, index.
+        Thread t = com.overdrive.app.daemon.DaemonThreads.thread("GpuSegmentFinalizer-close-" + seg.segmentNumber,
+                com.overdrive.app.daemon.DaemonThreads.Work.RECORDING_IO, work);
         try {
             t.start();
         } catch (Throwable startFailure) {
@@ -6353,17 +6349,9 @@ public class HardwareEventRecorderGpu {
         drainerThread = new Thread(() -> {
             // Audit-driven: drainer is on the realtime-critical path. If it
             // gets scheduled out for >50ms, the encoder's output pool fills
-            // and eglSwap on the GL thread backpressures. Bump Linux nice
-            // priority to match the disk writer (FOREGROUND, -2). Without
-            // this, drainer ran at default nice 0 and could be preempted by
-            // any other normal-priority work.
-            try {
-                android.os.Process.setThreadPriority(
-                        android.os.Process.THREAD_PRIORITY_FOREGROUND);
-                logger.debug("Drainer thread nice set to FOREGROUND");
-            } catch (Throwable t) {
-                logger.warn("Drainer thread priority bump failed: " + t.getMessage());
-            }
+            // and eglSwap on the GL thread backpressures. So it runs on the
+            // camera's tier with the GL thread it feeds and the disk writer.
+            com.overdrive.app.daemon.DaemonThreads.apply(com.overdrive.app.daemon.DaemonThreads.Work.CAMERA);
             logger.info("Encoder drainer thread started");
             // SOTA Tier-A: replace poll+sleep with the encoder's native
             // blocking dequeue. Previously we did dequeueOutputBuffer(timeout=0)
@@ -6446,7 +6434,6 @@ public class HardwareEventRecorderGpu {
             logger.info("Encoder drainer thread stopped");
         }, "GpuEncoderDrainer");
 
-        drainerThread.setPriority(Thread.NORM_PRIORITY);
         drainerThread.start();
 
         // Start disk writer thread (handles muxer I/O separately from encoder dequeue)
@@ -6684,20 +6671,10 @@ public class HardwareEventRecorderGpu {
             // behind, the muxer write queue saturates and eglSwap stalls
             // the GL thread → freeze+skip in the encoded MP4.
             //
-            // Audit P2: THREAD_PRIORITY_DISPLAY (-4) is @hide and SecurityException
-            // for non-system apps on most Android builds. THREAD_PRIORITY_FOREGROUND
-            // (-2) is the public, non-restricted equivalent that nudges the
-            // scheduler in our favor without requiring system-app status. The
-            // achieved gap vs. cleanup threads (background, +10) is still ~12
-            // nice points, which is what actually matters.
-            try {
-                android.os.Process.setThreadPriority(
-                        android.os.Process.THREAD_PRIORITY_FOREGROUND);
-                logger.debug("Disk writer thread nice set to FOREGROUND");
-            } catch (Throwable t) {
-                logger.warn("Disk writer thread priority bump failed: " + t.getMessage()
-                    + " (continuing at default)");
-            }
+            // The camera's tier, with the drainer and GL thread: the daemon (shell UID)
+            // may set -4, unlike an app, and the gap to background work (+10) is
+            // what keeps the encoder's output moving under load.
+            com.overdrive.app.daemon.DaemonThreads.apply(com.overdrive.app.daemon.DaemonThreads.Work.CAMERA);
             logger.info("Disk writer thread started");
             // SOTA: take(50ms) instead of poll()+sleep(4ms). The blocking take
             // wakes the writer the instant the drainer pushes a packet, so the
@@ -6840,12 +6817,6 @@ public class HardwareEventRecorderGpu {
             logger.info("Disk writer thread stopped");
         }, "GpuDiskWriter");
         
-        // Java-level priority: NORM so the JVM thread scheduler doesn't deprioritize
-        // the writer relative to other normal-priority threads. The Linux-level
-        // nice value (set inside the Runnable above via Process.setThreadPriority)
-        // is what actually controls I/O scheduling on Android — the Java priority
-        // is mostly advisory.
-        diskWriterThread.setPriority(Thread.NORM_PRIORITY);
         diskWriterThread.start();
     }
     
@@ -8144,11 +8115,6 @@ public class HardwareEventRecorderGpu {
         inFlightFinalizers.incrementAndGet();
         Thread t = new Thread(() -> {
           try {
-            try {
-                android.os.Process.setThreadPriority(
-                        android.os.Process.THREAD_PRIORITY_BACKGROUND);
-            } catch (Throwable ignored) {}
-
             boolean stopOk = false;
             try {
                 if (oldMuxer != null) {
@@ -8282,7 +8248,9 @@ public class HardwareEventRecorderGpu {
           }
         }, "GpuSegmentFinalizer-" + oldSegmentNumber);
         t.setDaemon(true);
-        t.setPriority(Thread.NORM_PRIORITY - 1);
+        // The recording's own file work: muxer stop, rename, index.
+        com.overdrive.app.daemon.DaemonThreads.prepare(t,
+                com.overdrive.app.daemon.DaemonThreads.Work.RECORDING_IO);
         t.start();
     }
 

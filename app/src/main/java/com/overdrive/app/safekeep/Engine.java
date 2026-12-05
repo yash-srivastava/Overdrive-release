@@ -96,18 +96,7 @@ final class Engine {
         });
         req.allowCoreThreadTimeOut(true);
         xfer = new ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS, new LinkedBlockingQueue<>(),
-                r -> {
-                    Thread t = new Thread(() -> {
-                        try {
-                            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
-                        } catch (Throwable ignored) {
-                        }
-                        r.run();
-                    }, "safekeep-xfer");
-                    t.setDaemon(true);
-                    t.setPriority(Thread.MIN_PRIORITY);
-                    return t;
-                });
+                com.overdrive.app.daemon.DaemonThreads.factory("safekeep-xfer", com.overdrive.app.daemon.DaemonThreads.Work.CLOUD));
         xfer.allowCoreThreadTimeOut(true);
         try {
             Future<Boolean> opened = ctl.submit(() -> {

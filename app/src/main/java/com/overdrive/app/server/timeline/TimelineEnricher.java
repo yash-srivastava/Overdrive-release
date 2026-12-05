@@ -81,9 +81,7 @@ public final class TimelineEnricher {
     /** Starts the "RecordingsTimeline" thread once; it waits for the index warmup first. */
     public static synchronized void start() {
         if (thread != null) return;
-        Thread t = new Thread(TimelineEnricher::loop, "RecordingsTimeline");
-        t.setDaemon(true);
-        t.setPriority(Thread.NORM_PRIORITY - 2);
+        Thread t = com.overdrive.app.daemon.DaemonThreads.thread("RecordingsTimeline", com.overdrive.app.daemon.DaemonThreads.Work.DATABASE, TimelineEnricher::loop);
         thread = t;
         t.start();
     }

@@ -91,11 +91,7 @@ public final class BydCloudMqttSubscriber implements MqttCallback {
         running = true;
         consecutiveFailures = 0;
 
-        scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "CloudMqttSub");
-            t.setDaemon(true);
-            return t;
-        });
+        scheduler = Executors.newSingleThreadScheduledExecutor(com.overdrive.app.daemon.DaemonThreads.factory("CloudMqttSub", com.overdrive.app.daemon.DaemonThreads.Work.CLOUD));
 
         scheduler.execute(this::connectAndSubscribe);
 

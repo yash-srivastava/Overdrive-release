@@ -1908,8 +1908,8 @@ public class PanoramicCameraGpu {
         // SurfaceFlinger runs at -9, so at -4 we stay strictly below the
         // compositor and cannot starve system UI. This is the highest tier that
         // is still safely under SF.
-        glThread = new HandlerThread("GL-RenderLoop",
-                android.os.Process.THREAD_PRIORITY_DISPLAY);
+        glThread = com.overdrive.app.daemon.DaemonThreads.handlerThread("GL-RenderLoop",
+                com.overdrive.app.daemon.DaemonThreads.Work.CAMERA);
         glThread.start();
         glHandler = new Handler(glThread.getLooper());
 
@@ -4895,7 +4895,7 @@ public class PanoramicCameraGpu {
      *  frames the way we observed at boot (Stats: 0 frames). */
     private void createCameraImageReader() {
         if (imageReaderThread == null) {
-            imageReaderThread = new HandlerThread("CamImageReaderCb");
+            imageReaderThread = com.overdrive.app.daemon.DaemonThreads.handlerThread("CamImageReaderCb", com.overdrive.app.daemon.DaemonThreads.Work.CAMERA);
             imageReaderThread.start();
             imageReaderHandler = new Handler(imageReaderThread.getLooper());
         }
@@ -5079,7 +5079,7 @@ public class PanoramicCameraGpu {
 
     private void createWindshieldImageReader() {
         if (imageReaderThread == null) {
-            imageReaderThread = new HandlerThread("CamImageReaderCb");
+            imageReaderThread = com.overdrive.app.daemon.DaemonThreads.handlerThread("CamImageReaderCb", com.overdrive.app.daemon.DaemonThreads.Work.CAMERA);
             imageReaderThread.start();
             imageReaderHandler = new Handler(imageReaderThread.getLooper());
         }

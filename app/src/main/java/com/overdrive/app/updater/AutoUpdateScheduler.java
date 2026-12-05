@@ -31,11 +31,7 @@ public final class AutoUpdateScheduler {
         Context application = context.getApplicationContext();
         final Context app = application != null ? application : context;
         appContext = app;
-        executor = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "AutoUpdateCheck");
-            t.setDaemon(true);
-            return t;
-        });
+        executor = Executors.newSingleThreadScheduledExecutor(com.overdrive.app.daemon.DaemonThreads.factory("AutoUpdateCheck", com.overdrive.app.daemon.DaemonThreads.Work.CLOUD));
         // Probe on startup; persistent timing bounds requests to 6h/30m/backoff.
         // The five-minute local poll never forces a config reload when disabled.
         executor.scheduleWithFixedDelay(() -> {

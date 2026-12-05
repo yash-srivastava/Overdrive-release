@@ -3,7 +3,6 @@ package com.overdrive.app.rails.models;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.ParcelFileDescriptor;
-import android.os.Process;
 import android.os.RemoteCallbackList;
 import android.os.RemoteException;
 
@@ -30,7 +29,8 @@ public final class ModelsExtension extends IRailsModels.Stub {
     private static ModelsExtension instance;
 
     private final RemoteCallbackList<IRailsModelsListener> listeners = new RemoteCallbackList<>();
-    private final HandlerThread thread = new HandlerThread("RailsModels", Process.THREAD_PRIORITY_BACKGROUND);
+    private final HandlerThread thread = com.overdrive.app.daemon.DaemonThreads.handlerThread("RailsModels",
+            com.overdrive.app.daemon.DaemonThreads.Work.CLOUD);
     private final Handler handler;
 
     private ModelsExtension() {

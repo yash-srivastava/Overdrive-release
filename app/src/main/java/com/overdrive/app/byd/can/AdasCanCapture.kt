@@ -340,7 +340,7 @@ internal class ThreadPump : CapturePump {
     @Volatile private var thread: Thread? = null
 
     override fun start(session: CaptureSession) {
-        thread = Thread({
+        thread = com.overdrive.app.daemon.DaemonThreads.start("AdasCanCapture", com.overdrive.app.daemon.DaemonThreads.Work.TELEMETRY) {
             try {
                 while (!session.stopping) {
                     session.pump()
@@ -349,10 +349,6 @@ internal class ThreadPump : CapturePump {
             } finally {
                 session.finish()
             }
-        }, "AdasCanCapture").apply {
-            isDaemon = true
-            priority = Thread.NORM_PRIORITY - 1
-            start()
         }
     }
 

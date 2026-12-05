@@ -190,8 +190,8 @@ public final class AiLaneGl {
             logger.warn("start() called twice — ignoring");
             return;
         }
-        thread = new android.os.HandlerThread("AiLaneGl",
-                android.os.Process.THREAD_PRIORITY_DEFAULT);
+        thread = com.overdrive.app.daemon.DaemonThreads.handlerThread("AiLaneGl",
+                com.overdrive.app.daemon.DaemonThreads.Work.CAMERA_SIDE);
         thread.start();
         handler = new android.os.Handler(thread.getLooper());
 

@@ -218,11 +218,7 @@ public final class AdasDiag {
      */
     static void start(BydDataCollector c) {
         if (!started.compareAndSet(false, true)) return;
-        ScheduledExecutorService ex = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "AdasDiag");
-            t.setDaemon(true);
-            return t;
-        });
+        ScheduledExecutorService ex = Executors.newSingleThreadScheduledExecutor(com.overdrive.app.daemon.DaemonThreads.factory("AdasDiag", com.overdrive.app.daemon.DaemonThreads.Work.TELEMETRY));
         ticker = ex;
         ex.scheduleWithFixedDelay(() -> {
             try { tick(c); } catch (Throwable t) { emit("ADAS sweep error: " + t); }

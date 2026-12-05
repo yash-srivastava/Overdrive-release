@@ -279,7 +279,8 @@ internal class TripBriefingStore(private val file: File, private val log: Briefi
     private var current: BriefingState? = null
 
     private val io: ExecutorService by lazy {
-        Executors.newSingleThreadExecutor { r -> Thread(r, "TripBriefingIO").apply { isDaemon = true } }
+        Executors.newSingleThreadExecutor(
+            com.overdrive.app.daemon.DaemonThreads.factory("TripBriefingIO", com.overdrive.app.daemon.DaemonThreads.Work.DATABASE))
     }
 
     val state: BriefingState

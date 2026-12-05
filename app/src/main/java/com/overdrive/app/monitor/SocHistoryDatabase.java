@@ -956,8 +956,7 @@ public class SocHistoryDatabase {
         isRunning = true;
         
         scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "SocHistoryDB");
-            t.setPriority(Thread.MIN_PRIORITY);
+            Thread t = com.overdrive.app.daemon.DaemonThreads.thread("SocHistoryDB", com.overdrive.app.daemon.DaemonThreads.Work.DATABASE, false, r);
             // Set uncaught exception handler to prevent silent death
             t.setUncaughtExceptionHandler((thread, ex) -> {
                 logger.error("Uncaught exception in SocHistoryDB thread: " + ex.getMessage(), ex);

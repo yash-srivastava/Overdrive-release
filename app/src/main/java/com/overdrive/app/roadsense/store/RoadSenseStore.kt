@@ -287,8 +287,7 @@ class RoadSenseStore private constructor() {
         running = true
 
         scheduler = Executors.newSingleThreadScheduledExecutor { r ->
-            Thread(r, "RoadSenseStore").apply {
-                priority = Thread.MIN_PRIORITY
+            com.overdrive.app.daemon.DaemonThreads.thread("RoadSenseStore", com.overdrive.app.daemon.DaemonThreads.Work.ROADSENSE, false, r).apply {
                 setUncaughtExceptionHandler { _, ex ->
                     logger.error("Uncaught exception in RoadSenseStore thread: " + ex.message, ex)
                 }

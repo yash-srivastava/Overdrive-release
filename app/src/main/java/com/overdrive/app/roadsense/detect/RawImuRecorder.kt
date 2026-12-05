@@ -100,7 +100,8 @@ class RawImuRecorder(
         filePath = p
         rowsQueued = 0L; rowsWritten = 0L; rowsDropped = 0L; bytesWritten = 0L; capped = false
         running = true
-        val t = Thread({ drain(q, w) }, "roadsense-rec").apply { isDaemon = true }
+        val t = com.overdrive.app.daemon.DaemonThreads.thread("roadsense-rec",
+            com.overdrive.app.daemon.DaemonThreads.Work.ROADSENSE) { drain(q, w) }
         writerThread = t
         t.start()
         Log.i(TAG, "raw IMU recorder started → $p")

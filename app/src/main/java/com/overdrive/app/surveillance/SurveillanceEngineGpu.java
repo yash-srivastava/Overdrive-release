@@ -885,39 +885,26 @@ public class SurveillanceEngineGpu {
     //    contention as scheduled and never competes with the encoder for
     //    memory bandwidth on the GPU side.
     //
-    //    The thread factory below sets BACKGROUND priority once at thread
-    //    creation. {@link #priorityAffirmingExecutor} re-applies it at the
-    //    start of every submitted task — this is the Android 11/12-portable
-    //    defense against EAS scheduler migration that can otherwise reset a
-    //    long-lived executor thread's priority class out from under us. On
-    //    Android 10 the re-apply is a no-op steady-state; cost is one
-    //    setThreadPriority syscall (~µs) per inference.
-    private final ExecutorService aiExecutorRaw = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(() -> {
-            try {
-                android.os.Process.setThreadPriority(
-                        android.os.Process.THREAD_PRIORITY_BACKGROUND);
-            } catch (Throwable ignored) {}
-            r.run();
-        }, "SentryAiExecutor");
-        t.setDaemon(true);
-        t.setPriority(Thread.MIN_PRIORITY);
-        return t;
-    });
+    //    The thread factory below puts the thread on the inference tier
+    //    (DaemonThreads) at creation. {@link #priorityAffirmingExecutor}
+    //    re-applies it at the start of every submitted task — this is the
+    //    Android 11/12-portable defense against EAS scheduler migration that
+    //    can otherwise reset a long-lived executor thread's priority class out
+    //    from under us. On Android 10 the re-apply is a no-op steady-state;
+    //    cost is one setpriority syscall (~µs) per inference.
+    private final ExecutorService aiExecutorRaw = Executors.newSingleThreadExecutor(
+            com.overdrive.app.daemon.DaemonThreads.factory("SentryAiExecutor", com.overdrive.app.daemon.DaemonThreads.Work.INFERENCE));
 
     /**
      * Wraps {@link #aiExecutorRaw} so every submitted Runnable is preceded
-     * by a {@code Process.setThreadPriority(THREAD_PRIORITY_BACKGROUND)}
-     * call. See the field comment above for why this is needed despite the
-     * thread factory already setting priority once.
+     * by the inference tier's {@code DaemonThreads.apply}. See the field
+     * comment above for why this is needed despite the thread factory
+     * already setting it once.
      */
     private final ExecutorService aiExecutor = new java.util.concurrent.AbstractExecutorService() {
         @Override public void execute(Runnable command) {
             aiExecutorRaw.execute(() -> {
-                try {
-                    android.os.Process.setThreadPriority(
-                            android.os.Process.THREAD_PRIORITY_BACKGROUND);
-                } catch (Throwable ignored) {}
+                com.overdrive.app.daemon.DaemonThreads.apply(com.overdrive.app.daemon.DaemonThreads.Work.INFERENCE);
                 command.run();
             });
         }
@@ -1030,12 +1017,8 @@ public class SurveillanceEngineGpu {
     //    state stays on a single thread (TFLite Interpreter is not
     //    thread-safe across runs).
     private final java.util.concurrent.ScheduledExecutorService aiScheduler =
-        java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "SentryAiScheduler");
-            t.setDaemon(true);
-            t.setPriority(Thread.MIN_PRIORITY);
-            return t;
-        });
+        java.util.concurrent.Executors.newSingleThreadScheduledExecutor(
+            com.overdrive.app.daemon.DaemonThreads.factory("SentryAiScheduler", com.overdrive.app.daemon.DaemonThreads.Work.INFERENCE));
     // 5. Storage-housekeeping executor. MUST NOT be aiExecutor.
     //    ensureSurveillanceSpace() takes surveillanceCleanupLock and walks the
     //    event directories; on a dropped/bridged SD mount it falls back to
@@ -1051,12 +1034,8 @@ public class SurveillanceEngineGpu {
     //    housekeeping with no ordering relationship to inference, so it gets
     //    its own thread and can block as long as the filesystem needs.
     private final java.util.concurrent.ExecutorService storageMaintenanceExecutor =
-        java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(r, "SentryStorageMaint");
-            t.setDaemon(true);
-            t.setPriority(Thread.MIN_PRIORITY);
-            return t;
-        });
+        java.util.concurrent.Executors.newSingleThreadExecutor(
+            com.overdrive.app.daemon.DaemonThreads.factory("SentryStorageMaint", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING));
     // True while a per-trigger ensureSurveillanceSpace is queued but not yet started.
     private final java.util.concurrent.atomic.AtomicBoolean surveillanceSpaceQueued =
         new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -1852,12 +1831,7 @@ public class SurveillanceEngineGpu {
         new java.util.concurrent.ThreadPoolExecutor(
             1, 1, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
             new java.util.concurrent.ArrayBlockingQueue<>(1),
-            r -> {
-                Thread t = new Thread(r, "MosaicJpegEncoder");
-                t.setDaemon(true);
-                t.setPriority(Thread.NORM_PRIORITY - 1);
-                return t;
-            },
+            com.overdrive.app.daemon.DaemonThreads.factory("MosaicJpegEncoder", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING),
             new java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy());
     // Reusable scratch buffers — avoid the per-encode int[] + Bitmap alloc
     // churn (~5 MB/sec at 30 fps cadence). Guarded by mosaicJpegExecutor's
@@ -1870,17 +1844,9 @@ public class SurveillanceEngineGpu {
     // Final-segment hero writes stay synchronous; drainSegmentMetadata waits
     // for queued JPEG work when required by the close or discard path.
     private final java.util.concurrent.ExecutorService segmentMetadataExecutor =
-        java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(() -> {
-                try {
-                    android.os.Process.setThreadPriority(
-                            android.os.Process.THREAD_PRIORITY_BACKGROUND);
-                } catch (Throwable ignored) {}
-                r.run();
-            }, "SegmentMetadataWriter");
-            t.setDaemon(true);
-            return t;
-        });
+        // Image compression, not the recording's file: background, as before.
+        java.util.concurrent.Executors.newSingleThreadExecutor(
+            com.overdrive.app.daemon.DaemonThreads.factory("SegmentMetadataWriter", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING));
     // Name of the mp4 whose SYNC (publish-path) hero JPEG was actually written by
     // ThumbnailBuffer — i.e. a real foveated close-up crop with a threat box, not
     // the MP4-keyframe fallback. Read once by stopRecording to decide whether the

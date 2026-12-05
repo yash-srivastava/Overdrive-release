@@ -106,7 +106,8 @@ public final class LauncherBundle extends IRailsBundle.Stub {
     private static LauncherBundle instance;
 
     private final Supplier<Context> contexts;
-    private final HandlerThread thread = new HandlerThread("LauncherBundle", Process.THREAD_PRIORITY_BACKGROUND);
+    private final HandlerThread thread = com.overdrive.app.daemon.DaemonThreads.handlerThread("LauncherBundle",
+            com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING);
     private final Handler handler;
     private final BundleJournal journal = new BundleJournal(ScratchRoot.file("launcher-bundle"));
     private final BundleSource source = new BundleSource();

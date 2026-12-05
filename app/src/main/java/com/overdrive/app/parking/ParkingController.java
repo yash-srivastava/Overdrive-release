@@ -293,12 +293,9 @@ public final class ParkingController implements ParkingHooks.Listener, Detection
             lastDoorActivityMs = 0L;
             adoptedAwaitingEdge = false;
             worker = Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "parking-worker");
-                t.setDaemon(true);
                 // Everything here (stills, OCR, frame scoring) is best-effort
                 // background work: yield to the camera/detector threads.
-                t.setPriority(Thread.MIN_PRIORITY);
-                return t;
+                return com.overdrive.app.daemon.DaemonThreads.thread("parking-worker", com.overdrive.app.daemon.DaemonThreads.Work.INFERENCE, r);
             });
             started = true;
             // Recovery is queued BEFORE the hooks go live: the worker is FIFO,

@@ -73,12 +73,8 @@ public final class GeoCache {
 
     /** Single-thread executor that owns disk writes. Daemon, MIN_PRIORITY. */
     private final ScheduledExecutorService flushExecutor =
-            Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "GeoCacheFlush");
-                t.setDaemon(true);
-                t.setPriority(Thread.MIN_PRIORITY);
-                return t;
-            });
+            Executors.newSingleThreadScheduledExecutor(
+                    com.overdrive.app.daemon.DaemonThreads.factory("GeoCacheFlush", com.overdrive.app.daemon.DaemonThreads.Work.DATABASE));
 
     /** Pending flush for the current dirty batch; subsequent puts reuse it. */
     private volatile ScheduledFuture<?> pendingFlush = null;
