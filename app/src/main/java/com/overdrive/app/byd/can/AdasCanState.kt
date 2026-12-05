@@ -58,7 +58,7 @@ class AdasCanState internal constructor(
         var change: String? = null
         synchronized(lock) {
             if (counter >= 0) change = noteLag(counter, nowMs)
-            for (reading in readings) store(reading, nowMs)
+            for (i in readings.indices) store(readings[i], nowMs)  // per frame: no list iterator
         }
         change?.let(log)
     }

@@ -4,6 +4,7 @@ import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 
 /**
  * Inserts {@code X-OverDrive: 1} right after the status line of the HTTP/1.x response written
@@ -16,7 +17,8 @@ final class MarkerHeaderOutputStream extends FilterOutputStream {
     private static final byte[] MARKER = "X-OverDrive: 1\r\n".getBytes(StandardCharsets.US_ASCII);
     private static final int MAX_STATUS_LINE = 1024;
 
-    private byte[] pending = new byte[MAX_STATUS_LINE];
+    // Grows toward MAX_STATUS_LINE only for a long status line; "HTTP/1.1 200 OK\r\n" fits.
+    private byte[] pending = new byte[64];
     private int pendingLen;
     private boolean passThrough;
     private int status = -1;
@@ -69,6 +71,9 @@ final class MarkerHeaderOutputStream extends FilterOutputStream {
 
     // The first LF ends the status line; a bare LF or an over-long line is left unmarked.
     private void feed(byte c) throws IOException {
+        if (pendingLen == pending.length) {
+            pending = Arrays.copyOf(pending, Math.min(MAX_STATUS_LINE, pending.length * 2));
+        }
         pending[pendingLen++] = c;
         if (pendingLen <= PREFIX.length) {
             if (c != PREFIX[pendingLen - 1]) release(false);

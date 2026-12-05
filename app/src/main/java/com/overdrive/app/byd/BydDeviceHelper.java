@@ -1134,12 +1134,18 @@ public final class BydDeviceHelper {
     }
 
     private static Object newGenericListenerProxy(Class<?> iListener, ListenerCallback callback) {
+        // The SDK hashes its listeners on every event; box the identity hash once.
+        final Integer[] boxedHash = new Integer[1];
         return java.lang.reflect.Proxy.newProxyInstance(
             iListener.getClassLoader(),
             new Class<?>[]{iListener},
             (p, method, args) -> {
                 String name = method.getName();
-                if ("hashCode".equals(name)) return System.identityHashCode(p);
+                if ("hashCode".equals(name)) {
+                    Integer hash = boxedHash[0];
+                    if (hash == null) boxedHash[0] = hash = System.identityHashCode(p);
+                    return hash;
+                }
                 if ("equals".equals(name)) return p == args[0];
                 if ("toString".equals(name)) return "BydListener";
                 try {

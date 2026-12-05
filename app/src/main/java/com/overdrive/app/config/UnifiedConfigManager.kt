@@ -138,8 +138,12 @@ object UnifiedConfigManager {
     private const val IPC_RECONCILE_ATTEMPTS = 4
     private const val IPC_RECONCILE_DELAY_MS = 75L
     private const val CACHE_REVALIDATE_MS = 1000L
-    // Longest one parse is reused by content revalidation before a full reparse.
-    private const val CONTENT_REVALIDATE_MAX_MS = 5_000L
+    // Longest one parse is reused by content revalidation before a full reparse. The bytes
+    // are compared every second, so this only bounds how long an in-place edit of the shared
+    // object could outlive the file; each reparse of the ~50 KB config allocates ~0.7 MB.
+    private const val CONTENT_REVALIDATE_MAX_MS = 60_000L
+    // Content revalidation compares the file in chunks of this size instead of reading it whole.
+    private const val CONTENT_COMPARE_CHUNK = 8192
     // Upper bound on any wait for the config locks; the app main thread never waits.
     private const val LOCK_WAIT_MS = 10_000L
     private const val LOCK_POLL_MAX_MS = 50L
@@ -202,12 +206,36 @@ object UnifiedConfigManager {
         // Leave room for the TTL this restamp grants, so a parse is reused at most 5 s.
         if (readStartNanos - source.parsedAtNanos >= java.util.concurrent.TimeUnit.MILLISECONDS
                 .toNanos(CONTENT_REVALIDATE_MAX_MS - CACHE_REVALIDATE_MS)) return false
-        val bytes = try { configFile.readBytes() } catch (e: Exception) { return false }
-        if (!bytes.contentEquals(source.bytes) || freshnessGeneration.get() != source.generation) {
+        val same = try { fileHoldsExactly(configFile, source.bytes) } catch (e: Exception) { return false }
+        if (!same || freshnessGeneration.get() != source.generation) {
             return false
         }
         lastFreshnessCheckNanos.set(readStartNanos)
         return true
+    }
+
+    // One reusable chunk per reading thread: revalidation runs about once a second, and a
+    // whole-file read allocated a ~50 KB array (a large-object-space allocation) each time.
+    private val contentCompareChunk = ThreadLocal.withInitial { ByteArray(CONTENT_COMPARE_CHUNK) }
+
+    /** True iff [file] holds exactly [expected], compared chunk by chunk without copying it. */
+    @JvmStatic
+    @androidx.annotation.VisibleForTesting
+    fun fileHoldsExactly(file: File, expected: ByteArray): Boolean {
+        if (file.length() != expected.size.toLong()) return false
+        val chunk = contentCompareChunk.get()
+        java.io.FileInputStream(file).use { input ->
+            var offset = 0
+            while (true) {
+                val n = input.read(chunk)
+                if (n < 0) return offset == expected.size
+                if (offset + n > expected.size) return false
+                for (i in 0 until n) {
+                    if (chunk[i] != expected[offset + i]) return false
+                }
+                offset += n
+            }
+        }
     }
 
     /**
@@ -1332,9 +1360,14 @@ object UnifiedConfigManager {
         cause: Throwable? = null
     ) : IllegalStateException(message, cause)
 
-    private fun readLiveConfigText(configFile: File): String {
+    private fun readLiveConfigText(configFile: File): String =
+        String(readLiveConfigBytes(configFile), Charsets.UTF_8)
+
+    // One read of the exact bytes: File.readText() grows a StringBuffer through every size up
+    // to the file's and copies it again, several large arrays for the ~50 KB config.
+    private fun readLiveConfigBytes(configFile: File): ByteArray {
         return try {
-            configFile.readText()
+            configFile.readBytes()
         } catch (e: Exception) {
             throw ConfigReadUnavailableException(
                 "Config bytes unavailable at ${configFile.path}: " +
@@ -1427,7 +1460,8 @@ object UnifiedConfigManager {
     private fun loadConfigUnderFileLock(configFile: File): JSONObject {
         return try {
                 if (configFile.exists()) {
-                    val content = readLiveConfigText(configFile)
+                    val contentBytes = readLiveConfigBytes(configFile)
+                    val content = String(contentBytes, Charsets.UTF_8)
                     var config = JSONObject(content)
                     // Run schema migration on every load. applyDefaults is
                     // idempotent — it only fills in absent fields and only
@@ -1493,7 +1527,7 @@ object UnifiedConfigManager {
                     val publishedGeneration = stampFreshness(configFile.lastModified())
                     if (!migrationNeeded) {
                         cacheSource = CacheSource(
-                            publishedGeneration, config, content.toByteArray(Charsets.UTF_8), System.nanoTime()
+                            publishedGeneration, config, contentBytes, System.nanoTime()
                         )
                     }
                     // DEBUG-only: this fires on every genuine reparse (the mtime

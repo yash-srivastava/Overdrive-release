@@ -68,8 +68,30 @@ public class ConfigCacheContentRevalidationTest {
         field("corruptionDetected").setBoolean(null, true);
         assertFalse(revalidate(cached));
         field("corruptionDetected").setBoolean(null, false);
-        publish(cached, TEXT, System.nanoTime() - 6_000_000_000L);
+        publish(cached, TEXT, System.nanoTime() - 61_000_000_000L);
         assertFalse(revalidate(cached));
+    }
+
+    @Test
+    public void aParseIsReusedForUpToAMinuteWhileTheBytesMatch() throws Exception {
+        publish(cached, TEXT, System.nanoTime() - 30_000_000_000L);
+        assertTrue(revalidate(cached));
+    }
+
+    @Test
+    public void theByteComparisonCatchesEveryDifferenceAcrossChunks() throws Exception {
+        byte[] big = new byte[50_000];
+        for (int i = 0; i < big.length; i++) big[i] = (byte) ('a' + i % 26);
+        Files.write(file.toPath(), big);
+        assertTrue(UnifiedConfigManager.fileHoldsExactly(file, big.clone()));
+        byte[] lastByte = big.clone();
+        lastByte[lastByte.length - 1] ^= 1;
+        assertFalse(UnifiedConfigManager.fileHoldsExactly(file, lastByte));
+        byte[] secondChunk = big.clone();
+        secondChunk[9000] ^= 1;
+        assertFalse(UnifiedConfigManager.fileHoldsExactly(file, secondChunk));
+        assertFalse(UnifiedConfigManager.fileHoldsExactly(file, java.util.Arrays.copyOf(big, big.length - 1)));
+        assertFalse(UnifiedConfigManager.fileHoldsExactly(file, java.util.Arrays.copyOf(big, big.length + 1)));
     }
 
     @Test

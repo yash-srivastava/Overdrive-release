@@ -132,7 +132,7 @@ public final class NotificationStore {
                     connection = com.overdrive.app.storage.H2CommitPoint.wrap(
                             DriverManager.getConnection(JDBC_URL, "sa", ""));
                     try (Statement stmt = connection.createStatement()) {
-                        stmt.execute("SET CACHE_SIZE 4096");
+                        stmt.execute("SET CACHE_SIZE 2048");
                     }
                     createTable();
                     isInitialized = true;
@@ -279,7 +279,7 @@ public final class NotificationStore {
             connection = com.overdrive.app.storage.H2CommitPoint.wrap(
                     DriverManager.getConnection(JDBC_URL, "sa", ""));
             try (Statement stmt = connection.createStatement()) {
-                stmt.execute("SET CACHE_SIZE 4096");
+                stmt.execute("SET CACHE_SIZE 2048");
             }
             createTable();
             isInitialized = true;

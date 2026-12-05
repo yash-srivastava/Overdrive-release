@@ -68,7 +68,7 @@ public final class ParkingStore {
             connection = com.overdrive.app.storage.H2CommitPoint.wrap(
                     DriverManager.getConnection(jdbcUrl, "sa", ""));
             try (Statement st = connection.createStatement()) {
-                st.execute("SET CACHE_SIZE 2048");
+                st.execute("SET CACHE_SIZE 1024");
             }
             createTables();
             healPending = false;

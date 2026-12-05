@@ -41,6 +41,12 @@ class GroundTruthStore private constructor() {
             try {
                 Class.forName("org.h2.Driver")
                 connection = com.overdrive.app.storage.H2CommitPoint.wrap(DriverManager.getConnection(JDBC_URL))
+                // H2's default is a 16 MB page cache, which every write fills further.
+                try {
+                    connection?.createStatement()?.use { it.execute("SET CACHE_SIZE 2048") }
+                } catch (e: Exception) {
+                    logger.warn("GroundTruthStore cache size not set: " + e.message)
+                }
                 createTable()
                 initialized = true
                 logger.info("GroundTruthStore initialized at $DB_PATH")

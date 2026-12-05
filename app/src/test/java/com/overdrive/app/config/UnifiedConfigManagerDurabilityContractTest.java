@@ -396,7 +396,7 @@ public class UnifiedConfigManagerDurabilityContractTest {
                 "loadConfigUnderFileLock(configFile)");
         assertOrdered(
                 lockedLoad,
-                "val content = readLiveConfigText(configFile)",
+                "val contentBytes = readLiveConfigBytes(configFile)",
                 "var config = JSONObject(content)",
                 "persistMigrationUnderLock()?.let",
                 "config = committedMigration",

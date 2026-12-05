@@ -349,8 +349,16 @@ public final class RemoteAccessSettings {
     public static JSONObject read() {
         try {
             JSONObject all = UnifiedConfigManager.loadConfig();
-            JSONObject settings = fromPersisted(all.optJSONObject(SECTION))
-                    .put("keepBluetoothOn", BluetoothKeepAlivePolicy.enabled(all));
+            return read(all.optJSONObject(SECTION), BluetoothKeepAlivePolicy.enabled(all));
+        } catch (Exception malformed) {
+            return defaults();
+        }
+    }
+
+    /** {@link #read()} for a section and keep-alive answer already taken from the config. */
+    static JSONObject read(JSONObject section, boolean keepBluetoothOn) {
+        try {
+            JSONObject settings = fromPersisted(section).put("keepBluetoothOn", keepBluetoothOn);
             return actionsLocked() ? lockActions(settings) : settings;
         } catch (Exception malformed) {
             return defaults();
