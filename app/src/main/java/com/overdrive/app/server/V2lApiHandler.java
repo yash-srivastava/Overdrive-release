@@ -19,13 +19,13 @@ import java.io.OutputStream;
 /**
  * {@code GET /api/vehicle/v2l}: V2L state, adapter and time left.
  * {@code POST /api/vehicle/v2l} with {@code {"action":"start"}} or {@code {"action":"stop"}}:
- * parked only, a start needs the V2L adapter plugged in, step up gated; the reply carries the
- * state read back two seconds later.
+ * step up gated; a start needs the car confirmed parked and the V2L adapter plugged in, a stop
+ * always goes. The reply carries the state read straight after the write; the car settles from
+ * starting or stopping within a few seconds, so the page reads again.
  */
 final class V2lApiHandler {
 
     static final String PATH = "/api/vehicle/v2l";
-    private static final long READBACK_DELAY_MS = 2_000L;
     private static final DaemonLogger logger = DaemonLogger.getInstance("V2lApi");
 
     private V2lApiHandler() {}
@@ -50,9 +50,11 @@ final class V2lApiHandler {
         }
         if (!StepUpGate.requireBundle("v2l", Messages.get("stepup.switch_v2l"), out)) return;
 
-        JSONObject before = read();
-        String blockReason = DrivingSafetyGuard.getActionBlockReason(V2lControlPolicy.GUARD_KEY);
-        int gun = before.opt("gunState") instanceof Number
+        // Only a start is checked: a stop must go even when gear or ACC reads stale.
+        JSONObject before = start ? read() : null;
+        String blockReason = start
+                ? DrivingSafetyGuard.getActionBlockReason(V2lControlPolicy.GUARD_KEY) : null;
+        int gun = before != null && before.opt("gunState") instanceof Number
                 ? before.optInt("gunState") : V2lControlPolicy.UNKNOWN;
         String refusal = V2lControlPolicy.refusal(start, blockReason, gun);
         if (refusal != null) {
@@ -74,7 +76,6 @@ final class V2lApiHandler {
                 + " path=" + routed.pathString());
         JSONObject response = VehicleControlApiHandler.routedResponse(
                 routed, start ? "v2l-start" : "v2l-stop");
-        Thread.sleep(READBACK_DELAY_MS);
         HttpResponse.sendJson(out, response.put("v2l", read()).toString());
     }
 

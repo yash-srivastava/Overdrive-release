@@ -61,18 +61,29 @@ public class V2lControlPolicyTest {
     }
 
     @Test
-    public void everyWriteNeedsParkAndAStartNeedsTheAdapter() {
+    public void aStartNeedsParkAndTheAdapter() {
         assertEquals(V2lControlPolicy.REFUSED_NOT_PARKED,
-                V2lControlPolicy.refusal(false, "moving", V2lControlPolicy.GUN_STATE_V2L));
+                V2lControlPolicy.refusal(true, "moving", V2lControlPolicy.GUN_STATE_V2L));
         assertEquals(V2lControlPolicy.REFUSED_NO_ADAPTER,
                 V2lControlPolicy.refusal(true, null, 1));
         assertNull(V2lControlPolicy.refusal(true, null, V2lControlPolicy.GUN_STATE_V2L));
+    }
+
+    @Test
+    public void aStopAlwaysGoesEvenWithAStaleMovementReading() {
+        assertNull(V2lControlPolicy.refusal(false, "moving", V2lControlPolicy.UNKNOWN));
+        assertNull(V2lControlPolicy.refusal(false, "gear_unknown", 1));
         assertNull(V2lControlPolicy.refusal(false, null, V2lControlPolicy.UNKNOWN));
     }
 
     @Test
-    public void fallbackIdsMatchTheReferenceCar() {
-        assertEquals(0x2EA0000B, V2lControlPolicy.fallbackFeatureId(V2lControlPolicy.VTOL_SET));
-        assertEquals(0x46C00038, V2lControlPolicy.fallbackFeatureId(V2lControlPolicy.VTOL_STATE));
+    public void onlyANamedIdWithARealStateCountsAsV2l() {
+        assertTrue(V2lControlPolicy.supported(2737, 0));
+        assertTrue(V2lControlPolicy.supported(2737, 2));
+        assertFalse(V2lControlPolicy.supported(null, 0));
+        assertFalse(V2lControlPolicy.supported(2737, null));
+        assertFalse(V2lControlPolicy.supported(2737, -1));
+        assertFalse(V2lControlPolicy.supported(2737, -999999999));
+        assertFalse(V2lControlPolicy.supported(2737, 4));
     }
 }

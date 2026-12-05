@@ -114,6 +114,9 @@ var VC = {
     _acChargeCurrentFetchRevision: 0,
     _acChargeCurrentPendingRevision: 0,
     _v2lPending: false,
+    // Once a car has shown V2L the row stays, so a failed read can never hide Stop.
+    _v2lSeen: false,
+    _v2lLastOn: false,
     _chargingScheduleRevision: 0,
     _chargingScheduleFetchRevision: 0,
     _scheduleDirty: false,
@@ -2996,10 +2999,11 @@ var VC = {
 
         // === V2L (SDK_ONLY, parked only) ===
         // Starts or stops V2L. The car keeps its own timer; a start needs the adapter plugged in.
+        // Only a state read as off offers a start; any other state, unread included, offers Stop.
         this.bindBtn('btnV2lToggle', function() {
             var v2l = self.vehicleState.v2l || {};
-            if (self._v2lPending || v2l.supported !== true) return;
-            var start = v2l.state !== 'running' && v2l.state !== 'starting';
+            if (self._v2lPending || !self._v2lSeen) return;
+            var start = v2l.state === 'off';
             self._v2lPending = true;
             self.updateV2lUI();
             self.apiPost('/api/vehicle/v2l', { action: start ? 'start' : 'stop' }).then(function(result) {
@@ -3007,11 +3011,7 @@ var VC = {
                 if (result && result.v2l) self.vehicleState.v2l = result.v2l;
                 self.updateV2lUI();
                 self.toastFromResult(result, null, null);
-                // The car takes a few seconds to settle from starting or stopping.
-                var state = self.vehicleState.v2l.state;
-                if (state === 'starting' || state === 'stopping') {
-                    setTimeout(function() { self.fetchV2l(); }, 3000);
-                }
+                if (result && result.success) self.followV2l(start ? 'running' : 'off', 5);
             });
         });
 
@@ -6319,17 +6319,24 @@ var VC = {
         }
     },
 
-    /** Shows the V2L block only on cars that answer, with the state and the car's time left. */
+    /**
+     * Shows the V2L block once the car has shown V2L, with the state and the car's time left.
+     * Stop stays usable when a later read fails, and the switch keeps the last known on or off.
+     */
     updateV2lUI: function() {
         var v2l = this.vehicleState.v2l || {};
+        if (v2l.supported === true) this._v2lSeen = true;
         var section = document.getElementById('v2lSection');
-        if (section) section.style.display = v2l.supported === true ? '' : 'none';
-        var on = v2l.state === 'running' || v2l.state === 'starting';
+        if (section) section.style.display = this._v2lSeen ? '' : 'none';
+        if (/^(off|starting|running|stopping)$/.test(v2l.state || '')) {
+            this._v2lLastOn = v2l.state === 'running' || v2l.state === 'starting';
+        }
+        var start = v2l.state === 'off';
         var btn = document.getElementById('btnV2lToggle');
         if (btn) {
-            if (on) btn.classList.add('on'); else btn.classList.remove('on');
-            btn.disabled = !!this._v2lPending || v2l.supported !== true
-                || v2l.state === 'unknown' || (!on && v2l.adapterConnected !== true);
+            if (!start && this._v2lLastOn) btn.classList.add('on'); else btn.classList.remove('on');
+            btn.disabled = !!this._v2lPending || !this._v2lSeen
+                || (start && v2l.adapterConnected !== true);
         }
         var readout = document.getElementById('v2lReadout');
         if (!readout) return;
@@ -6348,13 +6355,22 @@ var VC = {
 
     fetchV2l: function() {
         var self = this;
-        fetch('/api/vehicle/v2l').then(function(resp) {
+        return fetch('/api/vehicle/v2l').then(function(resp) {
             return resp.json();
         }).then(function(data) {
             if (self._v2lPending || !data || !data.success) return;
             self.vehicleState.v2l = data;
             self.updateV2lUI();
         }).catch(function(e) { console.debug('[VC] V2L GET threw', e); });
+    },
+
+    /** After a start or stop, reads V2L every 2 s until it reads as wanted, up to {@code tries}. */
+    followV2l: function(want, tries) {
+        var self = this;
+        if (tries <= 0 || (this.vehicleState.v2l || {}).state === want) return;
+        setTimeout(function() {
+            self.fetchV2l().then(function() { self.followV2l(want, tries - 1); });
+        }, 2000);
     },
 
     startAcChargeCurrentSync: function() {

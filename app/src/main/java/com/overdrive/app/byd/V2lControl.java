@@ -15,7 +15,8 @@ import java.lang.reflect.Modifier;
  * V2L (vehicle to load) through the charging device: a cheap status read and a start or stop
  * write. Both must run where the charging device answers, which on DiLink 5 is the app process
  * (the API reaches it over the actuator bridge). Feature ids are looked up by name in the
- * runtime BYDAutoFeatureIds table, so the same code serves cars whose ids differ.
+ * runtime BYDAutoFeatureIds table, so the same code serves cars whose ids differ, and a car whose
+ * table does not name V2L is left alone.
  */
 public final class V2lControl {
 
@@ -30,23 +31,26 @@ public final class V2lControl {
     private V2lControl() {}
 
     /**
-     * State, adapter and time left: {@code state} (off, starting, running, stopping or unknown),
-     * {@code adapterConnected} (null when unknown) and {@code remainingMinutes} on the car's own
-     * timer. A few binder calls, reads only.
+     * State, adapter and time left: {@code supported} (the car names V2L and its state reads),
+     * {@code state} (off, starting, running, stopping or unknown), {@code adapterConnected} (null
+     * when unknown) and {@code remainingMinutes} on the car's own timer. A few binder calls, reads
+     * only.
      */
     public static JSONObject status(Context context) {
         JSONObject json = new JSONObject();
         try {
+            json.put("supported", false);
             boolean diLink5 = DiLink5Platform.isSelected();
             Object device = chargingDevice(context);
-            json.put("supported", device != null);
-            if (device == null) return json.put("state", "unknown");
+            Integer setId = device != null ? featureId(device, V2lControlPolicy.VTOL_SET) : null;
+            if (setId == null) return json.put("state", "unknown");
             Object adapter = diLink5 ? adapter(context, device) : null;
             boolean zeroTrusted = !diLink5
                     || BydDeviceHelper.isDiLink5AdapterReady(context, device, ADAPTER_GETTER);
             int gun = gunState(device, diLink5, zeroTrusted);
+            Integer stateFeature = readFeature(device, diLink5, V2lControlPolicy.VTOL_STATE);
             int state = V2lControlPolicy.state(
-                    readFeature(device, diLink5, V2lControlPolicy.VTOL_STATE),
+                    stateFeature,
                     intOrNull(BydDeviceHelper.callGetter(device, "getDischargeToggle")),
                     adapter != null
                             ? intOrNull(BydDeviceHelper.callGetter(adapter, "getDischargeToggle"))
@@ -57,7 +61,8 @@ public final class V2lControl {
                     time instanceof Number ? (Number) time : null,
                     readFeature(device, diLink5, V2lControlPolicy.REMAINING_HOUR),
                     readFeature(device, diLink5, V2lControlPolicy.REMAINING_MINUTE));
-            json.put("state", V2lControlPolicy.stateName(state))
+            json.put("supported", V2lControlPolicy.supported(setId, stateFeature))
+                    .put("state", V2lControlPolicy.stateName(state))
                     .put("adapterConnected", gun == V2lControlPolicy.UNKNOWN
                             ? JSONObject.NULL : gun == V2lControlPolicy.GUN_STATE_V2L)
                     .put("gunState", gun == V2lControlPolicy.UNKNOWN ? JSONObject.NULL : gun)
@@ -73,13 +78,19 @@ public final class V2lControl {
     }
 
     /**
-     * Writes {@code CHARGING_VTOL_SET} 1 (start) or 2 (stop) as an event value. True only when
-     * the car's software accepted the write; the state read shows whether V2L actually changed.
+     * Writes {@code CHARGING_VTOL_SET} 1 (start) or 2 (stop) as an event value, only to the id the
+     * car's own feature table gives that name. True only when the car's software accepted the
+     * write; the state read shows whether V2L actually changed.
      */
     public static boolean write(Context context, boolean start) {
         Object device = chargingDevice(context);
         if (device == null) return false;
-        int id = featureId(device, V2lControlPolicy.VTOL_SET);
+        Integer id = featureId(device, V2lControlPolicy.VTOL_SET);
+        if (id == null) {
+            logger.warn("V2L " + (start ? "start" : "stop")
+                    + " not sent: the car's feature table does not name it");
+            return false;
+        }
         if (BydDeviceHelper.isForeignDiLink5FeatureId(id)
                 || VehicleActuatorBridge.isDiLink5RequestExpired()) {
             logger.warn("V2L " + (start ? "start" : "stop") + " not sent (id " + id + ")");
@@ -117,9 +128,13 @@ public final class V2lControl {
         }
     }
 
-    /** DiLink 5 answers an event read first; both fall back to the plain int read. */
+    /**
+     * DiLink 5 answers an event read first; both fall back to the plain int read. Null when the
+     * car does not name the feature or it does not read.
+     */
     private static Integer readFeature(Object device, boolean diLink5, String name) {
-        int id = featureId(device, name);
+        Integer id = featureId(device, name);
+        if (id == null) return null;
         int value = Integer.MIN_VALUE;
         if (diLink5) {
             value = BydDeviceHelper.getIntValue(BydDeviceHelper.callGetEventValue(device, id));
@@ -130,8 +145,8 @@ public final class V2lControl {
         return value == Integer.MIN_VALUE ? null : value;
     }
 
-    /** The id the runtime feature table gives the name (nested classes too), else the fallback. */
-    static int featureId(Object device, String name) {
+    /** The id the runtime feature table gives the name (nested classes too), or null. */
+    static Integer featureId(Object device, String name) {
         try {
             Class<?> table = Class.forName(FEATURE_TABLE, false,
                     device != null ? device.getClass().getClassLoader()
@@ -140,10 +155,10 @@ public final class V2lControl {
             for (Class<?> nested : table.getDeclaredClasses()) {
                 if (id == null) id = constant(nested, name);
             }
-            if (id != null) return id;
+            return id;
         } catch (Throwable ignored) {
+            return null;
         }
-        return V2lControlPolicy.fallbackFeatureId(name);
     }
 
     private static Integer constant(Class<?> type, String name) {

@@ -7,11 +7,12 @@ import org.json.JSONObject;
  * unit tested. Values were confirmed on a BYD Shark 6 (DiLink 5): {@code CHARGING_VTOL_SET} 1
  * starts and 2 stops; {@code CHARGING_VTOL_STATE} and both {@code getDischargeToggle()} read
  * 0 off, 1 starting, 2 running, 3 stopping; the V2L adapter reads gun state 4 on DiLink 5 (5 on
- * the legacy scale).
+ * the legacy scale). Feature ids come only from the car's own runtime feature table, by name:
+ * nothing is written to an id the car does not name.
  */
 public final class V2lControlPolicy {
 
-    /** Unlisted in DrivingSafetyGuard, so the parked check for V2L can never be switched off. */
+    /** Unlisted in DrivingSafetyGuard, so the parked check for a start can never be switched off. */
     public static final String GUARD_KEY = "v2lControl";
 
     public static final String VTOL_SET = "CHARGING_VTOL_SET";
@@ -36,15 +37,14 @@ public final class V2lControlPolicy {
 
     private V2lControlPolicy() {}
 
-    /** Reference car ids, used only when the runtime feature table does not name the feature. */
-    public static int fallbackFeatureId(String name) {
-        switch (name) {
-            case VTOL_SET: return 0x2EA0000B;
-            case VTOL_STATE: return 0x46C00038;
-            case REMAINING_HOUR: return 0x46100013;
-            case REMAINING_MINUTE: return 0x4610001A;
-            default: throw new IllegalArgumentException("unknown V2L feature " + name);
-        }
+    /**
+     * Whether the car has V2L control: its feature table names the start and stop feature and the
+     * V2L state feature itself reads a real value (0 to 3). The discharge toggles do not count, as
+     * a car with a charging device but no V2L can read 0 there too.
+     */
+    public static boolean supported(Integer namedSetId, Integer stateFeature) {
+        return namedSetId != null && stateFeature != null
+                && stateFeature >= OFF && stateFeature <= STOPPING;
     }
 
     /**
@@ -116,12 +116,14 @@ public final class V2lControlPolicy {
     }
 
     /**
-     * Why the write must not be sent, or null when it may go. Every write needs the car confirmed
-     * parked; a start also needs the V2L adapter plugged in, as the car would ignore it.
+     * Why the write must not be sent, or null when it may go. A start needs the car confirmed
+     * parked and the V2L adapter plugged in (the car ignores it otherwise). A stop always goes,
+     * so a stale gear or ACC reading can never keep mains power on at the charge port.
      */
     public static String refusal(boolean start, String movementBlockReason, int legacyGunState) {
+        if (!start) return null;
         if (movementBlockReason != null) return REFUSED_NOT_PARKED;
-        if (start && legacyGunState != GUN_STATE_V2L) return REFUSED_NO_ADAPTER;
+        if (legacyGunState != GUN_STATE_V2L) return REFUSED_NO_ADAPTER;
         return null;
     }
 }
