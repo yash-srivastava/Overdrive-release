@@ -177,6 +177,8 @@ class DashboardFragment : Fragment() {
     private var vehicleArt: ImageView? = null
     // lv2-car2: the selected model in the owner's paint (OverDrive Launcher's renderer), over the stock picture
     @Volatile private var selectedPaintHex: String? = null
+    /** The owner's interior colour for the car picture; null for the model's own. */
+    @Volatile private var selectedInteriorHex: String? = null
     private var paintedArt: com.overdrive.app.ui.vehicle.PaintedVehicleArt.Pending? = null
     private var paintedKey: String? = null
     private var paintedBitmap: android.graphics.Bitmap? = null
@@ -1826,21 +1828,22 @@ class DashboardFragment : Fragment() {
                 }
                 // Follows the model, not nominalKwh — a model can be selected
                 // before a capacity is entered.
-                showVehicleArt(modelId, selectedPaintHex)
+                showVehicleArt(modelId, selectedPaintHex, selectedInteriorHex)
             }
         }
     }
 
     /**
-     * lv2-car2: the stock picture for [modelId] at once, then the same car baked in the owner's [paintHex] once it is
-     * ready (the first time a second or two; then from disk). The stock picture stays when it can't be baked.
+     * lv2-car2: the stock picture for [modelId] at once, then the same car baked in the owner's [paintHex] and
+     * [interiorHex] once it is ready (the first time a second or two; then from disk). The stock picture stays when it
+     * can't be baked.
      */
-    private fun showVehicleArt(modelId: String?, paintHex: String?) {
+    private fun showVehicleArt(modelId: String?, paintHex: String?, interiorHex: String?) {
         val art = vehicleArt ?: return
         val night = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
         val width = art.width.takeIf { it > 0 } ?: resources.getDimensionPixelSize(R.dimen.dash_hero_car_width_port)
-        val key = if (modelId.isNullOrBlank()) null else "$modelId|${paintHex.orEmpty()}|$night|$width"
+        val key = if (modelId.isNullOrBlank()) null else "$modelId|${paintHex.orEmpty()}|${interiorHex.orEmpty()}|$night|$width"
         if (key != null && key == paintedKey) {
             paintedBitmap?.let { art.setImageBitmap(it) } ?: art.setImageResource(VehicleArt.drawableFor(modelId))
             return
@@ -1852,7 +1855,7 @@ class DashboardFragment : Fragment() {
         paintedKey = key
         if (key == null || modelId == null) return
         val ctx = context ?: return
-        paintedArt = com.overdrive.app.ui.vehicle.PaintedVehicleArt.request(ctx, modelId, paintHex, width, night) { b ->
+        paintedArt = com.overdrive.app.ui.vehicle.PaintedVehicleArt.request(ctx, modelId, paintHex, interiorHex, width, night) { b ->
             if (b == null || !isAdded || vehicleArt !== art || paintedKey != key) return@request
             paintedBitmap = b
             val from = art.drawable
@@ -1888,6 +1891,7 @@ class DashboardFragment : Fragment() {
                 }
                 if (m.isNotEmpty()) modelId = m
                 selectedPaintHex = json.optString("color", "").takeIf { it.isNotBlank() }
+                selectedInteriorHex = json.optString("interior", "").takeIf { it.isNotBlank() }
             }
             conn.disconnect()
         } catch (_: Throwable) {}

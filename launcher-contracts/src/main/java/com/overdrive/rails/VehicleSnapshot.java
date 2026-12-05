@@ -268,6 +268,8 @@ public final class VehicleSnapshot implements Parcelable {
     public int paintArgb;
     public int phev;
     public int rightHandDrive;
+    /** The owner's interior colour for the car pictures, ARGB; 0 for the model's own interior. */
+    public int interiorArgb;
 
     // ── FIDELITY ─────────────────────────────────────────────────────────────────────────────────────────────────
     /** A camera recording is being written. */
@@ -336,6 +338,7 @@ public final class VehicleSnapshot implements Parcelable {
         }
         if ((groups & GROUP_VEHICLE) != 0) {
             modelId = null; modelName = null; paintArgb = 0; phev = UNKNOWN; rightHandDrive = UNKNOWN;
+            interiorArgb = 0;
         }
         if ((groups & GROUP_FIDELITY) != 0) {
             recording = UNKNOWN; thermalLevel = UNKNOWN; socTempC = Float.NaN;
@@ -395,7 +398,7 @@ public final class VehicleSnapshot implements Parcelable {
         }
         if ((groups & GROUP_VEHICLE) != 0) {
             modelId = o.modelId; modelName = o.modelName; paintArgb = o.paintArgb; phev = o.phev;
-            rightHandDrive = o.rightHandDrive;
+            rightHandDrive = o.rightHandDrive; interiorArgb = o.interiorArgb;
         }
         if ((groups & GROUP_FIDELITY) != 0) {
             recording = o.recording; thermalLevel = o.thermalLevel; socTempC = o.socTempC;
@@ -468,7 +471,8 @@ public final class VehicleSnapshot implements Parcelable {
             mask |= GROUP_ENV;
         }
         if (!Objects.equals(modelId, o.modelId) || !Objects.equals(modelName, o.modelName)
-                || paintArgb != o.paintArgb || phev != o.phev || rightHandDrive != o.rightHandDrive) {
+                || paintArgb != o.paintArgb || phev != o.phev || rightHandDrive != o.rightHandDrive
+                || interiorArgb != o.interiorArgb) {
             mask |= GROUP_VEHICLE;
         }
         if (recording != o.recording || thermalLevel != o.thermalLevel || !same(socTempC, o.socTempC)) {
@@ -565,7 +569,7 @@ public final class VehicleSnapshot implements Parcelable {
                 break;
             case GROUP_VEHICLE:
                 p.writeString(modelId); p.writeString(modelName); p.writeInt(paintArgb); p.writeInt(phev);
-                p.writeInt(rightHandDrive);
+                p.writeInt(rightHandDrive); p.writeInt(interiorArgb); // appended: older readers skip it
                 break;
             case GROUP_FIDELITY:
                 p.writeInt(recording); p.writeInt(thermalLevel); p.writeFloat(socTempC);
@@ -646,6 +650,7 @@ public final class VehicleSnapshot implements Parcelable {
                 modelId = ParcelGroups.readString(p, end); modelName = ParcelGroups.readString(p, end);
                 paintArgb = ParcelGroups.readInt(p, end, 0); phev = ParcelGroups.readInt(p, end, u);
                 rightHandDrive = ParcelGroups.readInt(p, end, u);
+                interiorArgb = ParcelGroups.readInt(p, end, 0); // appended: an older writer leaves it 0
                 break;
             case GROUP_FIDELITY:
                 recording = ParcelGroups.readInt(p, end, u); thermalLevel = ParcelGroups.readInt(p, end, u);
