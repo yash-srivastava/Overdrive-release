@@ -80,14 +80,14 @@ final class BluetoothNativeCall {
     }
 
     static Class<?> frameworkReceiverType() {
-        // BYD100F ships both the plain and the relocated class, and only the relocated one
-        // matches the methods, so take the type from the binder signatures.
-        if (com.overdrive.app.camera.DiLink100Platform.isByd100f()) for (String binder : new String[]{"android.bluetooth.IBluetoothGatt", "android.bluetooth.IBluetooth"}) {
+        // Some firmwares (BYD100F, D50F #1860) ship both the plain and the Bluetooth module's
+        // relocated class, and only one of them matches the binder methods. The binder
+        // signatures are the authority on every car; the names below are only a fallback.
+        ClassLoader loader = BluetoothNativeCall.class.getClassLoader();
+        for (String binder : new String[]{"android.bluetooth.IBluetoothGatt", "android.bluetooth.IBluetooth"}) {
             try {
-                ClassLoader loader = BluetoothNativeCall.class.getClassLoader();
-                for (Method method : Class.forName(binder, false, loader).getMethods())
-                    for (Class<?> type : method.getParameterTypes())
-                        if (type.getName().endsWith(".SynchronousResultReceiver")) return type;
+                Class<?> type = receiverTypeIn(Class.forName(binder, false, loader).getMethods());
+                if (type != null) return type;
             } catch (ClassNotFoundException | LinkageError absent) {
                 // Fall back to the known names below.
             }
@@ -102,6 +102,14 @@ final class BluetoothNativeCall {
                 // Android 12 uses direct return values; vendor modules may relocate the class.
             }
         }
+        return null;
+    }
+
+    /** The result-receiver parameter type these binder methods take, or null if none does. */
+    static Class<?> receiverTypeIn(Method[] methods) {
+        for (Method method : methods)
+            for (Class<?> type : method.getParameterTypes())
+                if (type.getName().endsWith(".SynchronousResultReceiver")) return type;
         return null;
     }
 
