@@ -1097,7 +1097,10 @@ class WebViewFragment : Fragment() {
                 }
 
                 private fun synthesize503(reason: String, upstreamStatus: Int = 0): WebResourceResponse {
-                    val body = "{\"error\":\"daemon_unreachable\",\"reason\":${
+                    // `error` is shown by pages; the code and the English reason are for scripts and logs.
+                    val body = "{\"code\":\"daemon_unreachable\",\"error\":${
+                        org.json.JSONObject.quote(noReplyText(false))
+                    },\"reason\":${
                         org.json.JSONObject.quote(reason)
                     }}"
                     val stream = java.io.ByteArrayInputStream(body.toByteArray(Charsets.UTF_8))
@@ -1484,6 +1487,14 @@ class WebViewFragment : Fragment() {
         }, "OpenEventDeepLink").start()
     }
 
+    /** What pages show when a daemon request got no reply; empty lets the page use its own text. */
+    private fun noReplyText(timedOut: Boolean): String {
+        val ctx = context ?: return ""
+        return com.overdrive.app.util.AppLocaleContext.of(ctx).getString(
+            if (timedOut) R.string.webview_daemon_slow_reply else R.string.webview_daemon_no_reply
+        )
+    }
+
     /**
      * Native bridge that JavaScript calls for ALL HTTP requests.
      * Uses Proxy.NO_PROXY to bypass sing-box.
@@ -1763,7 +1774,10 @@ class WebViewFragment : Fragment() {
                 }
             } catch (e: Exception) {
                 android.util.Log.e("WebViewBridge", "Request failed: $method $urlStr — ${e.message}")
-                return "{\"_status\":0,\"error\":\"${e.message?.replace("\"", "'") ?: "unknown"}\"}"
+                // Pages show `error` as is, so it carries catalog text; the exception text stays in the log.
+                val timedOut = e is java.net.SocketTimeoutException
+                return "{\"_status\":0,\"code\":\"${if (timedOut) "timeout" else "daemon_unreachable"}\"," +
+                    "\"error\":${org.json.JSONObject.quote(noReplyText(timedOut))}}"
             } finally {
                 conn?.disconnect()
             }

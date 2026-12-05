@@ -343,6 +343,8 @@
     <string name="adb_console_hero_subtitle">Exécuter des commandes shell sur l\'appareil</string>
     <!-- fragment_webview -->
     <string name="webview_loading">Chargement en cours...</string>
+    <string name="webview_daemon_no_reply">Impossible de joindre le service OverDrive. Réessayez dans un instant.</string>
+    <string name="webview_daemon_slow_reply">Le service OverDrive n\'a pas répondu à temps. L\'action peut quand même aboutir.</string>
     <string name="webview_camera_daemon_not_running">Le service Caméra n\'est pas lancé</string>
     <string name="webview_start_camera_daemon">Démarrez le service Caméra à partir de l\'écran Services pour accéder à cette page.</string>
     <!-- dialog_roi_drawing -->

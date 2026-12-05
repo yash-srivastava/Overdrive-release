@@ -971,6 +971,7 @@ var RemoteAccess = (function () {
             power_unknown: 'Waiting for confirmed vehicle power off',
             vehicle_on_only: 'Parked reconnect is unavailable in Vehicle on only mode',
             settings_changed: 'Phone settings changed · checking approved phones',
+            settings_unavailable: 'Reconnect settings could not be read · retrying',
             phone_not_trusted: 'Save and enable this approved phone to reconnect',
             phone_not_paired: 'Pair this phone in the car\'s Bluetooth settings',
             profile_loading: 'Preparing to reconnect your phone',
@@ -986,6 +987,8 @@ var RemoteAccess = (function () {
             retry_backoff: 'Waiting before retrying the phone connection',
             phone_turn: 'Waiting to reconnect this approved phone',
             attempt_accepted: 'Reconnect requested · waiting for your phone',
+            switch_requested: 'Reconnect requested · waiting for your phone',
+            radio_restored: 'Car Bluetooth is back · reconnecting your phone',
             attempt_rejected: 'Phone reconnect request was declined',
             connection_timeout: 'Phone did not reconnect · waiting before retrying',
             connection_failed: 'Phone did not connect · retrying shortly',
@@ -1041,7 +1044,9 @@ var RemoteAccess = (function () {
         if (!el('raAdvancedMode').checked) return '';
         var seconds = finite(signal.disconnectedForMs) ? Math.floor(Math.max(0, signal.disconnectedForMs) / 1000) : 0;
         var count = finite(signal.disconnectionSampleCount) ? Math.max(0, signal.disconnectionSampleCount) : 0;
-        return ' · ' + seconds + 's · ' + count + ' ' + tr('phone_native_checks', 'native checks');
+        return ' · ' + (count === 1
+            ? tr('phone_disconnection_progress_one', '{s}s · 1 native check', { s: seconds })
+            : tr('phone_disconnection_progress', '{s}s · {n} native checks', { s: seconds, n: count }));
     }
     function keyFobAge(value) {
         return finite(value) && value >= 0 ? value + Math.max(0, Date.now() - state.receivedAt) : null;

@@ -8381,7 +8381,9 @@ var VC = {
         }).then(function(resp) {
             return resp.json();
         }).catch(function(e) {
-            return { success: false, error: BYD.i18n.t('vehicle.network_error_msg', {message: e.message}) };
+            // No reply or a non-JSON page: the browser's error text is English, so it goes to the log only.
+            console.warn('POST ' + url + ' got no usable reply:', e);
+            return { success: false, code: 'car_unreachable', error: BYD.i18n.t('offline.car_unreachable') };
         });
     },
 
