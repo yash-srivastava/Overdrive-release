@@ -1824,6 +1824,7 @@
     <string name="settings_launcher_not_yet">It installs itself shortly after OverDrive starts.</string>
     <string name="settings_launcher_retry_at">The install didn\'t finish. OverDrive tries again at %1$s.</string>
     <string name="settings_launcher_refused">The launcher in this app didn\'t pass its checks, so it wasn\'t installed: %1$s</string>
+    <string name="settings_launcher_refused_plain">The launcher in this app didn\'t pass its checks, so it wasn\'t installed.</string>
     <string name="settings_launcher_foreign">The installed launcher isn\'t signed by OverDrive, so OverDrive leaves it alone.</string>
     <string name="settings_launcher_newer">The installed launcher is newer than the one in this app.</string>
     <string name="settings_launcher_install_now">Install now</string>
@@ -1844,6 +1845,13 @@
     <string name="settings_launcher_done_installed">Launcher %1$s is installed.</string>
     <string name="settings_launcher_no_stock">No other home screen is installed, so OverDrive Launcher has to stay the home.</string>
     <string name="settings_launcher_failed">That didn\'t work: %1$s</string>
+    <string name="settings_launcher_failed_on">The launcher couldn\'t be turned on. Try again.</string>
+    <string name="settings_launcher_failed_off">The launcher couldn\'t be turned off. Try again, or use Restore BYD home.</string>
+    <string name="settings_launcher_failed_default">Android didn\'t take OverDrive Launcher as the home. Try again, or choose it in Android settings.</string>
+    <string name="settings_launcher_failed_restore">BYD\'s home couldn\'t be put back. Try again.</string>
+    <string name="settings_launcher_failed_install">The launcher couldn\'t be installed. Try again later.</string>
+    <string name="settings_launcher_failed_not_installed">OverDrive Launcher isn\'t installed.</string>
+    <string name="settings_launcher_failed_generic">That didn\'t work. Try again.</string>
     <string name="settings_launcher_failed_core">OverDrive\'s background service isn\'t reachable. Try again in a moment.</string>
     <string name="settings_launcher_open_home_settings">Choose the home in Android settings</string>
     <!-- lv2-fixcore: keeping HOME, and recovery (Home launcher card, the home notice, the recovery screen) -->
@@ -1875,6 +1883,8 @@
     <string name="home_recovery_done_reset">The launcher was reset and started fresh.</string>
     <string name="home_recovery_done_kept">OverDrive won\'t offer to put its home back until you make it the default again.</string>
     <string name="home_recovery_needs_core">This needs a newer OverDrive background service. Update OverDrive and try again.</string>
+    <string name="home_recovery_failed_restart">The launcher couldn\'t be restarted. Try Reset launcher, or Restore BYD home.</string>
+    <string name="home_recovery_failed_reset">The launcher couldn\'t be reset. Try Restore BYD home.</string>
     <string name="home_recovery_restore_failed">OverDrive home couldn\'t be put back. Try Restart launcher, or Restore BYD home.</string>
     <!-- lv2-optin: the one-time invitation to try OverDrive Launcher, on the Dashboard (official builds only) -->
     <string name="launcher_optin_title">Try OverDrive Launcher</string>

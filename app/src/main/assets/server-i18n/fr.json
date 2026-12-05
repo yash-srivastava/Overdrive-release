@@ -2452,6 +2452,15 @@
   "ipc": {
     "surveillance_stopped": "Surveillance arrêtée"
   },
+  "widget_templates": {
+    "charge-ring": "Anneau de charge",
+    "tyres-regen": "Pneus et régén.",
+    "hazard-ahead": "Danger devant",
+    "battery-pack": "Pack batterie",
+    "speed-power": "Vitesse et puissance",
+    "efficiency": "Efficacité du trajet",
+    "battery-rebuilt": "Cellule de batterie"
+  },
   "pwa": {
     "name": "Tableau de bord OverDrive",
     "description": "Tableau de bord du véhicule, surveillance et alertes pour votre BYD"
