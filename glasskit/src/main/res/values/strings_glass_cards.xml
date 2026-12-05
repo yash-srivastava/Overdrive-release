@@ -141,6 +141,10 @@
     <string name="glass_card_open">Open</string>
     <string name="glass_card_closed">Closed</string>
     <string name="glass_card_vented">Vented</string>
+    <!-- The Windows key's state words, apart from the boot's above so a language can agree them with "Windows" -->
+    <string name="glass_card_windows_closed_word">Closed</string>
+    <string name="glass_card_windows_vented_word">Vented</string>
+    <string name="glass_card_windows_open_word">Open</string>
     <string name="glass_card_close">Close</string>
     <string name="glass_card_open_action">Open</string>
     <string name="glass_card_vent">Vent</string>
