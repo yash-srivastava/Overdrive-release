@@ -1879,16 +1879,20 @@ var CHARGING = {
         if (!tariffId || this._locationSessions === null) return;
         var t = this._locationSummaryTotals();
         var mark = t.approx ? '~' : '';
+        var self = this;
+        // "Label: value" from the catalog, so each language sets its own spacing.
+        var labelValue = function (label, value) {
+            return self._t('common.label_value', label + ': ' + value, { label: label, value: value });
+        };
         var lines = [
             this._locationTariffLabel(tariffId),
             this._periodLabelForCopy(),
-            this._t('charge.summary_sessions', 'Sessions') + ': ' + t.sessions,
-            this._t('charge.summary_energy', 'Energy') + ': '
-                + (t.energy > 0 ? mark + t.energy.toFixed(1) + ' kWh' : '--'),
-            this._t('charge.summary_cost', 'Cost') + ': '
-                + (t.cost > 0 ? mark + this._money(t.cost) : '--')
+            labelValue(this._t('charge.summary_sessions', 'Sessions'), t.sessions),
+            labelValue(this._t('charge.summary_energy', 'Energy'),
+                t.energy > 0 ? mark + t.energy.toFixed(1) + ' kWh' : '--'),
+            labelValue(this._t('charge.summary_cost', 'Cost'),
+                t.cost > 0 ? mark + this._money(t.cost) : '--')
         ];
-        var self = this;
         this._copyTextToClipboard(lines.join('\n'), function (ok) {
             if (ok) {
                 self._toast(self._t('charge.summary_copied', 'Summary copied'), 'success');
