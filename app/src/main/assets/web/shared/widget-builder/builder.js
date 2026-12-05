@@ -777,7 +777,37 @@
       ],
     };
   }
-  function templateList() { return S.templates.concat([{ id: 'blank', name: tr('blank_name'), doc: blankDoc(), blank: true }]); }
+  // A template word's key is its English in snake_case ('Charge soon' → tpl_word.charge_soon); edge spaces, % and · stay.
+  // Words without a key ('DC', 'kW', gear letters) are kept as written.
+  function tplWord(group, s) {
+    const m = /^([\s%·]*)(.*?)([\s·]*)$/.exec(s);
+    const key = m[2].toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    return key ? m[1] + trOr(group + key, m[2]) + m[3] : s;
+  }
+  function tplText(text) {
+    if (text.charAt(0) !== '=') {
+      const w = text.indexOf('{') < 0 ? tplWord('tpl_word.', text) : text;
+      return w.indexOf('{') < 0 ? w : text; // a brace would turn the words into a live hole
+    }
+    const out = text.replace(/'([^']*)'/g, (q, s) => {
+      const w = tplWord('tpl_word.', s);
+      return w === s ? q : w.indexOf("'") < 0 ? "'" + w + "'" : w.indexOf('"') < 0 ? '"' + w + '"' : q;
+    });
+    try { ODW.parse(out.slice(1)); return out; } catch (e) { return text; }
+  }
+  /** A ready-made widget in the app language: name, about, layer names and the words it draws. */
+  function localTpl(tp) {
+    const doc = clone(tp.doc);
+    doc.name = trOr('tpl.' + tp.id, doc.name);
+    doc.about = trOr('tpl.' + tp.id + '_about', doc.about);
+    doc.layers.forEach(l => {
+      if (!l || typeof l !== 'object') return;
+      if (typeof l.name === 'string') l.name = tplWord('tpl_layer.', l.name);
+      if (l.type === 'text' && typeof l.text === 'string') l.text = tplText(l.text);
+    });
+    return ODW.docProblems(doc).length ? tp : { id: tp.id, name: tp.name, doc };
+  }
+  function templateList() { return S.templates.map(localTpl).concat([{ id: 'blank', name: tr('blank_name'), doc: blankDoc(), blank: true }]); }
 
   function renderTemplates() {
     const host = $('#wbTpls');
@@ -1329,7 +1359,7 @@
     const box = el('input', 'text-input wb-num', row); box.type = 'number'; box.setAttribute('inputmode', 'decimal');
     box.value = cur ? cur.full : (SIG[sig] ? SIG[sig].max : 100);
     box.setAttribute('aria-label', tr('full_at'));
-    const unit = el('span', 'wb-hint', row, esc(sigUnit(sig)));
+    const unit = el('span', 'wb-hint', row, esc(unitLabel(sigUnit(sig))));
     const res = el('div', 'wb-res', host);
     const show = () => {
       const v = num(effective()[sel.value]);
@@ -1337,7 +1367,7 @@
     };
     LIVE.push(show);
     const write = () => { src[key] = '=' + sel.value + ' / ' + (+box.value || 1); changed(); show(); };
-    sel.addEventListener('change', () => { box.value = SIG[sel.value] ? SIG[sel.value].max : 100; setText(unit, sigUnit(sel.value)); write(); renderInspector(); });
+    sel.addEventListener('change', () => { box.value = SIG[sel.value] ? SIG[sel.value].max : 100; setText(unit, unitLabel(sigUnit(sel.value))); write(); renderInspector(); });
     box.addEventListener('input', write);
     show();
     return sel.value;
@@ -1421,7 +1451,7 @@
       el('div', 'wb-note', host, esc(tr('theme_colours_note')));
       return;
     }
-    const u = sigUnit(steps.sig);
+    const u = unitLabel(sigUnit(steps.sig));
     const p = el('div', 'setting-stack wb-prop', host);
     const row = el('div', 'wb-row wb-wrap', p);
     el('span', 'wb-hint wb-red', row, esc(tr('steps_red')));
@@ -1519,7 +1549,7 @@
       let html = '<option value="auto">' + esc(tr('feed_auto', { what: tr('feed_' + f.id + '_auto') })) + '</option>';
       if (f.pick) {
         html += '<optgroup label="' + esc(tr('feed_other')) + '">' + S.catalog.filter(x => numeric(x.key)).map(x =>
-          '<option value="sig:' + esc(x.key) + '">' + esc(sigLabel(x.key)) + (x.unit ? ' (' + esc(x.unit) + ')' : '') + '</option>').join('') + '</optgroup>';
+          '<option value="sig:' + esc(x.key) + '">' + esc(sigLabel(x.key)) + (x.unit ? ' (' + esc(unitLabel(x.unit)) + ')' : '') + '</option>').join('') + '</optgroup>';
       }
       if (f.fixed) html += f.fixed.map(v => '<option value="fixed:' + v + '">' + esc(tr('always_' + v)) + '</option>').join('');
       html += '<option value="off">' + esc(tr('feed_off')) + '</option>';
@@ -1714,7 +1744,7 @@
     s.className = 'wb-select wb-ins';
     s.setAttribute('aria-label', tr('insert_reading'));
     s.innerHTML = '<option value="">' + esc(tr('insert_reading')) + '</option>' + groupedSignals().map(gr =>
-      '<optgroup label="' + esc(groupLabel(gr[0])) + '">' + gr[1].map(x => '<option value="' + esc(x.key) + '">' + esc(sigLabel(x.key)) + (x.unit ? ' (' + esc(x.unit) + ')' : '') + ' · ' + esc(x.key) + '</option>').join('') + '</optgroup>').join('') +
+      '<optgroup label="' + esc(groupLabel(gr[0])) + '">' + gr[1].map(x => '<option value="' + esc(x.key) + '">' + esc(sigLabel(x.key)) + (x.unit ? ' (' + esc(unitLabel(x.unit)) + ')' : '') + ' · ' + esc(x.key) + '</option>').join('') + '</optgroup>').join('') +
       '<optgroup label="' + esc(tr('ins_units')) + '">' + ODW.UNIT_WORDS.concat(['currency']).map(w => '<option value="' + w + '">' + esc(w + ' · ' + tr('unitw_' + w)) + '</option>').join('') + '</optgroup>' +
       '<optgroup label="' + esc(tr('ins_functions')) + '">' + INSERT_FNS.map(f => '<option value="' + f + '()">' + esc(f + '(…) · ' + tr('fn_' + f)) + '</option>').join('') + '</optgroup>';
     mqttOptions(s, ch => "mqtt('" + ch + "')");
@@ -2117,6 +2147,13 @@
     return l && typeof l === 'object' && typeof l.name === 'string' && l.name.trim() ? l.name.trim() : tr('layer_n', { n: i + 1 });
   }
 
+  /** "label: value" with the language's spacing around the colon; both parts are ready-made HTML. */
+  function labelValueHtml(label, value) {
+    const raw = t18('common.label_value');
+    if (raw == null || raw === 'common.label_value') return label + ': ' + value;
+    return esc(raw).replace(/\{(label|value)\}/g, (m, k) => (k === 'label' ? label : value));
+  }
+
   /** Everything the car would refuse on save, as HTML lines. Kinds it doesn't know are skipped, not refused. */
   function blockers() {
     const out = [];
@@ -2124,12 +2161,12 @@
     const arrow = document.documentElement.getAttribute('dir') === 'rtl' ? ' ← ' : ' → ';
     W.layers.forEach((L, i) => {
       if (L.error) return;
-      Object.keys(L.errors).forEach(k => out.push(esc(layerName(i)) + arrow + esc(propLabel(k)) + ': ' + friendlyError(L.errors[k])));
+      Object.keys(L.errors).forEach(k => out.push(labelValueHtml(esc(layerName(i)) + arrow + esc(propLabel(k)), friendlyError(L.errors[k]))));
     });
     ODW.docProblems(ODW.cleanDoc(S.doc)).forEach(p => {
       if (p.code === 'prop') {
         const what = p.key === 'name' ? tr('layer_name') : propLabel(p.key);
-        out.push(esc(layerName(p.layer)) + arrow + esc(what) + ': ' + esc(tr('why_' + p.why, { n: p.why === 'text_long' ? ODW.MAX_TEXT : ODW.MAX_NAME })));
+        out.push(labelValueHtml(esc(layerName(p.layer)) + arrow + esc(what), esc(tr('why_' + p.why, { n: p.why === 'text_long' ? ODW.MAX_TEXT : ODW.MAX_NAME }))));
       } else out.push(esc(tr('cap_' + p.code, { n: p.n == null ? (p.layer == null ? '' : p.layer + 1) : p.n })));
     });
     return out;
@@ -2446,7 +2483,7 @@
     }
     if (opened) { renderStatus(); return; }
     const first = S.templates.find(x => x.id === 'charge-ring') || S.templates[0];
-    if (first) openDoc(clone(first.doc), { tpl: first.id });
+    if (first) openDoc(clone(localTpl(first).doc), { tpl: first.id });
     else openDoc(blankDoc(), { tpl: 'blank' });
   }
 

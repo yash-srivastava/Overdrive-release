@@ -3620,7 +3620,8 @@ BYD.automations = {
             }
             // Retain deleted/uninstalled targets instead of silently losing the binding.
             if (defaultValue && !items.some(item => config.value(item) === defaultValue)) {
-                const label = config.missingLabel ? config.missingLabel(defaultValue) : defaultValue + ' (missing)';
+                const label = config.missingLabel ? config.missingLabel(defaultValue)
+                    : defaultValue + ' ' + BYD.i18n.t('automation.cond_signal_missing');
                 appendOption(selector, defaultValue, label);
             }
             if (defaultValue) selector.value = defaultValue;
