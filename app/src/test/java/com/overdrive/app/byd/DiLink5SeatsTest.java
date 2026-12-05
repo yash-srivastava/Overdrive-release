@@ -1,10 +1,13 @@
 package com.overdrive.app.byd;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-import com.overdrive.app.server.VehicleControlApiHandlerSeatSideAccess;
+import com.overdrive.app.rails.host.RailsSeatRouteAccess;
+import com.overdrive.rails.VehicleCommand;
 
 import org.junit.Test;
 
@@ -13,7 +16,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
-/** #1844: Sealion 7 (DiLink 5, RHD) seat memory, seat climate readback, and seat sides. */
+/**
+ * #1844: Sealion 7 (DiLink 5, RHD) seat memory, seat climate readback, and seat sides; the drive side on DiLink 3 too,
+ * and heat kept apart from ventilation from the rails to the car and back.
+ */
 public class DiLink5SeatsTest {
 
     @Test
@@ -40,12 +46,111 @@ public class DiLink5SeatsTest {
     }
 
     @Test
-    public void onlyTheCarsOwnSettingMovesTheDriverRight() {
-        assertTrue(VehicleControlApiHandlerSeatSideAccess.rhd("1"));
-        assertTrue(VehicleControlApiHandlerSeatSideAccess.rhd(" 1 "));
-        assertFalse(VehicleControlApiHandlerSeatSideAccess.rhd("0"));
-        assertFalse(VehicleControlApiHandlerSeatSideAccess.rhd(""));
-        assertFalse(VehicleControlApiHandlerSeatSideAccess.rhd(null));
+    public void onlyTheCarsOwnAnswerMovesTheDriverRight() {
+        // DiLink 5: the steering-wheel setting (the Thai Sealion 7 of #1844 reads 1), whatever the market says.
+        assertEquals(Boolean.TRUE, DriveSide.resolve("1", null, null));
+        assertEquals(Boolean.TRUE, DriveSide.resolve(" 1 ", "49", null));
+        assertEquals(Boolean.FALSE, DriveSide.resolve("0", "66", "66"));
+        // DiLink 3 has no such setting: BYD's DiCar seats the driver by market, as the Seal's car settings do.
+        assertEquals(Boolean.TRUE, DriveSide.resolve(null, "91", null)); // India
+        assertEquals(Boolean.TRUE, DriveSide.resolve("", "44", null)); // UK
+        assertEquals(Boolean.TRUE, DriveSide.resolve(null, "-1", "66")); // the persisted code when the live one is unset
+        assertEquals(Boolean.TRUE, DriveSide.resolve(null, " 852 ", null)); // Hong Kong
+        assertEquals(Boolean.FALSE, DriveSide.resolve(null, "49", null)); // Germany
+        assertEquals(Boolean.FALSE, DriveSide.resolve(null, "86", "91")); // the live code wins
+        // A car that says neither: the caller keeps its fallback (the page left-hand drive, the rails driveSide).
+        assertNull(DriveSide.resolve(null, null, null));
+        assertNull(DriveSide.resolve("", "-1", ""));
+        assertNull(DriveSide.resolve("2", "x", null));
+    }
+
+    @Test
+    public void theMarketsAreDiCarsRightHandDriveCodes() {
+        // CountryCodeUtils.getDriveSeat on a DiLink 3 Seal's DiCarServer: these 40 calling codes answer 4 (right).
+        int[] dicar = {27, 44, 60, 61, 62, 64, 65, 66, 81, 91, 92, 94, 230, 248, 254, 255, 256, 258, 260, 263, 264,
+                267, 353, 356, 357, 592, 597, 673, 852, 853, 880, 960, 975, 977, 1246, 1268, 1345, 1758, 1868, 1876};
+        assertArrayEquals(dicar, DriveSide.RHD_COUNTRIES);
+        for (int code : dicar) assertTrue(String.valueOf(code), DriveSide.rhdCountry(code));
+        for (int code : new int[] {1, 7, 31, 33, 34, 39, 46, 47, 49, 52, 55, 56, 57, 63, 82, 84, 86, 886, 971, 972}) {
+            assertFalse(String.valueOf(code), DriveSide.rhdCountry(code));
+        }
+    }
+
+    @Test
+    public void railsSeatCommandsKeepHeatAndVentilationApartAndNumberTheDriverFirst() {
+        // Seat 0 is the driver (the car's position 1), 1 the passenger (2), whichever side the wheel is on.
+        assertArrayEquals(new String[] {"/api/vehicle/seat", "{\"action\":\"heating\",\"position\":1,\"level\":2}"},
+                RailsSeatRouteAccess.route(VehicleCommand.seat(VehicleCommand.SEAT_SET_HEAT, 0, 2)));
+        assertArrayEquals(new String[] {"/api/vehicle/seat", "{\"action\":\"heating\",\"position\":2,\"level\":1}"},
+                RailsSeatRouteAccess.route(VehicleCommand.seat(VehicleCommand.SEAT_SET_HEAT, 1, 1)));
+        assertArrayEquals(new String[] {"/api/vehicle/seat", "{\"action\":\"ventilation\",\"position\":1,\"level\":1}"},
+                RailsSeatRouteAccess.route(VehicleCommand.seat(VehicleCommand.SEAT_SET_VENT, 0, 1)));
+        assertArrayEquals(new String[] {"/api/vehicle/seat", "{\"action\":\"ventilation\",\"position\":2,\"level\":0}"},
+                RailsSeatRouteAccess.route(VehicleCommand.seat(VehicleCommand.SEAT_SET_VENT, 1, 0)));
+    }
+
+    @Test
+    public void heatAndVentilationStayApartFromTheRailsToTheCarAndBack() throws Exception {
+        // Read-back: the rails confirm a heat command on the heating getter, a vent command on the ventilating one.
+        String rails = read("app/src/main/java/com/overdrive/app/rails/host/RailsCommandRunner.java");
+        assertTrue(rails.contains("String action = c.type == VehicleCommand.SEAT_SET_HEAT ? \"heating\" : \"ventilation\";"));
+        assertTrue(rails.contains(
+                "return same(col.readSeatClimateNow(c.type == VehicleCommand.SEAT_SET_HEAT, c.intArg + 1), c.intArg2);"));
+        // The launcher's snapshot: heat from the car's heating levels, vent from its ventilation (cool) levels.
+        String source = read("app/src/main/java/com/overdrive/app/rails/host/DaemonVehicleSource.java");
+        assertTrue(source.contains("seat(out.seatHeat, vd.seatHeat);"));
+        assertTrue(source.contains("seat(out.seatVent, vd.seatCool);"));
+        // The seat route: ventilation is the vent command, anything else (heating) the heat command.
+        String handler = read("app/src/main/java/com/overdrive/app/server/VehicleControlApiHandler.java");
+        String seat = between(handler, "private static void handleSeat(OutputStream out, String body)",
+                "private static void handleLights(");
+        assertTrue(seat.contains("if (\"ventilation\".equals(action)) {\n"
+                + "                    cmd = new VehicleCommandRouter.SeatVentCommand(position, level,"));
+        assertTrue(seat.contains("} else {\n"
+                + "                    cmd = new VehicleCommandRouter.SeatHeatCommand(position, level,"));
+        String router = read("app/src/main/java/com/overdrive/app/byd/routing/VehicleCommandRouter.java");
+        assertTrue(router.contains(
+                "public boolean executeViaSdk(BydDataCollector c) { return c.setSeatHeating(position, level); }"));
+        assertTrue(router.contains(
+                "public boolean executeViaSdk(BydDataCollector c) { return c.setSeatVentilation(position, level); }"));
+        // The SDK calls, named as BYD names them on DiLink 3 and DiLink 5 (seat 1 driver, 2 passenger).
+        String collector = read("app/src/main/java/com/overdrive/app/byd/BydDataCollector.java");
+        String heating = between(collector, "public boolean setSeatHeating(int position, int level) {",
+                "public boolean setSeatVentilation(int position, int level) {");
+        assertTrue(heating.contains("\"setSeatHeatingState\", position, normalizedLevel"));
+        assertFalse(heating.contains("Ventilat"));
+        String venting = between(collector, "public boolean setSeatVentilation(int position, int level) {",
+                "private boolean confirmSeatClimateWrite(");
+        assertTrue(venting.contains("getMethod(\"setSeatVentilatingState\", int.class, int.class)"));
+        assertTrue(venting.contains("readSeatClimateNow(false, position)"));
+        assertFalse(venting.contains("setSeatHeatingState"));
+        String readNow = between(collector, "public int readSeatClimateNow(boolean heat, int area) {",
+                "public int readPowerLevelNow() {");
+        assertTrue(readNow.contains("heat ? bridge.seatHeat : bridge.seatCool"));
+        assertTrue(readNow.contains("String getter = heat ? \"getSeatHeatingState\" : \"getSeatVentilatingState\";"));
+        String settings = between(collector, "private void collectSettings(BydVehicleData.Builder b) {",
+                "b.seatHeat(seatHeat).seatCool(seatCool);");
+        assertTrue(settings.contains("Object heat = BydDeviceHelper.callGetter(settingDevice, \"getSeatHeatingState\", i + 1);"));
+        assertTrue(settings.contains("Object cool = BydDeviceHelper.callGetter(settingDevice, \"getSeatVentilatingState\", i + 1);"));
+        assertTrue(collector.contains("if (eventId == BydFeatureIds.SET_DRIVER_SEAT_HEATING_STATE)         heat[0] = normalized;"));
+        assertTrue(collector.contains("else if (eventId == BydFeatureIds.SET_DRIVER_SEAT_VENTILATING_STATE) cool[0] = normalized;"));
+        assertTrue(collector.contains("else if (eventId == BydFeatureIds.SET_PASSENGER_SEAT_HEATING_STATE) heat[1] = normalized;"));
+        assertTrue(collector.contains("else if (eventId == BydFeatureIds.SET_PASSENGER_SEAT_VENTILATING_STATE) cool[1] = normalized;"));
+    }
+
+    @Test
+    public void thePageAndTheRailsTakeTheCarsDriveSide() throws Exception {
+        String handler = read("app/src/main/java/com/overdrive/app/server/VehicleControlApiHandler.java");
+        assertTrue(handler.contains("seats.put(\"rightHandDrive\", com.overdrive.app.byd.DriveSide.rightHandDrive(false));"));
+        String source = read("app/src/main/java/com/overdrive/app/rails/host/DaemonVehicleSource.java");
+        assertTrue(source.contains("boolean configRhd = !\"lhd\".equalsIgnoreCase(v.optString(\"driveSide\", \"rhd\"));"));
+        assertTrue(source.contains(
+                "next.rightHandDrive = com.overdrive.app.byd.DriveSide.rightHandDrive(configRhd) ? YES : NO;"));
+        // The 3D seat glows sit on the drive side too (+x is the car's left: the left doors are at x 1.0).
+        String js = read("app/src/main/assets/web/shared/vehicle-control.js");
+        assertFalse(js.contains("var seatPositions"));
+        assertTrue(js.contains("var onLeft = this.seatSideOnLeft(pos - 1);"));
+        assertTrue(js.contains("lf: { x: 1.0, y: 0.6, z: 0.5 },"));
     }
 
     @Test

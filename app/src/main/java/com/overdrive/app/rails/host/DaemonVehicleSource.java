@@ -1011,7 +1011,11 @@ final class DaemonVehicleSource implements RailsHost.Source {
             String id = v.optString("modelId", "");
             next.modelId = id.isEmpty() ? null : id;
             next.paintArgb = parseColor(v.optString("color", ""));
-            next.rightHandDrive = "lhd".equalsIgnoreCase(v.optString("driveSide", "rhd")) ? NO : YES;
+            // The car's own drive side (DiLink 5's steering-wheel setting, else DiLink 3's market), as the vehicle
+            // page's seat tiles take it (#1844): the launcher lays its temperatures and seats out by it. The app's
+            // driveSide defaults to "rhd", so it decides only for a car that says neither.
+            boolean configRhd = !"lhd".equalsIgnoreCase(v.optString("driveSide", "rhd"));
+            next.rightHandDrive = com.overdrive.app.byd.DriveSide.rightHandDrive(configRhd) ? YES : NO;
             // The manifest only: the collector's live PHEV probe takes locks that its SOH estimator also takes in
             // the other order, so the reader stays out of it.
             JSONObject model = ModelManifest.find(id);
