@@ -35,8 +35,8 @@ import static com.overdrive.rails.VehicleSnapshot.YES;
  * call there stalls those fields, never the feed. Nothing is guessed: a value without a source stays unknown.
  *
  * <p>The speed, brake pedal, stop lamp and turn lamps come from the collector's signal hub when it holds them fresh:
- * pushed by the car (BydEvents), or read by another feed within the reader's own period. A getter is called only when
- * it does not.
+ * read by another feed within the reader's own period, or pushed or read within the last second while the hub trusts
+ * the car to push their changes (VehicleSignalHub). A getter is called only when it does not.
  */
 final class DaemonVehicleSource implements RailsHost.Source {
     static final String ADAS_OWNER = "launcherRails";

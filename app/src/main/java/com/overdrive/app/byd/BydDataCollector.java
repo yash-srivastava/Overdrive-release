@@ -3817,7 +3817,7 @@ public class BydDataCollector {
 
     /**
      * {@link #readCurrentSpeedKmh()} from the newest DiLink 3/4 speed, pushed or read, at most maxAgeMs old (up to
-     * {@link VehicleSignalHub#PUSH_HOLD_MS} while the speed device pushes it); else a live read.
+     * {@link VehicleSignalHub#PUSH_HOLD_MS} while the hub trusts it); else a live read.
      */
     public double readCurrentSpeedKmh(long maxAgeMs) {
         if (sharesLegacyDynamics() && hwUnitDetected && speedDevice != null) {
@@ -4159,7 +4159,7 @@ public class BydDataCollector {
 
     /**
      * {@link #readTurnNow()} on DiLink 3/4 from the light device's newest flash state, pushed or read, when it is at most
-     * maxAgeMs old (up to {@link VehicleSignalHub#PUSH_HOLD_MS} while the light device pushes it); else a live read.
+     * maxAgeMs old (up to {@link VehicleSignalHub#PUSH_HOLD_MS} while the hub trusts it); else a live read.
      */
     public int readTurnNow(long maxAgeMs) {
         if (sharesLegacyDynamics() && lightDevice != null) {
@@ -5334,7 +5334,7 @@ public class BydDataCollector {
         return raw;
     }
 
-    /** The hub's copy of a light-device register at most maxAgeMs old (longer while pushed), else UNAVAILABLE. */
+    /** The hub's copy of a light-device register at most maxAgeMs old (longer while trusted), else UNAVAILABLE. */
     private int sharedLightRegister(int signal, long maxAgeMs) {
         if (!sharesLegacyDynamics() || lightDevice == null) return BydVehicleData.UNAVAILABLE;
         double raw = signalHub.fresh(signal, 1.0, maxAgeMs);
@@ -5808,20 +5808,30 @@ public class BydDataCollector {
                 ? 0 : BydVehicleData.UNAVAILABLE;
     }
 
-    private long signalSummaryAtMs = -1L;
-
-    // Once a minute while the feeds read: pushes taken, live reads made and readings served by the hub, per signal.
-    private void logSignalHubSummary() {
-        long now = SystemClock.elapsedRealtime();
-        if (signalSummaryAtMs < 0) {
-            signalSummaryAtMs = now;
-            return;
+    /**
+     * One run of the periodic poll, whichever scheduler runs it (startPolling, or the ACC edge's restart at its new
+     * rate): the sweep, the change log, and once a minute the signal hub's summary, which logs whatever the sweep did.
+     */
+    private void pollTick(long schedulerGeneration) {
+        try {
+            if (collectAllFromScheduler(schedulerGeneration)) {
+                // Log when data actually changes
+                logChangedPollSummary(snapshot.get());
+            }
+        } catch (Throwable t) {
+            logger.debug("Poll error: " + t.getMessage());
         }
-        if (now - signalSummaryAtMs < 60_000L) return;
-        long secs = (now - signalSummaryAtMs) / 1000L;
-        signalSummaryAtMs = now;
-        String summary = signalHub.drainSummary();
-        if (summary != null) logger.info("Vehicle signals, " + secs + " s (pushed/read/served): " + summary);
+        if (schedulerGeneration == pollSchedulerGeneration.get()) logSignalHubSummary();
+    }
+
+    // Once a minute while anything reads through the hub: what the car pushed, what was read and served, per signal.
+    private void logSignalHubSummary() {
+        try {
+            String line = signalHub.summaryIfDue();
+            if (line != null) logger.info(line);
+        } catch (Throwable t) {
+            logger.debug("Signal summary failed: " + t.getMessage());
+        }
     }
 
     private void startPolling() {
@@ -5838,16 +5848,8 @@ public class BydDataCollector {
         // A broad HAL sweep can exceed its interval on slow head units.
         // Leave an idle gap instead of running overdue sweeps back-to-back.
         // The separate fast/event-driven telemetry paths are unchanged.
-        pollScheduler.scheduleWithFixedDelay(() -> {
-            try {
-                if (!collectAllFromScheduler(schedulerGeneration)) return;
-                // Log when data actually changes
-                logChangedPollSummary(snapshot.get());
-                logSignalHubSummary();
-            } catch (Throwable t) {
-                logger.debug("Poll error: " + t.getMessage());
-            }
-        }, interval, interval, java.util.concurrent.TimeUnit.MILLISECONDS);
+        pollScheduler.scheduleWithFixedDelay(() -> pollTick(schedulerGeneration),
+                interval, interval, java.util.concurrent.TimeUnit.MILLISECONDS);
         logger.info("BydDataPoll started at " + (interval / 1000) + "s (ACC "
                 + (accIsOn ? "ON" : "OFF") + ")");
     }
@@ -6408,14 +6410,8 @@ public class BydDataCollector {
             // A broad HAL sweep can exceed its interval on slow head units.
             // Leave an idle gap instead of running overdue sweeps back-to-back.
             // The separate fast/event-driven telemetry paths are unchanged.
-            pollScheduler.scheduleWithFixedDelay(() -> {
-                try {
-                    if (!collectAllFromScheduler(schedulerGeneration)) return;
-                    logChangedPollSummary(snapshot.get());
-                } catch (Throwable t) {
-                    logger.debug("Poll error: " + t.getMessage());
-                }
-            }, 0, interval, java.util.concurrent.TimeUnit.MILLISECONDS);
+            pollScheduler.scheduleWithFixedDelay(() -> pollTick(schedulerGeneration),
+                    0, interval, java.util.concurrent.TimeUnit.MILLISECONDS);
             logger.info("BydDataPoll rate changed to " + (interval / 1000) + "s (ACC " + (isOn ? "ON" : "OFF") + ")");
         }
         // Opt-in DiLink 5 assist-off profile: one generation-fenced run per ignition cycle, scheduled
@@ -15667,6 +15663,7 @@ public class BydDataCollector {
         if ("onDataEventChanged".equals(method) && args != null && args.length >= 2 && args[0] instanceof Number
                 && initialized && isCallbackLifecycleCurrent(callbackLifecycleGeneration.get())) {
             int id = ((Number) args[0]).intValue();
+            signalHub.deviceEvent(VehicleSignalHub.SPEED_DEVICE, id);
             if (id == BydFeatureIds.SPEED_AUTO_SPEED) {
                 double unit = getSpeedToKmhFactor();
                 double kmh = convertRawSpeedToKmh(BydDeviceHelper.getDoubleValue(args[1]), unit);
@@ -16748,8 +16745,11 @@ public class BydDataCollector {
                 Object eventValue = args[1];
                 int iVal = BydDeviceHelper.getIntValue(eventValue);
                 // The lamps the feeds read, pushed on change: the hub serves them instead of a getter call.
-                int lamp = lampSignalFor(eventId, iVal);
-                if (lamp >= 0 && sharesLegacyDynamics()) signalHub.push(lamp, iVal, 1.0);
+                if (sharesLegacyDynamics()) {
+                    signalHub.deviceEvent(VehicleSignalHub.LIGHT_DEVICE, eventId);
+                    int lamp = lampSignalFor(eventId, iVal);
+                    if (lamp >= 0) signalHub.push(lamp, iVal, 1.0);
+                }
 
                 if (eventId == BydFeatureIds.LIGHT_DAY_RUNNING_LIGHT_AUTO_STATE && iVal > 0 && iVal < 3) {
                     BydVehicleData current = snapshot.get();
