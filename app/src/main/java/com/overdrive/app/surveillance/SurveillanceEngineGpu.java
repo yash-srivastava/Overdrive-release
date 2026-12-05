@@ -13031,6 +13031,12 @@ public class SurveillanceEngineGpu {
         detectionBaseline.reset();
         baselineSeeded = false;
 
+        // Thumbnail crops of motion that never became a recording (stopRecording above drains
+        // and clears an event's own): up to 32 crops of 230 KB-1.2 MB that otherwise stay in
+        // the heap for the whole drive. The next enable() clears them anyway.
+        ThumbnailBuffer thumbs = thumbnailBuffer;
+        if (thumbs != null) thumbs.clear();
+
         // MOG2 teardown (audit R3b Ext-14): release the ~18.7MB native
         // background model across disarm. MOG2 now borrows the V2 frame
         // buffer synchronously, so there is no separate staging allocation.
