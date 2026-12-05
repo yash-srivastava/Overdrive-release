@@ -894,8 +894,10 @@ class DaemonsFragment : Fragment() {
                 if (!isAdded) return@runOnUiThread
                 val ctx2 = context ?: return@runOnUiThread
                 if (resp == null || !resp.optBoolean("success", false)) {
-                    val err = resp?.optString("error") ?: getString(R.string.errors_network)
-                    Toast.makeText(ctx2, getString(R.string.toast_log_save_failed, err), Toast.LENGTH_LONG).show()
+                    // "message" is in the app language; "error" is the daemon's English detail.
+                    val err = resp?.optString("message")?.ifEmpty { null }
+                        ?: resp?.optString("error") ?: getString(R.string.errors_network)
+                    Toast.makeText(ctx2, getString(R.string.toast_log_upload_failed, err), Toast.LENGTH_LONG).show()
                     return@runOnUiThread
                 }
                 val code = resp.optString("code", "")

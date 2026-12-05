@@ -726,6 +726,7 @@
     <string name="logs_uploading_title">Envoi du journal…</string>
     <string name="logs_uploading_subtitle">Masquage des secrets et envoi sécurisé</string>
     <string name="logs_uploaded_title">Journal envoyé</string>
+    <string name="toast_log_upload_failed">Échec de l\'envoi du journal : %1$s</string>
     <string name="logs_uploaded_instructions">Partagez ce code avec nous, avec une note sur ce que vous faisiez quand le problème est survenu. Publiez-le sur Discord, GitHub Issues ou WhatsApp — les liens sont sur l\'écran À propos.</string>
     <string name="logs_uploaded_privacy">Les secrets ont été supprimés · le journal expire automatiquement</string>
     <string name="logs_copy_code">Copier le code</string>
@@ -1617,6 +1618,7 @@
     <string name="settings_dilink5_adb_classic_unavailable">Le service des paramètres BYD n\'est pas disponible sur cette voiture.</string>
     <string name="settings_dilink5_adb_classic_denied">Le service des paramètres BYD a refusé la demande.</string>
     <string name="settings_dilink5_adb_classic_failed">La demande a échoué (%1$s).</string>
+    <string name="settings_dilink5_adb_classic_failed_logged">La demande a échoué. Les détails sont dans le journal.</string>
     <string name="settings_dilink5_adb_classic_not_needed">ADB est déjà accessible, donc rien n\'a été modifié. Si Android demande d\'autoriser le débogage, choisissez Toujours autoriser.</string>
     <string name="settings_dilink5_adb_classic_recording">Un enregistrement est en cours. Réessayez une fois qu\'il sera terminé.</string>
     <string name="settings_dilink5_adb_classic_busy">Une autre récupération ADB est en cours ou en attente d\'annulation. Laissez-la se terminer ou annulez-la, puis réessayez.</string>
@@ -2020,6 +2022,10 @@
     <string name="recording_preview_duration">Durée</string>
     <string name="recording_preview_storage">Stockage</string>
     <string name="recording_preview_file_size">Taille du fichier</string>
+    <string name="recording_size_gb">%1$s Go</string>
+    <string name="recording_size_mb">%1$s Mo</string>
+    <string name="recording_size_kb">%1$s Ko</string>
+    <string name="recording_size_b">%1$s o</string>
     <string name="recording_preview_storage_internal">Interne</string>
     <string name="recording_preview_storage_sd">Carte SD</string>
     <string name="recording_preview_storage_usb">USB</string>
@@ -2182,6 +2188,7 @@
     <string name="carnav_navigate_fail">La navigation de la voiture a refusé la demande</string>
     <string name="carnav_saved_ok">Enregistré dans les favoris</string>
     <string name="carnav_failed">Navigation de la voiture injoignable : %1$s</string>
+    <string name="carnav_unreachable">Navigation de la voiture injoignable</string>
     <string name="projection_resize_not_applied">Le combiné d’instruments n’a pas accepté cette taille de fenêtre.</string>
     <string name="projection_dilink5_mode_required">Réglez le mode véhicule sur DiLink 5 dans Diagnostics, puis redémarrez le service caméra.</string>
     <string name="projection_speed_overlay_title">Afficher la vitesse sur le combiné</string>

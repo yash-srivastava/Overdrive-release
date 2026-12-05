@@ -222,6 +222,10 @@ public class DiLink5VehicleBoundaryContractTest {
         assertFalse(cast.contains("getRealDisplay"));
         assertTrue(cast.contains(
                 "DI5 projection target was not resolved before container enable"));
+        // The cluster-cast reply shows a catalog text instead of that English reason.
+        assertTrue(readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/server/VehicleControlApiHandler.java")
+                .contains("detail.contains(\"was not resolved before container enable\")"));
         assertTrue(cast.contains(
                 "using preflight-selected OEM shared projection"));
         int shellOnlyBranch = cast.indexOf("if (!appVisible) {");

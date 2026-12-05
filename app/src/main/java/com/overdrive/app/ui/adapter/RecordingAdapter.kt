@@ -27,6 +27,7 @@ import com.overdrive.app.ui.model.RecordingFile
 import com.overdrive.app.R
 import com.overdrive.app.ui.util.RecordingUiText
 import com.overdrive.app.ui.util.SafeKeepClipClient
+import com.overdrive.app.util.RecordingSizeFormatter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -319,7 +320,7 @@ class RecordingAdapter(
             } else {
                 tvDuration.visibility = View.GONE
             }
-            tvSize.text = recording.formattedSize
+            tvSize.text = RecordingSizeFormatter.format(itemView.context, recording.sizeBytes)
             tvFilename?.text = recording.file.name
             tvEventTitle?.text = RecordingUiText.headline(itemView.context, recording)
             renderActiveState(recording)
@@ -476,7 +477,7 @@ class RecordingAdapter(
                     R.string.recording_item_description,
                     recording.formattedTime,
                     placeText ?: recording.file.name,
-                    recording.formattedSize
+                    RecordingSizeFormatter.format(itemView.context, recording.sizeBytes)
                 )
 
                 btnDelete?.setOnClickListener { onDelete(recording) }
@@ -618,7 +619,7 @@ class RecordingAdapter(
                 R.string.recording_item_selection_description,
                 recording.formattedTime,
                 placeText ?: recording.file.name,
-                recording.formattedSize,
+                RecordingSizeFormatter.format(context, recording.sizeBytes),
                 action,
             )
             cbSelect.contentDescription = context.getString(

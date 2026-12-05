@@ -685,14 +685,16 @@ class SettingsAdbFragment : Fragment() {
         DiLink5ClassicAdbRestart.Outcome.PORT_STILL_CLOSED ->
             getString(R.string.settings_dilink5_adb_classic_port_closed)
         DiLink5ClassicAdbRestart.Outcome.NOT_VERIFIED ->
-            getString(R.string.settings_dilink5_adb_classic_not_verified, result.detail)
+            // Only the property labels and values: the sentence already says they were not kept.
+            getString(R.string.settings_dilink5_adb_classic_not_verified,
+                result.detail.removePrefix("not verified:").trim())
         DiLink5ClassicAdbRestart.Outcome.NOT_RESTARTED ->
             getString(R.string.settings_dilink5_adb_classic_not_restarted)
         DiLink5ClassicAdbRestart.Outcome.SERVICE_UNAVAILABLE ->
             getString(R.string.settings_dilink5_adb_classic_unavailable)
         DiLink5ClassicAdbRestart.Outcome.DENIED -> getString(R.string.settings_dilink5_adb_classic_denied)
-        DiLink5ClassicAdbRestart.Outcome.FAILED ->
-            getString(R.string.settings_dilink5_adb_classic_failed, result.detail)
+        // The detail is English diagnostics; DiLink5ClassicAdbRestart already logs it.
+        DiLink5ClassicAdbRestart.Outcome.FAILED -> getString(R.string.settings_dilink5_adb_classic_failed_logged)
         DiLink5ClassicAdbRestart.Outcome.NOT_NEEDED -> getString(R.string.settings_dilink5_adb_classic_not_needed)
         DiLink5ClassicAdbRestart.Outcome.RECORDING -> getString(R.string.settings_dilink5_adb_classic_recording)
         DiLink5ClassicAdbRestart.Outcome.BUSY -> getString(R.string.settings_dilink5_adb_classic_busy)

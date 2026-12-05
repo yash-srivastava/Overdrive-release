@@ -1729,7 +1729,7 @@ class DashboardFragment : Fragment() {
         // Use the lifecycle-managed metricsExecutor (shut down in onDestroyView)
         // instead of a bare Thread that would outlive the fragment and leak
         // its Activity reference.
-        val ctx = context?.applicationContext ?: return
+        if (context == null) return
         val executor = metricsExecutor ?: Executors.newSingleThreadExecutor()
             .also { metricsExecutor = it }
         executor.execute {
@@ -1739,7 +1739,7 @@ class DashboardFragment : Fragment() {
                 // Nothing changed: the old code and every session still work.
                 mainHandler.post {
                     if (!isAdded) return@post
-                    appToast?.show(ctx.getString(R.string.toast_token_regenerate_failed), AppToast.Kind.WARNING)
+                    appToast?.show(getString(R.string.toast_token_regenerate_failed), AppToast.Kind.WARNING)
                     loadAuthState()
                 }
                 return@execute
@@ -1762,7 +1762,7 @@ class DashboardFragment : Fragment() {
             }
             mainHandler.post {
                 if (!isAdded) return@post
-                appToast?.show(ctx.getString(outcome.first), outcome.second)
+                appToast?.show(getString(outcome.first), outcome.second)
                 loadAuthState()
             }
         }

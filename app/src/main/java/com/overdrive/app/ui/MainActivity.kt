@@ -4873,7 +4873,6 @@ open class MainActivity : AppCompatActivity() {
      */
     private fun performSohReset() {
         actionIoExecutor.execute {
-            var connected = false
             var daemonUnreachable = false
             val failure: String? = try {
                 val conn = com.overdrive.app.util.DaemonHttpClient.open(
@@ -4882,7 +4881,6 @@ open class MainActivity : AppCompatActivity() {
                     conn.doOutput = true
                     conn.setRequestProperty("Content-Type", "application/json")
                     conn.connect()
-                    connected = true
                     conn.outputStream.use { it.write("{}".toByteArray()) }
                     val code = conn.responseCode
                     val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
@@ -4892,8 +4890,9 @@ open class MainActivity : AppCompatActivity() {
                     conn.disconnect()
                 }
             } catch (e: Exception) {
-                // Refused or timed out before the daemon accepted the connection.
-                daemonUnreachable = !connected && e is java.io.IOException
+                android.util.Log.w("MainActivity", "SOH reset failed: ${e.message}")
+                // Refused, timed out or dropped: the daemon did not answer.
+                daemonUnreachable = e is java.io.IOException
                 e.message ?: e.javaClass.simpleName
             }
             runOnUiThread {
@@ -5055,9 +5054,10 @@ open class MainActivity : AppCompatActivity() {
                     }
                 }
             } catch (e: Exception) {
+                android.util.Log.w("MainActivity", "Data reset failed: ${e.message}")
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
-                    Toast.makeText(this, getString(R.string.toast_reset_failed_with_error, e.message ?: ""), Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, getString(R.string.toast_soh_reset_failed_daemon_unreachable), Toast.LENGTH_LONG).show()
                 }
             }
         }

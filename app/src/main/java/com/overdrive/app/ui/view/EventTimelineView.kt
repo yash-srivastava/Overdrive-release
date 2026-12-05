@@ -146,7 +146,14 @@ class EventTimelineView @JvmOverloads constructor(
         playheadMs = event.startMs.coerceIn(0L, durationMs)
         onSeekRequested?.invoke(playheadMs)
         onEventSelected?.invoke(event)
-        announceForAccessibility("${event.type}, ${formatTime(playheadMs)}")
+        val kind = context.getString(when (event.type) {
+            "person" -> R.string.timeline_kind_person
+            "car", "vehicle" -> R.string.timeline_kind_vehicle
+            "bike" -> R.string.timeline_kind_bike
+            "animal" -> R.string.timeline_kind_animal
+            else -> R.string.timeline_kind_motion
+        })
+        announceForAccessibility("$kind, ${formatTime(playheadMs)}")
         invalidate()
     }
 

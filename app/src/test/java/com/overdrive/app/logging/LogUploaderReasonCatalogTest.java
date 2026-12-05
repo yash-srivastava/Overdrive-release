@@ -27,6 +27,9 @@ public class LogUploaderReasonCatalogTest {
         assertEquals(6, reasons);
         assertTrue(read("src/main/java/com/overdrive/app/server/LogsApiHandler.java")
                 .contains("Messages.get(\"errors.logs_upload_\" + res.reason)"));
+        // The native Daemons screen uploads through IPC and toasts this localized message.
+        assertTrue(read("src/main/java/com/overdrive/app/server/SurveillanceIpcServer.java")
+                .contains("response.put(\"message\", Messages.get(\"errors.logs_upload_\" + res.reason))"));
     }
 
     private static String read(String relativePath) throws Exception {

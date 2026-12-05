@@ -1102,6 +1102,7 @@
     <string name="logs_uploading_title">Uploading log…</string>
     <string name="logs_uploading_subtitle">Redacting secrets and sending securely</string>
     <string name="logs_uploaded_title">Log uploaded</string>
+    <string name="toast_log_upload_failed">Log upload failed: %1$s</string>
     <string name="logs_uploaded_instructions">Share this code with us, along with a note on what you were doing when it broke. Post it on Discord, GitHub Issues or WhatsApp — links are on the About screen.</string>
     <string name="logs_uploaded_privacy">Secrets redacted · the log auto-expires</string>
     <string name="logs_copy_code">Copy code</string>
@@ -1453,6 +1454,11 @@
     <string name="recording_preview_duration">Duration</string>
     <string name="recording_preview_storage">Storage</string>
     <string name="recording_preview_file_size">File size</string>
+    <!-- Recording file sizes; %1$s is the number already formatted for the language (e.g. "12.3"). -->
+    <string name="recording_size_gb">%1$s GB</string>
+    <string name="recording_size_mb">%1$s MB</string>
+    <string name="recording_size_kb">%1$s KB</string>
+    <string name="recording_size_b">%1$s B</string>
     <string name="recording_preview_storage_internal">Internal</string>
     <string name="recording_preview_storage_sd">SD card</string>
     <string name="recording_preview_storage_usb">USB</string>
@@ -2308,6 +2314,7 @@
     <string name="carnav_navigate_fail">Car navigation declined the request</string>
     <string name="carnav_saved_ok">Saved to favourites</string>
     <string name="carnav_failed">Couldn\'t reach car navigation: %1$s</string>
+    <string name="carnav_unreachable">Couldn\'t reach car navigation</string>
     <!-- Shown after tapping an unset Home/Work chip: search picks the place to save. -->
     <string name="roadsense_map_search_to_save">Search a place to set as %1$s</string>
     <!-- Shown when re-entering the map with a previously-set trip restored. -->
@@ -2550,6 +2557,7 @@
     <string name="settings_dilink5_adb_classic_unavailable">BYD\'s settings service isn\'t available on this car.</string>
     <string name="settings_dilink5_adb_classic_denied">BYD\'s settings service refused the request.</string>
     <string name="settings_dilink5_adb_classic_failed">The request failed (%1$s).</string>
+    <string name="settings_dilink5_adb_classic_failed_logged">The request failed. The details are in the log.</string>
     <string name="settings_dilink5_adb_classic_not_needed">ADB is already reachable, so nothing was changed. If Android is asking to allow debugging, choose Always allow.</string>
     <string name="settings_dilink5_adb_classic_recording">A recording is in progress. Try again when it has finished.</string>
     <string name="settings_dilink5_adb_classic_busy">Another ADB recovery is running or waiting to be cancelled. Let it finish, or cancel it, then try again.</string>

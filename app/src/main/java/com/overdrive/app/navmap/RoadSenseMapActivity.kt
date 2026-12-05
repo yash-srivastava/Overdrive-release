@@ -2914,9 +2914,11 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                     }
                 }
             } catch (e: Exception) {
+                // The exception text is English diagnostics: log it, toast a plain message.
+                Log.w("RoadSenseMap", "car navigation request failed: ${e.message}")
                 runOnUiThread {
                     android.widget.Toast.makeText(
-                        this, getString(R.string.carnav_failed, e.message ?: ""),
+                        this, getString(R.string.carnav_unreachable),
                         android.widget.Toast.LENGTH_LONG
                     ).show()
                 }
