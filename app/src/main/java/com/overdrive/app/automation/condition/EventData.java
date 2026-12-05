@@ -71,8 +71,17 @@ public class EventData {
      * @return Hashcode for this EventData
      */
     public int hashCode() {
-        return Objects.hash(getType(), getVariables());
+        // Fast pollers look this key up several times a second; hashing the variables map each
+        // time allocated a varargs array and a map iterator. The key is never changed once made.
+        int h = hash;
+        if (h == 0) {
+            h = Objects.hash(getType(), getVariables());
+            hash = h;
+        }
+        return h;
     }
+
+    private int hash;
 
     /**
      * Create a JSON object which can be stored
