@@ -5078,6 +5078,7 @@
     "disabled_toast": "OEM Dashcam recording disabled",
     "recording_mode_title": "Recording behaviour",
     "recording_mode_desc": "Controls when the forward dashcam sensor writes dvr_*.mp4 alongside the pano cam_*.mp4 dashcam clips.",
+    "load_note": "Recording both at once shares the head unit's camera and encoder load, so the 360° recording can drop to about half its frame rate on some cars.",
     "surveillance_mode_title": "Surveillance behaviour",
     "surveillance_mode_desc": "Controls when the forward dashcam sensor writes dvr_*.mp4 in response to surveillance (parked-car motion / sentry).",
     "mode_picker_aria_recording": "OEM Dashcam recording mode",
