@@ -84,6 +84,7 @@
     <string name="nav_hud_unit_mi">mi</string>
     <string name="nav_hud_unit_kmh">km/h</string>
     <string name="nav_hud_unit_mph">mph</string>
+    <string name="nav_hud_attribution">© OpenFreeMap · © OpenMapTiles · © contributeurs OpenStreetMap</string>
     <string name="nav_hud_cd_mute">Couper le guidage vocal</string>
     <string name="nav_hud_cd_unmute">Réactiver le guidage vocal</string>
     <string name="nav_hud_cd_overview">Afficher l\'itinéraire complet</string>

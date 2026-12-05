@@ -89,6 +89,26 @@ class DaemonKeepaliveService : Service() {
         fun stop(context: Context) {
             context.stopService(Intent(context, DaemonKeepaliveService::class.java))
         }
+
+        @Volatile private var instance: DaemonKeepaliveService? = null
+
+        /** The app's language pick does not reach services: re-post the channels and
+         *  notifications so the shade shows the new language now. */
+        fun relocalizeIfRunning() {
+            val s = instance ?: return
+            Handler(Looper.getMainLooper()).post {
+                if (instance !== s) return@post
+                try {
+                    s.createNotificationChannel()
+                    s.createSummaryChannel()
+                    s.getSystemService(NotificationManager::class.java)
+                        ?.notify(NOTIFICATION_ID, s.buildNotification())
+                    s.postOrUpdateSummary()
+                } catch (e: Exception) {
+                    Log.w(TAG, "relocalize notifications failed: ${e.message}")
+                }
+            }
+        }
     }
     
     private var wakeLock: PowerManager.WakeLock? = null
@@ -110,6 +130,7 @@ class DaemonKeepaliveService : Service() {
         createSummaryChannel()
         startForegroundWithNotification()
         postOrUpdateSummary()
+        instance = this
         // A service started with startForegroundService must promote itself
         // before any shared-storage read. Keep the bounded, lock-free mode read
         // after startForeground, and reuse it for the first onStartCommand so a
@@ -394,6 +415,7 @@ class DaemonKeepaliveService : Service() {
     
     override fun onDestroy() {
         Log.i(TAG, "Service onDestroy")
+        if (instance === this) instance = null
 
         // Drop the group-summary so the user doesn't see a stale "Overdrive"
         // row after the keepalive service stops. The per-service FGS notifs
