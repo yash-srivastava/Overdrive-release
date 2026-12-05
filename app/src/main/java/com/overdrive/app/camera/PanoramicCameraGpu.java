@@ -749,7 +749,10 @@ public class PanoramicCameraGpu {
         }
         return cameraYielded
                 || (cameraCoordinator != null
-                        && cameraCoordinator.isCameraYielded());
+                        && cameraCoordinator.isCameraYielded())
+                // BYD100F (#1911): a stood-down camera is reopened only by its trigger, so a
+                // reacquire neither opens it nor counts a failure towards the daemon restart.
+                || (byd100fRecovery && Byd100fCameraRecovery.isStoodDown());
     }
 
     private void beginDiLink5Reacquire(String reason) {
@@ -5602,6 +5605,21 @@ public class PanoramicCameraGpu {
             return;
         }
 
+        // BYD100F (#1911): a stood-down camera stays closed, before the AVC warmup, until a
+        // fresh trigger. A trigger already seen makes this open the one attempt; otherwise the
+        // watchdog runs it once the trigger comes.
+        if (byd100fRecovery && Byd100fCameraRecovery.isStoodDown()) {
+            String resumed = Byd100fCameraRecovery.pollStandDownResume(
+                android.os.SystemClock.elapsedRealtime());
+            if (resumed == null) {
+                logger.info("Camera open skipped — dead camera stood down until ACC ON, a gear"
+                    + " change or an unlock (BYD100F)");
+                return;
+            }
+            logger.info("Camera stand-down over (" + resumed
+                + ") — one normal camera open (BYD100F)");
+        }
+
         // Cold-open invariant: every path that creates the primary AVMCamera
         // handle (initial start, ACC reopen, HAL-error restart, yield
         // reacquire, and auto-probe) routes through this one method.
@@ -8567,6 +8585,10 @@ public class PanoramicCameraGpu {
                     boolean nativeAppHoldsHal = cameraCoordinator != null
                             && cameraCoordinator.isNativeAppActive();
                     long nowElapsed = android.os.SystemClock.elapsedRealtime();
+                    // BYD100F (#1911): a stood-down camera gets no dead-slot walk, retry or
+                    // stall restart; this tick only looks for the trigger that ends it.
+                    final boolean byd100fStoodDown = byd100fRecovery
+                            && byd100fStandDownTick(nowElapsed);
                     if (nativeAppHoldsHal
                             && !USE_OEM_SURFACE_TEXTURE_PATH
                             && !USE_CAMERA2_AVM_PATH
@@ -8583,6 +8605,7 @@ public class PanoramicCameraGpu {
                             && !firstFrameReceived
                             && !isCameraFrameConsumptionPaused()
                             && !nativeAppHoldsHal
+                            && !byd100fStoodDown
                             && (cameraObj != null || deadSlotWalkActive)
                             && !restartInProgress.get()
                             && !halRecoveryEscalated
@@ -8612,6 +8635,7 @@ public class PanoramicCameraGpu {
                                 || now - lastCameraStartTime > FIRST_FRAME_DEAD_SLOT_MS)
                             && !isCameraFrameConsumptionPaused()
                             && !nativeAppHoldsHal
+                            && !byd100fStoodDown
                             && !restartInProgress.get()
                             && !halRecoveryEscalated
                             && glHandler != null) {
@@ -8681,6 +8705,7 @@ public class PanoramicCameraGpu {
                                 DILINK5_IDLE_RESUME_MAX_MS);
                     }
                     if (!isCameraFrameConsumptionPaused()
+                        && !byd100fStoodDown
                         && !USE_CAMERA2_AVM_PATH
                         && !diLink5SafetyDisabled
                         && !diLink5ReacquireStallSuppressed
@@ -10103,6 +10128,8 @@ public class PanoramicCameraGpu {
      */
     public boolean isCarViewHoldActive() {
         if (!byd100fRecovery) return false;
+        // #1911: a stood-down camera is closed on purpose; recording recovery waits for its trigger.
+        if (Byd100fCameraRecovery.isStoodDown()) return true;
         long seen = carViewStream.read();
         if (seen == 0L || CarViewStreamState.resumed(seen)) return false;
         long age = android.os.SystemClock.elapsedRealtime() - CarViewStreamState.eventMs(seen);
@@ -10135,6 +10162,8 @@ public class PanoramicCameraGpu {
                 logger.info("Skipping queued stall restart — the camera reopened since");
                 return;
             }
+            // BYD100F: a proven-dead camera stands down (#1911) instead of reopening.
+            if (byd100fRecovery && standDownIfProvenDead("stall restart")) return;
             // BYD100F: the stall clock was reset, so a spaced-out restart retries on a later tick.
             if (byd100fRecovery && deferZeroFrameReopen("stall restart") > 0L) return;
             restartCameraAfterError();
@@ -10198,6 +10227,74 @@ public class PanoramicCameraGpu {
         return wait;
     }
 
+    /**
+     * GL thread, BYD100F only (#1911). When the current open delivered nothing either and the
+     * zero-frame reopens and the rebuild already failed, close the camera and leave it closed:
+     * no reopen, rebuild or com.byd.avc launch until ACC ON, a gear change or an unlock.
+     *
+     * @return true when the camera is stood down (the caller must not reopen)
+     */
+    private boolean standDownIfProvenDead(String what) {
+        if (!Byd100fCameraRecovery.PROCESS_BUDGET.provenDead(frameCounter == frameCounterAtOpen)) {
+            return false;
+        }
+        if (Byd100fCameraRecovery.enterStandDown(android.os.SystemClock.elapsedRealtime())) {
+            logger.warn("Camera stand-down (BYD100F): still no frames after "
+                + Byd100fCameraRecovery.PROCESS_BUDGET.zeroFrameReopens()
+                + " zero-frame reopens and a rebuild (" + what + ") — closing the camera and"
+                + " leaving it closed (no reopen, rebuild or " + FactoryCameraView.PACKAGE
+                + " launch) until ACC ON, a gear change or an unlock");
+        }
+        AvcHalWarmup.cancelRecoveryLaunch();
+        if (cameraObj != null) {
+            // Same bare close as the ACC ON reopen: the recorder and stream stay attached and
+            // the restart that ends the stand-down rebuilds the consumer.
+            Object dead = cameraObj;
+            cameraObj = null;
+            closeCameraForPath(dead);
+            if (cameraCoordinator != null) {
+                cameraCoordinator.resetEventCallbackState();
+            }
+            logger.info("Camera closed for the stand-down");
+        }
+        return true;
+    }
+
+    /**
+     * Watchdog thread, BYD100F only. Ends the stand-down on a fresh trigger and queues its one
+     * open. @return true while the camera stays stood down
+     */
+    private boolean byd100fStandDownTick(long nowElapsed) {
+        if (!Byd100fCameraRecovery.isStoodDown()) return false;
+        String reason = Byd100fCameraRecovery.pollStandDownResume(nowElapsed);
+        if (reason == null) return true;
+        logger.info("Camera stand-down over (" + reason + ") — one normal camera open (BYD100F)");
+        postStandDownResume(STAND_DOWN_RESUME_WAITS);
+        return false;
+    }
+
+    // An ACC ON reopen may already own the restart gate; its open is then the one attempt.
+    private static final int STAND_DOWN_RESUME_WAITS = 30;
+
+    /** GL thread: the one open after a stand-down, unless another path opened meanwhile. */
+    private void postStandDownResume(final int waitsLeft) {
+        final Handler handler = glHandler;
+        if (handler == null) return;
+        handler.post(() -> {
+            if (!running || cameraObj != null || Byd100fCameraRecovery.isStoodDown()) return;
+            if (restartInProgress.get() || legacyCameraOpenInFlight.get()
+                    || legacyCameraInitializationInFlight.get()) {
+                if (waitsLeft > 0) {
+                    handler.postDelayed(() -> postStandDownResume(waitsLeft - 1), 1_000L);
+                }
+                return;
+            }
+            // Not a reopen loop: the rebuild escalation must not count resumes towards itself.
+            consecutiveZeroFrameRestarts = 0;
+            restartCameraAfterError();
+        });
+    }
+
     /** BYD100F HAL event 8: reopen only if frames stopped, and never while held for R. */
     private void postByd100fErrorCheck(final long openSeq) {
         final Handler handler = glHandler;
@@ -10232,6 +10329,8 @@ public class PanoramicCameraGpu {
             }
             return;
         }
+        // Before the R hold: closing a dead camera is what the car's own reverse view needs.
+        if (standDownIfProvenDead("camera restart after HAL error")) return;
         long delay = holdReopenForReverseView("camera restart after HAL error")
             ? Byd100fCameraRecovery.REVERSE_RECHECK_MS
             : deferZeroFrameReopen("camera restart after HAL error");
@@ -10277,6 +10376,11 @@ public class PanoramicCameraGpu {
         if (USE_DILINK4_AVM_PATH && isDiLink4OpenInFlight()) {
             logger.info("Restart skipped — a timed-out DiLink 4 camera open"
                 + " is still in flight");
+            return;
+        }
+        // BYD100F (#1911): no restart and no rebuild escalation while stood down.
+        if (byd100fRecovery && Byd100fCameraRecovery.isStoodDown()) {
+            logger.info("Restart skipped — dead camera stood down (BYD100F)");
             return;
         }
         // P1 #11: CAS — only one restart can be in flight. If reopenCamera

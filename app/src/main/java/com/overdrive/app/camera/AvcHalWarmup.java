@@ -286,6 +286,13 @@ public class AvcHalWarmup {
             logger.info("dilink4: skipping warmupAndWait (oem-parity — oem never launches com.byd.avc explicitly)");
             return true;
         }
+        if (Byd100fCameraRecovery.isStoodDown()) {
+            // BYD100F (#1911): the camera is proven dead and stays closed, so there is nothing to
+            // warm up. Not a cancellation: the pipeline may start and waits for the stand-down's
+            // trigger; launching com.byd.avc here is what used to pop it over the car's view.
+            logger.info("Dead camera stood down (BYD100F): skipping AVC warmup");
+            return true;
+        }
 
         synchronized (WARMUP_LANE) {
             if (!isWarmupStillRequired(stillRequired)) {
@@ -665,6 +672,8 @@ public class AvcHalWarmup {
                                 + "absence confirmation — suppressing AVC launch");
                         continue;
                     }
+                    // BYD100F (#1911): no relaunch while a dead camera is stood down.
+                    if (Byd100fCameraRecovery.isStoodDown()) continue;
                     long nowElapsed =
                             android.os.SystemClock.elapsedRealtime();
                     if (nowElapsed < nextKeepAliveLaunchAllowedElapsedMs) {
@@ -1247,6 +1256,8 @@ public class AvcHalWarmup {
         if (isDiLink5Selected()) return false;
         if (isCamera2Selected()) return false;
         if (isDiLink100AvmPath()) return false;
+        // BYD100F (#1911): no com.byd.avc launch while a dead camera is stood down.
+        if (Byd100fCameraRecovery.isStoodDown()) return false;
         synchronized (AVC_PROCESS_LANE) {
         if (isDiLink5Selected()) return false;
         // OEM-PARITY: oem never launches com.byd.avc. On dilink4 we make

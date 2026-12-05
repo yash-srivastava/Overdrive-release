@@ -2,6 +2,7 @@ package com.overdrive.app.camera;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -127,9 +128,165 @@ public class Byd100fCameraRecoveryTest {
         int restart = body.indexOf("restartCameraAfterError();");
         assertTrue(stale > 0 && frames > stale && hold > frames && spacing > hold
             && restart > spacing);
-        // A deferred check always re-schedules itself, so the camera is never abandoned.
+        // A deferred check re-schedules itself; only a proven-dead camera stands down (#1911),
+        // and that is decided before the R hold so a dead camera is never held open through R.
         assertTrue(body.contains(
             "handler.postDelayed(() -> runByd100fErrorCheck(openSeq, framesAtError), delay);"));
+        int standDown = body.indexOf("if (standDownIfProvenDead(\"camera restart after HAL error\")) return;");
+        assertTrue(standDown > frames && standDown < hold);
+    }
+
+    // ---- #1911 stand-down ----
+
+    private static final int P = com.overdrive.app.monitor.GearMonitor.GEAR_P;
+    private static final int R = com.overdrive.app.monitor.GearMonitor.GEAR_R;
+    private static final int D = com.overdrive.app.monitor.GearMonitor.GEAR_D;
+    private static final int UNKNOWN = Integer.MIN_VALUE;
+
+    @Test
+    public void provenDeadNeedsTheFreeReopensSpentAndAFramelessOpen() {
+        Byd100fCameraRecovery.ReopenBudget b = new Byd100fCameraRecovery.ReopenBudget();
+        for (int i = 0; i < FREE; i++) {
+            assertFalse(b.provenDead(true));
+            b.delayBeforeReopen(true, i);
+        }
+        assertTrue(b.provenDead(true));
+        // An open that streamed is never dead, and a real frame clears the evidence.
+        assertFalse(b.provenDead(false));
+        b.onGenuineFrame();
+        assertFalse(b.provenDead(true));
+    }
+
+    @Test
+    public void standDownStartsOnceAndHoldsWithoutATrigger() {
+        Byd100fCameraRecovery.StandDown s = new Byd100fCameraRecovery.StandDown();
+        assertFalse(s.active());
+        assertNull(s.poll(P, 0L, 0L, 0L));
+        assertTrue(s.enter(P, 100L, 50L, 1_000L));
+        assertFalse(s.enter(P, 100L, 50L, 2_000L));
+        assertTrue(s.active());
+        for (long t = 2_000L; t < 600_000L; t += 1_000L) {
+            assertNull(s.poll(P, 100L, 50L, t));
+        }
+        assertTrue(s.active());
+    }
+
+    @Test
+    public void accOnEdgeEndsTheStandDown() {
+        Byd100fCameraRecovery.StandDown s = new Byd100fCameraRecovery.StandDown();
+        s.enter(P, 100L, 0L, 1_000L);
+        String reason = s.poll(P, 31_000L, 0L, 31_000L);
+        assertEquals("ACC ON after 30s", reason);
+        assertFalse(s.active());
+        assertNull(s.poll(P, 40_000L, 0L, 40_000L));
+    }
+
+    @Test
+    public void unlockEdgeEndsTheStandDown() {
+        Byd100fCameraRecovery.StandDown s = new Byd100fCameraRecovery.StandDown();
+        s.enter(UNKNOWN, 0L, 500L, 1_000L);
+        assertNull(s.poll(UNKNOWN, 0L, 500L, 2_000L));
+        assertTrue(s.poll(UNKNOWN, 0L, 9_000L, 9_000L).startsWith("unlock"));
+    }
+
+    @Test
+    public void gearChangeEndsTheStandDownButAFirstKnownGearDoesNot() {
+        Byd100fCameraRecovery.StandDown s = new Byd100fCameraRecovery.StandDown();
+        s.enter(UNKNOWN, 0L, 0L, 0L);
+        assertNull(s.poll(P, 0L, 0L, 1_000L));
+        assertNull(s.poll(UNKNOWN, 0L, 0L, 2_000L));
+        assertEquals("gear P->D after 3s", s.poll(D, 0L, 0L, 3_000L));
+    }
+
+    @Test
+    public void reverseKeepsTheCameraClosedUntilRIsLeft() {
+        Byd100fCameraRecovery.StandDown s = new Byd100fCameraRecovery.StandDown();
+        s.enter(P, 0L, 0L, 0L);
+        assertNull(s.poll(R, 0L, 0L, 1_000L));
+        assertNull(s.poll(R, 5_000L, 0L, 5_000L));
+        assertTrue(s.active());
+        String reason = s.poll(P, 5_000L, 0L, 20_000L);
+        assertTrue(reason, reason.startsWith("gear P->R"));
+        assertFalse(s.active());
+    }
+
+    @Test
+    public void aStaleGearNeverBlocksAResume() {
+        Byd100fCameraRecovery.StandDown s = new Byd100fCameraRecovery.StandDown();
+        s.enter(R, 0L, 0L, 0L);
+        assertEquals("ACC ON after 1s", s.poll(UNKNOWN, 1_000L, 0L, 1_000L));
+    }
+
+    @Test
+    public void aDeathAfterTheResumeStandsDownAgainWithFreshBaselines() {
+        Byd100fCameraRecovery.StandDown s = new Byd100fCameraRecovery.StandDown();
+        s.enter(P, 100L, 0L, 0L);
+        s.poll(P, 200L, 0L, 1_000L);
+        assertTrue(s.enter(P, 200L, 0L, 10_000L));
+        assertNull(s.poll(P, 200L, 0L, 11_000L));
+        assertTrue(s.poll(P, 300L, 0L, 12_000L).startsWith("ACC ON"));
+    }
+
+    @Test
+    public void standDownIsWiredIntoEveryReopenAndLaunchPathOnBYD100FOnly() throws Exception {
+        String gpu = read("app/src/main/java/com/overdrive/app/camera/PanoramicCameraGpu.java");
+        // Stall restart: stand-down decided before the existing spacing.
+        int stallStandDown = gpu.indexOf(
+            "if (byd100fRecovery && standDownIfProvenDead(\"stall restart\")) return;");
+        int stallSpacing = gpu.indexOf(
+            "if (byd100fRecovery && deferZeroFrameReopen(\"stall restart\") > 0L) return;");
+        assertTrue(stallStandDown > 0 && stallSpacing > stallStandDown);
+        // No restart (so no rebuild escalation) while stood down.
+        int restart = gpu.indexOf("private void restartCameraAfterError() {");
+        int restartGate = gpu.indexOf(
+            "if (byd100fRecovery && Byd100fCameraRecovery.isStoodDown()) {", restart);
+        assertTrue(restartGate > restart && restartGate < gpu.indexOf("if (!claimRestart()) {", restart));
+        assertTrue(restartGate < gpu.indexOf("yieldListener.onHalRecoveryNeeded();", restart));
+        // No cold open, and the gate sits before the AVC warmup.
+        int start = gpu.indexOf("private void startCamera() throws Exception {");
+        int openGate = gpu.indexOf(
+            "if (byd100fRecovery && Byd100fCameraRecovery.isStoodDown()) {", start);
+        assertTrue(openGate > start
+            && openGate < gpu.indexOf("AvcHalWarmup.warmupBeforeColdOpen(", start));
+        // No reacquire either, so a refused reacquire never counts towards a daemon restart.
+        assertTrue(gpu.contains("|| (byd100fRecovery && Byd100fCameraRecovery.isStoodDown());"));
+        // Watchdog: the stand-down tick is BYD100F-only and fences dead-slot, retry and stall.
+        assertTrue(gpu.contains("final boolean byd100fStoodDown = byd100fRecovery\n"
+            + "                            && byd100fStandDownTick(nowElapsed);"));
+        assertEquals(3, count(gpu, "&& !byd100fStoodDown"));
+        // The resume does not feed the rebuild escalation.
+        int resume = gpu.indexOf("private void postStandDownResume(");
+        String body = gpu.substring(resume, gpu.indexOf("\n    }\n", resume));
+        assertTrue(body.indexOf("consecutiveZeroFrameRestarts = 0;")
+            < body.indexOf("restartCameraAfterError();"));
+        // Recording's wedge recovery waits for the trigger too (BYD100F-only method).
+        int hold = gpu.indexOf("public boolean isCarViewHoldActive() {");
+        assertTrue(gpu.indexOf("if (!byd100fRecovery) return false;", hold)
+            < gpu.indexOf("if (Byd100fCameraRecovery.isStoodDown()) return true;", hold));
+        // standDownIfProvenDead is only reached from BYD100F-gated paths.
+        assertEquals(1, count(gpu, "if (byd100fRecovery && standDownIfProvenDead("));
+        int check = gpu.indexOf("private void runByd100fErrorCheck(");
+        assertTrue(gpu.indexOf("if (standDownIfProvenDead(") > check);
+
+        String avc = read("app/src/main/java/com/overdrive/app/camera/AvcHalWarmup.java");
+        assertEquals(3, count(avc, "Byd100fCameraRecovery.isStoodDown()"));
+        int alive = avc.indexOf("public static boolean ensureAvcAlive() {");
+        assertTrue(avc.indexOf("if (Byd100fCameraRecovery.isStoodDown()) return false;", alive)
+            < avc.indexOf("synchronized (AVC_PROCESS_LANE)", alive));
+        int warm = avc.indexOf("java.util.function.BooleanSupplier stillRequired) {\n        if (isDiLink5Selected())");
+        assertTrue(warm > 0 && avc.indexOf("if (Byd100fCameraRecovery.isStoodDown()) {", warm)
+            < avc.indexOf("synchronized (WARMUP_LANE)", warm));
+    }
+
+    @Test
+    public void standDownIsOffByDefault() {
+        assertFalse(Byd100fCameraRecovery.isStoodDown());
+    }
+
+    private static int count(String haystack, String needle) {
+        int n = 0;
+        for (int i = haystack.indexOf(needle); i >= 0; i = haystack.indexOf(needle, i + 1)) n++;
+        return n;
     }
 
     private static String read(String path) throws Exception {
