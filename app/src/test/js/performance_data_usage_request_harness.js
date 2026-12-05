@@ -106,12 +106,39 @@ async function failureHandling(kind, superseded) {
     assert.strictEqual(errors.length, !superseded && kind !== 'http' ? 1 : 0);
 }
 
+// Sizes and day labels follow the app language: "1,5 Ko" and "05/12" in French.
+function localizedUnitsAndDays() {
+    const fr = JSON.parse(fs.readFileSync(path.resolve(__dirname,
+        '../../main/assets/web/i18n/fr.json'), 'utf8'));
+    const i18n = {
+        getLang: () => 'fr',
+        t: (key, vars) => {
+            const s = key.split('.').reduce((o, k) => (o == null ? null : o[k]), fr);
+            return s == null ? key : s.replace(/\{(\w+)\}/g, (m, n) => (vars && vars[n] != null ? vars[n] : m));
+        }
+    };
+    const sandbox = { BYD: { i18n } };
+    sandbox.window = { BYD: sandbox.BYD };
+    vm.runInNewContext(source, sandbox, { filename: 'performance.js' });
+    const perf = sandbox.BYD.performance;
+    assert.strictEqual(perf.formatBytes(0), '0 o');
+    assert.strictEqual(perf.formatBytes(1536), '1,5 Ko');
+    assert.strictEqual(perf.formatBytes(150 * 1048576), '150 Mo');
+    assert.strictEqual(perf._mbText(312.4), '312,4 Mo');
+    assert.strictEqual(perf._dataUsageDay('2026-12-05',
+        { day: 'numeric', month: 'numeric', timeZone: 'UTC' }), '05/12');
+    i18n.getLang = () => 'en';
+    i18n.t = key => key;
+    assert.strictEqual(perf.formatBytes(1536), '1.5 KB');
+}
+
 (async () => {
+    localizedUnitsAndDays();
     await latestRangeWins();
     await lateJsonCannotOverwriteSameRangeRefresh();
     for (const kind of ['http', 'network', 'json']) {
         await failureHandling(kind, true);
         await failureHandling(kind, false);
     }
-    console.log('performance_data_usage_request_harness: 8 scenarios passed');
+    console.log('performance_data_usage_request_harness: 9 scenarios passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

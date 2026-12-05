@@ -3192,7 +3192,7 @@ var CHARGING = {
             },
             lines: function (p) {
                 var L = [];
-                if (p.avg != null) L.push(Math.round(p.avg) + '° avg');
+                if (p.avg != null) L.push(selfT._t('charge.temp_avg_tip', Math.round(p.avg) + '° avg', { temp: Math.round(p.avg) }));
                 if (p.hi != null && p.lo != null && p.hi !== p.lo) L.push(Math.round(p.lo) + '–' + Math.round(p.hi) + '°');
                 L.push(selfT._fmtClock(p.t));
                 return L;

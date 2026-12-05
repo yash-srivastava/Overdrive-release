@@ -119,10 +119,22 @@ BYD.storagePage = {
     },
 
     formatSize(bytes) {
-        if (bytes >= 1000000000) return (bytes / 1000000000).toFixed(1) + ' GB';
-        if (bytes >= 1000000) return (bytes / 1000000).toFixed(1) + ' MB';
-        if (bytes >= 1000) return (bytes / 1000).toFixed(1) + ' KB';
-        return bytes + ' B';
+        if (bytes >= 1000000000) return this._sizeUnit('GB', bytes / 1000000000);
+        if (bytes >= 1000000) return this._sizeUnit('MB', bytes / 1000000);
+        if (bytes >= 1000) return this._sizeUnit('KB', bytes / 1000);
+        return this._tr('storage.unit_b', { n: bytes }, bytes + ' B');
+    },
+
+    /** One-decimal size with the catalog unit and the app language's decimal ("12,3 Go"). */
+    _sizeUnit(unit, value) {
+        let n;
+        try {
+            n = value.toLocaleString(BYD.i18n.getLang(),
+                { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false });
+        } catch (e) {
+            n = value.toFixed(1);
+        }
+        return this._tr('storage.unit_' + unit.toLowerCase(), { n: n }, n + ' ' + unit);
     },
 
     _fmtMb(mb) {
@@ -459,7 +471,9 @@ BYD.storagePage = {
         const sentryBytes = sentry.bytes || 0;
         this.stats = {
             sentryBytes: sentryBytes,
-            sentryFormatted: sentry.bytesFormatted || data.sentrySizeFormatted || this.formatSize(sentryBytes),
+            // Formatted here so the unit follows the app language; the server's text only for older payloads.
+            sentryFormatted: sentry.bytes != null ? this.formatSize(sentryBytes)
+                : (sentry.bytesFormatted || data.sentrySizeFormatted || this.formatSize(0)),
             // The recordings quota holds cam_*/dvr_* + replay_* + proximity_*,
             // matching the server-side reaper.
             recBytes: (normal.bytes || 0) + (replay.bytes || 0) + (proximity.bytes || 0),
@@ -751,10 +765,11 @@ BYD.storagePage = {
             fill.style.width = Math.min(100, Math.max(pct, u.count > 0 ? 0.5 : 0)) + '%';
         }
         let used;
+        const lim = ' / ' + this._tr('storage.unit_mb', { n: limitMb }, limitMb + ' MB');
         if (limitMb === 0) used = this.formatSize(u.unit === 'KB' ? u.usedMb * 1024 : u.usedMb * 1024 * 1024) + ' / ' + this._tr('storage.no_limit', null, 'No Limit');
-        else if (u.unit === 'KB') used = u.usedMb + ' KB / ' + limitMb + ' MB';
-        else if (u.usedMb === 0 && u.count > 0) used = '< 1 MB / ' + limitMb + ' MB';
-        else used = u.usedMb.toFixed(1) + ' MB / ' + limitMb + ' MB';
+        else if (u.unit === 'KB') used = this._sizeUnit('KB', u.usedMb) + lim;
+        else if (u.usedMb === 0 && u.count > 0) used = '< ' + this._tr('storage.unit_mb', { n: 1 }, '1 MB') + lim;
+        else used = this._sizeUnit('MB', u.usedMb) + lim;
         this._setText('storageUsedText', used);
         if (BYD.i18n && BYD.i18n.plural) this._setText('storageTripsCount', BYD.i18n.plural('trip.stored', u.count));
     },

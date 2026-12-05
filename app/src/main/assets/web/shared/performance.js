@@ -1081,17 +1081,21 @@ BYD.performance = {
         // Update Memory metrics
         if (data.memory) {
             this.updateMetric('memValue', data.memory.usagePercent, '');
-            this.updateMetric('memUsed', Math.round(data.memory.usedMb), '');
-            this.updateMetric('memTotal', Math.round(data.memory.totalMb), '');
+            const memUsed = Math.round(data.memory.usedMb);
+            const memTotal = Math.round(data.memory.totalMb);
+            const usedTotal = { used: isNaN(memUsed) ? '--' : memUsed, total: isNaN(memTotal) ? '--' : memTotal };
+            const usedTotalText = BYD.i18n.t('performance.card_used_total_mb', usedTotal);
+            this.updateElement('memUsedTotal', usedTotalText && usedTotalText !== 'performance.card_used_total_mb'
+                ? usedTotalText : usedTotal.used + ' / ' + usedTotal.total + ' MB');
             this.updateBar('memBar', data.memory.usagePercent);
             
-            // App memory breakdown - pass raw numbers, let updateMetric handle formatting
+            // App memory breakdown, in MB with the catalog unit ("312,4 Mo" in French)
             const appTotal = data.memory.appTotalMb;
             const appNative = data.memory.appNativeMb;
             const appJava = data.memory.appJavaMb;
-            this.updateMetric('appMemTotal', appTotal != null ? appTotal : '--', ' MB');
-            this.updateMetric('appMemNative', appNative != null ? appNative : '--', ' MB');
-            this.updateMetric('appMemJava', appJava != null ? appJava : '--', ' MB');
+            this.updateElement('appMemTotal', this._mbText(appTotal));
+            this.updateElement('appMemNative', this._mbText(appNative));
+            this.updateElement('appMemJava', this._mbText(appJava));
             this.setCardStatus('memCard', data.memory.usagePercent);
             
             // Update history
@@ -1618,14 +1622,48 @@ BYD.performance = {
     
     // ==================== DATA USAGE METHODS ====================
 
-    /** Human-readable bytes (base-1024): 1536 -> "1.5 KB". */
+    /** Human-readable bytes (base-1024): 1536 -> "1.5 KB" ("1,5 Ko" in French). */
     formatBytes(bytes) {
-        if (bytes == null || isNaN(bytes) || bytes <= 0) return '0 B';
+        if (bytes == null || isNaN(bytes) || bytes <= 0) return this._sizeText('B', '0');
         var units = ['B', 'KB', 'MB', 'GB', 'TB'];
         var i = Math.floor(Math.log(bytes) / Math.log(1024));
         if (i >= units.length) i = units.length - 1;
         var val = bytes / Math.pow(1024, i);
-        return (val >= 100 || i === 0 ? val.toFixed(0) : val.toFixed(1)) + ' ' + units[i];
+        var d = val >= 100 || i === 0 ? 0 : 1;
+        return this._sizeText(units[i], this._localNum(val, d, d));
+    },
+
+    /** Number in the app language ("1,5" in French), without grouping. */
+    _localNum(val, minDecimals, maxDecimals) {
+        try {
+            return val.toLocaleString(BYD.i18n.getLang(), {
+                minimumFractionDigits: minDecimals, maximumFractionDigits: maxDecimals, useGrouping: false });
+        } catch (e) {
+            return val.toFixed(maxDecimals);
+        }
+    },
+
+    /** "{n} MB" from the storage.unit_* keys ("Mo" in French), English when the key is missing. */
+    _sizeText(unit, n) {
+        var key = 'storage.unit_' + unit.toLowerCase();
+        var v = BYD.i18n.t(key, { n: n });
+        return v && v !== key ? v : n + ' ' + unit;
+    },
+
+    /** App memory value in MB, one decimal at most; "--" when missing. */
+    _mbText(mb) {
+        return this._sizeText('MB', typeof mb === 'number' && !isNaN(mb) ? this._localNum(mb, 0, 1) : '--');
+    },
+
+    /** Day label from the daemon's yyyy-MM-dd day key, in the app language. */
+    _dataUsageDay(key, options) {
+        var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key || '');
+        if (!m) return key || '';
+        try {
+            return new Date(Date.UTC(+m[1], m[2] - 1, +m[3], 12)).toLocaleDateString(BYD.i18n.getLang(), options);
+        } catch (e) {
+            return key;
+        }
     },
 
     setDataUsageRange(days) {
@@ -1812,7 +1850,7 @@ BYD.performance = {
         var idxs = n <= 3 ? days.map(function (_, i) { return i; }) : [0, Math.floor(n / 2), n - 1];
         idxs.forEach(function (idx) {
             var cx = padding.left + slot * idx + slot / 2;
-            var label = (days[idx].date || '').slice(5); // MM-DD
+            var label = self._dataUsageDay(days[idx].date, { day: 'numeric', month: 'numeric', timeZone: 'UTC' });
             ctx.fillText(label, cx, height - 10);
         });
 
@@ -1826,7 +1864,7 @@ BYD.performance = {
             ctx.fillStyle = 'rgba(255,255,255,0.06)';
             ctx.fillRect(hcx - slot / 2, padding.top, slot, chartHeight);
             var lines = [
-                (hd.date || ''),
+                this._dataUsageDay(hd.date, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }),
                 this._labelValue(BYD.i18n.t('performance.data_usage_total'), this.formatBytes(hd.total)),
                 this._labelValue(BYD.i18n.t('performance.data_usage_wifi'), this.formatBytes(hd.wifi)),
                 this._labelValue(BYD.i18n.t('performance.data_usage_mobile'), this.formatBytes(hd.mobile))
