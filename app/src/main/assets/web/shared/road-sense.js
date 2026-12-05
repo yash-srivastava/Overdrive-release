@@ -1530,6 +1530,19 @@ BYD.roadSense = {
         return (!always2 && n % 100 === 0) ? String(n / 100) : (n / 100).toFixed(2);
     },
 
+    // US dollars with the sign where the app language puts it ("$12.00", "12,00 $US").
+    _googleUsd(cents, always2) {
+        const n = Math.max(0, Number(cents) || 0);
+        const digits = (!always2 && n % 100 === 0) ? 0 : 2;
+        try {
+            return (n / 100).toLocaleString(this._googleLang(), {
+                style: 'currency', currency: 'USD', minimumFractionDigits: digits, maximumFractionDigits: digits
+            });
+        } catch (e) {
+            return '$' + this._googleDollars(cents, always2);
+        }
+    },
+
     // Free mode keeps the free-usage explanation; paid mode shows the estimate and paid wording instead.
     _renderGoogleSpend(s, paid) {
         // A tapped "Allow paid usage" card stays selected until a budget is saved.
@@ -1554,9 +1567,9 @@ BYD.roadSense = {
         const line = document.getElementById('rsGoogleSpendLine');
         if (line) {
             line.textContent = paid
-                ? this._t('road_sense.google_spend_estimate', 'Estimated spend this month: ${spent} of ${limit}', {
-                    spent: this._googleDollars(s.estimatedSpendCents, true),
-                    limit: this._googleDollars(cents, false)
+                ? this._t('road_sense.google_spend_estimate_amounts', 'Estimated spend this month: {spent} of {limit}', {
+                    spent: this._googleUsd(s.estimatedSpendCents, true),
+                    limit: this._googleUsd(cents, false)
                 })
                 : this._t('road_sense.google_budget_desc', 'Google features pause at 95% of this amount.');
         }

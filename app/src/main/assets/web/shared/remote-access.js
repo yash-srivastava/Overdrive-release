@@ -111,6 +111,11 @@ var RemoteAccess = (function () {
         var value = window.BYD && BYD.i18n ? BYD.i18n.t('remote_access.' + key, vars) : null;
         return typeof value !== 'string' || !value || value === 'remote_access.' + key ? fill(fallback, vars) : value;
     }
+    // "Label: value" with the page language's punctuation.
+    function labelValue(label, value) {
+        var text = window.BYD && BYD.i18n ? BYD.i18n.t('common.label_value', { label: label, value: value }) : null;
+        return typeof text === 'string' && text && text !== 'common.label_value' ? text : label + ': ' + value;
+    }
     var DOOR_KEYS = { 'front-left door': 'front_left', 'front-right door': 'front_right', 'rear-left door': 'rear_left',
         'rear-right door': 'rear_right', hood: 'hood', trunk: 'trunk' };
     function doorListText(value) {
@@ -339,8 +344,8 @@ var RemoteAccess = (function () {
             input.disabled = unavailable;
             input.setAttribute('data-zone-id', id);
             input.setAttribute('aria-label', missing ?
-                tr('safe_zones_missing_label', 'Remove missing safe location') + ': ' + id :
-                tr('safe_zones_select_label', 'Select safe location') + ': ' + (zone.name || id));
+                labelValue(tr('safe_zones_missing_label', 'Remove missing safe location'), id) :
+                labelValue(tr('safe_zones_select_label', 'Select safe location'), zone.name || id));
             var copyNode = document.createElement('span');
             var name = document.createElement('strong');
             name.textContent = missing ? tr('safe_zones_missing', 'Missing safe location') + ' · ' + id : zone.name || id;
@@ -825,8 +830,8 @@ var RemoteAccess = (function () {
             tr('keyfob_lock_unsupported', 'Keyfob departure locking is unsupported on this car. A saved rule can be switched off.') :
             !fobDraft ? tr('keyfob_lock_requires_detection', 'Enable Keyfob detection above to use departure locking. Automatic lock must also be on.') :
             tr('keyfob_lock_absence_priority_desc', 'With Automatic lock on, a key search that finds no key inside confirms departure (by default the first one); confirmed absence takes priority over phone presence. Searches run every 5 seconds (every 10 seconds for a window that is a multiple of 10 seconds).') +
-                ' ' + (el('raAdvancedMode').checked ? el('raKeyFobLockSeconds').value || '5' : '5') +
-                tr('keyfob_lock_priority_window_suffix', 's locking window. Unknown keyfob results block locking.'));
+                ' ' + tr('keyfob_lock_priority_window', '{n}s locking window. Unknown keyfob results block locking.',
+                    { n: el('raAdvancedMode').checked ? el('raKeyFobLockSeconds').value || '5' : '5' }));
         var phones = hasActivePhones(state.phones, el('raKeepBluetoothOn').checked);
         var fobHint = fobNear ?
             tr('keyfob_near_hint', 'Keyfob: unlock on a fresh detection event; no prior Away event is required.') :
@@ -1849,7 +1854,7 @@ var RemoteAccess = (function () {
         }).catch(function (err) {
             state.bluetoothSaving = false;
             el('raKeepBluetoothOn').checked = state.config ? state.config.keepBluetoothOn === true : !!previous;
-            error(tr('bluetooth_save_failed', 'Could not save the shared Bluetooth setting') + ': ' + err.message);
+            error(labelValue(tr('bluetooth_save_failed', 'Could not save the shared Bluetooth setting'), err.message));
         }).then(function () { setBusy(false); });
     }
     function toggleMaster() {

@@ -908,7 +908,11 @@ window.SK = (function () {
         if (e === 'code_required') return t('safekeep.err_code_required', 'Paste the code from Dropbox first.');
         if (e === 'timeout') return t('safekeep.test_failed_timeout', 'The storage did not answer in time.');
         if (e === 'server_url_required') return t('safekeep.err_server', 'Enter your server address (https://…).');
+        if (e === 'internal') return t('safekeep.err_generic', 'Something went wrong');
+        if (/^nextcloud_http_\d+$/.test(e)) return t('safekeep.err_nextcloud_http', 'The server returned HTTP error {code}. Check the server address.', { code: e.substring(15) });
         if (e.indexOf('provider_error:') === 0) return e.substring(15);
+        // Other codes: the server's own text when it has one.
+        if (r && r.message && r.message !== e) return r.message;
         return e || t('safekeep.err_generic', 'Something went wrong');
     }
 

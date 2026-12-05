@@ -358,6 +358,7 @@
     const uf = unitFor(key);
     const d = uf && uf.fn === 'tyre' ? 0 : dec;
     src.text = '{' + (uf && uf.fn ? uf.fn + '(' + key + ')' : key) + (d ? ':' + d : '') + '}';
+    // Stored in the widget document and shown as is on the car: keep the raw unit, not the page's translation.
     const unit = uf ? uf.unit : sigUnit(key);
     if (unit) src.unit = unit; else delete src.unit;
   }
@@ -374,6 +375,7 @@
   const tyreUnit = () => String((W && W.lookup('tyre_unit')) || 'psi');
   // a unit as shown: costs carry the currency the car reports
   function unitLabel(u) {
+    if (u === 'rpm') return trOr('unit_rpm', u);
     if (u !== 'currency') return u;
     const c = effective().currency;
     return typeof c === 'string' && c ? c : tr('currency_word');
