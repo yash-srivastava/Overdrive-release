@@ -2584,6 +2584,15 @@ public class CameraDaemon {
         memoryLogScheduler.scheduleAtFixedRate(
             CameraDaemon::logMemoryStatus,
             1, 5, java.util.concurrent.TimeUnit.MINUTES);
+        if (com.overdrive.app.BuildConfig.DEBUG) {
+            // Heap dump / allocation sample on request (see DaemonHeapProbe); a stat() per tick.
+            memoryLogScheduler.scheduleWithFixedDelay(() -> {
+                try {
+                    DaemonHeapProbe.poll();
+                } catch (Throwable ignored) {
+                }
+            }, 10, 10, java.util.concurrent.TimeUnit.SECONDS);
+        }
         // Age the read-only phone automation signal even if the Bluetooth collector stops.
         // Reuse this daemon's existing scheduler: no new worker or proximity actuator.
         memoryLogScheduler.scheduleAtFixedRate(() -> {
