@@ -324,7 +324,8 @@ public class RemoteAccessSettingsDi5LockRailsTest {
         int refresh = handler.indexOf("    private static void refreshSettings() throws Exception {");
         assertTrue(refresh > 0);
         String refreshBody = handler.substring(refresh, handler.indexOf("\n    }\n", refresh));
-        assertTrue(refreshBody.contains("JSONObject disk = RemoteAccessSettings.read();"));
+        assertTrue(refreshBody.contains(
+                "JSONObject disk = source != null ? source.settings() : RemoteAccessSettings.read();"));
         assertTrue(refreshBody.contains("reset(disk);"));
         assertTrue(refreshBody.contains(
                 "collector.setDiLink5LockRails(RemoteAccessSettings.di5LockRails(config));"));
