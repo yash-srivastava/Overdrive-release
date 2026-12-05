@@ -48,6 +48,12 @@ final class Pane implements PaneLayers.ProbeListener {
     private static final long LAUNCH_TIMEOUT_MS = 10_000L;
     /** A moved or promoted app is looked for this long before the pane calls it gone. */
     private static final long LOOK_GRACE_MS = 1_500L;
+    /** panenav: a start Android held back is asked again after this (its app switch hold is 5 s). */
+    private static final long HELD_MS = 5_500L;
+    /** panenav: and at most this many times (about half a minute: a reverse manoeuvre, a few HOME presses). */
+    private static final int HELD_TRIES = 6;
+    /** panenav: a root that didn't move off the display is tried again after this. */
+    private static final long OUT_RETRY_MS = 10_000L;
 
     final int id;
     final String key;
@@ -100,6 +106,13 @@ final class Pane implements PaneLayers.ProbeListener {
     private int taskId = -1;
     private int promotedTask = -1;
     private long missingSince;
+    /** panenav: counts the apps put here (a launch, a demote), so a held start's retry knows it is still wanted. */
+    private int launchSeq;
+    /** panenav: until when (uptime ms) the launch waits for Android to let a held-back start through. */
+    private long heldUntil;
+    private int heldTries;
+    /** panenav: roots moved (or tried) off the display from under the pane's app, by root id, with the time. */
+    private final java.util.HashMap<Integer, Long> outTried = new java.util.HashMap<>(4);
 
     boolean shown;
     long hiddenSince = SystemClock.uptimeMillis();
@@ -211,13 +224,18 @@ final class Pane implements PaneLayers.ProbeListener {
     void launch(PaneApp a) {
         if (vd == null) return;
         app = a;
+        int seq = newApp();
         state.packageName = a.packageName;
         state.className = a.className;
+        // panenav: what runs here before this app: the app it replaces leaves, also when this one can't start. Left,
+        // the next look saw it running and named it this pane's app (OverDrive Map in the tile the owner had changed).
+        List<PaneTasks.Root> before = rootsHere(PaneTasks.roots());
         if (ProjectionApps.isProjection(a.packageName)) {
             // carplay: never in a pane: it would turn an upright screen to landscape as it comes forward, and its picture
             // is made for the whole head unit. The pane says so and offers it full screen.
             set(PanesContract.PHASE_REFUSED, PanesContract.REASON_DISPLAY_DENIED);
             logger.info("Pane " + key + ": " + a.packageName + " is a phone projection app; not started in a pane");
+            moveOthersOut(before, a.packageName);
             return;
         }
         ComponentName c = a.className != null ? new ComponentName(a.packageName, a.className)
@@ -225,6 +243,8 @@ final class Pane implements PaneLayers.ProbeListener {
         if (PaneMap.named(a.packageName, a.className)) c = PaneMap.component(); // odmap: OverDrive Map, its own task
         if (c == null) {
             set(PanesContract.PHASE_REFUSED, PanesContract.REASON_NOT_FOUND);
+            logger.info("Pane " + key + ": " + a.packageName + " has nothing to start");
+            moveOthersOut(before, a.packageName);
             return;
         }
         Intent intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(c)
@@ -233,6 +253,7 @@ final class Pane implements PaneLayers.ProbeListener {
         if (!PaneTasks.startAllowed(shell, displayId, intent)) {
             set(PanesContract.PHASE_REFUSED, PanesContract.REASON_DISPLAY_DENIED);
             logger.info("Pane " + key + ": " + c.flattenToShortString() + " not allowed on display " + displayId);
+            moveOthersOut(before, a.packageName);
             return;
         }
         ActivityInfo info = PaneTasks.activityInfo(shell, c);
@@ -250,19 +271,66 @@ final class Pane implements PaneLayers.ProbeListener {
         launchAt = SystemClock.uptimeMillis();
         missingSince = 0L;
         set(PanesContract.PHASE_LAUNCHING, PanesContract.REASON_NONE);
-        List<PaneTasks.Root> before = rootsHere(PaneTasks.roots());
         long t0 = SystemClock.elapsedRealtimeNanos();
         int r = PaneTasks.start(intent, displayId, ownerUid / 100_000);
         logger.info("Pane " + key + ": start " + c.flattenToShortString() + " on display " + displayId + " -> " + r
                 + " in " + (SystemClock.elapsedRealtimeNanos() - t0) / 1000 + " us"
                 + (fixedSize ? " (can't resize: runs at the head unit's size " + width + "x" + height + ")" : ""));
+        moveOthersOut(before, a.packageName);
         if (r < 0) {
             stopProbe(true);
             set(PanesContract.PHASE_REFUSED, PanesContract.REASON_START_FAILED);
-        } else {
-            moveOthersOut(before, a.packageName);
+        } else if (PaneTasks.heldBack(r)) {
+            holdStart(intent, seq);
         }
         // Android focuses the display an app starts on; the head unit keeps focus until the pane is touched.
+        host.refocusHeadUnit();
+        host.watchSoon();
+    }
+
+    /** panenav: a new app is put here (a launch, a demote): earlier held starts and move attempts are done with. */
+    private int newApp() {
+        heldUntil = 0L;
+        heldTries = 0;
+        outTried.clear();
+        return ++launchSeq;
+    }
+
+    /**
+     * panenav: Android held this start back ({@link PaneTasks#START_SWITCHES_CANCELED}): HOME was just pressed, or
+     * BYD's reverse camera is up. The pane waits on as starting (not "opened elsewhere" while the app's own task waits
+     * on the head unit) and asks again once starts are let through, until the app is here or another one is put here.
+     */
+    private void holdStart(Intent intent, int seq) {
+        heldTries++;
+        heldUntil = SystemClock.uptimeMillis() + HELD_MS;
+        launchAt = heldUntil; // its start time counts from when Android lets starts through
+        logger.info("Pane " + key + ": Android held the start back (app switches stopped: HOME or the reverse camera); "
+                + "asking again in " + HELD_MS + " ms (" + heldTries + "/" + HELD_TRIES + ")");
+        handler.postDelayed(() -> retryHeldStart(intent, seq), HELD_MS);
+    }
+
+    private void retryHeldStart(Intent intent, int seq) {
+        if (vd == null || seq != launchSeq || state.phase != PanesContract.PHASE_LAUNCHING) return;
+        String pkg = app == null ? null : app.packageName;
+        for (PaneTasks.Root here : rootsHere(PaneTasks.roots())) {
+            if (here.holdsPackage(pkg)) {
+                heldUntil = 0L; // Android ran the held start after all
+                return;
+            }
+        }
+        int r = PaneTasks.start(intent, displayId, ownerUid / 100_000);
+        logger.info("Pane " + key + ": held start of " + pkg + " asked again -> " + r);
+        if (r < 0) {
+            heldUntil = 0L;
+            stopProbe(true);
+            set(PanesContract.PHASE_REFUSED, PanesContract.REASON_START_FAILED);
+        } else if (PaneTasks.heldBack(r) && heldTries < HELD_TRIES) {
+            holdStart(intent, seq);
+        } else {
+            heldUntil = 0L;
+            launchAt = SystemClock.uptimeMillis();
+        }
         host.refocusHeadUnit();
         host.watchSoon();
     }
@@ -334,10 +402,12 @@ final class Pane implements PaneLayers.ProbeListener {
             return;
         }
         int moving = r.topTask();
+        newApp(); // panenav: what was here before goes once it is here (watch)
         if (r.top != null) {
-            state.packageName = r.top.getPackageName();
+            // panenav: by the name the launcher knows it by (OverDrive Map's, not OverDrive's)
+            state.packageName = PaneMap.packageOf(r.top);
             state.className = r.top.getClassName();
-            app = new PaneApp(r.top.getPackageName(), null);
+            app = new PaneApp(state.packageName, null);
         }
         // panezoom: the size it gets here first (see launch).
         standDown(PaneTasks.sizeCompat(r.top == null ? null : PaneTasks.activityInfo(shell, r.top)));
@@ -525,9 +595,29 @@ final class Pane implements PaneLayers.ProbeListener {
     private void moveOthersOut(List<PaneTasks.Root> before, String pkg) {
         for (PaneTasks.Root r : before) {
             if (r.holdsPackage(pkg)) continue;
-            boolean moved = PaneTasks.moveRootToBack(r.id);
-            logger.info("Pane " + key + ": " + (r.top == null ? "root " + r.id : r.top.getPackageName())
+            boolean moved = host.toBackground(r); // panenav: also where Android 10's background move is missing
+            logger.info("Pane " + key + ": " + nameOf(r)
                     + (moved ? " left for the head unit's background (replaced)" : " stays (no background move here)"));
+        }
+    }
+
+    private static String nameOf(PaneTasks.Root r) {
+        return r.top == null ? "root " + r.id : r.top.getPackageName();
+    }
+
+    /**
+     * panenav: roots under this pane's app ({@code pkg}) on its display go to the head unit's background: an app it
+     * replaced that Android brought back under it (a held start it ran late, a demote over another app). Left there,
+     * the tile showed it as this pane's app the moment the app went full screen or ended.
+     */
+    private void clearUnder(List<PaneTasks.Root> roots, String pkg, long now) {
+        for (PaneTasks.Root r : PaneTasks.under(rootsHere(roots), x -> x.holdsPackage(pkg))) {
+            Long tried = outTried.get(r.id);
+            if (tried != null && now - tried < OUT_RETRY_MS) continue;
+            outTried.put(r.id, now);
+            boolean moved = host.toBackground(r);
+            logger.info("Pane " + key + ": " + nameOf(r) + (moved ? " left for the head unit's background (under "
+                    + pkg + ")" : " stays under " + pkg + " (no background move here)"));
         }
     }
 
@@ -694,7 +784,7 @@ final class Pane implements PaneLayers.ProbeListener {
             // background, as on release, so the app that left keeps reading the head unit's size.
             String pkg = top.top == null ? null : PaneMap.packageOf(top.top);
             boolean own = top.holdsPackage(state.packageName);
-            if (!own && PaneTasks.moveRootToBack(top.id)) {
+            if (!own && host.toBackground(top)) { // panenav: also where Android 10's background move is missing
                 logger.info("Pane " + key + ": " + pkg + " left for the head unit's background (its app is away)");
                 publish();
                 return;
@@ -702,6 +792,7 @@ final class Pane implements PaneLayers.ProbeListener {
             standDown(PaneTasks.sizeCompat(top.top == null ? null : PaneTasks.activityInfo(shell, top.top)));
             if (shown) wake();
         }
+        if (top != null && app != null) clearUnder(roots, app.packageName, now); // panenav
         if (top != null) {
             taskId = top.topTask();
             missingSince = 0L;
@@ -723,6 +814,11 @@ final class Pane implements PaneLayers.ProbeListener {
             return;
         }
         if (missingSince == 0L) missingSince = now;
+        if (phase == PanesContract.PHASE_LAUNCHING && now < heldUntil) {
+            // panenav: Android holds its start back: it waits here, even while its own task sits on the head unit.
+            publish();
+            return;
+        }
         PaneTasks.Root elsewhere = where(roots);
         // panezoom: its app runs on the head unit now, however it got there (the dock or another start moves a running
         // task out of the pane): the display stands in for the head unit.

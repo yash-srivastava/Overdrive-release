@@ -48,4 +48,33 @@ public class PaneMapTest {
     public void theNameIsAValidPaneApp() {
         assertTrue(new com.overdrive.rails.panes.PaneApp(MAP, null).valid());
     }
+
+    // ── panenav: nothing stays under a pane's app ────────────────────────────────────────────────────────────────
+
+    private static java.util.List<String> under(String... topFirst) {
+        return PaneTasks.under(java.util.Arrays.asList(topFirst), r -> r.startsWith("maps"));
+    }
+
+    @Test
+    public void overDriveMapLeftUnderTheOwnersAppLeaves() {
+        // The owner's Maps over OverDrive Map (a held start Android ran late, a demote over it): the map goes.
+        assertEquals(java.util.Arrays.asList("odmap"), under("maps", "odmap"));
+        // A task the app opened over itself stays, as do the app's own tasks; what is under the app goes.
+        assertEquals(java.util.Arrays.asList("odmap", "music"), under("browser", "maps", "odmap", "maps2", "music"));
+        // Without the app on the display nothing is judged: a start that went elsewhere, an app that opened another.
+        assertTrue(under("odmap", "music").isEmpty());
+        assertTrue(under("maps").isEmpty());
+        assertTrue(under().isEmpty());
+    }
+
+    @Test
+    public void aStartAndroidHeldBackIsAskedAgain() {
+        assertTrue(PaneTasks.heldBack(PaneTasks.START_SWITCHES_CANCELED));
+        assertEquals(100, PaneTasks.START_SWITCHES_CANCELED);
+        // Started, brought forward, delivered: done. Refused: the pane says so.
+        assertFalse(PaneTasks.heldBack(0));
+        assertFalse(PaneTasks.heldBack(2));
+        assertFalse(PaneTasks.heldBack(3));
+        assertFalse(PaneTasks.heldBack(-94));
+    }
 }
