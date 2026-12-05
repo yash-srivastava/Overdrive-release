@@ -328,10 +328,23 @@ public class EventCommandHandler implements TelegramCommandHandler {
     }
 
     private static String eventListDatePattern(Locale locale) {
-        return "pt".equals(locale.getLanguage()) ? "dd MMM HH:mm" : "MMM dd HH:mm";
+        if ("pt".equals(locale.getLanguage())) return "dd MMM HH:mm";
+        if ("en".equals(locale.getLanguage())) return "MMM dd HH:mm";
+        return localDatePattern(locale, "dMMMHHmm", "d MMM HH:mm");
     }
 
     private static String eventCaptionDatePattern(Locale locale) {
-        return "pt".equals(locale.getLanguage()) ? "dd MMM, HH:mm:ss" : "MMM dd, HH:mm:ss";
+        if ("pt".equals(locale.getLanguage())) return "dd MMM, HH:mm:ss";
+        if ("en".equals(locale.getLanguage())) return "MMM dd, HH:mm:ss";
+        return localDatePattern(locale, "dMMMHHmmss", "d MMM HH:mm:ss");
+    }
+
+    /** The locale's own day / month order (fr "5 déc. 15:45"); the day-first fallback when ICU has none. */
+    private static String localDatePattern(Locale locale, String skeleton, String fallback) {
+        try {
+            String pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton);
+            if (pattern != null && !pattern.isEmpty()) return pattern;
+        } catch (Throwable ignored) {}
+        return fallback;
     }
 }

@@ -91,9 +91,11 @@ public final class PositionsApiHandler {
         return null;
     }
 
-    private static void sendStoreOrOwnError(java.io.OutputStream out, String ownMessage) throws Exception {
+    /** The store fault, else the caller's catalog message; its English {@code detail} goes to the log. */
+    private static void sendStoreOrOwnError(java.io.OutputStream out, String ownKey, String detail) throws Exception {
         String fault = storeFault();
-        HttpResponse.sendJsonError(out, fault != null ? fault : ownMessage);
+        if (fault == null) log(detail);
+        HttpResponse.sendJsonError(out, fault != null ? fault : Messages.get(ownKey));
     }
 
     private static Context resolveContext() {
@@ -401,7 +403,7 @@ public final class PositionsApiHandler {
             return true;
         }
         JSONObject entry = PositionStore.getInstance().createUser(name, geometry, ambient, System.currentTimeMillis());
-        if (entry == null) { sendStoreOrOwnError(out, "name must be 1..60 characters, and at least one part must be saved"); return true; }
+        if (entry == null) { sendStoreOrOwnError(out, "errors.seatpos_save_failed", "name must be 1..60 characters, and at least one part must be saved"); return true; }
         log("created " + entry.optString("id") + " name=" + name);
         HttpResponse.sendJson(out, entry.toString());
         return true;
@@ -425,7 +427,8 @@ public final class PositionsApiHandler {
         }
         JSONObject entry = PositionStore.getInstance().updateParts(id, geometry, ambient, System.currentTimeMillis());
         if (entry == null) {
-            sendStoreOrOwnError(out, "no user position with id=" + id + " (captured positions cannot be overwritten)");
+            sendStoreOrOwnError(out, "errors.seatpos_save_failed",
+                    "no user position with id=" + id + " (captured positions cannot be overwritten)");
             return true;
         }
         log("saved over " + id);
@@ -440,7 +443,8 @@ public final class PositionsApiHandler {
         if (id == null || name == null) { HttpResponse.sendJsonError(out, "rename needs an id and a name"); return true; }
         JSONObject entry = PositionStore.getInstance().rename(id, name);
         if (entry == null) {
-            sendStoreOrOwnError(out, "no user position with id=" + id + ", or the name is not 1..60 characters");
+            sendStoreOrOwnError(out, "errors.seatpos_save_failed",
+                    "no user position with id=" + id + ", or the name is not 1..60 characters");
             return true;
         }
         log("renamed " + id + " to " + name);
@@ -504,7 +508,7 @@ public final class PositionsApiHandler {
             return true;
         }
         JSONObject pos = PositionStore.getInstance().getById(id);
-        if (pos == null) { sendStoreOrOwnError(out, "no position with id=" + id); return true; }
+        if (pos == null) { sendStoreOrOwnError(out, "errors.seatpos_position_not_found", "no position with id=" + id); return true; }
         JSONObject ambient = pos.optJSONObject("ambient");
         if (ambient == null || ambient.length() == 0) {
             HttpResponse.sendJsonError(out, Messages.get("errors.seatpos_no_ambient_stored"));
@@ -533,7 +537,7 @@ public final class PositionsApiHandler {
             return true;
         }
         JSONObject entry = PositionStore.getInstance().setAmbient(id, next);
-        if (entry == null) { sendStoreOrOwnError(out, "could not update id=" + id); return true; }
+        if (entry == null) { sendStoreOrOwnError(out, "errors.seatpos_save_failed", "could not update id=" + id); return true; }
         log("ambient colour " + id + " zone=" + (zone == null ? "both" : zone) + " -> " + colour);
         HttpResponse.sendJson(out, entry.toString());
         return true;
@@ -567,7 +571,7 @@ public final class PositionsApiHandler {
         String alias = param(q, body, "alias");
         JSONObject entry = PositionStore.getInstance().setAlias(id, alias);
         if (entry == null) {
-            sendStoreOrOwnError(out,
+            sendStoreOrOwnError(out, "errors.seatpos_save_failed",
                 "no captured position with id=" + id + ", or the alias is over 60 characters");
             return true;
         }
@@ -642,7 +646,7 @@ public final class PositionsApiHandler {
     private static boolean handleApply(OutputStream out, Map<String, String> q, String body) throws Exception {
         String id = param(q, body, "id");
         JSONObject pos = PositionStore.getInstance().getById(id);
-        if (pos == null) { sendStoreOrOwnError(out, "no position with id=" + id); return true; }
+        if (pos == null) { sendStoreOrOwnError(out, "errors.seatpos_position_not_found", "no position with id=" + id); return true; }
         Context ctx = resolveContext();
         if (ctx == null) {
             HttpResponse.sendJson(out, 503, new JSONObject()
@@ -808,7 +812,8 @@ public final class PositionsApiHandler {
         boolean existed = store.getById(id) != null;
         boolean removed = store.remove(id);
         if (!removed && existed) {
-            sendStoreOrOwnError(out, "could not delete id=" + id + "; it is still stored");
+            sendStoreOrOwnError(out, "errors.seatpos_delete_failed",
+                    "could not delete id=" + id + "; it is still stored");
             return true;
         }
         HttpResponse.sendJson(out, new JSONObject().put("removed", removed).put("id", id).toString());

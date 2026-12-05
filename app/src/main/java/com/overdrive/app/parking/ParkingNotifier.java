@@ -158,6 +158,7 @@ public final class ParkingNotifier {
      */
     String energySegment(ParkingSession s) {
         if (s == null || !s.hasEnergyBookends() || !s.hasMeasurableEnergyChange()) return null;
+        Locale loc = energyLocale();
         double kwh = s.energyDeltaKwh();
         double soc = s.socDeltaPercent();
         boolean charged = s.chargedWhileParked;
@@ -165,27 +166,37 @@ public final class ParkingNotifier {
         // real draw while the whole-percent SoC sits flat, and "(−0% SoC)" is noise.
         String socPart = Double.isNaN(soc) || Math.abs(soc) < ParkingSession.MIN_SOC_DELTA_PERCENT ? ""
                 : " " + msg("parking.notify.energy_soc_delta", "({0}% SoC)",
-                        (soc > 0 ? "+" : "−") + fmtSoc(Math.abs(soc)));
+                        (soc > 0 ? "+" : "−") + fmtSoc(loc, Math.abs(soc)));
         if (Double.isNaN(kwh)) {
             // SoC moved but no kWh from either channel (pack capacity unknown).
             return charged
-                    ? msg("parking.notify.energy_charged_soc", "+{0}% SoC (charged)", fmtSoc(Math.abs(soc)))
-                    : msg("parking.notify.energy_used_soc", "−{0}% SoC", fmtSoc(Math.abs(soc)));
+                    ? msg("parking.notify.energy_charged_soc", "+{0}% SoC (charged)", fmtSoc(loc, Math.abs(soc)))
+                    : msg("parking.notify.energy_used_soc", "−{0}% SoC", fmtSoc(loc, Math.abs(soc)));
         }
         // "≈" leads for the SoC-derived estimate and the sign follows it:
         // "≈+0.66 kWh charged", "+9.85 kWh charged", "1.24 kWh used".
         String kwhTxt = (ParkingSession.ENERGY_SRC_SOC.equals(s.energySource()) ? "≈" : "")
                 + (charged ? "+" : "")
-                + String.format(Locale.US, "%.2f", Math.abs(kwh));
+                + String.format(loc, "%.2f", Math.abs(kwh));
         return charged
                 ? msg("parking.notify.energy_charged", "{0} kWh charged{1}", kwhTxt, socPart)
                 : msg("parking.notify.energy_used", "{0} kWh used{1}", kwhTxt, socPart);
     }
 
     /** SoC with one decimal, two when the source carries them ("1.5", "0.75"). */
-    private static String fmtSoc(double v) {
-        String two = String.format(Locale.US, "%.2f", v);
+    private static String fmtSoc(Locale loc, double v) {
+        String two = String.format(loc, "%.2f", v);
         return two.endsWith("0") ? two.substring(0, two.length() - 1) : two;
+    }
+
+    /** The app language's decimal mark when its catalog words the energy line; English otherwise. */
+    private static Locale energyLocale() {
+        if (!ownKey("parking.notify.energy_used")) return Locale.US;
+        try {
+            return Locale.forLanguageTag(com.overdrive.app.server.LocaleManager.get());
+        } catch (Throwable t) {
+            return Locale.US;
+        }
     }
 
     // ==================== BUILDING BLOCKS ====================
@@ -229,8 +240,9 @@ public final class ParkingNotifier {
 
     /**
      * The signage label in the owner's language ("Level 2 · Zone C · Bay 142"), built from the
-     * read's level / zone / bay. Stored values stay English ("Level 2", "Roof", "B2"); level codes
-     * show as read. {@code fallback} when nothing was read.
+     * read's level / zone / bay. Stored values stay English ("Level 2", "Roof", "B2"); the codes the
+     * grammar makes for ground and basement ("G", "B2") get the catalog words, other level codes show
+     * as read. {@code fallback} when nothing was read.
      */
     public static String signageLabel(JSONObject signage, String fallback) {
         if (signage == null) return fallback;
@@ -241,6 +253,10 @@ public final class ParkingNotifier {
                 b.append(msg("parking.notify.signage_level", "Level {0}", level.substring(6)));
             } else if ("Roof".equals(level)) {
                 b.append(msg("parking.notify.signage_roof", "Roof"));
+            } else if ("G".equals(level)) {
+                b.append(msg("parking.notify.signage_ground", "G"));
+            } else if (level.matches("B\\d+")) {
+                b.append(msg("parking.notify.signage_basement", "B{0}", level.substring(1)));
             } else {
                 b.append(level);
             }

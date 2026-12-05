@@ -1226,13 +1226,23 @@ public final class GenAiIncidentPacks {
         long minutes = safe / 60_000L;
         long seconds = (safe / 1_000L) % 60L;
         long millis = safe % 1_000L;
+        char mark = decimalMark();
         if (minutes > 0L) {
-            return String.format(
-                    Locale.US, "%dm %02d.%03ds",
-                    minutes, seconds, millis);
+            return body("incident_report_duration_minutes", "{0}m {1}s",
+                    String.valueOf(minutes),
+                    String.format(Locale.US, "%02d%c%03d", seconds, mark, millis));
         }
-        return String.format(
-                Locale.US, "%d.%03ds", seconds, millis);
+        return body("incident_report_duration_seconds", "{0}s",
+                String.format(Locale.US, "%d%c%03d", seconds, mark, millis));
+    }
+
+    /** The report language's number locale once its body is localized; English (US) before that. */
+    private static Locale numberLocale() {
+        return bodyLocalized() ? Locale.forLanguageTag(reportLanguage()) : Locale.US;
+    }
+
+    private static char decimalMark() {
+        return java.text.DecimalFormatSymbols.getInstance(numberLocale()).getDecimalSeparator();
     }
 
     private static JSONObject wrapReport(
@@ -2084,22 +2094,20 @@ public final class GenAiIncidentPacks {
 
     private static String readableBytes(long bytes) {
         long safe = Math.max(0L, bytes);
+        Locale locale = numberLocale();
         if (safe >= 1_000_000_000L) {
-            return String.format(
-                    Locale.US, "%.2f GB",
-                    safe / 1_000_000_000D);
+            return body("incident_report_size_gb", "{0} GB",
+                    String.format(locale, "%.2f", safe / 1_000_000_000D));
         }
         if (safe >= 1_000_000L) {
-            return String.format(
-                    Locale.US, "%.2f MB",
-                    safe / 1_000_000D);
+            return body("incident_report_size_mb", "{0} MB",
+                    String.format(locale, "%.2f", safe / 1_000_000D));
         }
         if (safe >= 1_000L) {
-            return String.format(
-                    Locale.US, "%.1f KB",
-                    safe / 1_000D);
+            return body("incident_report_size_kb", "{0} KB",
+                    String.format(locale, "%.1f", safe / 1_000D));
         }
-        return safe + " bytes";
+        return body("incident_report_size_bytes", "{0} bytes", String.valueOf(safe));
     }
 
     private static String readableTime(long timestampMs, Locale locale) {
