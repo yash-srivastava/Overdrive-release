@@ -2609,11 +2609,14 @@ const TRIPS = {
                 if (capsule && builtIn > 0) {
                     const delta = predicted - builtIn;
                     const deltaSign = delta >= 0 ? '+' : '';
-                    capsule.innerHTML = predicted + ' vs ' + builtIn + ' ' + distLbl + ' <span style="opacity:0.7;margin-left:2px;">(' + deltaSign + delta + ')</span>';
+                    const vsText = this._rangeT('trip.range_vs_builtin', { predicted: predicted, builtIn: builtIn, unit: distLbl })
+                        || predicted + ' vs ' + builtIn + ' ' + distLbl;
+                    capsule.innerHTML = this.esc(vsText) + ' <span style="opacity:0.7;margin-left:2px;">(' + deltaSign + delta + ')</span>';
                     capsule.className = 'range-delta-capsule ' + (delta >= 0 ? 'better' : 'worse');
                     capsule.style.display = '';
                 } else if (capsule) {
-                    capsule.textContent = lower + ' – ' + upper + ' ' + distLbl + ' range';
+                    capsule.textContent = this._rangeT('trip.range_band', { lower: lower, upper: upper, unit: distLbl })
+                        || lower + ' – ' + upper + ' ' + distLbl + ' range';
                     capsule.className = 'range-delta-capsule neutral';
                     capsule.style.display = '';
                 }

@@ -715,7 +715,8 @@
         if (n.departedMs) times.push(esc(t('parking.left_at', { t: fmtTime(n.departedMs) })) + clipLink(n.departureEvent));
         if (!n.arrivedMs && !n.departedMs && n.lastSeenMs) times.push(esc(t('parking.last_seen', { t: fmtTime(n.lastSeenMs) })) + clipLink(n.arrivalEvent));
         var frames = (n.frames || []).map(function (f) {
-            return '<div class="pk-frame" data-lightbox data-img="/parking/asset/' + encodeURIComponent(sessionId) + '/' + encodeURIComponent(f.name) + '" title="' + esc(f.side || '') + '"></div>';
+            var side = { front: 1, right: 1, rear: 1, left: 1 }[f.side] ? t('parking.side_' + f.side) : '';
+            return '<div class="pk-frame" data-lightbox data-img="/parking/asset/' + encodeURIComponent(sessionId) + '/' + encodeURIComponent(f.name) + '" title="' + esc(side) + '"></div>';
         }).join('');
         var kind = n.kind === 'CLOSE_PASS' ? t('parking.kind_close_pass') : classLabel(n.classGroup);
         return '<div class="pk-neigh">' +
@@ -751,7 +752,10 @@
         } else {
             body = events.map(function (r) {
                 var thumb = r.heroThumbnailUrl || r.thumbnailUrl || '';
-                var sev = r.peakSeverity ? tag(r.peakSeverity, r.peakSeverity === 'CRITICAL' ? 'bad' : 'warn') : '';
+                // Stored severity code shown with the Events page labels; an unknown code shows as is.
+                var sevKey = { CRITICAL: 'events.severity_critical', ALERT: 'events.severity_alert', NOTICE: 'events.severity_notice' }[r.peakSeverity];
+                var sevText = sevKey ? t(sevKey) : r.peakSeverity;
+                var sev = r.peakSeverity ? tag(sevText !== sevKey ? sevText : r.peakSeverity, r.peakSeverity === 'CRITICAL' ? 'bad' : 'warn') : '';
                 // Detection counts: SVG glyph named for screen readers (no emoji icons) + number.
                 var counts = [];
                 if (r.personCount) counts.push(countGlyph('person', t('parking.person'), r.personCount));
