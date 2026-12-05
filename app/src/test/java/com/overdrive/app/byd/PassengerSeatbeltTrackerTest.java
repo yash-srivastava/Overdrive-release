@@ -95,6 +95,55 @@ public class PassengerSeatbeltTrackerTest {
         assertFalse(tracker.onPassengerDoorState(true));
     }
 
+    @Test
+    public void dedicatedEmptySeatReadsUnknownUntilAnObservedUnbuckleThenBuckle() {
+        // #1868 parked test on a DiLink 5 Sealion 7, no occupancy sensor: the dedicated getter
+        // reads 1 with the seat empty, also across a door open/close, then 0 -> 1 once someone
+        // sits down and buckles.
+        PassengerSeatbeltTracker tracker = new PassengerSeatbeltTracker();
+
+        assertReading(tracker.resolveDedicated(1, UNKNOWN, 100L), 1, UNKNOWN, false, false);
+        assertTrue(tracker.onPassengerDoorState(true));
+        assertReading(tracker.resolveDedicated(1, UNKNOWN, 200L), 1, UNKNOWN, false, false);
+        assertTrue(tracker.onPassengerDoorState(false));
+        assertReading(tracker.resolveDedicated(1, UNKNOWN, 300L), 1, UNKNOWN, false, false);
+
+        assertTrue(tracker.onPassengerDoorState(true));
+        assertReading(tracker.resolveDedicated(0, UNKNOWN, 400L), 0, 0, false, false);
+        assertTrue(tracker.onPassengerDoorState(false));
+        assertReading(tracker.resolveDedicated(0, UNKNOWN, 500L), 0, 0, true, false);
+        assertReading(tracker.resolveDedicated(1, UNKNOWN, 600L), 1, 1, true, false);
+
+        // The passenger leaves: the door opens and the empty-seat 1 is unknown again.
+        assertTrue(tracker.onPassengerDoorState(true));
+        assertReading(tracker.resolveDedicated(1, UNKNOWN, 700L), 1, UNKNOWN, false, false);
+        assertTrue(tracker.onPassengerDoorState(false));
+        assertReading(tracker.resolveDedicated(1, UNKNOWN, 800L), 1, UNKNOWN, false, false);
+    }
+
+    @Test
+    public void dedicatedConfirmedEmptySeatIsNeverBuckledOrUnbuckled() {
+        PassengerSeatbeltTracker tracker = new PassengerSeatbeltTracker();
+
+        assertReading(tracker.resolveDedicated(0, 1, 100L), 0, 0, true, false);
+        assertReading(tracker.resolveDedicated(1, 1, 200L), 1, 1, true, false);
+        // The occupancy sensor now says empty: the belt is not applicable, whatever it reads.
+        assertReading(tracker.resolveDedicated(1, 0, 300L), 1, UNKNOWN, false, false);
+        assertReading(tracker.resolveDedicated(0, 0, 400L), 0, UNKNOWN, false, false);
+        // Trust was revoked: a later 1 needs a fresh 0 with the seat not confirmed empty.
+        assertReading(tracker.resolveDedicated(1, UNKNOWN, 500L), 1, UNKNOWN, false, false);
+        assertReading(tracker.resolveDedicated(0, UNKNOWN, 600L), 0, 0, true, false);
+        assertReading(tracker.resolveDedicated(1, UNKNOWN, 700L), 1, 1, true, false);
+    }
+
+    @Test
+    public void dedicatedConfirmedEmptyOverridesATypedCallback() {
+        PassengerSeatbeltTracker tracker = new PassengerSeatbeltTracker();
+
+        assertTrue(tracker.recordCallback(1, 1_000L));
+        assertReading(tracker.resolveDedicated(1, 0, 1_100L), 1, UNKNOWN, false, true);
+    }
+
     private static void assertReading(
             PassengerSeatbeltTracker.Reading reading,
             int beltState,
