@@ -19,11 +19,13 @@ import kotlin.math.roundToInt
 
 private const val PCT = "%"
 
-/** "€11.08": the currency's symbol and two decimals, into [out]. */
+/** "€11.08": the currency's symbol and two decimals, into [out]; "11,08 €" where the locale writes the symbol after. */
 internal fun CardTxt.money(cents: Int, currency: String?): CardTxt {
     if (cents == NONE) return add('–')
-    if (!currency.isNullOrEmpty()) add(currency)
+    val after = CardTxt.currencyAfter
+    if (!after && !currency.isNullOrEmpty()) add(currency)
     int(cents / 100).add(CardTxt.decimalSeparator).two(abs(cents % 100))
+    if (after && !currency.isNullOrBlank()) add('\u00A0').add(currency.trim())
     return this
 }
 

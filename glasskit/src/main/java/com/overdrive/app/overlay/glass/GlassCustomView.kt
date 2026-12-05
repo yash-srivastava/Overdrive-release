@@ -401,19 +401,24 @@ class GlassCustomView(context: Context, env: GlassEnv, ticker: GlassTicker, val 
         private var textW = 0f
         private var unitW = 0f
         private var color = 0
+        // the host language's decimal point, in the text only ("7,4" in French): expressions still compare "7.4"
+        private var mark = '.'
+
+        private fun shownValue(p: CustomDoc.Prop?): Any? = if (p is CustomDoc.Bound) CustomExpr.evalShown(p.node, scope, mark) else eval(p)
 
         override fun update(instant: Boolean, now: Long) {
+            mark = GlassStrings.decimalSeparator
             if (parts != null) {
                 for (i in 0 until n) {
                     val hole = parts[i] as? CustomExpr.Hole ?: continue
-                    val v = CustomExpr.eval(hole.node, scope)
+                    val v = CustomExpr.evalShown(hole.node, scope, mark)
                     val xv = CustomExpr.num(v)
                     holes[i] = v
                     holeNum[i] = xv ?: Double.NaN
                     holeSprings[i] = spring(holeSprings[i], xv?.toFloat(), instant)
                 }
             } else {
-                plain = value("text")
+                plain = shownValue(textP)
                 val xv = CustomExpr.num(plain)
                 plainNum = xv ?: Double.NaN
                 plainSpring = spring(plainSpring, xv?.toFloat(), instant)
@@ -423,12 +428,12 @@ class GlassCustomView(context: Context, env: GlassEnv, ticker: GlassTicker, val 
                 is CustomDoc.Template -> buildString {
                     for (part in u.parts) {
                         if (part is CustomExpr.Hole) {
-                            val v = CustomExpr.eval(part.node, scope)
+                            val v = CustomExpr.evalShown(part.node, scope, mark)
                             append(holeText(v, CustomExpr.num(v) ?: Double.NaN, part.decimals ?: 0, null))
                         } else append(part as String)
                     }
                 }
-                else -> CustomExpr.text(value("unit"))
+                else -> CustomExpr.text(shownValue(unitP))
             }
             unitW = if (shownUnit.isEmpty()) 0f else up.measureText(shownUnit)
             color = color("color", t.text) ?: t.text
@@ -448,7 +453,7 @@ class GlassCustomView(context: Context, env: GlassEnv, ticker: GlassTicker, val 
         private fun holeText(v: Any?, num: Double, dec: Int, s: Spring?): String = when {
             v == null -> "–"
             num.isNaN() -> CustomExpr.text(v)
-            else -> CustomExpr.fixed(if (s != null) s.value.toDouble() else num, dec)
+            else -> CustomExpr.fixed(if (s != null) s.value.toDouble() else num, dec, mark)
         }
 
         // the rounded magnitude and the sign, exactly what CustomExpr.fixed prints for [v]
