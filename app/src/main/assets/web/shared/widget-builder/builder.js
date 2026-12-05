@@ -358,7 +358,8 @@
     const uf = unitFor(key);
     const d = uf && uf.fn === 'tyre' ? 0 : dec;
     src.text = '{' + (uf && uf.fn ? uf.fn + '(' + key + ')' : key) + (d ? ':' + d : '') + '}';
-    const unit = uf ? uf.unit : unitLabel(sigUnit(key));
+    // Stored in the widget document and shown as is on the car: keep the raw unit, not the page's translation.
+    const unit = uf ? uf.unit : sigUnit(key);
     if (unit) src.unit = unit; else delete src.unit;
   }
   // a sample reading as this widget would show it in the simulated units
