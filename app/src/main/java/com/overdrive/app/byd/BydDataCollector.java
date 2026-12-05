@@ -15532,10 +15532,9 @@ public class BydDataCollector {
             if (args != null && args.length > 0) {
                 Object value = args[0];
                 double dVal = BydDeviceHelper.getDoubleValue(value);
-                logger.info("[mode-diag] energy raw event"
-                        + " int=" + diagnosticValue(
-                                BydDeviceHelper.getIntValue(value))
-                        + " double=" + (Double.isNaN(dVal) ? "n/a" : dVal));
+                String detail = " int=" + diagnosticValue(BydDeviceHelper.getIntValue(value))
+                        + " double=" + (Double.isNaN(dVal) ? "n/a" : dVal);
+                logEnergyDiagnostic("raw", detail, "[mode-diag] energy raw event" + detail);
             }
             return;
         }
@@ -15545,12 +15544,12 @@ public class BydDataCollector {
                 Object value = args[1];
                 double dVal = BydDeviceHelper.getDoubleValue(value);
                 String sVal = BydDeviceHelper.getStringValue(value);
-                logger.info("[mode-diag] energy feature event id=" + eventId
-                        + " (0x" + Integer.toHexString(eventId) + ")"
-                        + " int=" + diagnosticValue(
-                                BydDeviceHelper.getIntValue(value))
+                String detail = " int=" + diagnosticValue(BydDeviceHelper.getIntValue(value))
                         + " double=" + (Double.isNaN(dVal) ? "n/a" : dVal)
-                        + (sVal == null ? "" : " string=" + sVal));
+                        + (sVal == null ? "" : " string=" + sVal);
+                logEnergyDiagnostic("id=" + eventId, detail,
+                        "[mode-diag] energy feature event id=" + eventId
+                                + " (0x" + Integer.toHexString(eventId) + ")" + detail);
                 // The typed listener never links on BYD firmware (its onDataChanged is final there),
                 // so onEnergyModeChanged never arrives: the register's change comes through here.
                 if (eventId == BydFeatureIds.ENERGY_MODE_INSTRUMENT) {
@@ -15586,6 +15585,23 @@ public class BydDataCollector {
                 }
             }
         }
+    }
+
+    /**
+     * #1911: the Energy device re-sends unchanged values about 6 times a second, which filled most
+     * of a 1.5 MB log upload. Each id's first event, every value change and the first event after
+     * 30 s of silence still log in full; plain repeats become one count line per minute.
+     */
+    private final com.overdrive.app.logging.LogFloodGate energyDiagnosticGate =
+            new com.overdrive.app.logging.LogFloodGate(60_000L, 30_000L, 64);
+
+    private void logEnergyDiagnostic(String key, String value, String line) {
+        com.overdrive.app.logging.LogFloodGate.Verdict verdict =
+                energyDiagnosticGate.offer(key, value, System.nanoTime() / 1_000_000L);
+        if (verdict.summary != null) {
+            logger.info("[mode-diag] energy events unchanged: " + verdict.summary);
+        }
+        if (verdict.log) logger.info(line);
     }
 
     /** A change of the cluster's energy-mode register (raw, as getEnergyMode reads it) refreshes the snapshot. */
