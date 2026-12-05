@@ -122,7 +122,12 @@ public class BydCameraCoordinator {
 
             // Also set up reflection proxy as fallback for polling
             try {
-                Class<?> stubClass = Class.forName("android.hardware.IBYDCameraService$Stub");
+                // #1786: not Class.forName("...$Stub"). R8 rewrites a constant-name forName of this kept
+                // class into a direct reference plus a read of a synthetic init field it adds to our
+                // copy; on the car the framework's same-named class is loaded instead, has no such field,
+                // and the NoSuchFieldError killed the drive-mode warmup thread. A class literal resolves
+                // to whichever class the car loads and needs no init field.
+                Class<?> stubClass = IBYDCameraService.Stub.class;
                 Method asInterface = stubClass.getDeclaredMethod("asInterface",
                     Class.forName("android.os.IBinder"));
                 asInterface.setAccessible(true);
@@ -137,17 +142,18 @@ public class BydCameraCoordinator {
                         logger.warn("getCurrentCameraUser not found on service");
                     }
                 }
-            } catch (Exception e) {
-                logger.warn("Reflection proxy setup failed: " + e.getMessage());
+            } catch (Throwable e) {
+                logger.warn("Reflection proxy setup failed: " + e);
             }
 
             // Do not register IBYDCameraUser. In particular, the DI4 pano
             // recorder must not enter the ordinary-DVR release protocol.
 
-        } catch (ClassNotFoundException e) {
+        } catch (ClassNotFoundException | NoClassDefFoundError e) {
             logger.info("IBYDCameraService not found — camera arbitration unavailable");
-        } catch (Exception e) {
-            logger.warn("IBYDCameraService setup failed: " + e.getMessage());
+        } catch (Throwable e) {
+            // A linkage error from the platform's class must not take the camera warmup down (#1786).
+            logger.warn("IBYDCameraService setup failed: " + e);
         }
     }
 
