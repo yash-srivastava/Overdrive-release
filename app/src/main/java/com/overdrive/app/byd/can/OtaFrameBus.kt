@@ -44,8 +44,11 @@ class OtaFrameBus internal constructor(private val sdk: Sdk) {
     private var registration: Registration? = null
     @Volatile private var generation = 0
     @Volatile private var failed = false
-    @Volatile private var routes: Map<Long, Array<Client>> = emptyMap()
+    @Volatile private var routes: Routes = Routes.EMPTY
     @Volatile private var clients: Array<Client> = emptyArray()
+    // The SDK's event value class and its frame field, looked up once instead of per frame.
+    private class FrameField(val owner: Class<*>, val field: java.lang.reflect.Field)
+    @Volatile private var frameField: FrameField? = null
 
     /** Starts [client] on [keys], registering the SDK listener first if none is live. */
     @Throws(Exception::class)
@@ -85,21 +88,28 @@ class OtaFrameBus internal constructor(private val sdk: Sdk) {
         }
     }
 
+    /** Runs for every frame of every receive-table ID: no boxing, no reflection lookup, no map entry. */
     internal fun deliver(from: Int, method: String, args: Array<out Any?>?) {
         if (from != generation) return
         if (method == "onError") return fail()
-        if (method != "onDataEventChanged" || args == null || args.size != 2 ||
-            args[0] != OtaReportListeners.DYNAMIC_REPORT || args[1] == null) return
-        val value = args[1]!!
+        if (method != "onDataEventChanged" || args == null || args.size != 2) return
+        val type = args[0] as? Int ?: return
+        if (type != OtaReportListeners.DYNAMIC_REPORT) return
+        val value = args[1] ?: return
         val frame = try {
-            value.javaClass.getField("bufferDataValue").get(value)
+            var cached = frameField
+            if (cached == null || cached.owner !== value.javaClass) {
+                cached = FrameField(value.javaClass, value.javaClass.getField("bufferDataValue"))
+                frameField = cached
+            }
+            cached.field.get(value)
         } catch (unreadable: ReflectiveOperationException) {
             return fail()
         } catch (unreadable: RuntimeException) {
             return fail()
         }
         if (frame !is ByteArray || frame.size < CanKey.HEADER_BYTES) return
-        val targets = routes[CanKey.packedOf(frame)] ?: return
+        val targets = routes.get(CanKey.packedOf(frame)) ?: return
         for (client in targets) {
             try {
                 client.onFrame(frame)
@@ -125,8 +135,25 @@ class OtaFrameBus internal constructor(private val sdk: Sdk) {
         for (attachment in attachments) {
             for (key in attachment.keys) next[key] = (next[key] ?: emptyArray()) + attachment.client
         }
-        routes = next
+        routes = Routes.of(next)
         clients = attachments.map { it.client }.toTypedArray()
+    }
+
+    /** Packed key -> clients, as sorted primitive keys: a lookup per frame boxes nothing. */
+    internal class Routes private constructor(private val keys: LongArray, private val targets: Array<Array<Client>>) {
+        fun get(key: Long): Array<Client>? {
+            val at = java.util.Arrays.binarySearch(keys, key)
+            return if (at >= 0) targets[at] else null
+        }
+
+        companion object {
+            val EMPTY = Routes(LongArray(0), emptyArray())
+
+            fun of(map: Map<Long, Array<Client>>): Routes {
+                val keys = map.keys.toLongArray().also { it.sort() }
+                return Routes(keys, Array(keys.size) { map.getValue(keys[it]) })
+            }
+        }
     }
 
     companion object {
@@ -147,10 +174,12 @@ internal object SdkListener : OtaFrameBus.Sdk {
 
     fun registerOn(device: Any, sink: (String, Array<out Any?>?) -> Unit): OtaFrameBus.Registration {
         val type = Class.forName("android.hardware.IBYDAutoListener", false, device.javaClass.classLoader)
+        // The SDK hashes its listeners on every event; box the identity hash once.
+        var boxedHash: Any? = null
         val listener = Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { self, method, args ->
             when (method.name) {
                 "equals" -> self === args?.getOrNull(0)
-                "hashCode" -> System.identityHashCode(self)
+                "hashCode" -> boxedHash ?: System.identityHashCode(self).also { boxedHash = it }
                 "toString" -> "OtaFrameBusListener"
                 else -> {
                     sink(method.name, args)

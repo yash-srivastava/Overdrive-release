@@ -84,13 +84,17 @@ class RoadSenseStore private constructor() {
          *    and we are single-process (only the daemon writes; the daemon's HTTP
          *    handlers read in the same JVM).
          */
-        // AUTO_COMPACT_FILL_RATE=50: idle-CPU tuning shared by all seven H2
-        // stores (see SocHistoryDatabase.JDBC_URL for the rationale).
+        // AUTO_COMPACT_FILL_RATE=0: no background compaction. This store is written a few
+        // times a drive and once a sync, yet at 50 (the setting of the other stores, see
+        // SocHistoryDatabase.JDBC_URL) its MVStore thread re-ran FileStore.rewriteChunks every
+        // 500 ms on the Seal with nothing to write: ~400 page rewrite attempts and ~65 KB of
+        // garbage a second and 0.7-1 % of a core, parked or driving, while the file stayed
+        // untouched. Whole dead chunks are still freed at every commit.
         // WRITE_DELAY=5000: H2 housekeeps every WRITE_DELAY/10 ms. Detections may lose the
         // last 5 s on a kill; user verdicts and clears checkpoint at once.
         private val JDBC_URL: String get() =
             "jdbc:h2:file:$DB_PATH;FILE_LOCK=FS;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE" +
-                ";AUTO_COMPACT_FILL_RATE=50;WRITE_DELAY=5000"
+                ";AUTO_COMPACT_FILL_RATE=0;WRITE_DELAY=5000"
 
         private const val TABLE = "roadsense_hazards"
 
@@ -237,7 +241,7 @@ class RoadSenseStore private constructor() {
                     logger.info("H2 connection established")
 
                     connection!!.createStatement().use { stmt ->
-                        stmt.execute("SET CACHE_SIZE 8192") // 8MB cache
+                        stmt.execute("SET CACHE_SIZE 2048") // H2 caches every page it writes, so a store's cache fills to this cap over hours of commits
                     }
 
                     createSchema()
@@ -287,8 +291,7 @@ class RoadSenseStore private constructor() {
         running = true
 
         scheduler = Executors.newSingleThreadScheduledExecutor { r ->
-            Thread(r, "RoadSenseStore").apply {
-                priority = Thread.MIN_PRIORITY
+            com.overdrive.app.daemon.DaemonThreads.thread("RoadSenseStore", com.overdrive.app.daemon.DaemonThreads.Work.ROADSENSE, false, r).apply {
                 setUncaughtExceptionHandler { _, ex ->
                     logger.error("Uncaught exception in RoadSenseStore thread: " + ex.message, ex)
                 }
@@ -425,7 +428,7 @@ class RoadSenseStore private constructor() {
         }
         return try {
             connection = DriverManager.getConnection(JDBC_URL, "sa", "")
-            connection!!.createStatement().use { it.execute("SET CACHE_SIZE 8192") }
+            connection!!.createStatement().use { it.execute("SET CACHE_SIZE 2048") }
             createSchema()
             true
         } catch (e: Exception) {

@@ -76,7 +76,7 @@ public final class ClusterAdasController {
     private static void poll() {
         try {
             if (lifecycle == null) {
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                com.overdrive.app.daemon.DaemonThreads.apply(com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING);
                 lifecycle = new ClusterAdasLifecycle(new Backend());
             }
             lifecycle.tick(SystemClock.elapsedRealtime());
@@ -178,15 +178,8 @@ public final class ClusterAdasController {
             }
             if (propertyStarted.compareAndSet(false, true)) {
                 try {
-                    ScheduledExecutorService reader = Executors.newSingleThreadScheduledExecutor(r -> {
-                        Thread t = new Thread(() -> {
-                            android.os.Process.setThreadPriority(
-                                    android.os.Process.THREAD_PRIORITY_BACKGROUND);
-                            r.run();
-                        }, "cluster-overlay-properties");
-                        t.setDaemon(true);
-                        return t;
-                    });
+                    ScheduledExecutorService reader = Executors.newSingleThreadScheduledExecutor(
+                            com.overdrive.app.daemon.DaemonThreads.factory("cluster-overlay-properties", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING));
                     reader.scheduleWithFixedDelay(properties::tick, 0L,
                             ClusterAdasPropertySampler.POWER_INTERVAL_MS, TimeUnit.MILLISECONDS);
                 } catch (Throwable unavailable) {
@@ -260,8 +253,8 @@ public final class ClusterAdasController {
             if (context != null && !shellOnly) {
                 try {
                     if (broadcastHandler == null) {
-                        HandlerThread thread = new HandlerThread("cluster-overlay-broadcast",
-                                android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                        HandlerThread thread = com.overdrive.app.daemon.DaemonThreads.handlerThread("cluster-overlay-broadcast",
+                                com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING);
                         thread.start();
                         broadcastHandler = new Handler(thread.getLooper());
                     }

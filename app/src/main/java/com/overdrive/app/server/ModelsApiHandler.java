@@ -58,7 +58,8 @@ public class ModelsApiHandler {
             "https://github.com/yash-srivastava/Overdrive-release/releases/download/models-v1/manifest.json";
 
     // Two concurrent downloads is plenty — the BYD AVN's storage and LTE both serialize anyway.
-    private static final ExecutorService downloadExec = Executors.newFixedThreadPool(2);
+    private static final ExecutorService downloadExec = Executors.newFixedThreadPool(2,
+            com.overdrive.app.daemon.DaemonThreads.factory("ModelDownload", com.overdrive.app.daemon.DaemonThreads.Work.CLOUD));
 
     // Per-model download state. Concurrent because handler threads read while downloader writes.
     private static final ConcurrentHashMap<String, DownloadState> downloads = new ConcurrentHashMap<>();

@@ -1,8 +1,6 @@
 package com.overdrive.app.safekeep.util;
 
-import java.io.BufferedReader;
 import java.io.File;
-import java.io.FileReader;
 import java.util.Locale;
 import java.util.function.LongSupplier;
 
@@ -108,9 +106,21 @@ public final class Thermal {
         }
     }
 
-    private static String readLine(String path) {
-        try (BufferedReader r = new BufferedReader(new FileReader(path))) {
-            return r.readLine();
+    /**
+     * The first line of a small sysfs file (a temperature or a zone type). A reader over it
+     * allocated 24 KB of buffers per call; the OverDrive Launcher's rails read the SoC
+     * temperature every few seconds.
+     */
+    static String readLine(String path) {
+        try (java.io.FileInputStream in = new java.io.FileInputStream(path)) {
+            byte[] buf = new byte[128];
+            int len = 0;
+            int n;
+            while (len < buf.length && (n = in.read(buf, len, buf.length - len)) > 0) len += n;
+            if (len == 0) return null;
+            int end = 0;
+            while (end < len && buf[end] != '\n' && buf[end] != '\r') end++;
+            return new String(buf, 0, end, java.nio.charset.StandardCharsets.UTF_8);
         } catch (Throwable t) {
             return null;
         }

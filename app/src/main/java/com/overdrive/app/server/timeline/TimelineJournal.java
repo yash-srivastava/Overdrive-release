@@ -132,8 +132,8 @@ public final class TimelineJournal {
             if (kind != null && state != null) {
                 batch.add(new Entry(System.currentTimeMillis(), kind, state, reason, extra));
             }
-            Thread sync = new Thread(() -> appendToSpool(batch, true), "TimelineJournalSync");
-            sync.setDaemon(true);
+            Thread sync = com.overdrive.app.daemon.DaemonThreads.thread("TimelineJournalSync", com.overdrive.app.daemon.DaemonThreads.Work.DATABASE,
+                    () -> appendToSpool(batch, true));
             sync.start();
             sync.join(SYNC_BUDGET_MS);
             TimelineEnricher.kick();

@@ -78,9 +78,10 @@ public class TripDatabase {
                 synchronized (this) { tripsWriteGen++; }
                 logger.info("H2 connection established");
 
-                // Tune H2 for embedded daemon use
+                // Tune H2 for embedded daemon use. H2 caches every page it writes, so
+                // the cache fills to this cap during a drive and stays full afterwards.
                 try (Statement stmt = connection.createStatement()) {
-                    stmt.execute("SET CACHE_SIZE 8192");
+                    stmt.execute("SET CACHE_SIZE 4096");
                 }
 
                 createTables();
@@ -2992,7 +2993,7 @@ public class TripDatabase {
      * <p>Drop-in replacement for the FUSE-walking
      * {@code StorageManager.getTripsSize()} on full-storage devices where the
      * filesystem walk took 10-20 minutes. H2 keeps the trips table in its
-     * 8MB CACHE_SIZE, so this is a sub-millisecond aggregate. Returns 0 on
+     * 4MB CACHE_SIZE, so this is a sub-millisecond aggregate. Returns 0 on
      * connection failure so the caller can fall back to the slow walk.
      *
      * <p>Authoritativeness: only accurate once {@link #isBackfillComplete()}

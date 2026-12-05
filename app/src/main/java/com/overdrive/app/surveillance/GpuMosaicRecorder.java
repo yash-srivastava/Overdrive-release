@@ -320,18 +320,10 @@ public class GpuMosaicRecorder {
     // All-black band for strip frames without a matching telemetry table; one build per session.
     private volatile java.nio.ByteBuffer cpuStripBlankTable;
     private int cpuStripBlankTriedGen = -1;  // guarded by cpuOverlayTables
+    // Same tier as the overlay raster worker: cosmetic, never ahead of frames.
     private static final java.util.concurrent.ExecutorService CPU_OVERLAY_BUILDER =
-        java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(() -> {
-                // Same priority as the overlay raster worker: cosmetic, never ahead of frames.
-                try {
-                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
-                } catch (Throwable ignored) {}
-                r.run();
-            }, "CpuOverlayBuild");
-            t.setDaemon(true);
-            return t;
-        });
+        java.util.concurrent.Executors.newSingleThreadExecutor(
+            com.overdrive.app.daemon.DaemonThreads.factory("CpuOverlayBuild", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING));
     private volatile boolean cpuOverlayErrorLogged;
     private int cpuCodecErrors;
     private int cpuMissingFrames;
@@ -2632,7 +2624,7 @@ public class GpuMosaicRecorder {
     private final class CpuLane implements Runnable {
         private final Object lock = new Object();
         private final CpuGridWriter writer = new CpuGridWriter();
-        private final Thread thread = new Thread(this, "CpuRecordLane");
+        private final Thread thread = com.overdrive.app.daemon.DaemonThreads.thread("CpuRecordLane", com.overdrive.app.daemon.DaemonThreads.Work.CAMERA, this);
         private final java.util.ArrayDeque<CpuFrameJob> waiting =
             new java.util.ArrayDeque<>(CPU_LANE_DEPTH);  // guarded by lock
         private boolean running = true;  // guarded by lock
@@ -2692,14 +2684,7 @@ public class GpuMosaicRecorder {
 
         @Override
         public void run() {
-            // The recording copy's priority on the GPU engine (camera thread draw).
-            try {
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
-            } catch (Throwable e) {
-                try {
-                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_FOREGROUND);
-                } catch (Throwable ignored) {}
-            }
+            // The recording copy runs on the camera's tier (set by DaemonThreads as the thread starts).
             while (true) {
                 CpuFrameJob job;
                 synchronized (lock) {

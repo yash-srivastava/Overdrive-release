@@ -1014,8 +1014,7 @@ public class ChargingSessionManager implements ChargingDetector.FusedStateListen
         if (sampler != null && !sampler.isShutdown()) return;
         if (shuttingDown) return;
         sampler = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "ChargeSampler");
-            t.setPriority(Thread.MIN_PRIORITY);
+            Thread t = com.overdrive.app.daemon.DaemonThreads.thread("ChargeSampler", com.overdrive.app.daemon.DaemonThreads.Work.DATABASE, false, r);
             t.setUncaughtExceptionHandler((thread, ex) ->
                     logger.error("Uncaught in ChargeSampler: " + ex.getMessage(), ex));
             return t;

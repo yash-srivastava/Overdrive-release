@@ -666,38 +666,13 @@ public class StorageManager {
 
     // Async cleanup executor (single thread to avoid concurrent cleanup)
     private final java.util.concurrent.ExecutorService asyncCleanupExecutor =
-        Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(() -> {
-                // SOTA: Linux nice +10 (THREAD_PRIORITY_BACKGROUND). The Java
-                // MIN_PRIORITY below is advisory; this is what actually keeps
-                // file deletes from preempting the disk writer's muxer writes
-                // under SD card I/O contention.
-                try {
-                    android.os.Process.setThreadPriority(
-                            android.os.Process.THREAD_PRIORITY_BACKGROUND);
-                } catch (Throwable ignored) {}
-                r.run();
-            }, "StorageCleanupAsync");
-            t.setDaemon(true);
-            t.setPriority(Thread.MIN_PRIORITY);
-            return t;
-        });
+        // Background: file deletes must never preempt the disk writer's muxer writes under SD card I/O contention.
+        Executors.newSingleThreadExecutor(com.overdrive.app.daemon.DaemonThreads.factory("StorageCleanupAsync", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING));
 
     // All MediaScanner indexing (startup catch-up + onFileSaved) runs here, one command at a
     // time: `am broadcast` holds a system_server Binder thread until the receiver finishes.
     private final ExecutorService mediaScanExecutor =
-        Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(() -> {
-                try {
-                    android.os.Process.setThreadPriority(
-                            android.os.Process.THREAD_PRIORITY_BACKGROUND);
-                } catch (Throwable ignored) {}
-                r.run();
-            }, "StorageMediaScan");
-            t.setDaemon(true);
-            t.setPriority(Thread.MIN_PRIORITY);
-            return t;
-        });
+        Executors.newSingleThreadExecutor(com.overdrive.app.daemon.DaemonThreads.factory("StorageMediaScan", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING));
     private final Object broadcastMarkerLock = new Object();
     private volatile long lastBroadcastTimestampCache = 0L;
 
@@ -9784,7 +9759,9 @@ public class StorageManager {
 
     /** Caller holds the cache lock and has added category to refreshInFlight. */
     private void kickCategoryStatRefresh(String category) {
-        Thread t = new Thread(() -> {
+        // Below the request/encoder threads: this is a reporting refresh and must
+        // never compete with clip writing for I/O.
+        Thread t = com.overdrive.app.daemon.DaemonThreads.thread("CategoryStatRefresh-" + category, com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING, () -> {
             try {
                 refreshCategoryStats(category);
             } catch (Throwable thr) {
@@ -9795,11 +9772,7 @@ public class StorageManager {
                     refreshInFlight.remove(category);
                 }
             }
-        }, "CategoryStatRefresh-" + category);
-        t.setDaemon(true);
-        // Below the request/encoder threads: this is a reporting refresh and must
-        // never compete with clip writing for I/O.
-        t.setPriority(Thread.MIN_PRIORITY);
+        });
         t.start();
     }
 
@@ -11944,20 +11917,9 @@ public class StorageManager {
             return;  // Already running
         }
         
-        cleanupScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(() -> {
-                // Same low-priority strategy as asyncCleanupExecutor — the
-                // periodic tick must never preempt the disk writer.
-                try {
-                    android.os.Process.setThreadPriority(
-                            android.os.Process.THREAD_PRIORITY_BACKGROUND);
-                } catch (Throwable ignored) {}
-                r.run();
-            }, "StorageCleanup");
-            t.setDaemon(true);
-            t.setPriority(Thread.MIN_PRIORITY);
-            return t;
-        });
+        // Same tier as asyncCleanupExecutor: the periodic tick must never preempt the disk writer.
+        cleanupScheduler = Executors.newSingleThreadScheduledExecutor(
+                com.overdrive.app.daemon.DaemonThreads.factory("StorageCleanup", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING));
         
         cleanupScheduler.scheduleAtFixedRate(() -> {
             try {
@@ -12996,12 +12958,9 @@ public class StorageManager {
             initializeSdMountedLeasePublisher(isSdCardLikelyMounted());
         }
 
-        sdCardWatchdog = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "VolumeWatchdog");
-            t.setDaemon(true);
-            t.setPriority(Thread.NORM_PRIORITY);  // Normal priority - mount is critical
-            return t;
-        });
+        // Normal: the mount is critical, and recordings wait on it.
+        sdCardWatchdog = Executors.newSingleThreadScheduledExecutor(
+                com.overdrive.app.daemon.DaemonThreads.factory("VolumeWatchdog", com.overdrive.app.daemon.DaemonThreads.Work.RECORDING_IO));
 
         sdCardWatchdog.scheduleAtFixedRate(() -> {
             try {

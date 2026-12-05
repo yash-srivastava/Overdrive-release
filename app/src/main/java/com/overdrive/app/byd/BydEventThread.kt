@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.os.Handler
 import android.os.Looper
-import android.os.Process
+import com.overdrive.app.daemon.DaemonThreads
 import com.overdrive.app.logging.DaemonLogger
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
@@ -35,10 +35,10 @@ import java.util.concurrent.TimeUnit
  * the old Looper have run there, so their order is kept. Either way the binding lasts as long as the process: every
  * device and every listener, through ACC cycles, re-inits and re-registrations, delivers here.
  *
- * The thread runs at THREAD_PRIORITY_DISPLAY (-4), the tier of the daemon's camera GL and encoder threads: above the
- * rest of its work (garbage collection, the rails, Custom Layouts, the models at 9 and 10), still under SurfaceFlinger
- * and far under audio (-16). Its work is the event rate's, a few per cent of a core, so the camera cannot be starved by
- * it. A listener that throws does not end the loop, as on the daemon's main thread.
+ * The thread is DaemonThreads' car-events tier (-4, the camera's): above the rest of the daemon's work (garbage
+ * collection, the rails and Custom Layouts at -2, the models at 10), still under SurfaceFlinger and far under audio
+ * (-16). Its work is the event rate's, a few per cent of a core, so the camera cannot be starved by it. A listener that
+ * throws does not end the loop, as on the daemon's main thread.
  */
 object BydEventThread {
     const val NAME = "BydEvents"
@@ -69,7 +69,7 @@ object BydEventThread {
                 logger.warn("$NAME did not start; BYD SDK events stay where the SDK puts them")
                 return false
             }
-            logger.info("$NAME started at nice ${it.niceApplied} (asked ${Process.THREAD_PRIORITY_DISPLAY})")
+            logger.info("$NAME started at nice ${it.niceApplied} (asked ${DaemonThreads.Work.CAR_EVENTS.tier.nice})")
             loop = it
         }
         val looper = thread.looper ?: return false
@@ -150,23 +150,9 @@ object BydEventThread {
             looper?.quitSafely()
         }
 
-        // DISPLAY, else FOREGROUND, else as started; the result is logged.
-        private fun applyPriority(): Int {
-            for (nice in intArrayOf(Process.THREAD_PRIORITY_DISPLAY, Process.THREAD_PRIORITY_FOREGROUND)) {
-                try {
-                    Process.setThreadPriority(nice)
-                    return Process.getThreadPriority(Process.myTid())
-                } catch (refused: SecurityException) {
-                    // Try the next tier.
-                } catch (refused: IllegalArgumentException) {
-                    // Try the next tier.
-                }
-            }
-            return try {
-                Process.getThreadPriority(Process.myTid())
-            } catch (unknown: Throwable) {
-                0
-            }
+        // The car-events tier; the nice it reached is logged.
+        private fun applyPriority(): Int = DaemonThreads.apply(DaemonThreads.Work.CAR_EVENTS).let {
+            if (it == Int.MIN_VALUE) 0 else it
         }
     }
 

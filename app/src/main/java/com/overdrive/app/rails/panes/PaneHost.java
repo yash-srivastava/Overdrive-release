@@ -6,7 +6,6 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
-import android.os.Process;
 import android.os.RemoteException;
 import android.os.SystemClock;
 import android.util.SparseArray;
@@ -81,7 +80,8 @@ public final class PaneHost {
         if (h != null) h.end(why);
     }
 
-    private final HandlerThread thread = new HandlerThread("PaneHost", Process.THREAD_PRIORITY_DISPLAY);
+    private final HandlerThread thread = com.overdrive.app.daemon.DaemonThreads.handlerThread("PaneHost",
+            com.overdrive.app.daemon.DaemonThreads.Work.ON_SCREEN);
     private Handler handler;
     private volatile boolean ended;
 
@@ -488,6 +488,23 @@ public final class PaneHost {
             return;
         }
         if (isPaneDisplay(PaneTasks.focusedDisplay())) PaneTasks.focusTask(front.topTask());
+    }
+
+    /**
+     * panenav: moves root {@code r} off a pane's display to the head unit's background (host thread). Android 10 puts
+     * it behind the head unit's front task; where that call is missing (Android 12+) it goes to the head unit, and the
+     * task that was in front there (the launcher, or an app full screen) comes back on top of it, as a release does.
+     * False when neither move worked.
+     */
+    boolean toBackground(PaneTasks.Root r) {
+        if (PaneTasks.moveRootToBack(r.id)) return true;
+        PaneTasks.Root front = PaneTasks.rawFront(PaneTasks.roots(), android.view.Display.DEFAULT_DISPLAY);
+        if (!PaneTasks.moveRoot(r.id, android.view.Display.DEFAULT_DISPLAY)) return false;
+        if (front != null && front.id != r.id) {
+            boolean launcher = front.top != null && LAUNCHER.equals(front.top.getPackageName());
+            PaneTasks.toFront(launcher && launcherTask > 0 && front.holds(launcherTask) ? launcherTask : front.topTask());
+        }
+        return true;
     }
 
     boolean isPaneDisplay(int displayId) {

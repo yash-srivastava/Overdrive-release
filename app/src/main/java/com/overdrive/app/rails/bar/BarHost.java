@@ -13,7 +13,6 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
-import android.os.Process;
 import android.os.RemoteException;
 import android.os.SystemClock;
 import android.util.DisplayMetrics;
@@ -148,7 +147,8 @@ public final class BarHost {
 
     private final Context context;
     private final HandlerThread stateThread = new HandlerThread("OverDriveBar");
-    private final HandlerThread uiThread = new HandlerThread("OverDriveBarUi", Process.THREAD_PRIORITY_DISPLAY);
+    private final HandlerThread uiThread = com.overdrive.app.daemon.DaemonThreads.handlerThread("OverDriveBarUi",
+            com.overdrive.app.daemon.DaemonThreads.Work.ON_SCREEN);
     private final ExecutorService work = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "OverDriveBarWork");
         t.setDaemon(true);
@@ -163,6 +163,8 @@ public final class BarHost {
     private final BarStub stub = new BarStub();
     private BydBar byd;
     private BarTasks tasks;
+    /** The Screen off key: BYD's backlight off, and the watch that brings it back. */
+    private BarScreenOff screenOff;
     private BarLauncherLink link;
     /** Window thread only. */
     private BarWindows windows;
@@ -278,6 +280,7 @@ public final class BarHost {
         spec.edgePx = journal.spec.edgePx;
         byd = new BydBar(journal, deadman, log);
         tasks = new BarTasks(state, this::onTasksChanged, log);
+        screenOff = new BarScreenOff(context, state, tasks, log);
         ui.post(() -> windows = new BarWindows(context, sink));
 
         // lv2-optin: BYD's bar is measured (a window dump) once a launcher brings ours up, not at every start.
@@ -315,6 +318,7 @@ public final class BarHost {
         if (s != null) {
             s.post(() -> {
                 try {
+                    if (screenOff != null) screenOff.stop("core stopping");
                     s.removeCallbacksAndMessages(null);
                     IBarCallback r = renderer;
                     if (r != null) {
@@ -1449,6 +1453,7 @@ public final class BarHost {
             s.densityDpi = dpi;
             s.reason = reason;
             s.sinceMs = phaseSince;
+            s.screenOff = screenOff != null ? screenOff.capability() : BarContract.SCREEN_OFF_NONE;
         }
     }
 
@@ -1603,7 +1608,13 @@ public final class BarHost {
                 case BarContract.KEY_BACK: code = KeyEvent.KEYCODE_BACK; break;
                 case BarContract.KEY_HOME: code = KeyEvent.KEYCODE_HOME; break;
                 case BarContract.KEY_RECENTS: code = KeyEvent.KEYCODE_APP_SWITCH; break;
-                case BarContract.KEY_SCREEN_OFF: code = KeyEvent.KEYCODE_SLEEP; break;
+                case BarContract.KEY_SCREEN_OFF:
+                    // BYD's backlight off, which a touch undoes; never KEYCODE_SLEEP (the head unit asleep, no touch
+                    // woke it).
+                    state.post(() -> {
+                        if (!ended && screenOff != null) screenOff.turnOff();
+                    });
+                    return;
                 default: return;
             }
             // Here, on the binder thread: injection is asynchronous and quick, and any hop would add latency.

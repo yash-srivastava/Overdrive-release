@@ -47,11 +47,7 @@ public final class H2CommitPoint {
     // One thread for every store; it only wakes when a store was written. Never shut down
     // or interrupted: an interrupt during file I/O closes the H2 store.
     private static final ScheduledExecutorService EXECUTOR =
-            Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "H2-commit");
-                t.setDaemon(true);
-                return t;
-            });
+            Executors.newSingleThreadScheduledExecutor(com.overdrive.app.daemon.DaemonThreads.factory("H2-commit", com.overdrive.app.daemon.DaemonThreads.Work.DATABASE));
 
     private final MVStore store;
     // Guarded by this.

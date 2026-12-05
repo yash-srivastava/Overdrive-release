@@ -52,7 +52,8 @@ public class BydDataCollector {
     private final AtomicReference<BydVehicleData> snapshot = new AtomicReference<>();
     private final ClusterWarningMonitor clusterWarnings =
             new ClusterWarningMonitor(this::readClusterWarnings, SystemClock::elapsedRealtime);
-    private final VehicleSignalHub signalHub = new VehicleSignalHub(SystemClock::elapsedRealtime);
+    private final VehicleSignalHub signalHub = new VehicleSignalHub(SystemClock::elapsedRealtime,
+            com.overdrive.app.byd.BydDispatchWatch::sdkDelayMs);
     private volatile boolean clusterWarningFirmwareUnsupported;
     /**
      * Serializes BMS/gun callback publication against a poll's final snapshot write. The version
@@ -3815,6 +3816,18 @@ public class BydDataCollector {
     }
 
     /**
+     * {@link #readCurrentSpeedKmh()} from the newest DiLink 3/4 speed, pushed or read, at most maxAgeMs old (up to
+     * {@link VehicleSignalHub#PUSH_HOLD_MS} while the hub trusts it); else a live read.
+     */
+    public double readCurrentSpeedKmh(long maxAgeMs) {
+        if (sharesLegacyDynamics() && hwUnitDetected && speedDevice != null) {
+            double shared = signalHub.fresh(VehicleSignalHub.SPEED_KMH, getSpeedToKmhFactor(), maxAgeMs);
+            if (!Double.isNaN(shared)) return shared;
+        }
+        return readCurrentSpeedKmh();
+    }
+
+    /**
      * Start the narrowly-scoped fast dynamics poll (idempotent). Reads ONLY
      * brake/accel/gear/speed from the already-resolved device handles. Safe to call
      * from any thread; a no-op if already running or if the speed device isn't
@@ -4115,17 +4128,16 @@ public class BydDataCollector {
                         return 0x3;
                     }
                 }
+                long at = signalHub.now();
                 Object fs = BydDeviceHelper.callGetter(lightDevice, "getTurnLightFlashState");
                 if (fs instanceof Number) {
                     int flashState = ((Number) fs).intValue();
-                    if (flashState >= 0 && flashState != 65535 && flashState != 65534) {
-                        boolean left = flashState == 2 || flashState == 3;
-                        boolean right = flashState == 4 || flashState == 5;
-                        if (flashState == 6 || flashState == 7) {
-                            left = true;
-                            right = true;
+                    int packed = decodeTurnFlash(flashState);
+                    if (packed >= 0) {
+                        if (sharesLegacyDynamics()) {
+                            signalHub.offer(VehicleSignalHub.TURN_FLASH, flashState, 1.0, at);
                         }
-                        return (left ? 0x1 : 0) | (right ? 0x2 : 0);
+                        return packed;
                     }
                 }
             } catch (Throwable t) {
@@ -4143,6 +4155,30 @@ public class BydDataCollector {
         // The bridge is a fallback, not proof of an off phase. Only carry positive lamp evidence;
         // the existing debounce expires an old on-state safely when no live read is available.
         return packed == 0 ? -1 : packed;
+    }
+
+    /**
+     * {@link #readTurnNow()} on DiLink 3/4 from the light device's newest flash state, pushed or read, when it is at most
+     * maxAgeMs old (up to {@link VehicleSignalHub#PUSH_HOLD_MS} while the hub trusts it); else a live read.
+     */
+    public int readTurnNow(long maxAgeMs) {
+        if (sharesLegacyDynamics() && lightDevice != null) {
+            double raw = signalHub.fresh(VehicleSignalHub.TURN_FLASH, 1.0, maxAgeMs);
+            if (!Double.isNaN(raw)) return decodeTurnFlash((int) raw);
+        }
+        return readTurnNow();
+    }
+
+    /** getTurnLightFlashState's value as bit0 left, bit1 right (2|3 left, 4|5 right, 6|7 both), or -1 for a sentinel. */
+    static int decodeTurnFlash(int flashState) {
+        if (flashState < 0 || flashState == 65535 || flashState == 65534) return -1;
+        boolean left = flashState == 2 || flashState == 3;
+        boolean right = flashState == 4 || flashState == 5;
+        if (flashState == 6 || flashState == 7) {
+            left = true;
+            right = true;
+        }
+        return (left ? 0x1 : 0) | (right ? 0x2 : 0);
     }
 
     // ── Blind-spot / lane-change / cross-traffic warning reads ───────────────
@@ -5054,8 +5090,14 @@ public class BydDataCollector {
         }
         if (lightDevice != null) {
             try {
+                long at = signalHub.now();
                 int state = getLightStatus(high ? LIGHT_TYPE_HIGH_BEAM : LIGHT_TYPE_LOW_BEAM);
-                if (state != BydVehicleData.UNAVAILABLE) return state;
+                if (state != BydVehicleData.UNAVAILABLE) {
+                    if (sharesLegacyDynamics()) {
+                        signalHub.offer(high ? VehicleSignalHub.HIGH_BEAM : VehicleSignalHub.LOW_BEAM, state, 1.0, at);
+                    }
+                    return state;
+                }
             } catch (Throwable t) { logger.debug("readBeamNow error: " + t.getMessage()); }
         }
         BydVehicleData bridge = diLink5AutomationFallback();
@@ -5064,6 +5106,12 @@ public class BydDataCollector {
             return BydVehicleData.UNAVAILABLE;
         }
         return (high ? bridge.highBeam : bridge.lowBeam) ? 1 : 0;
+    }
+
+    /** {@link #readBeamNow(boolean)} from the newest pushed or read state at most maxAgeMs old (see readTurnNow(long)). */
+    public int readBeamNow(boolean high, long maxAgeMs) {
+        int shared = sharedLightRegister(high ? VehicleSignalHub.HIGH_BEAM : VehicleSignalHub.LOW_BEAM, maxAgeMs);
+        return shared == 0 || shared == 1 ? shared : readBeamNow(high);
     }
 
     /** Daytime-running-light switch: SDK 1=on, 2=off. */
@@ -5077,10 +5125,15 @@ public class BydDataCollector {
         }
         if (lightDevice != null) {
             try {
+                long at = signalHub.now();
                 Object value = BydDeviceHelper.callGetter(lightDevice, "getDayTimeLightState");
                 if (value instanceof Number) {
-                    int state = normalizeDrlState(((Number) value).intValue());
-                    if (state != BydVehicleData.UNAVAILABLE) return state;
+                    int raw = ((Number) value).intValue();
+                    int state = normalizeDrlState(raw);
+                    if (state != BydVehicleData.UNAVAILABLE) {
+                        if (sharesLegacyDynamics()) signalHub.offer(VehicleSignalHub.DRL, raw, 1.0, at);
+                        return state;
+                    }
                 }
             } catch (Throwable t) {
                 logger.debug("readDrlNow error: " + t.getMessage());
@@ -5091,6 +5144,13 @@ public class BydDataCollector {
                 && bridge.isLightKnown(BydVehicleData.LIGHT_KNOWN_DRL)
                 ? (bridge.dayTimeLight ? 1 : 0)
                 : BydVehicleData.UNAVAILABLE;
+    }
+
+    /** {@link #readDrlNow()} from the newest pushed or read state at most maxAgeMs old (see readTurnNow(long)). */
+    public int readDrlNow(long maxAgeMs) {
+        int shared = sharedLightRegister(VehicleSignalHub.DRL, maxAgeMs);
+        int state = shared != BydVehicleData.UNAVAILABLE ? normalizeDrlState(shared) : BydVehicleData.UNAVAILABLE;
+        return state != BydVehicleData.UNAVAILABLE ? state : readDrlNow();
     }
 
     /** AUTO-headlight mode switch: SDK 0=off, 1=on. This is not a darkness sensor. */
@@ -5214,8 +5274,14 @@ public class BydDataCollector {
                 : BydVehicleData.LIGHT_KNOWN_FRONT_FOG;
         if (!isDiLink5BridgeConsumer() && lightDevice != null) {
             try {
+                long at = signalHub.now();
                 int state = getLightStatus(rear ? LIGHT_TYPE_REAR_FOG : LIGHT_TYPE_FRONT_FOG);
-                if (state != BydVehicleData.UNAVAILABLE) return state;
+                if (state != BydVehicleData.UNAVAILABLE) {
+                    if (sharesLegacyDynamics()) {
+                        signalHub.offer(rear ? VehicleSignalHub.REAR_FOG : VehicleSignalHub.FRONT_FOG, state, 1.0, at);
+                    }
+                    return state;
+                }
             } catch (Throwable t) { logger.debug("readFogNow error: " + t.getMessage()); }
         }
         BydVehicleData bridge = diLink5AutomationFallback();
@@ -5225,15 +5291,54 @@ public class BydDataCollector {
         return (rear ? bridge.rearFog : bridge.frontFog) ? 1 : 0;
     }
 
+    /** {@link #readFogNow(boolean)} from the newest pushed or read state at most maxAgeMs old (see readTurnNow(long)). */
+    public int readFogNow(boolean rear, long maxAgeMs) {
+        int shared = sharedLightRegister(rear ? VehicleSignalHub.REAR_FOG : VehicleSignalHub.FRONT_FOG, maxAgeMs);
+        return shared == 0 || shared == 1 ? shared : readFogNow(rear);
+    }
+
     /** Raw stop-lamp state, or UNAVAILABLE. DiLink 3 reads 3 with the lamp off; the lit value is unverified. */
     public int readStopLightRawNow() {
-        return readLegacyInt(lightDevice, "getStopLightState", 0, 15);
+        return readLightRegister(VehicleSignalHub.STOP_LAMP, "getStopLightState");
+    }
+
+    /** {@link #readStopLightRawNow()} from the newest pushed or read state at most maxAgeMs old (see readTurnNow(long)). */
+    public int readStopLightRawNow(long maxAgeMs) {
+        int shared = sharedLightRegister(VehicleSignalHub.STOP_LAMP, maxAgeMs);
+        return shared != BydVehicleData.UNAVAILABLE ? shared : readStopLightRawNow();
     }
 
     /** Reversing lamp: 1 lit, 0 off (raw 1 on / 2 off, like the sibling lamp getters), or UNAVAILABLE. */
     public int readReverseLightNow() {
-        int raw = readLegacyInt(lightDevice, "getReversingLightState", 0, 15);
+        return decodeReverseLight(readLightRegister(VehicleSignalHub.REVERSE_LAMP, "getReversingLightState"));
+    }
+
+    /** {@link #readReverseLightNow()} from the newest pushed or read state at most maxAgeMs old (see readTurnNow(long)). */
+    public int readReverseLightNow(long maxAgeMs) {
+        int shared = sharedLightRegister(VehicleSignalHub.REVERSE_LAMP, maxAgeMs);
+        return shared != BydVehicleData.UNAVAILABLE ? decodeReverseLight(shared) : readReverseLightNow();
+    }
+
+    private static int decodeReverseLight(int raw) {
         return raw == 1 ? 1 : raw == 2 ? 0 : BydVehicleData.UNAVAILABLE;
+    }
+
+    /**
+     * A light-device register (0-15) read live, as readLegacyInt reads it, and offered to the signal hub on DiLink 3/4;
+     * UNAVAILABLE on a miss.
+     */
+    private int readLightRegister(int signal, String getter) {
+        long at = signalHub.now();
+        int raw = readLegacyInt(lightDevice, getter, 0, 15);
+        if (raw != BydVehicleData.UNAVAILABLE && sharesLegacyDynamics()) signalHub.offer(signal, raw, 1.0, at);
+        return raw;
+    }
+
+    /** The hub's copy of a light-device register at most maxAgeMs old (longer while trusted), else UNAVAILABLE. */
+    private int sharedLightRegister(int signal, long maxAgeMs) {
+        if (!sharesLegacyDynamics() || lightDevice == null) return BydVehicleData.UNAVAILABLE;
+        double raw = signalHub.fresh(signal, 1.0, maxAgeMs);
+        return Double.isNaN(raw) ? BydVehicleData.UNAVAILABLE : (int) raw;
     }
 
     /** Light sensor level per the SDK: 1 brightest (over 230 lux) … 5 darkest (under 80 lux), or UNAVAILABLE. */
@@ -5703,6 +5808,32 @@ public class BydDataCollector {
                 ? 0 : BydVehicleData.UNAVAILABLE;
     }
 
+    /**
+     * One run of the periodic poll, whichever scheduler runs it (startPolling, or the ACC edge's restart at its new
+     * rate): the sweep, the change log, and once a minute the signal hub's summary, which logs whatever the sweep did.
+     */
+    private void pollTick(long schedulerGeneration) {
+        try {
+            if (collectAllFromScheduler(schedulerGeneration)) {
+                // Log when data actually changes
+                logChangedPollSummary(snapshot.get());
+            }
+        } catch (Throwable t) {
+            logger.debug("Poll error: " + t.getMessage());
+        }
+        if (schedulerGeneration == pollSchedulerGeneration.get()) logSignalHubSummary();
+    }
+
+    // Once a minute while anything reads through the hub: what the car pushed, what was read and served, per signal.
+    private void logSignalHubSummary() {
+        try {
+            String line = signalHub.summaryIfDue();
+            if (line != null) logger.info(line);
+        } catch (Throwable t) {
+            logger.debug("Signal summary failed: " + t.getMessage());
+        }
+    }
+
     private void startPolling() {
         // Honour the CURRENT ACC state. This used to hard-code the 5s ACC-on interval, so a
         // re-init while parked (context recovery / watchdog) left the poll at 5s for the whole
@@ -5717,15 +5848,8 @@ public class BydDataCollector {
         // A broad HAL sweep can exceed its interval on slow head units.
         // Leave an idle gap instead of running overdue sweeps back-to-back.
         // The separate fast/event-driven telemetry paths are unchanged.
-        pollScheduler.scheduleWithFixedDelay(() -> {
-            try {
-                if (!collectAllFromScheduler(schedulerGeneration)) return;
-                // Log when data actually changes
-                logChangedPollSummary(snapshot.get());
-            } catch (Throwable t) {
-                logger.debug("Poll error: " + t.getMessage());
-            }
-        }, interval, interval, java.util.concurrent.TimeUnit.MILLISECONDS);
+        pollScheduler.scheduleWithFixedDelay(() -> pollTick(schedulerGeneration),
+                interval, interval, java.util.concurrent.TimeUnit.MILLISECONDS);
         logger.info("BydDataPoll started at " + (interval / 1000) + "s (ACC "
                 + (accIsOn ? "ON" : "OFF") + ")");
     }
@@ -6286,14 +6410,8 @@ public class BydDataCollector {
             // A broad HAL sweep can exceed its interval on slow head units.
             // Leave an idle gap instead of running overdue sweeps back-to-back.
             // The separate fast/event-driven telemetry paths are unchanged.
-            pollScheduler.scheduleWithFixedDelay(() -> {
-                try {
-                    if (!collectAllFromScheduler(schedulerGeneration)) return;
-                    logChangedPollSummary(snapshot.get());
-                } catch (Throwable t) {
-                    logger.debug("Poll error: " + t.getMessage());
-                }
-            }, 0, interval, java.util.concurrent.TimeUnit.MILLISECONDS);
+            pollScheduler.scheduleWithFixedDelay(() -> pollTick(schedulerGeneration),
+                    0, interval, java.util.concurrent.TimeUnit.MILLISECONDS);
             logger.info("BydDataPoll rate changed to " + (interval / 1000) + "s (ACC " + (isOn ? "ON" : "OFF") + ")");
         }
         // Opt-in DiLink 5 assist-off profile: one generation-fenced run per ignition cycle, scheduled
@@ -13614,10 +13732,16 @@ public class BydDataCollector {
                 return doorDriveSideRhd;
             }
             try {
-                com.overdrive.app.config.UnifiedConfigManager.forceReload();
-                org.json.JSONObject vehicle = com.overdrive.app.config.UnifiedConfigManager.getVehicle();
-                doorDriveSideRhd = !"lhd".equalsIgnoreCase(vehicle.optString("driveSide", "rhd"));
-                String ids = vehicle.optString(FRONT_DOOR_IDS_KEY, "");
+                // The config cache re-checks the file's mtime and bytes once a second. A forced
+                // reload here reparsed the whole ~50 KB config on every refresh (every 2 s while
+                // the OverDrive Launcher's rails read the doors) and dropped the cache for every
+                // other reader too. The two keys are read in place (UnifiedConfigManager's vehicle
+                // getter deep-copies the section) with its defaults: driveSide "rhd", no door ids.
+                org.json.JSONObject vehicle = com.overdrive.app.config.UnifiedConfigManager
+                        .loadConfig().optJSONObject("vehicle");
+                doorDriveSideRhd = !"lhd".equalsIgnoreCase(
+                        vehicle != null ? vehicle.optString("driveSide", "rhd") : "rhd");
+                String ids = vehicle != null ? vehicle.optString(FRONT_DOOR_IDS_KEY, "") : "";
                 frontDoorIdsStored = "crossed".equals(ids) ? Boolean.TRUE
                         : "area".equals(ids) ? Boolean.FALSE : null;
             } catch (Throwable t) {
@@ -14682,7 +14806,7 @@ public class BydDataCollector {
                 count++;
             }
         } else if (noteRegisterOk(speedDevice,
-                BydDeviceHelper.registerListener(speedDevice, this::onGenericCallback))) {
+                BydDeviceHelper.registerListener(speedDevice, this::onSpeedCallback))) {
             logger.info("  Speed listener registered");
             count++;
         }
@@ -15534,6 +15658,31 @@ public class BydDataCollector {
             logger.debug("onCollectDataCallback error (" + method + "): "
                     + e.getMessage());
         }
+    }
+
+    /**
+     * The DiLink 3/4 speed device's generic listener. Its pushes arrive as feature events (the SDK maps them to
+     * onSpeedChanged only for its typed listener): the speed and the brake pedal go to the signal hub, where the feeds
+     * read them instead of calling the getters; everything else goes on as before.
+     */
+    private void onSpeedCallback(String method, Object[] args) {
+        if ("onDataEventChanged".equals(method) && args != null && args.length >= 2 && args[0] instanceof Number
+                && initialized && isCallbackLifecycleCurrent(callbackLifecycleGeneration.get())) {
+            int id = ((Number) args[0]).intValue();
+            signalHub.deviceEvent(VehicleSignalHub.SPEED_DEVICE, id);
+            if (id == BydFeatureIds.SPEED_AUTO_SPEED) {
+                double unit = getSpeedToKmhFactor();
+                double kmh = convertRawSpeedToKmh(BydDeviceHelper.getDoubleValue(args[1]), unit);
+                if (!Double.isNaN(kmh)) signalHub.push(VehicleSignalHub.SPEED_KMH, kmh, unit);
+                return;
+            }
+            if (id == BydFeatureIds.SPEED_BRAKE_S) {
+                int pct = normalizePedalPercent(BydDeviceHelper.getIntValue(args[1]));
+                if (pct != BydVehicleData.UNAVAILABLE) signalHub.push(VehicleSignalHub.BRAKE_PERCENT, pct, 1.0);
+                return;
+            }
+        }
+        onGenericCallback(method, args);
     }
 
     private void onGenericCallback(String method, Object[] args) {
@@ -16601,6 +16750,12 @@ public class BydDataCollector {
                 int eventId = ((Number) args[0]).intValue();
                 Object eventValue = args[1];
                 int iVal = BydDeviceHelper.getIntValue(eventValue);
+                // The lamps the feeds read, pushed on change: the hub serves them instead of a getter call.
+                if (sharesLegacyDynamics()) {
+                    signalHub.deviceEvent(VehicleSignalHub.LIGHT_DEVICE, eventId);
+                    int lamp = lampSignalFor(eventId, iVal);
+                    if (lamp >= 0) signalHub.push(lamp, iVal, 1.0);
+                }
 
                 if (eventId == BydFeatureIds.LIGHT_DAY_RUNNING_LIGHT_AUTO_STATE && iVal > 0 && iVal < 3) {
                     BydVehicleData current = snapshot.get();
@@ -16623,6 +16778,28 @@ public class BydDataCollector {
                 applyAmbientEnabledEvent(eventId, iVal);
             } catch (Exception ignored) {}
         }
+    }
+
+    /**
+     * The hub signal a light-device push carries, or -1: the same feature ids its getters read (BYDAutoLightDevice),
+     * with the values those getters' callers accept (0/1 lamps, 0-15 registers, the DRL's 1 on / 2 off).
+     */
+    static int lampSignalFor(int eventId, int value) {
+        if (eventId == BydFeatureIds.LIGHT_TURN_SIGNAL_FLASH_STATE) return decodeTurnFlash(value) >= 0 ? VehicleSignalHub.TURN_FLASH : -1;
+        if (eventId == BydFeatureIds.LIGHT_STOP_LIGHT_STATE) return value >= 0 && value <= 15 ? VehicleSignalHub.STOP_LAMP : -1;
+        if (eventId == BydFeatureIds.LIGHT_REVERSING_LIGHT_STATE) {
+            return value >= 0 && value <= 15 ? VehicleSignalHub.REVERSE_LAMP : -1;
+        }
+        if (eventId == BydFeatureIds.LIGHT_DAY_RUNNING_LIGHT_AUTO_STATE) {
+            return normalizeDrlState(value) != BydVehicleData.UNAVAILABLE ? VehicleSignalHub.DRL : -1;
+        }
+        boolean lamp = value == 0 || value == 1;
+        if (!lamp) return -1;
+        if (eventId == BydFeatureIds.LIGHT_LOW_BEAM_STATE) return VehicleSignalHub.LOW_BEAM;
+        if (eventId == BydFeatureIds.LIGHT_HIGH_BEAM_STATE) return VehicleSignalHub.HIGH_BEAM;
+        if (eventId == BydFeatureIds.LIGHT_FRONT_FOG_STATE) return VehicleSignalHub.FRONT_FOG;
+        if (eventId == BydFeatureIds.LIGHT_REAR_FOG_STATE) return VehicleSignalHub.REAR_FOG;
+        return -1;
     }
 
     /**
@@ -17632,6 +17809,32 @@ public class BydDataCollector {
     public Boolean readAcTemperatureSyncNow() {
         int mode = readAcGetterNow("getAcTemperatureControlMode", null);
         return mode == 0 ? Boolean.TRUE : mode == 1 ? Boolean.FALSE : null;
+    }
+
+    /**
+     * BYDAutoAcDevice's AC_TEMPCTRL_RANGE_SINGLE: the temperature-control register's value on a front climate with one
+     * zone, beside AC_TEMPCTRL_SEPARATE_OFF 0 (sync) and _ON 1 (split), which only a two-zone climate reports.
+     */
+    public static final int AC_TEMPCTRL_RANGE_SINGLE = 3;
+
+    /** The temperature-control register (getAcTemperatureControlMode), or UNAVAILABLE (DiLink 5, no AC device). */
+    public int readAcTemperatureControlModeNow() {
+        return readAcGetterNow("getAcTemperatureControlMode", null);
+    }
+
+    /**
+     * The front climate's temperature zones: 1, 2 or UNAVAILABLE. The control register decides when it reads; else
+     * both setpoints reading means two. A passenger setpoint missing on its own proves nothing (a read can miss), so it
+     * never makes one.
+     */
+    public static int climateZones(int controlMode, int driverSetpoint, int passengerSetpoint) {
+        if (controlMode == AC_TEMPCTRL_RANGE_SINGLE) return 1;
+        if (controlMode == 0 || controlMode == 1) return 2;
+        if (inferUnitFromSetpoint(driverSetpoint) != BydVehicleData.UNAVAILABLE
+                && inferUnitFromSetpoint(passengerSetpoint) != BydVehicleData.UNAVAILABLE) {
+            return 2;
+        }
+        return BydVehicleData.UNAVAILABLE;
     }
 
     /** AUTO: true for AC_CTRLMODE_AUTO 0, false for MANUAL 1, null when unknown. */
@@ -26002,6 +26205,8 @@ public class BydDataCollector {
                 com.overdrive.app.byd.BydDispatchWatch.startMainInDaemon();
                 com.overdrive.app.byd.BydDispatchWatch watch = com.overdrive.app.byd.BydDispatchWatch.startInDaemon();
                 watch.addListener(monitor::onSdkEventsDropped);
+                // Pushed lamps and dynamics may have changed in the dropped events: read them until the next push.
+                watch.addListener(lateMs -> signalHub.forgetPushes());
                 // The drive-mode report arrives only on change too.
                 watch.addListener(lateMs -> {
                     DriveModeReportMonitor driveMode = driveModeReportMonitor;

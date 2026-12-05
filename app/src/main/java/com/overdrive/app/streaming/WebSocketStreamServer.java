@@ -80,7 +80,8 @@ public class WebSocketStreamServer extends WebSocketServer
     private byte[] reusableFrameBuffer = null;
 
     public WebSocketStreamServer() {
-        super(new InetSocketAddress(PORT));
+        // Loopback only: nothing in the tree connects here (the pages use the authenticated /ws on 8080).
+        super(new InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), PORT));
         setReuseAddr(true);
         setConnectionLostTimeout(30);
         logger.info("WebSocketStreamServer created on port " + PORT);

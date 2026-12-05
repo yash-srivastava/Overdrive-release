@@ -45,6 +45,10 @@ public final class RemoteAccessApiHandler {
     private static final ArrayDeque<JSONObject> EVENTS = new ArrayDeque<>();
     private static JSONObject config = RemoteAccessSettings.read();
     private static JSONObject effectiveConfig = RemoteAccessSettings.effective(config);
+    // Protected by STATE: the settings source that this exact `config` last compared equal to
+    // (null after a reset), so a refresh with nothing changed skips re-deriving and comparing.
+    private static com.overdrive.app.remoteaccess.RemoteAccessSettingsSource matchedSource;
+    private static JSONObject matchedConfig;
     private static final LinkedHashMap<String, PhoneState> PHONES = new LinkedHashMap<>();
     // Protected by STATE. Queue publications to keep concurrent HTTP workers in evidence order;
     // drain outside STATE to avoid nesting the automation queue lock under the proximity lock.
@@ -2372,10 +2376,22 @@ public final class RemoteAccessApiHandler {
     }
 
     private static void refreshSettings() throws Exception {
-        JSONObject disk = RemoteAccessSettings.read();
-        if (!disk.toString().equals(config.toString())
-                || !java.util.Objects.equals(presenceModeGeneration, DiLink5Platform.currentActiveModeGeneration()))
-            reset(disk);
+        // `config` is never changed in place, so with the same instance, the same settings source
+        // and the same mode generation the comparison below would find them equal again.
+        if (matchedSource == null || matchedConfig != config || !matchedSource.isCurrent()
+                || !java.util.Objects.equals(presenceModeGeneration, DiLink5Platform.currentActiveModeGeneration())) {
+            com.overdrive.app.remoteaccess.RemoteAccessSettingsSource source =
+                    com.overdrive.app.remoteaccess.RemoteAccessSettingsSource.current();
+            JSONObject disk = source != null ? source.settings() : RemoteAccessSettings.read();
+            matchedSource = null;
+            if (!disk.toString().equals(config.toString())
+                    || !java.util.Objects.equals(presenceModeGeneration, DiLink5Platform.currentActiveModeGeneration())) {
+                reset(disk);
+            } else if (source != null) {
+                matchedSource = source;
+                matchedConfig = config;
+            }
+        }
         syncAutomationRosterLocked();
         // DI5 gate rails: the settings file was read above; the collector call takes
         // diLink5IngressLock after STATE (never the reverse) and must not fail a refresh.

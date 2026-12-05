@@ -258,6 +258,10 @@ class BydDispatchWatch internal constructor(
         @Volatile private var shared: BydDispatchWatch? = null
         @Volatile private var main: BydDispatchWatch? = null
 
+        /** How late the SDK's event queue delivers now (the latest probe, or the pending one's wait); 0 before the watch. */
+        @JvmStatic
+        fun sdkDelayMs(): Long = shared?.delayMs ?: 0L
+
         /**
          * Starts the daemon's watch once and returns it; later calls return the same one. Legacy (bydauto) units only:
          * the caller checks.

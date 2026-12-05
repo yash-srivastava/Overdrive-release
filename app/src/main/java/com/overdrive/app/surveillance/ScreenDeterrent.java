@@ -112,12 +112,8 @@ public final class ScreenDeterrent {
 
     private static volatile ScreenDeterrent instance;
 
-    private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "ScreenDeterrent");
-        t.setDaemon(true);
-        t.setPriority(Thread.MIN_PRIORITY);
-        return t;
-    });
+    private final ExecutorService executor = Executors.newSingleThreadExecutor(
+            com.overdrive.app.daemon.DaemonThreads.factory("ScreenDeterrent", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING));
 
     /**
      * Background scheduler that refreshes the hot cache off the GL frame
@@ -126,12 +122,8 @@ public final class ScreenDeterrent {
      * frame to re-read disk (audit #7).
      */
     private final java.util.concurrent.ScheduledExecutorService cacheScheduler =
-        java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "ScreenDeterrentCache");
-            t.setDaemon(true);
-            t.setPriority(Thread.MIN_PRIORITY);
-            return t;
-        });
+        java.util.concurrent.Executors.newSingleThreadScheduledExecutor(
+            com.overdrive.app.daemon.DaemonThreads.factory("ScreenDeterrentCache", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING));
 
     /** Local lifetime uses a monotonic clock; the wall-clock UCM gate is derived from it. */
     private final AtomicLong extendDeadlineElapsedMs = new AtomicLong(0);

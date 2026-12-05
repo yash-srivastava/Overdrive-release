@@ -516,6 +516,19 @@ public class TripTelemetryRecorder {
     }
 
     /**
+     * Hands the ended trip's 5Hz samples to its scoring and keeps none: they used to stay
+     * referenced until the next trip started, ~18,000 objects per hour of driving held
+     * through the whole parked night. A restart or resumed trip reseeds from its journal.
+     */
+    public List<TelemetrySample> takeSamplesForScoring() {
+        synchronized (allSamplesLock) {
+            ArrayList<TelemetrySample> taken = allSamples;
+            allSamples = new ArrayList<>();
+            return taken;
+        }
+    }
+
+    /**
      * Key (start time) of the trip the stats belong to. They outlive a stop until the next start,
      * so at a trip's start, before recording begins, they are still the last trip's. -1 before any.
      */

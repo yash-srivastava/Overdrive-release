@@ -917,7 +917,7 @@ public class TripAnalyticsManager {
         List<TelemetrySample> samples = null;
         if (recorder != null) {
             telemetryPath = recorder.stopRecording(true);
-            samples = recorder.getSamplesForScoring();
+            samples = recorder.takeSamplesForScoring();
         }
 
         // Trim the park-debounce tail from the SCORING stream. The recorder keeps

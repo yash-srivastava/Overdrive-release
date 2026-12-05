@@ -348,11 +348,12 @@ public final class RecordingsIndex {
                 connection = DriverManager.getConnection(JDBC_URL, "sa", "");
                 logger.info("H2 recordings connection established");
                 try (Statement stmt = connection.createStatement()) {
-                    // 8 MiB cache — same as TripDatabase. Tuned for the
+                    // 4 MiB cache — same as TripDatabase. Tuned for the
                     // ~1000-row typical workload; queries are mostly
                     // index seeks + small fact-table reads, the cache
-                    // mainly absorbs index pages.
-                    stmt.execute("SET CACHE_SIZE 8192");
+                    // mainly absorbs index pages. H2 also caches every
+                    // page it writes, so the cache fills to this cap.
+                    stmt.execute("SET CACHE_SIZE 4096");
                 }
                 storeOpened = true;
                 createSchema();
@@ -532,7 +533,7 @@ public final class RecordingsIndex {
             }
             connection = DriverManager.getConnection(JDBC_URL, "sa", "");
             try (Statement stmt = connection.createStatement()) {
-                stmt.execute("SET CACHE_SIZE 8192");
+                stmt.execute("SET CACHE_SIZE 4096");
             }
             // Re-assert the schema: if the store was wiped (corrupt-recovery
             // on a previous open, or an external delete of the .mv.db) the

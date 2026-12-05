@@ -210,6 +210,25 @@ public final class BydFeatureIds {
     public static final int LIGHT_ATMOSPHERE_CUSTOM_COLOR = resolveOrFallback("Light.ATMOSPHERE_CUSTOM_COLOR", 657457168);
     public static final int LIGHT_ATMOSPHERE_CUSTOM_COLOR_SET = resolveOrFallback("Light.ATMOSPHERE_CUSTOM_COLOR_SET", 1276194864);
     public static final int LIGHT_DAY_RUNNING_LIGHT_AUTO_STATE = resolveOrFallback("Light.LIGHT_DAY_RUNNING_LIGHT_AUTO_STATE", 985661476);
+    // The light device's pushes of the registers its getters read (BYDAutoLightDevice). The ids depend on the car's bus,
+    // so only the running framework's are used: unresolved, no push is taken for them and the getters are read.
+    /** getTurnLightFlashState's register. */
+    public static final int LIGHT_TURN_SIGNAL_FLASH_STATE = resolveOrFallback("LIGHT_TURN_SIGNAL_LIGHT", UNRESOLVED_ID);
+    /** getStopLightState's register. */
+    public static final int LIGHT_STOP_LIGHT_STATE = resolveOrFallback("LIGHT_CMD_STOP_LIGHT_STATE", UNRESOLVED_ID);
+    /** getReversingLightState's register. */
+    public static final int LIGHT_REVERSING_LIGHT_STATE = resolveOrFallback("LIGHT_CMD_REVERSING_LIGHT_STATE", UNRESOLVED_ID);
+    /** getLightStatus(2) and (3): low and high beam. */
+    public static final int LIGHT_LOW_BEAM_STATE = resolveOrFallback("LIGHT_LOW_BEAM_LIGHT", UNRESOLVED_ID);
+    public static final int LIGHT_HIGH_BEAM_STATE = resolveOrFallback("LIGHT_HIGH_BEAM_LIGHT", UNRESOLVED_ID);
+    /** getLightStatus(6) and (7): the same ids on every bus. */
+    public static final int LIGHT_FRONT_FOG_STATE = 321912846;
+    public static final int LIGHT_REAR_FOG_STATE = 321912847;
+
+    // ==================== SPEED ====================
+    // The speed device's pushes of getCurrentSpeed's and getBrakeDeepness's registers (BYDAutoSpeedDevice), bus-dependent.
+    public static final int SPEED_AUTO_SPEED = resolveOrFallback("SPEED_AUTO_SPEED", UNRESOLVED_ID);
+    public static final int SPEED_BRAKE_S = resolveOrFallback("SPEED_BRAKE_S", UNRESOLVED_ID);
 
     // ==================== INSTRUMENT ====================
     public static final int INSTRUMENT_DD_MAIN_SAFETYBELT_STATE = resolveOrFallback("Instrument.INSTRUMENT_DD_MAIN_SAFETYBELT_STATE", 692060184);

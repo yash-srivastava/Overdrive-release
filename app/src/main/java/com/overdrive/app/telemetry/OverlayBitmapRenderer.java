@@ -278,11 +278,9 @@ public class OverlayBitmapRenderer {
         if (workerRunning) return;
         workerRunning = true;
         Thread t = new Thread(() -> {
-            // Low priority: the overlay is cosmetic burn-in; never let it
+            // Background: the overlay is cosmetic burn-in; never let it
             // contend with the realtime encoder/GL threads on the shared SoC.
-            try {
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
-            } catch (Throwable ignored) {}
+            com.overdrive.app.daemon.DaemonThreads.apply(com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING);
             while (workerRunning) {
                 try {
                     TelemetryDataCollector c = workerCollector;

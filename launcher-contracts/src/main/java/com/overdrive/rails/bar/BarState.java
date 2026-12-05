@@ -38,6 +38,8 @@ public final class BarState implements Parcelable {
     @Nullable public String reason;
     /** elapsedRealtime of the last phase change. */
     public long sinceMs;
+    /** What {@link BarContract#KEY_SCREEN_OFF} does here: {@link BarContract#SCREEN_OFF_NONE} or SCREEN_OFF_BACKLIGHT. */
+    public int screenOff;
 
     public BarState() {}
 
@@ -66,6 +68,7 @@ public final class BarState implements Parcelable {
         densityDpi = o.densityDpi;
         reason = o.reason;
         sinceMs = o.sinceMs;
+        screenOff = o.screenOff;
     }
 
     /** Our bar is the system bar now (BYD's bar hidden or covered). */
@@ -93,6 +96,7 @@ public final class BarState implements Parcelable {
         p.writeInt(densityDpi);
         p.writeString(reason);
         p.writeLong(sinceMs);
+        p.writeInt(screenOff);
         BarParcels.end(p, start);
     }
 
@@ -115,6 +119,7 @@ public final class BarState implements Parcelable {
         densityDpi = BarParcels.readInt(p, end, 0);
         reason = BarParcels.readString(p, end);
         sinceMs = BarParcels.readLong(p, end, 0L);
+        screenOff = BarParcels.readInt(p, end, BarContract.SCREEN_OFF_NONE);
         BarParcels.close(p, end);
     }
 
@@ -144,6 +149,7 @@ public final class BarState implements Parcelable {
                 + (bydOwner != null ? " (" + bydOwner + " " + bydHeightPx + "px)" : "") + " band=" + bandPx
                 + (autoHidden ? " autoHidden" : "") + (revealed ? " revealed" : "") + (expanded ? " expanded" : "")
                 + (journalHeld ? " journal" : "") + " " + displayWidth + "x" + displayHeight + "@" + densityDpi
+                + (screenOff == BarContract.SCREEN_OFF_BACKLIGHT ? " screenOff=backlight" : "")
                 + (reason != null ? " reason=" + reason : "") + "}";
     }
 }

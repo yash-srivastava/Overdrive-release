@@ -428,9 +428,36 @@ final class PaneTasks {
     }
 
     /**
+     * panenav: Android's START_SWITCHES_CANCELED. For a few seconds after HOME (and on BYD's units while the reverse
+     * camera is up) only the front app may start activities: Android queues the shell's start instead of running it,
+     * and the head unit was seen dropping it (a pane stayed empty for 40 s after reversing).
+     */
+    static final int START_SWITCHES_CANCELED = 100;
+
+    /** panenav: whether start result {@code r} means Android held the start back instead of running it. */
+    static boolean heldBack(int r) {
+        return r == START_SWITCHES_CANCELED;
+    }
+
+    /**
+     * panenav: of a display's roots, top first, the ones under the first that holds the pane's app ({@code isApp}) and
+     * are not the app's: an app it replaced, or one a held-back start brought in under it. Left there, it showed in
+     * the tile as the pane's app as soon as the app went full screen or ended. None while the app isn't there.
+     */
+    static <R> List<R> under(List<R> here, java.util.function.Predicate<R> isApp) {
+        ArrayList<R> out = new ArrayList<>(1);
+        boolean below = false;
+        for (R r : here) {
+            if (isApp.test(r)) below = true;
+            else if (below) out.add(r);
+        }
+        return out;
+    }
+
+    /**
      * Starts {@code intent} on {@code displayId} as the shell, in process ({@code am start-activity}'s own call),
      * falling back to the {@code am} command. Returns Android's start result: 0..3 started or brought forward,
-     * negative refused, {@link Integer#MIN_VALUE} when neither path ran.
+     * {@link #START_SWITCHES_CANCELED} held back, negative refused, {@link Integer#MIN_VALUE} when neither path ran.
      */
     static int start(Intent intent, int displayId, int userId) {
         resolve();

@@ -3,7 +3,6 @@ package com.overdrive.app.rails.widgets;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
-import android.os.Process;
 import android.os.RemoteException;
 import android.os.SystemClock;
 
@@ -94,7 +93,8 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         }
     }
 
-    private final HandlerThread thread = new HandlerThread("RailsWidgets", Process.THREAD_PRIORITY_BACKGROUND);
+    private final HandlerThread thread = com.overdrive.app.daemon.DaemonThreads.handlerThread("RailsWidgets",
+            com.overdrive.app.daemon.DaemonThreads.Work.TELEMETRY);
     private Handler worker;
     private final ExecutorService actions = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "RailsWidgetsAct");

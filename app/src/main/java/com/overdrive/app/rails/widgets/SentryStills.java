@@ -3,7 +3,6 @@ package com.overdrive.app.rails.widgets;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.os.ParcelFileDescriptor;
-import android.os.Process;
 import android.os.SystemClock;
 
 import com.overdrive.app.logging.DaemonLogger;
@@ -72,12 +71,7 @@ public final class SentryStills {
 
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(0, 1, 30L, TimeUnit.SECONDS,
             new LinkedBlockingQueue<>(), r -> {
-                Thread t = new Thread(() -> {
-                    Process.setThreadPriority(Process.THREAD_PRIORITY_LOWEST);
-                    r.run();
-                }, "SentryStill");
-                t.setDaemon(true);
-                return t;
+                return com.overdrive.app.daemon.DaemonThreads.thread("SentryStill", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING, r);
             });
 
     private SentryStills() {}
