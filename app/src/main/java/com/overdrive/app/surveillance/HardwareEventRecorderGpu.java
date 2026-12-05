@@ -202,11 +202,12 @@ public class HardwareEventRecorderGpu {
     private volatile int trackIndex = -1;
     private volatile int audioTrackIndex = -1;
     private volatile boolean muxerStarted = false;
-    // Recovery journal of the live segment (video-only segments); guarded by muxerLock.
-    // Opened lazily by the disk writer's first write so no other thread does journal I/O.
+    // Recovery journal of the live segment (video, and audio when the segment has it); guarded by
+    // muxerLock. Opened lazily by the disk writer's first write so no other thread does journal I/O.
     private SegmentJournal activeJournal;
     private File journalPendingTmp;
     private MediaFormat journalPendingFormat;
+    private AudioConfig journalPendingAudio;  // the audio track the segment's muxer got, or null
 
     // Audio muxing: enabled at recording-start time when (a) the user has
     // turned audioEnabled on in UnifiedConfigManager, and (b) the app
@@ -871,23 +872,35 @@ public class HardwareEventRecorderGpu {
             if (lens == LENS_STRIP) segLensStripFrames++;
             SegmentJournal journal = activeJournal;
             if (journal == null && journalPendingTmp != null) {
-                journal = SegmentJournal.open(journalPendingTmp, journalPendingFormat);
+                journal = SegmentJournal.open(journalPendingTmp, journalPendingFormat,
+                        journalAudio(journalPendingAudio));
                 activeJournal = journal;
                 journalPendingTmp = null;
                 journalPendingFormat = null;
+                journalPendingAudio = null;
             }
-            if (journal != null) journal.append(info.flags, info.size, rebasedPts);
+            if (journal != null) journal.appendVideo(info.flags, info.size, rebasedPts);
         }
         return true;
     }
 
-    /** Caller holds muxerLock. Video-only segments get a recovery journal on their first write. */
-    private void openJournalLocked(File tmp, MediaFormat format) {
+    /**
+     * Caller holds muxerLock. The segment gets a recovery journal on its first write;
+     * {@code audio} is the config its muxer's audio track was added with, or null.
+     */
+    private void openJournalLocked(File tmp, MediaFormat format, AudioConfig audio) {
         SegmentJournal previous = activeJournal;
         activeJournal = null;
         if (previous != null) previous.abandon();
-        journalPendingTmp = (tmp != null && audioTrackIndex < 0) ? tmp : null;
-        journalPendingFormat = journalPendingTmp != null ? format : null;
+        journalPendingTmp = tmp;
+        journalPendingFormat = tmp != null ? format : null;
+        journalPendingAudio = tmp != null ? audio : null;
+    }
+
+    private static SegmentJournal.Audio journalAudio(AudioConfig cfg) {
+        return cfg == null ? null : new SegmentJournal.Audio(MediaFormat.MIMETYPE_AUDIO_AAC,
+                cfg.sampleRate, cfg.channelCount, cfg.bitrate,
+                MediaCodecInfo.CodecProfileLevel.AACObjectLC, cfg.csd0);
     }
 
     /** Caller holds muxerLock. Hands the live journal to the caller; no I/O here. */
@@ -896,6 +909,7 @@ public class HardwareEventRecorderGpu {
         activeJournal = null;
         journalPendingTmp = null;
         journalPendingFormat = null;
+        journalPendingAudio = null;
         return journal;
     }
 
@@ -997,6 +1011,8 @@ public class HardwareEventRecorderGpu {
         try {
             mux.writeSampleData(trackIdx, data, info);
             lastAudioPtsUs = rebasedPts;
+            SegmentJournal journal = mux == muxer ? activeJournal : null;
+            if (journal != null) journal.appendAudio(info.flags, data, info.offset, info.size, rebasedPts);
         } catch (Exception e) {
             info.presentationTimeUs = absolutePts;
             // Don't propagate — an audio write failure should never abort
@@ -1035,6 +1051,8 @@ public class HardwareEventRecorderGpu {
         }
         AacGapFill fill = new AacGapFill(mux, trackIdx,
             AacGapFill.silentFrame(cfg.csd0, cfg.channelCount), cfg.sampleRate, last);
+        SegmentJournal journal = mux == muxer ? activeJournal : null;
+        if (journal != null) fill.sink = (frame, size, pts) -> journal.appendAudio(0, frame, 0, size, pts);
         try {
             long fromUs = ptsOriginUs + Math.max(0L, last + 1);
             for (AacCircularBuffer.Packet p : aacRing.snapshotRange(fromUs, ptsOriginUs + rebasedPts - 1)) {
@@ -1079,10 +1097,17 @@ public class HardwareEventRecorderGpu {
      *         video-only.
      */
     private int maybeAddAudioTrack(MediaMuxer mux) {
-        // Snapshot the volatile holder once. Any concurrent setAudioConfig /
-        // disableAudioMuxing only swaps the reference — our locals stay
+        return maybeAddAudioTrack(mux, audioConfig);
+    }
+
+    /**
+     * As {@link #maybeAddAudioTrack(MediaMuxer)} with a config the caller snapshotted, so the
+     * segment's recovery journal records the exact format the track was added with.
+     */
+    private int maybeAddAudioTrack(MediaMuxer mux, AudioConfig cfg) {
+        // The caller snapshots the volatile holder once. Any concurrent setAudioConfig /
+        // disableAudioMuxing only swaps the reference — cfg stays
         // consistent for the duration of the addTrack call.
-        AudioConfig cfg = audioConfig;
         if (cfg == null) return -1;
         // Empty-track quarantine guard. If we add an audio track to the
         // muxer but no packet ever reaches writeRebasedAudio in this
@@ -4350,10 +4375,11 @@ public class HardwareEventRecorderGpu {
                     // the life of this segment. The next rotation picks up
                     // the audio track if the CSD has landed by then.
                     trackIndex = muxer.addTrack(savedFormat);
-                    audioTrackIndex = maybeAddAudioTrack(muxer);
+                    AudioConfig audioCfg = audioConfig;
+                    audioTrackIndex = maybeAddAudioTrack(muxer, audioCfg);
                     muxer.start();
                     muxerStarted = true;
-                    openJournalLocked(tempFile, savedFormat);
+                    openJournalLocked(tempFile, savedFormat, audioTrackIndex >= 0 ? audioCfg : null);
                     logger.info("Muxer started with saved format (videoTrack="
                         + trackIndex + ", audioTrack=" + audioTrackIndex + ")");
                     muxerOk = true;
@@ -5195,6 +5221,7 @@ public class HardwareEventRecorderGpu {
         } finally {
             info.presentationTimeUs = absolutePts;
         }
+        if (seg.journal != null) seg.journal.appendVideo(info.flags, info.size, rebasedPts);
         if (seg.firstFramePtsUs < 0) seg.firstFramePtsUs = rebasedPts;
         seg.lastFramePtsUs = rebasedPts;
         seg.recordedFrames++;
@@ -5217,6 +5244,8 @@ public class HardwareEventRecorderGpu {
                 && rebasedPts <= Math.max(0L, seg.lastFramePtsUs) + AUDIO_GAP_FILL_MAX_US) {
             AacGapFill fill = new AacGapFill(seg.muxer, seg.audioTrackIndex, seg.audioSilence,
                 seg.audioSampleRate, seg.lastAudioPtsUs);
+            SegmentJournal journal = seg.journal;
+            if (journal != null) fill.sink = (frame, size, pts) -> journal.appendAudio(0, frame, 0, size, pts);
             try {
                 fill.fillSilenceBefore(rebasedPts);
             } catch (Exception ignored) {
@@ -5229,6 +5258,9 @@ public class HardwareEventRecorderGpu {
         try {
             seg.muxer.writeSampleData(seg.audioTrackIndex, packet.data, info);
             seg.lastAudioPtsUs = rebasedPts;
+            if (seg.journal != null) {
+                seg.journal.appendAudio(info.flags, packet.data, info.offset, info.size, rebasedPts);
+            }
             return true;
         } catch (Exception e) {
             return false;
@@ -5376,7 +5408,6 @@ public class HardwareEventRecorderGpu {
     }
 
     private void finalizeClosedSegment(final ClosingSegment seg) {
-        if (seg.journal != null) seg.journal.close();
         // 1. Leftover flush — the packets the disk writer had not yet written
         //    when it was stopped, plus the close path's bounded final drain.
         int flushed = 0;
@@ -5400,6 +5431,8 @@ public class HardwareEventRecorderGpu {
             }
             releaseMuxerPacket(packet);
         }
+        // Closed only now: the leftovers above are journaled too (this thread owns it).
+        if (seg.journal != null) seg.journal.close();
         if (flushed > 0) {
             logger.info("Final muxer queue flush: " + flushed + " frames written");
         }
@@ -7297,10 +7330,11 @@ public class HardwareEventRecorderGpu {
                     synchronized (muxerLock) {
                         if (muxer != null && !muxerStarted) {
                             trackIndex = muxer.addTrack(format);
-                            audioTrackIndex = maybeAddAudioTrack(muxer);
+                            AudioConfig audioCfg = audioConfig;
+                            audioTrackIndex = maybeAddAudioTrack(muxer, audioCfg);
                             muxer.start();
                             muxerStarted = true;
-                            openJournalLocked(tempFile, format);
+                            openJournalLocked(tempFile, format, audioTrackIndex >= 0 ? audioCfg : null);
                             logger.info("Muxer started (videoTrack=" + trackIndex
                                 + ", audioTrack=" + audioTrackIndex + ")");
                         }
@@ -7689,6 +7723,7 @@ public class HardwareEventRecorderGpu {
         MediaMuxer newMuxer = null;
         int newTrackIndex = -1;
         int newAudioTrackIndex = -1;
+        AudioConfig newAudioCfg = audioConfig;
 
         try {
             newMuxer = RemovableStorageFs.newMuxer(new java.io.File(newTempFile.getAbsolutePath()), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
@@ -7697,7 +7732,7 @@ public class HardwareEventRecorderGpu {
                 // Re-evaluate audio for the new segment so a mid-recording
                 // toggle flip OR a fresh CSD upload from the app takes
                 // effect at the rotation boundary.
-                newAudioTrackIndex = maybeAddAudioTrack(newMuxer);
+                newAudioTrackIndex = maybeAddAudioTrack(newMuxer, newAudioCfg);
             } else {
                 logger.error("Cannot rotate: savedFormat is null (encoder hasn't published format)");
                 try { newMuxer.release(); } catch (Exception ignored) {}
@@ -7744,6 +7779,7 @@ public class HardwareEventRecorderGpu {
         SegmentJournal retiredJournal;
         File retiredPendingTmp;
         MediaFormat retiredPendingFormat;
+        AudioConfig retiredPendingAudio;
         synchronized (muxerLock) {
             // COMMIT-POINT CAPTURE for the finalizer's callback fencing —
             // taken BEFORE the liveness re-check below, deliberately. The
@@ -7915,9 +7951,11 @@ public class HardwareEventRecorderGpu {
             retiredJournal = activeJournal;
             retiredPendingTmp = journalPendingTmp;
             retiredPendingFormat = journalPendingFormat;
+            retiredPendingAudio = journalPendingAudio;
             activeJournal = null;
-            journalPendingTmp = newAudioTrackIndex < 0 ? newTempFile : null;
-            journalPendingFormat = journalPendingTmp != null ? savedFormat : null;
+            journalPendingTmp = newTempFile;
+            journalPendingFormat = savedFormat;
+            journalPendingAudio = newAudioTrackIndex >= 0 ? newAudioCfg : null;
 
             // First write: the carried splice frame becomes the new file's
             // first sample. writeRebased THROWS on failure — roll the entire
@@ -7975,6 +8013,7 @@ public class HardwareEventRecorderGpu {
                 activeJournal = retiredJournal;
                 journalPendingTmp = retiredPendingTmp;
                 journalPendingFormat = retiredPendingFormat;
+                journalPendingAudio = retiredPendingAudio;
                 try { newMuxer.stop(); } catch (Exception ignored) {}
                 try { newMuxer.release(); } catch (Exception ignored) {}
                 abortRotationKeepOldSegment(newTempFile, move == null);

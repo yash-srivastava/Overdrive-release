@@ -17,7 +17,7 @@ import java.util.zip.CRC32;
 final class SegmentJournalWalk {
 
     static final int MAGIC_V1 = SegmentJournal.MAGIC;  // "ODJ1": video records only
-    static final int MAGIC_V2 = 0x4F444A32;  // "ODJ2": video and audio records
+    static final int MAGIC_V2 = SegmentJournal.MAGIC_V2;  // "ODJ2": video and audio records
     static final int TRACK_VIDEO = 0;
     static final int TRACK_AUDIO = 1;
     static final int FLAG_KEY_FRAME = 1;     // MediaCodec.BUFFER_FLAG_KEY_FRAME
