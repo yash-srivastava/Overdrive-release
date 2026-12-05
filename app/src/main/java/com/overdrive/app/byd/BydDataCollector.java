@@ -526,6 +526,9 @@ public class BydDataCollector {
     private volatile int diLink5DoorLockState;
     /** Monotonic time of the most recent unlock observation, including HAL callbacks. */
     private volatile long lastUnlockObservedElapsedMs;
+    // #1911: a LOCK -> UNLOCK change seen by noteUnlockObserved (which also sees level reads).
+    private volatile int lastObservedDoorState = -1;
+    private volatile long lastUnlockEdgeElapsedMs;
     // Producer: the actual typed-cabin read time, including UNKNOWN; written after the state.
     private volatile long diLink5DoorLockReadAtElapsedMs;
     private volatile int diLink5PublishedLockEventState;
@@ -19532,7 +19535,16 @@ public class BydDataCollector {
     private void noteUnlockObserved(int state) {
         if (state == DOOR_STATE_UNLOCK) {
             lastUnlockObservedElapsedMs = SystemClock.elapsedRealtime();
+            if (lastObservedDoorState == DOOR_STATE_LOCK) {
+                lastUnlockEdgeElapsedMs = lastUnlockObservedElapsedMs;
+            }
         }
+        if (state == DOOR_STATE_UNLOCK || state == DOOR_STATE_LOCK) lastObservedDoorState = state;
+    }
+
+    /** elapsedRealtime of the latest LOCK -> UNLOCK change seen, or 0 when none this process. */
+    public long lastUnlockEdgeElapsedMs() {
+        return lastUnlockEdgeElapsedMs;
     }
 
     static boolean isDoorStateConfirmedLocked(int state) {
