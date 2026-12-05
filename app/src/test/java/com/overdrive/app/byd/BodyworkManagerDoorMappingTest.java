@@ -6,9 +6,38 @@ import static org.junit.Assert.assertTrue;
 
 import com.overdrive.app.byd.bodywork.BodyworkConstants;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+
 import org.junit.Test;
 
 public class BodyworkManagerDoorMappingTest {
+
+    @Test
+    public void driveSideRefreshReadsThroughTheConfigCache() throws Exception {
+        // A forced reload reparsed the whole config on every refresh (every 2 s while the
+        // OverDrive Launcher's rails read the doors) and dropped the cache for every reader.
+        String source = new String(Files.readAllBytes(collectorSource()), StandardCharsets.UTF_8);
+        int start = source.indexOf("private boolean isRightHandDriveForDoorMapping()");
+        int end = source.indexOf("private int readDoorOpenState(", start);
+        assertTrue(start >= 0 && end > start);
+        String body = source.substring(start, end);
+        assertTrue(body.contains("UnifiedConfigManager.getVehicle()"));
+        assertFalse(body.contains("forceReload"));
+    }
+
+    private static Path collectorSource() {
+        Path dir = Paths.get(System.getProperty("user.dir")).toAbsolutePath();
+        for (Path d = dir; d != null; d = d.getParent()) {
+            Path p = d.resolve("app/src/main/java/com/overdrive/app/byd/BydDataCollector.java");
+            if (Files.isRegularFile(p)) return p;
+            Path q = d.resolve("src/main/java/com/overdrive/app/byd/BydDataCollector.java");
+            if (Files.isRegularFile(q)) return q;
+        }
+        throw new AssertionError("BydDataCollector.java not found from " + dir);
+    }
 
     @Test
     public void frontManagerIdsCrossOnlyWhenLearnedCrossed() {
