@@ -385,29 +385,56 @@ public final class KeyFobAccessMonitor {
                 || KeyFobD50fExperiment.active();
     }
 
+    // #1860: attaches the vehicle SDK to this process when the D50F probe cannot resolve it yet.
+    private static final KeyFobD50fExperiment.SdkClasses D50F_SDK = new KeyFobD50fExperiment.SdkClasses(
+            () -> com.overdrive.app.byd.dilink5.Dilink5SdkInjector.ensure(null));
+
     private static void verifyPlatform() throws Exception {
         if (!nativePlatform()) throw new UnsupportedOperationException("not_native_platform");
+        boolean d50f = KeyFobD50fExperiment.active();
         // BYD100F: the feature ids are hidden API, so without the exemption getField reports them missing.
         // The D50F experiment (Android 13) needs the same exemption.
-        if (com.overdrive.app.camera.DiLink100Platform.isByd100f() || KeyFobD50fExperiment.active()) try { com.overdrive.app.shell.HiddenApiBypass.INSTANCE.bypass(); } catch (Throwable ignored) { }
+        if (com.overdrive.app.camera.DiLink100Platform.isByd100f() || d50f) try { com.overdrive.app.shell.HiddenApiBypass.INSTANCE.bypass(); } catch (Throwable ignored) { }
         Class<?> properties = Class.forName("android.os.SystemProperties");
         Method property = properties.getMethod("get", String.class, String.class);
         if (!"CANFD".equals(property.invoke(null, "sys.car.protocol", ""))
                 && !"CANFD".equals(property.invoke(null, "persist.sys.protocol.record", "")))
             throw new UnsupportedOperationException("protocol_not_canfd");
-        Class<?> ids = Class.forName("android.hardware.bydauto.BYDAutoFeatureIds");
+        // #1860: in DiLink 5 mode the vehicle SDK classes are attached to a process lazily, by its first
+        // BYD device call. The daemon's status probe can run before any such call, so on D50F attach
+        // them here instead of reporting the keyfob unsupported until some other path has.
+        ClassLoader loader = KeyFobAccessMonitor.class.getClassLoader();
+        Class<?> ids = d50f
+                ? D50F_SDK.resolve(FEATURE_IDS_CLASS, name -> Class.forName(name, true, loader),
+                        SystemClock.elapsedRealtime())
+                : Class.forName(FEATURE_IDS_CLASS);
         if (ids.getField("OTA_DYNAMIC_DATA_CALLBACK").getInt(null) != CALLBACK
                 || ids.getField("OTA_SENT_MONITOR_TABLE_SET").getInt(null) != TABLE_FEATURE)
             throw new UnsupportedOperationException("feature_ids_mismatch");
     }
 
+    private static final String FEATURE_IDS_CLASS = "android.hardware.bydauto.BYDAutoFeatureIds";
+
     /** Native shape check only: no worker, device handle or receive table is acquired. */
     public static boolean platformSupported() {
+        return platformFailure() == null;
+    }
+
+    /**
+     * #1860: with the D50F experiment on, run the probe once outside the caller's locks, so a first
+     * SDK attach (a framework directory scan) never runs under the proximity state lock. No-op elsewhere.
+     */
+    public static void prepareD50fProbe() {
+        if (KeyFobD50fExperiment.active()) platformFailure();
+    }
+
+    /** {@link #platformSupported()} with the reason: null when supported, else a log-safe failure code. */
+    public static String platformFailure() {
         try {
             verifyPlatform();
-            return true;
+            return null;
         } catch (Throwable unsupported) {
-            return false;
+            return KeyFobD50fExperiment.failureCode(unsupported);
         }
     }
 

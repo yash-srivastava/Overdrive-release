@@ -48,6 +48,45 @@ public final class KeyFobD50fExperiment {
         return byd100f || active(model, settings);
     }
 
+    /** Looks a class up by name; {@link ClassNotFoundException} when this process cannot see it. */
+    interface ClassLookup {
+        Class<?> find(String name) throws ClassNotFoundException;
+    }
+
+    /**
+     * Vehicle SDK classes for the platform probe. A miss attaches the SDK to this process once and
+     * retries; while it keeps missing, the attach (a framework directory scan) runs at most once per
+     * {@link #RETRY_MS}, since the UI asks for the probe on every status poll.
+     */
+    static final class SdkClasses {
+        static final long RETRY_MS = 30_000L;
+        private final java.util.function.BooleanSupplier attach;
+        private boolean failed;
+        private long failedAtMs;
+
+        SdkClasses(java.util.function.BooleanSupplier attach) { this.attach = attach; }
+
+        Class<?> resolve(String name, ClassLookup lookup, long nowMs) throws ClassNotFoundException {
+            try {
+                return lookup.find(name);
+            } catch (ClassNotFoundException missing) {
+                synchronized (this) {
+                    if (failed && nowMs - failedAtMs < RETRY_MS) throw missing;
+                    try { attach.getAsBoolean(); } catch (Throwable ignored) { }
+                    try {
+                        Class<?> found = lookup.find(name);
+                        failed = false;
+                        return found;
+                    } catch (ClassNotFoundException still) {
+                        failed = true;
+                        failedAtMs = nowMs;
+                        throw still;
+                    }
+                }
+            }
+        }
+    }
+
     static String hex(byte[] frame) {
         if (frame == null) return "null";
         StringBuilder out = new StringBuilder(frame.length * 2);
