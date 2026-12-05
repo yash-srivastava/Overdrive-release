@@ -514,7 +514,8 @@
                     }
                 }).catch(function (e) {
                     btn.disabled = false;
-                    setStatus($('tgBotStatus'), 'error', (e && e.message) || tr('telegram.connect_failed'));
+                    console.warn('Telegram connect failed:', e && e.message);
+                    setStatus($('tgBotStatus'), 'error', tr('telegram.connect_failed'));
                 });
             }
 

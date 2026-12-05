@@ -2951,8 +2951,19 @@
                     // see why and try a different browser. For other reasons
                     // (permission-denied, no-vapid-key, backend-unreachable,
                     // register-failed) the static toast text is enough.
+                    var offline = isNetworkError({ message: result.error || '' });
+                    var reasonKey = {
+                        'permission-denied': 'notif.perm_denied',
+                        'permission-default': 'notif.perm_default',
+                        'no-vapid-key': 'notif.backend_not_ready',
+                        'backend-unreachable': offline ? 'notif.tunnel_unreachable' : 'notif.backend_not_ready',
+                        'register-failed': offline ? 'notif.tunnel_unreachable' : 'notif.register_failed'
+                    }[result.reason];
                     if (result.reason === 'subscribe-failed' && result.error) {
                         showStatus('error', BYD.i18n.t('notif.subscribe_browser_error', {error: result.error}));
+                    } else if (reasonKey) {
+                        showStatus('error', BYD.i18n.t(reasonKey));
+                        if (result.reason.indexOf('permission-') === 0) await refreshPermissionUI();
                     } else {
                         var reasonText = result.error ? (result.reason + ' (' + result.error + ')') : result.reason;
                         showStatus('error', BYD.i18n.t('notif.enable_could_not', {reason: reasonText}));

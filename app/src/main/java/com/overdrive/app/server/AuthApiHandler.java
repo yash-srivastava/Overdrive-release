@@ -206,7 +206,8 @@ public class AuthApiHandler {
             try {
                 label = new JSONObject(body == null ? "" : body).optString("label", "");
             } catch (Exception ignored) {}
-            String token = AuthManager.generateShortcutToken(label.isEmpty() ? "iPhone Shortcut" : label);
+            // No label stays empty: the page shows its default name in the app language.
+            String token = AuthManager.generateShortcutToken(label);
             if (token == null) {
                 HttpResponse.sendJsonNoCors(out, 409, new JSONObject().put("success", false)
                         .put("error", Messages.get("errors.shortcut_token_unavailable")).toString());

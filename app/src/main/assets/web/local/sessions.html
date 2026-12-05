@@ -88,7 +88,7 @@
                         <div class="setting-desc ss-note" data-i18n="shortcuts.warning">Anyone with this token can start your car's climate. Revoke it if your phone is lost. If the Face ID / fingerprint lock is on for switching the car on, a Shortcut can't answer it, so climate start from a Shortcut is refused while that lock is on.</div>
                         <div class="setting-row">
                             <div class="setting-info">
-                                <input type="text" id="shortcutLabel" class="form-input" maxlength="48" autocomplete="off" placeholder="iPhone Shortcut" style="width:100%;">
+                                <input type="text" id="shortcutLabel" class="form-input" maxlength="48" autocomplete="off" placeholder="iPhone Shortcut" data-i18n-attr="placeholder:shortcuts.default_label" style="width:100%;">
                             </div>
                             <div class="setting-control">
                                 <button class="btn btn-secondary" id="shortcutCreateBtn" type="button" data-i18n="shortcuts.create">Create token</button>
@@ -127,7 +127,7 @@
     <script src="../shared/core.js?v=31"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/sessions.js?v=3"></script>
-    <script src="../shared/shortcut-tokens.js?v=1"></script>
+    <script src="../shared/shortcut-tokens.js?v=2"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

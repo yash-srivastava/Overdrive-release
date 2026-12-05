@@ -4281,7 +4281,7 @@
                 if (!metric) return;
                 function km(v) { return (typeof v === 'number' && isFinite(v) && v >= 0) ? v : null; }
                 function fmt(v) {
-                    return BYD.units.distVal(v).toLocaleString() + ' ' + BYD.units.distLabel();
+                    return BYD.units.distVal(v).toLocaleString(BYD.i18n.getLang()) + ' ' + BYD.units.distLabel();
                 }
                 var total = odo ? km(odo.totalKm) : null;
                 // A 7th tile strands alone on the 6-up track; re-track like the fuel cell does.
@@ -4859,7 +4859,7 @@
                                     : tr('dashboard.autostart_unknown', 'Auto-start: not verified');
                     // (an attempt's time says nothing while the re-apply is still on its way or gave up)
                     if (hasTime && (allowed || blocked || (reapply !== 'pending' && reapply !== 'failed'))) {
-                        autoStartText += ' · ' + new Date(observedAt).toLocaleString();
+                        autoStartText += ' · ' + new Date(observedAt).toLocaleString(BYD.i18n.getLang(), BYD.clock ? BYD.clock.options({}) : {});
                     }
                     setChip('dashAutoStartChip', autoStartText, allowed ? '' : 'warn', 'clock');
                 }
