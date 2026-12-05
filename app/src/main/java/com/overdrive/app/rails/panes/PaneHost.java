@@ -6,7 +6,6 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
-import android.os.Process;
 import android.os.RemoteException;
 import android.os.SystemClock;
 import android.util.SparseArray;
@@ -81,7 +80,8 @@ public final class PaneHost {
         if (h != null) h.end(why);
     }
 
-    private final HandlerThread thread = new HandlerThread("PaneHost", Process.THREAD_PRIORITY_DISPLAY);
+    private final HandlerThread thread = com.overdrive.app.daemon.DaemonThreads.handlerThread("PaneHost",
+            com.overdrive.app.daemon.DaemonThreads.Work.ON_SCREEN);
     private Handler handler;
     private volatile boolean ended;
 

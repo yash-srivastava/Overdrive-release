@@ -135,11 +135,8 @@ public final class PushSink implements NotificationBus.Sink {
     private ExecutorService executor() {
         ExecutorService e = executorRef.get();
         if (e != null) return e;
-        ExecutorService created = Executors.newFixedThreadPool(2, r -> {
-            Thread t = new Thread(r, "PushSink");
-            t.setDaemon(true);
-            return t;
-        });
+        ExecutorService created = Executors.newFixedThreadPool(2,
+                com.overdrive.app.daemon.DaemonThreads.factory("PushSink", com.overdrive.app.daemon.DaemonThreads.Work.CLOUD));
         if (executorRef.compareAndSet(null, created)) return created;
         // lost the race — shut ours down
         created.shutdown();

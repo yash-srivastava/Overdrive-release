@@ -51,12 +51,8 @@ public final class BydCloudDeterrent {
     private static volatile BydCloudDeterrent instance;
 
     // Background executor — single thread, commands are serialized
-    private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "BydCloudDeterrent");
-        t.setDaemon(true);
-        t.setPriority(Thread.MIN_PRIORITY);
-        return t;
-    });
+    private final ExecutorService executor = Executors.newSingleThreadExecutor(
+            com.overdrive.app.daemon.DaemonThreads.factory("BydCloudDeterrent", com.overdrive.app.daemon.DaemonThreads.Work.CLOUD));
 
     // State
     private final AtomicLong lastCommandTimeMs = new AtomicLong(0);

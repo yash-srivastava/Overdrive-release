@@ -573,15 +573,8 @@ public final class DashcamViewExportApi {
             s = 0f;
         }
         strength = s;
-        Thread t = new Thread(() -> {
-            try {
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_LOWEST);
-            } catch (Throwable ignored) {
-            }
-            run(job, plan, dir, output, strength, epoch);
-        }, "DashcamViewExport");
-        t.setDaemon(true);
-        t.setPriority(Thread.MIN_PRIORITY);
+        Thread t = com.overdrive.app.daemon.DaemonThreads.thread("DashcamViewExport", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING,
+                () -> run(job, plan, dir, output, strength, epoch));
         job.thread = t;
         t.start();
     }

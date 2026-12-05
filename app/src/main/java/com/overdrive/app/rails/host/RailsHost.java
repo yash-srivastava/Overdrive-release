@@ -6,7 +6,6 @@ import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.Message;
-import android.os.Process;
 import android.os.SystemClock;
 
 import androidx.annotation.NonNull;
@@ -137,8 +136,11 @@ public final class RailsHost extends RailsServer {
     private final RailsCallerVerifier verifier;
     private final RailsCommandRunner commands;
     private final RailsBrokerLink link;
-    private final HandlerThread feedThread = new HandlerThread("RailsFeed");
-    private final HandlerThread readerThread = new HandlerThread("RailsReader", Process.THREAD_PRIORITY_BACKGROUND);
+    // Both above normal: the OverDrive Launcher shows what they read, and a starved reader leaves it stale.
+    private final HandlerThread feedThread = com.overdrive.app.daemon.DaemonThreads.handlerThread("RailsFeed",
+            com.overdrive.app.daemon.DaemonThreads.Work.FEED);
+    private final HandlerThread readerThread = com.overdrive.app.daemon.DaemonThreads.handlerThread("RailsReader",
+            com.overdrive.app.daemon.DaemonThreads.Work.FEED);
     private Handler feed;
     private Handler reader;
     private volatile boolean reading;

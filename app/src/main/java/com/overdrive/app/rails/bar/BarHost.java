@@ -13,7 +13,6 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
-import android.os.Process;
 import android.os.RemoteException;
 import android.os.SystemClock;
 import android.util.DisplayMetrics;
@@ -148,7 +147,8 @@ public final class BarHost {
 
     private final Context context;
     private final HandlerThread stateThread = new HandlerThread("OverDriveBar");
-    private final HandlerThread uiThread = new HandlerThread("OverDriveBarUi", Process.THREAD_PRIORITY_DISPLAY);
+    private final HandlerThread uiThread = com.overdrive.app.daemon.DaemonThreads.handlerThread("OverDriveBarUi",
+            com.overdrive.app.daemon.DaemonThreads.Work.ON_SCREEN);
     private final ExecutorService work = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "OverDriveBarWork");
         t.setDaemon(true);

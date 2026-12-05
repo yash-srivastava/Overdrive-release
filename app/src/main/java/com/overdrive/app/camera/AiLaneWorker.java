@@ -37,12 +37,9 @@ public final class AiLaneWorker {
     private volatile long processedFrames = 0;
 
     public AiLaneWorker() {
-        this.executor = Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(r, "AiLaneWorker");
-            t.setDaemon(true);
-            t.setPriority(Thread.NORM_PRIORITY);
-            return t;
-        });
+        // Sentry motion analysis: behind the camera, with the models.
+        this.executor = Executors.newSingleThreadExecutor(
+                com.overdrive.app.daemon.DaemonThreads.factory("AiLaneWorker", com.overdrive.app.daemon.DaemonThreads.Work.INFERENCE));
     }
 
     /** Bind/unbind the sentry. Null detaches; safe to call from GL thread. */

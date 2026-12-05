@@ -81,9 +81,8 @@ public final class DashcamViewExporter {
                 s = session;
             }
             if (s == null || !s.markReleasing()) return;
-            Thread t = new Thread(s::releaseCodecs, "DvExportRelease");
-            t.setDaemon(true);
-            t.setPriority(Thread.MAX_PRIORITY);
+            // Frees the hardware codecs the camera may be waiting for: the camera's tier, never above it.
+            Thread t = com.overdrive.app.daemon.DaemonThreads.thread("DvExportRelease", com.overdrive.app.daemon.DaemonThreads.Work.CAMERA, s::releaseCodecs);
             t.start();
         }
 
@@ -815,7 +814,7 @@ public final class DashcamViewExporter {
             uCell2 = GLES20.glGetUniformLocation(program, "uCell2");
             quad = GlUtil.createFloatBuffer(QUAD);
 
-            frameThread = new HandlerThread("DvExportFrames", android.os.Process.THREAD_PRIORITY_LOWEST);
+            frameThread = com.overdrive.app.daemon.DaemonThreads.handlerThread("DvExportFrames", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING);
             frameThread.start();
             Handler handler = new Handler(frameThread.getLooper());
             texGrid = GlUtil.createExternalTexture();

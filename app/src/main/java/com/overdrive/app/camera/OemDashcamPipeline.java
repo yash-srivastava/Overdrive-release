@@ -8,7 +8,6 @@ import android.opengl.EGLSurface;
 import android.opengl.GLES20;
 import android.os.Handler;
 import android.os.HandlerThread;
-import android.os.Process;
 import android.os.SystemClock;
 import android.view.Surface;
 
@@ -1478,12 +1477,12 @@ public class OemDashcamPipeline {
         // head-unit UI on the shared SDM665. The wait-bound encoder drainer /
         // disk writer keep FOREGROUND (they burn no CPU; priority only trims
         // their wakeup latency).
-        glThread = new HandlerThread("OemDvr-GL", Process.THREAD_PRIORITY_DEFAULT);
+        glThread = com.overdrive.app.daemon.DaemonThreads.handlerThread("OemDvr-GL", com.overdrive.app.daemon.DaemonThreads.Work.CAMERA_SIDE);
         glThread.start();
         glHandler = new Handler(glThread.getLooper());
         // Dedicated thread for SurfaceTexture frame-available callbacks.
         // MUST be separate from glThread — see field comment above.
-        irThread = new HandlerThread("OemDvr-IR", Process.THREAD_PRIORITY_DEFAULT);
+        irThread = com.overdrive.app.daemon.DaemonThreads.handlerThread("OemDvr-IR", com.overdrive.app.daemon.DaemonThreads.Work.CAMERA_SIDE);
         irThread.start();
         irHandler = new Handler(irThread.getLooper());
     }

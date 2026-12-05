@@ -160,9 +160,7 @@ public class PerformanceMonitor {
         final long epoch = ++monitoringEpoch;
 
         scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "PerfMonitor");
-            t.setPriority(Thread.MIN_PRIORITY);
-            return t;
+            return com.overdrive.app.daemon.DaemonThreads.thread("PerfMonitor", com.overdrive.app.daemon.DaemonThreads.Work.TELEMETRY, false, r);
         });
         
         // Fixed delay: a sweep slower than the interval must not run the next one back-to-back.
@@ -245,9 +243,7 @@ public class PerformanceMonitor {
         if (clientCleanupScheduler != null) return;
         
         clientCleanupScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "PerfClientCleanup");
-            t.setPriority(Thread.MIN_PRIORITY);
-            return t;
+            return com.overdrive.app.daemon.DaemonThreads.thread("PerfClientCleanup", com.overdrive.app.daemon.DaemonThreads.Work.TELEMETRY, false, r);
         });
         
         clientCleanupScheduler.scheduleAtFixedRate(this::cleanupStaleClients, 

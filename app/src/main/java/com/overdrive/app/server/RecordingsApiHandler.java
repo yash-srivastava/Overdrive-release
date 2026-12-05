@@ -572,16 +572,12 @@ public class RecordingsApiHandler {
         java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
         // The /thumb/id key: a frame the page is making already is not made twice.
         boolean queued = thumbQueue.submit(recordingId, () -> {
-            int priority = android.os.Process.getThreadPriority(android.os.Process.myTid());
             try {
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
-                writeThumbnail(videoFile, thumbFile);
+                com.overdrive.app.daemon.DaemonThreads.during(com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING, () -> {
+                    writeThumbnail(videoFile, thumbFile);
+                    return null;
+                });
             } finally {
-                try {
-                    android.os.Process.setThreadPriority(priority);
-                } catch (RuntimeException ignored) {
-                    // the queue's thread keeps the background priority until it idles out
-                }
                 done.countDown();
             }
         });

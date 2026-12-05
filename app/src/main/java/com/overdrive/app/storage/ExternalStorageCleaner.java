@@ -1156,12 +1156,8 @@ public class ExternalStorageCleaner {
         
         monitoringActive.set(true);
         
-        monitorScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "ExternalStorageMonitor");
-            t.setDaemon(true);
-            t.setPriority(Thread.MIN_PRIORITY);
-            return t;
-        });
+        monitorScheduler = Executors.newSingleThreadScheduledExecutor(
+                com.overdrive.app.daemon.DaemonThreads.factory("ExternalStorageMonitor", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING));
         
         monitorScheduler.scheduleAtFixedRate(() -> {
             try {

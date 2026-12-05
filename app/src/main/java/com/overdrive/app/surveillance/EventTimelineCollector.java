@@ -148,12 +148,8 @@ public class EventTimelineCollector {
     }
 
     // Async writer
-    private final ExecutorService writeExecutor = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "TimelineWriter");
-        t.setDaemon(true);
-        t.setPriority(Thread.MIN_PRIORITY);
-        return t;
-    });
+    private final ExecutorService writeExecutor = Executors.newSingleThreadExecutor(
+            com.overdrive.app.daemon.DaemonThreads.factory("TimelineWriter", com.overdrive.app.daemon.DaemonThreads.Work.DATABASE));
 
     /**
      * Block until every queued JSON/SRT write has completed (or the timeout

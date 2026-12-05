@@ -2,7 +2,6 @@ package com.overdrive.app.camera;
 
 import android.os.Handler;
 import android.os.HandlerThread;
-import android.os.Process;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.surveillance.GpuMosaicRecorder;
 import com.overdrive.app.surveillance.HardwareEventRecorderGpu;
@@ -425,8 +424,8 @@ public final class EncoderLane {
 
     private synchronized void ensureThreadStarted() {
         if (thread != null) return;
-        HandlerThread t = new HandlerThread("GL-EncoderLane",
-            Process.THREAD_PRIORITY_DISPLAY);
+        HandlerThread t = com.overdrive.app.daemon.DaemonThreads.handlerThread("GL-EncoderLane",
+            com.overdrive.app.daemon.DaemonThreads.Work.CAMERA);
         t.start();
         thread = t;
         handler = new Handler(t.getLooper());

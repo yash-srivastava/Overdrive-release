@@ -8174,11 +8174,7 @@ public class GpuSurveillancePipeline {
         // `true` into the new loop and silently suppress the first turn signal's card.
         // Cheap volatile write; the tick isn't scheduled yet, so nothing can observe a tear.
         bsUserDismissed = false;
-        bsTurnExec = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "BsTurnTrigger");
-            t.setDaemon(true);
-            return t;
-        });
+        bsTurnExec = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(com.overdrive.app.daemon.DaemonThreads.factory("BsTurnTrigger", com.overdrive.app.daemon.DaemonThreads.Work.FEED));
         bsTurnExec.scheduleWithFixedDelay(this::bsTurnTick, 0, BS_TURN_POLL_MS,
             java.util.concurrent.TimeUnit.MILLISECONDS);
         logger.info("BS: turn-trigger loop started");

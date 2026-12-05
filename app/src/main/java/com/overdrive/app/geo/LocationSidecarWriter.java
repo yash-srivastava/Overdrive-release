@@ -57,12 +57,8 @@ public final class LocationSidecarWriter {
     private final ExecutorService executor;
 
     private LocationSidecarWriter() {
-        this.executor = Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(r, "LocationSidecar");
-            t.setDaemon(true);
-            t.setPriority(Thread.MIN_PRIORITY);
-            return t;
-        });
+        this.executor = Executors.newSingleThreadExecutor(
+                com.overdrive.app.daemon.DaemonThreads.factory("LocationSidecar", com.overdrive.app.daemon.DaemonThreads.Work.DATABASE));
     }
 
     public static LocationSidecarWriter getInstance() {
