@@ -1171,7 +1171,7 @@ window.SK = (function () {
             + '<div class="sk-sub">' + esc(t('safekeep.retention', 'Keep in storage')) + '</div>'
             + settingRow(t('safekeep.keep_events', 'Events & saved clips'), '', select('skEdEvents', [['30', '30 ' + t('safekeep.days', 'days')], ['90', '90 ' + t('safekeep.days', 'days')], ['180', '180 ' + t('safekeep.days', 'days')], ['365', '1 ' + t('safekeep.year', 'year')], ['0', t('safekeep.forever', 'Forever')]], ret.eventsDays == null ? 90 : ret.eventsDays))
             + settingRow(t('safekeep.keep_loop', 'Dashcam recordings'), '', select('skEdArchive', [['7', '7 ' + t('safekeep.days', 'days')], ['14', '14 ' + t('safekeep.days', 'days')], ['30', '30 ' + t('safekeep.days', 'days')], ['90', '90 ' + t('safekeep.days', 'days')], ['0', t('safekeep.forever', 'Forever')]], ret.archiveDays == null ? 14 : ret.archiveDays))
-            + settingRow(t('safekeep.max_quota', 'Make room when storage is'), t('safekeep.max_quota_desc', 'Oldest dashcam footage goes first; events only if their retention allows.'), select('skEdQuota', [['70', '70% full'], ['80', '80% full'], ['85', '85% full'], ['90', '90% full'], ['95', '95% full']], ret.maxQuotaPct || 85))
+            + settingRow(t('safekeep.max_quota', 'Make room when storage is'), t('safekeep.max_quota_desc', 'Oldest dashcam footage goes first; events only if their retention allows.'), select('skEdQuota', ['70', '80', '85', '90', '95'].map(function (n) { return [n, t('safekeep.quota_pct', '{n}% full', { n: n })]; }), ret.maxQuotaPct || 85))
             + '<div class="sk-sub">' + esc(t('safekeep.encryption', 'Encryption')) + '</div>'
             + settingRow(t('safekeep.encrypt_uploads', 'Encrypt uploads (age)'), t('safekeep.encrypt_desc', 'Only your secret key can open them; the car keeps just the public key. Encrypted videos can\'t be previewed in the storage app.'), toggle('skEdEncrypt', encOn))
             + '<div id="skEdEncBox" style="' + (encOn ? '' : 'display:none;') + '">'
@@ -1267,7 +1267,11 @@ window.SK = (function () {
             });
             $('skKitCopy').onclick = function () { copyText(r.identity); };
             if ($('skKitSave')) $('skKitSave').onclick = function () {
-                var text = '# OverDrive SafeKeep recovery kit\n# Keep this private. Decrypt with: age -d -i this-file backup.age\n# public key: ' + r.recipient + '\n' + r.identity + '\n';
+                // Translated lines stay single '# ' comments so age still reads the key line.
+                var comment = function (s) { return '# ' + String(s).replace(/[\r\n]+/g, ' ') + '\n'; };
+                var text = comment(t('safekeep.kit_file_title', 'OverDrive SafeKeep recovery kit'))
+                    + comment(t('safekeep.kit_file_hint', 'Keep this private. Decrypt with: {command}', { command: 'age -d -i this-file backup.age' }))
+                    + '# public key: ' + r.recipient + '\n' + r.identity + '\n';
                 try {
                     var blob = new Blob([text], { type: 'text/plain' });
                     var a = document.createElement('a');

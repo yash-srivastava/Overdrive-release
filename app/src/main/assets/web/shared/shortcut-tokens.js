@@ -24,9 +24,8 @@
     function when(sec) {
         if (!sec) return t('shortcuts.never', 'never');
         try {
-            return new Date(sec * 1000).toLocaleString(undefined, {
-                day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
-            });
+            var opts = { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' };
+            return new Date(sec * 1000).toLocaleString(BYD.i18n.getLang(), BYD.clock ? BYD.clock.options(opts) : opts);
         } catch (e) {
             return new Date(sec * 1000).toLocaleString();
         }
@@ -67,7 +66,9 @@
         tokens.forEach(function (tok) {
             var row = el('div', 'setting-row');
             var info = el('div', 'setting-info');
-            info.appendChild(el('div', 'setting-name', tok.label || t('shortcuts.default_label', 'iPhone Shortcut')));
+            // Older tokens saved the English default name; show it in the app language too.
+            var name = tok.label && tok.label !== 'iPhone Shortcut' ? tok.label : t('shortcuts.default_label', 'iPhone Shortcut');
+            info.appendChild(el('div', 'setting-name', name));
             info.appendChild(el('div', 'setting-desc',
                 t('shortcuts.last_used', 'Last used {date}', { date: when(tok.lastUsedAt) }) + ' · '
                 + t('shortcuts.expires', 'Expires {date}', { date: when(tok.expiresAt) })));
