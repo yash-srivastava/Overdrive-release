@@ -6,7 +6,9 @@ import java.util.EnumSet
 
 /**
  * The latest ADAS readings with their frame times. Frames arrive on the SDK callback thread and readers take
- * snapshots on any thread. A distrusted group reads as absent until [endIgnitionCycle].
+ * snapshots on any thread. A distrusted group reads as absent until [endIgnitionCycle]. While the reports arrive over
+ * [LAG_WITHHOLD_MS] later than the car sent them ([CanDeliveryLag], from the blind-spot report's counter), every reading
+ * is withheld: a frame is stamped when it arrives, so a late one would pass every freshness window as current.
  */
 class AdasCanState internal constructor(
     private val lampProof: CruiseLampProof = CruiseLampProof.inMemory(),
@@ -40,13 +42,63 @@ class AdasCanState internal constructor(
     private var episodeFromMs = -1L
     private var episodeLit = false
     private var episodeOff = false
+    // How late the reports arrive, from 0x418's counter, and whether the readings are withheld for it; guarded by lock.
+    private val lag = CanDeliveryLag()
+    private var lagging = false
+    private var laggingFromMs = -1L
+    private var lagPeakMs = 0L
 
     /** Decodes and stores one whole report. */
     fun accept(frame: ByteArray, nowMs: Long) {
+        val counter = if (CanKey.idOf(frame) == AdasCanDecoder.BLIND_SPOT && frame[4].toInt() == 0) {
+            CanDeliveryLag.counterOf(frame)
+        } else -1
         val readings = AdasCanDecoder.decode(frame)
-        if (readings.isEmpty()) return
-        synchronized(lock) { for (reading in readings) store(reading, nowMs) }
+        if (readings.isEmpty() && counter < 0) return
+        var change: String? = null
+        synchronized(lock) {
+            if (counter >= 0) change = noteLag(counter, nowMs)
+            for (reading in readings) store(reading, nowMs)
+        }
+        change?.let(log)
     }
+
+    // Withheld from over LAG_WITHHOLD_MS until under LAG_RELEASE_MS; returns the line to log on a change.
+    private fun noteLag(counter: Int, nowMs: Long): String? {
+        lag.note(counter, nowMs)
+        val ms = lag.lagMs
+        if (lagging && ms > lagPeakMs) lagPeakMs = ms
+        return when {
+            !lagging && ms > LAG_WITHHOLD_MS -> {
+                lagging = true
+                laggingFromMs = nowMs
+                lagPeakMs = ms
+                // A contradiction measured against late frames says nothing about the car.
+                bsdAggregate.reset()
+                accLamp.reset()
+                String.format(java.util.Locale.ROOT, "CAN reports arrive %.1f s after the car sent them: every reading " +
+                    "is withheld until they catch up", ms / 1000.0)
+            }
+            lagging && ms < LAG_RELEASE_MS -> {
+                lagging = false
+                String.format(java.util.Locale.ROOT, "CAN reports on time again after %.0f s withheld (up to %.1f s late)",
+                    (nowMs - laggingFromMs) / 1000.0, lagPeakMs / 1000.0)
+            }
+            else -> null
+        }
+    }
+
+    /** The reports' current lag estimate in ms ([CanDeliveryLag]). */
+    fun lagMs(): Long = synchronized(lock) { lag.lagMs }
+
+    /** Whether the readings are withheld because the reports arrive late. */
+    fun lagging(): Boolean = synchronized(lock) { lagging }
+
+    /**
+     * Starts the lag estimate over at the next frame: after a resubscribe, or after the SDK's queued events were dropped,
+     * frames resume an unknown number of counter steps on.
+     */
+    fun restartLag() = synchronized(lock) { lag.reset() }
 
     private fun store(reading: AdasCanReading, nowMs: Long) {
         when (reading) {
@@ -84,6 +136,7 @@ class AdasCanState internal constructor(
      * another client removed the shared table entry, which the table's watchdog notices only for periodic reports.
      */
     fun snapshot(nowMs: Long, tsrOnChange: Boolean = false, limitOnChange: Boolean = false): AdasCanSnapshot = synchronized(lock) {
+        if (lagging) return@synchronized withheld(nowMs)
         val states = AdasCanGroup.LANES !in demoted
         val tsrMs = if (tsrOnChange) SIGN_HOLD_MS else STATE_MS
         AdasCanSnapshot(
@@ -105,9 +158,17 @@ class AdasCanState internal constructor(
         )
     }
 
+    // Nothing but the demotions while the reports arrive late.
+    private fun withheld(nowMs: Long) = AdasCanSnapshot(
+        atMs = nowMs, sign = null, acc = null, ldw = null, iccEngaged = null, laneLeft = null, laneRight = null, bsd = null,
+        targets = emptyList(),
+        demoted = Collections.unmodifiableSet(EnumSet.noneOf(AdasCanGroup::class.java).apply { addAll(demoted.keys) }),
+        signState = null,
+    )
+
     /** Fresh and trusted blind-spot levels, or null. */
     fun blindSpotLevels(nowMs: Long): BlindSpotLevels? = synchronized(lock) {
-        if (AdasCanGroup.BSD in demoted) null else blindSpot?.takeIf { fresh(it, nowMs, BSD_MS) }?.value
+        if (AdasCanGroup.BSD in demoted || lagging) null else blindSpot?.takeIf { fresh(it, nowMs, BSD_MS) }?.value
     }
 
     /**
@@ -118,7 +179,7 @@ class AdasCanState internal constructor(
     fun blindSpotReading(nowMs: Long, onChange: Boolean): BlindSpotReading? = synchronized(lock) {
         val stamped = blindSpot
         when {
-            AdasCanGroup.BSD in demoted || stamped == null -> null
+            AdasCanGroup.BSD in demoted || lagging || stamped == null -> null
             fresh(stamped, nowMs, BSD_MS) -> BlindSpotReading(stamped.value, held = false)
             onChange && fresh(stamped, nowMs, BSD_HOLD_MS) -> {
                 val levels = if (bsdEpisodeEnded) withoutWarnings(stamped.value) else stamped.value
@@ -145,11 +206,16 @@ class AdasCanState internal constructor(
 
     /** Fresh and trusted cruise state, or null. */
     fun accState(nowMs: Long): AccState? = synchronized(lock) {
-        if (AdasCanGroup.ACC in demoted) null else acc?.takeIf { fresh(it, nowMs, STATE_MS) }?.value
+        if (AdasCanGroup.ACC in demoted || lagging) null else acc?.takeIf { fresh(it, nowMs, STATE_MS) }?.value
     }
 
-    /** Fresh cruise state, trusted or not: the lamp check goes on after a demotion (noteAccLamp). */
-    internal fun reportedAccState(nowMs: Long): AccState? = synchronized(lock) { acc?.takeIf { fresh(it, nowMs, STATE_MS) }?.value }
+    /**
+     * Fresh cruise state, trusted or not: the lamp check goes on after a demotion (noteAccLamp). None while the reports
+     * arrive late, so late cruise frames are never checked against the lamps' current state.
+     */
+    internal fun reportedAccState(nowMs: Long): AccState? = synchronized(lock) {
+        if (lagging) null else acc?.takeIf { fresh(it, nowMs, STATE_MS) }?.value
+    }
 
     /**
      * One reading of the cluster's cruise lamps (1 the ACC or cruise-control lamp lit, 0 neither, other unknown) while
@@ -210,7 +276,9 @@ class AdasCanState internal constructor(
 
     /** One SDK blind-spot state reading (0 off, 1 idle, 2 occupied) taken while CAN filled a side. */
     fun noteBlindSpotAggregate(canWarns: Boolean, aggregate: Int, nowMs: Long) {
-        val contradicted = synchronized(lock) { bsdAggregate.note(canWarns && (aggregate == 0 || aggregate == 1), nowMs) }
+        val contradicted = synchronized(lock) {
+            !lagging && bsdAggregate.note(canWarns && (aggregate == 0 || aggregate == 1), nowMs)
+        }
         if (contradicted) demote(AdasCanGroup.BSD, "a side reported occupied while the blind-spot state stayed idle for over 3 s")
     }
 
@@ -262,6 +330,10 @@ class AdasCanState internal constructor(
         bsdAggregate.reset()
         litChecks = 0
         episodeFromMs = -1L
+        lag.reset()
+        lagging = false
+        laggingFromMs = -1L
+        lagPeakMs = 0L
     }
 
     /** Starts a new ignition cycle: readings, contradictions and demotions are cleared. The lamps' proof stays. */
@@ -311,6 +383,10 @@ class AdasCanState internal constructor(
         const val BSD_HOLD_MS = 10_000L
         /** The longest an on-change sign report's last frame stays its reading ([snapshot]). */
         const val SIGN_HOLD_MS = 10 * 60_000L
+        /** Reports this late withhold every reading ([CanDeliveryLag]); the 12-03 drives never passed 0.6 s ... */
+        const val LAG_WITHHOLD_MS = 1_500L
+        /** ... and the readings come back once the lag is under this. */
+        const val LAG_RELEASE_MS = 500L
         private const val EPISODE_MARGIN_MS = 50L
         private const val HOLD_MS = 3_000L
         // Lit cruise checks in a row that prove the lamps (CruiseLampProof).

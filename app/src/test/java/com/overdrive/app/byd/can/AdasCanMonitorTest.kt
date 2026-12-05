@@ -204,14 +204,14 @@ class AdasCanMonitorTest {
         assertTrue(logs.none { it.startsWith("Diagnostics:") })
         tickAt(60_000)
         val line = logs.single { it.startsWith("Diagnostics:") }
-        assertEquals("Diagnostics: Hz [297/1=0.0 418/0=20.0]; groups BSD; owned 1; fresh bsd; stalls 0; re-adds 0; demoted none", line)
+        assertEquals("Diagnostics: Hz [297/1=0.0 418/0=20.0]; groups BSD; owned 1; fresh bsd; stalls 0; re-adds 0; demoted none; lag 0 ms", line)
         tickAt(61_000)
         assertEquals(1, logs.count { it.startsWith("Diagnostics:") })
         monitor.state.demote(AdasCanGroup.SIGN, "test")
         monitor.demand("scene", setOf(AdasCanGroup.TARGETS))
         deliver(frame(0x291, 1, 1, 0, 0, 0, 0, 0, 0x09))
         tickAt(120_000)
-        assertTrue(logs.last(), logs.last().endsWith("demoted SIGN; unknown classes 0x200"))
+        assertTrue(logs.last(), logs.last().endsWith("demoted SIGN; lag 0 ms; unknown classes 0x200"))
     }
 
     @Test
@@ -641,6 +641,50 @@ class AdasCanMonitorTest {
         assertNull(monitor.snapshot().sign)
         // No re-add counted: the asks are routine, and the watchdog's count stays its own.
         assertTrue(logs.last { it.startsWith("Diagnostics:") }.contains("; re-adds 0;"))
+    }
+
+    @Test
+    fun droppedSdkEventsAskForTheSignAgainAndDropAHeldSignNoFrameConfirms() {
+        monitor.open(null)
+        monitor.setAccOn(true)
+        monitor.demand("cluster", setOf(AdasCanGroup.SIGN))
+        deliver(frame(0x2b4, 0, 0x20, 0, 0, 19))
+        tickAt(3_000)
+        tickAt(4_000)
+        assertNotNull(monitor.snapshot().sign)
+        val removes = events.count { it == "-2b4/0" }
+        // The SDK's queue was 3 s behind and its events were dropped (BydDispatchWatch): a sign change may be gone.
+        monitor.onSdkEventsDropped(3_000)
+        tickAt(5_000)
+        assertEquals(removes + 1, events.count { it == "-2b4/0" })
+        assertEquals(listOf("-2b4/0", "+2b4/0"), events.takeLast(2))
+        tickAt(6_000)
+        assertNotNull(monitor.snapshot().sign)
+        tickAt(7_000)
+        assertNull(monitor.snapshot().sign)
+        assertEquals(1, logs.count { it == "No 2b4/0 frame after a report stall and a re-add: the held sign is dropped" })
+
+        // Answered this time: the frame that comes keeps the sign.
+        deliver(frame(0x2b4, 0, 0x20, 0, 0, 21))
+        monitor.onSdkEventsDropped(3_000)
+        tickAt(8_000)
+        now = 8_300
+        deliver(frame(0x2b4, 0, 0x20, 0, 0, 21))
+        tickAt(10_000)
+        assertEquals(100, monitor.snapshot().sign!!.value)
+        assertEquals(1, logs.count { it.contains("the held sign is dropped") })
+    }
+
+    @Test
+    fun anUnansweredAskNeverKeepsAskingFasterThanOnceAMinute() {
+        monitor.open(null)
+        monitor.setAccOn(true)
+        monitor.demand("cluster", setOf(AdasCanGroup.SIGN))
+        deliver(frame(0x2b4, 0, 0x20, 0, 0, 19))
+        for (t in 1_000L..180_000L step 1_000L) tickAt(t)
+        // Each ask removes the entry and adds it again, once a minute while nothing answers.
+        assertEquals(3, events.count { it == "-2b4/0" })
+        assertEquals(4, events.count { it == "+2b4/0" })
     }
 
     @Test

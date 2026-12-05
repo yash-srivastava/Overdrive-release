@@ -305,6 +305,34 @@ class CanReceiveTableTest {
     }
 
     @Test
+    fun aRequeryRemovesAndAddsTheEntryKeepingItsMarkerAndARefusedAddIsRetried() {
+        val writer = FakeWriter()
+        val markers = FakeMarkers()
+        val table = CanReceiveTable(writer, markers) {}
+        table.own(setOf(bsd, sign), 0)
+        writer.log.clear()
+
+        assertTrue(table.requery(sign))
+        assertEquals(listOf("-2b4/0", "+2b4/0"), writer.log)
+        assertEquals(setOf(bsd, sign), markers.keys)
+        assertEquals(setOf(bsd, sign), table.ownedKeys())
+        // Not owned: nothing is written.
+        assertFalse(table.requery(limit))
+        assertEquals(2, writer.log.size)
+
+        // The add is refused after the removal: the entry is not accepted, and the next watchdog pass adds it again.
+        writer.refuse += "+2b4/0"
+        assertFalse(table.requery(sign))
+        assertEquals(listOf("-2b4/0", "+2b4/0", "-2b4/0", "+2b4/0"), writer.log)
+        writer.refuse.clear()
+        table.watchdog(10)
+        assertEquals("+2b4/0", writer.log.last())
+        assertEquals(5, writer.log.size)
+        table.watchdog(20)
+        assertEquals(5, writer.log.size)
+    }
+
+    @Test
     fun scratchMarkersAreNamedByIdAndSelector() {
         val dir = folder.root
         val markers = ScratchMarkers { dir.path }

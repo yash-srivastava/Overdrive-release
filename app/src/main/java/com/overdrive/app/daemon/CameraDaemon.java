@@ -826,6 +826,11 @@ public class CameraDaemon {
                 sharedAppContext = createAppContext();
             } catch (Throwable ignored) {}
         }
+        // BYD SDK vehicle events on their own thread, bound before the first device is made (BydEventThread): on the
+        // main thread they fell minutes behind on a drive (2026-12-05).
+        if (!com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+            com.overdrive.app.byd.BydEventThread.startAndBind(sharedAppContext);
+        }
         // #1831: this process reads the bodywork power level too; give its readers the same
         // check on a stuck OFF as AccSentry (see IgnitionBroadcastOverride).
         if (com.overdrive.app.power.IgnitionBroadcastOverride.register(sharedAppContext,
@@ -3281,6 +3286,7 @@ public class CameraDaemon {
         } catch (Throwable ignored) {
             // Best effort: clients see this process die either way.
         }
+        com.overdrive.app.byd.BydEventThread.stop("daemon-shutdown");
         // lv2-panes: pane apps go to the head unit behind the launcher before their displays are released.
         try {
             com.overdrive.app.rails.panes.PaneHost.stop("daemon-shutdown");
@@ -3895,6 +3901,7 @@ public class CameraDaemon {
                 } catch (Throwable ignored) {
                     // Best effort: clients see this process die either way.
                 }
+                com.overdrive.app.byd.BydEventThread.stop("shutdown-hook");
                 // lv2-panes: as at daemon shutdown.
                 try {
                     com.overdrive.app.rails.panes.PaneHost.stop("shutdown-hook");

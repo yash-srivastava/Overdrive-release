@@ -3027,6 +3027,11 @@ public class BydDataCollector {
         if (initialized && this.context == context) {
             return;
         }
+        // Before any device: the SDK delivers every vehicle event on the Looper of the context that made its first
+        // device, so the daemon binds that to its BydEvents thread (BydEventThread); a re-init only checks it.
+        if (!isMainAppProcess() && !isDiLink5Vehicle()) {
+            com.overdrive.app.byd.BydEventThread.startAndBind(context);
+        }
         // A callback queued from the previous context must not publish while its devices are
         // being replaced. Take the same lock hierarchy as stop(): a callback that already passed
         // its optimistic check either finishes before this barrier or carries the prior lifecycle
@@ -25990,6 +25995,21 @@ public class BydDataCollector {
         if (monitor == null) {
             monitor = AdasCanMonitor.create(this::readCruiseLampsNow, new AdasCaptureEgo());
             adasCanMonitor = monitor;
+            // Every SDK event reaches this process through one queue on the main looper; the watch bounds how late it
+            // runs (2026-12-05: minutes late for a whole drive) and has the monitor ask for its signs again after a drop.
+            try {
+                // The main thread keeps the daemon's other work; it is measured too, never dropped.
+                com.overdrive.app.byd.BydDispatchWatch.startMainInDaemon();
+                com.overdrive.app.byd.BydDispatchWatch watch = com.overdrive.app.byd.BydDispatchWatch.startInDaemon();
+                watch.addListener(monitor::onSdkEventsDropped);
+                // The drive-mode report arrives only on change too.
+                watch.addListener(lateMs -> {
+                    DriveModeReportMonitor driveMode = driveModeReportMonitor;
+                    if (driveMode != null) driveMode.onSdkEventsDropped();
+                });
+            } catch (Throwable unavailable) {
+                logger.warn("BYD SDK event queue watch unavailable: " + unavailable.getClass().getSimpleName());
+            }
         }
         monitor.open(context);
     }

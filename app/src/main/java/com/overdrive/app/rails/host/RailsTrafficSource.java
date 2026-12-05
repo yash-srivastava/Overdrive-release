@@ -15,9 +15,12 @@ import java.util.List;
 
 /**
  * Turns the ADAS CAN radar slots into a {@link TrafficFrame}. Each slot keeps one tracked object: its id stays while the
- * slot reports the same object (same class, no jump, no gap), and its motion is estimated from successive reports
+ * slot reports the same object (no jump, no gap), and its motion is estimated from successive reports
  * (relative velocity, smoothed; ground speed and heading follow with the ego speed). Conventions follow the cluster's
  * default reading of the reports, unverified on a car: CAN x is positive to the left, a rear slot's y is metres behind.
+ * A class change alone keeps the id: the radar flips an object between car and two-wheeler now and then (28 times in
+ * 20 minutes on 2026-12-05), and a new id made the launcher fade the object out and a new one in, while for the same id
+ * its class vote changes the sprite only once three reports agree.
  * Fixed storage; nothing is allocated per frame. Feed thread only.
  */
 final class RailsTrafficSource {
@@ -30,7 +33,6 @@ final class RailsTrafficSource {
     private static final float ALPHA = 0.35f;
 
     private final int[] trackId = new int[SLOTS.length];
-    private final int[] trackCls = new int[SLOTS.length];
     private final float[] lastX = new float[SLOTS.length];
     private final float[] lastZ = new float[SLOTS.length];
     private final long[] lastAt = new long[SLOTS.length];
@@ -66,7 +68,7 @@ final class RailsTrafficSource {
             float lon = rear ? -t.getY() : t.getY();
             long at = f.getAtMs();
             float jump = (float) Math.hypot(lat - lastX[slot], lon - lastZ[slot]);
-            boolean fresh = trackId[slot] == 0 || now - seenAt[slot] > LOST_MS || trackCls[slot] != cls
+            boolean fresh = trackId[slot] == 0 || now - seenAt[slot] > LOST_MS
                     || (jump > JUMP_M && samples[slot] > 0);
             if (fresh) {
                 trackId[slot] = nextId++;
@@ -95,7 +97,6 @@ final class RailsTrafficSource {
                 lastAt[slot] = Math.max(at, lastAt[slot]);
             }
             seenAt[slot] = now;
-            trackCls[slot] = cls;
 
             int i = out.count++;
             out.id[i] = trackId[slot];
