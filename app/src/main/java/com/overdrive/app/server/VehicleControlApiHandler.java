@@ -2356,6 +2356,14 @@ public class VehicleControlApiHandler {
                     "driverHeat and passengerHeat must be keep, off, low or high");
             return;
         }
+        // #1483: on some Seals the first driver-seat heat request turns the steering wheel on;
+        // steeringHeat runs last so one call can leave only the seat heating.
+        String steeringHeat = req.optString("steeringHeat", "keep").trim()
+                .toLowerCase(java.util.Locale.ROOT);
+        if (!isValidClimatePresetSteeringHeat(steeringHeat)) {
+            sendClimateInputError(out, response, "steeringHeat must be keep, on or off");
+            return;
+        }
 
         if (!StepUpGate.require(StepUpGate.POWER_ON, out)) {
             logger.info("Climate preset rejected: the Face ID / fingerprint lock for power-on is on");
@@ -2413,6 +2421,11 @@ public class VehicleControlApiHandler {
                     climatePresetSeatHeatResult(2, passengerHeat),
                     Messages.get("vehicle_control.climate_preset_passenger_seat_heat"));
         }
+        if (!"keep".equals(steeringHeat)) {
+            addClimatePresetOptionalResult(optionalResults, warnings,
+                    climatePresetSteeringHeatResult("on".equals(steeringHeat)),
+                    Messages.get("vehicle_control.climate_preset_steering_heat"));
+        }
 
         result.put("temp", suppliedTemp.doubleValue());
         result.put("durationMinutes", duration.intValue());
@@ -2466,8 +2479,27 @@ public class VehicleControlApiHandler {
         String setting = position == 1 ? "driver seat heating" : "passenger seat heating";
         try {
             CommandResult result = runClimatePresetSeatHeat(position, climatePresetSeatLevel(level));
+            logger.info("Climate preset: " + setting + " " + level + " " + result.outcome);
             return routedResponse(result, position == 1 ? "driver-seat-heating" : "passenger-seat-heating")
                     .put("setting", setting);
+        } catch (Exception e) {
+            logger.warn("Climate preset " + setting + " failed: " + e.getMessage());
+            return new JSONObject().put("setting", setting).put("success", false)
+                    .put("error", e.getMessage());
+        }
+    }
+
+    static boolean isValidClimatePresetSteeringHeat(String value) {
+        return "keep".equals(value) || "on".equals(value) || "off".equals(value);
+    }
+
+    private static JSONObject climatePresetSteeringHeatResult(boolean on) throws Exception {
+        String setting = "steering wheel heating";
+        try {
+            CommandResult result = VehicleCommandRouter.getInstance()
+                    .execute(new VehicleCommandRouter.SteeringWheelHeatCommand(on));
+            logger.info("Climate preset: steering wheel heat " + (on ? "on" : "off") + " " + result.outcome);
+            return routedResponse(result, "steering-heat").put("setting", setting);
         } catch (Exception e) {
             logger.warn("Climate preset " + setting + " failed: " + e.getMessage());
             return new JSONObject().put("setting", setting).put("success", false)

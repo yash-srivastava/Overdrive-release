@@ -8432,6 +8432,7 @@
     "step2": "URL:",
     "step3": "Tap Show More. Method: POST. Add a header with the line below (Key: Authorization, Value: Bearer + token).",
     "step4": "Request Body: JSON, with these fields (temp 17-31 °C, durationMinutes 10/15/20/25/30, driverHeat keep/off/low/high):",
+    "step4_steering": "Optional: add steeringHeat keep/on/off to switch the steering wheel heater after the seat heat, e.g. driverHeat high with steeringHeat off.",
     "step5": "Optionally add \"Show Result\", then add the shortcut to your Home Screen.",
     "empty": "No Shortcut tokens.",
     "load_failed": "Couldn't load the tokens.",
