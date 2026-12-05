@@ -197,6 +197,30 @@ final class DiLink5DoorLockControl {
         return nativeState == LOCK ? 2 : nativeState == UNLOCK ? 1 : 0;
     }
 
+    /**
+     * Maps the internal typed write domain ({@link #LOCK}=1, {@link #UNLOCK}=2) to the wire value
+     * passed to {@code setAllDoorsLock(int)}. On Sealion 7 DiLink 5 firmware, VHAL
+     * {@code ALL_DOORS_LOCK} ({@code 0x21403707}) uses inverted polarity ({@code 1}=UNLOCK,
+     * {@code 2}=LOCK) despite {@code DOOR_LOCK_STATE_LOCK == 1} / {@code DOOR_LOCK_STATE_UNLOCK == 2}.
+     */
+    static int wireWriteState(int state, boolean invertWritePolarity) {
+        if (!invertWritePolarity) return state;
+        return state == LOCK ? UNLOCK : state == UNLOCK ? LOCK : state;
+    }
+
+    /** True only when DiLink 5 is active and the user explicitly selected {@code sealion7}. */
+    static boolean isSealion7InvertedWriteModel() {
+        try {
+            if (!com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) return false;
+            org.json.JSONObject vehicle = com.overdrive.app.config.UnifiedConfigManager.getVehicle();
+            if (vehicle == null) return false;
+            return com.overdrive.app.byd.assist.DiLink5AssistOffGate.modelConfirmedForProfile(
+                    true, vehicle.optString("modelId", ""), vehicle.optString("modelSource", ""));
+        } catch (Throwable unavailable) {
+            return false;
+        }
+    }
+
     private static ReadResult unknownRead(Clock clock, String reason) {
         return new ReadResult(Integer.MIN_VALUE, 0, clock.elapsedMs(), reason);
     }
@@ -394,6 +418,7 @@ final class DiLink5DoorLockControl {
 
         private final Object device;
         private final Method getter;
+        private final Method statusGetter;
         private final Object manager;
         private final Field sdkManager;
         private final Field forTest;
@@ -405,6 +430,7 @@ final class DiLink5DoorLockControl {
             verifyOtaDeviceShape(type, OTA_DEVICE_CLASS);
             device = otaDevice;
             getter = type.getMethod("getLFDoorLockState");
+            statusGetter = resolveOptionalStatusGetter(type);
             manager = declaredField(type, "mManagerImpl").get(otaDevice);
             if (manager == null) throw new IllegalStateException("ota manager missing");
             sdkManager = declaredField(manager.getClass(), "mSdkManager");
@@ -421,7 +447,21 @@ final class DiLink5DoorLockControl {
         }
 
         @Override public int readLf() throws Exception {
-            return ((Integer) getter.invoke(device)).intValue();
+            int value = ((Integer) getter.invoke(device)).intValue();
+            if (value != OtaReadPort.OTA_LF_LOCK && value != OtaReadPort.OTA_LF_UNLOCK
+                    && statusGetter != null) {
+                return ((Integer) statusGetter.invoke(device)).intValue();
+            }
+            return value;
+        }
+
+        private static Method resolveOptionalStatusGetter(Class<?> type) {
+            try {
+                Method candidate = type.getMethod(DiLink5OtaLockProbe.FALLBACK_GETTER);
+                return candidate.getReturnType() == int.class ? candidate : null;
+            } catch (Throwable ignored) {
+                return null;
+            }
         }
 
         private static Field declaredField(Class<?> type, String name) throws Exception {
@@ -579,13 +619,19 @@ final class DiLink5DoorLockControl {
         private final Method carServiceConnected;
         private final Method cabinManager;
         private final Field forTest;
+        private final boolean invertWritePolarity;
 
         ReflectivePort(Object device) throws Exception {
+            this(device, isSealion7InvertedWriteModel());
+        }
+
+        ReflectivePort(Object device, boolean invertWritePolarity) throws Exception {
             if (device == null || !device.getClass().getName().equals(
                     "android.hardware.bydauto.doorlock.BYDAutoDoorLockDevice")) {
                 throw new IllegalArgumentException("unexpected door-lock device");
             }
             this.device = device;
+            this.invertWritePolarity = invertWritePolarity;
             Class<?> type = device.getClass();
             if (type.getField("DOOR_LOCK_STATE_LOCK").getInt(null) != LOCK
                     || type.getField("DOOR_LOCK_STATE_UNLOCK").getInt(null) != UNLOCK
@@ -637,7 +683,7 @@ final class DiLink5DoorLockControl {
         }
 
         @Override public int writeAllDoors(int state) throws Exception {
-            return ((Integer) setter.invoke(device, state)).intValue();
+            return ((Integer) setter.invoke(device, wireWriteState(state, invertWritePolarity))).intValue();
         }
 
         private static Field field(Class<?> type, String name) throws Exception {

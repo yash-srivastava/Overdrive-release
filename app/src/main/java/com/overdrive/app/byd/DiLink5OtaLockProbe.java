@@ -16,14 +16,16 @@ import java.lang.reflect.Method;
  * thread, never on the fast-poll thread. Nothing here registers a listener, writes a property
  * or re-acquires the SDK singleton.
  */
-final class DiLink5OtaLockProbe {
+public final class DiLink5OtaLockProbe {
     static final String LINE_PREFIX = "DI5 lock rails: ";
     static final String GETTER = "getLFDoorLockState";
+    static final String FALLBACK_GETTER = "getLFDoorLockStatus";
     static final long PROBE_INTERVAL_MS = 5_000L;
     static final long LOG_INTERVAL_MS = 30_000L;
 
     private static volatile Class<?> resolvedType;
     private static volatile Method resolvedGetter;
+    private static volatile Method resolvedFallbackGetter;
     private static volatile String resolutionFailure;
 
     private DiLink5OtaLockProbe() {}
@@ -79,6 +81,16 @@ final class DiLink5OtaLockProbe {
                 long startedNs = System.nanoTime();
                 try {
                     Object value = getter.invoke(otaDevice);
+                    int primary = value instanceof Number ? ((Number) value).intValue() : Integer.MIN_VALUE;
+                    if (primary != 1 && primary != 2) {
+                        Method fallback = fallbackLockGetter(otaDevice.getClass());
+                        if (fallback != null) {
+                            Object alt = fallback.invoke(otaDevice);
+                            if (alt instanceof Number) {
+                                value = alt;
+                            }
+                        }
+                    }
                     callMs = (System.nanoTime() - startedNs) / 1_000_000L;
                     ota = value instanceof Number
                             ? Integer.toString(((Number) value).intValue())
@@ -198,9 +210,51 @@ final class DiLink5OtaLockProbe {
         }
     }
 
+    /**
+     * Cached {@code int getLFDoorLockStatus()} fallback for DiLink 5 firmwares (e.g. Sealion 7)
+     * where {@code getLFDoorLockState()} returns {@code -1}. Returns null when absent or mismatched.
+     */
+    static Method fallbackLockGetter(Class<?> type) {
+        if (type == null) return null;
+        try {
+            resolveGetter(type);
+            return resolvedType == type ? resolvedFallbackGetter : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * Reads the LF door lock state in the OTA domain ({@code 1}=unlocked, {@code 2}=locked),
+     * falling back to {@code getLFDoorLockStatus()} when {@code getLFDoorLockState()} returns
+     * out-of-domain (such as {@code -1} on Sealion 7). Returns {@link Integer#MIN_VALUE} on error.
+     */
+    public static int readLockRaw(Object otaDevice) {
+        if (otaDevice == null) return Integer.MIN_VALUE;
+        try {
+            Class<?> type = otaDevice.getClass();
+            Method primary = lockGetter(type);
+            int raw = Integer.MIN_VALUE;
+            if (primary != null) {
+                Object value = primary.invoke(otaDevice);
+                if (value instanceof Number) raw = ((Number) value).intValue();
+            }
+            if (raw == 1 || raw == 2) return raw;
+            Method fallback = fallbackLockGetter(type);
+            if (fallback != null) {
+                Object alt = fallback.invoke(otaDevice);
+                if (alt instanceof Number) return ((Number) alt).intValue();
+            }
+            return raw;
+        } catch (Throwable t) {
+            return Integer.MIN_VALUE;
+        }
+    }
+
     private static Method resolveGetter(Class<?> type) {
         if (resolvedType == type) return resolvedGetter;
         Method getter = null;
+        Method fallback = null;
         String failure = null;
         try {
             Method candidate = type.getMethod(GETTER);
@@ -214,7 +268,16 @@ final class DiLink5OtaLockProbe {
         } catch (Throwable t) {
             failure = "exc:" + t.getClass().getSimpleName();
         }
+        try {
+            Method candidate = type.getMethod(FALLBACK_GETTER);
+            if (candidate.getReturnType() == int.class) {
+                fallback = candidate;
+            }
+        } catch (Throwable ignored) {
+            // Optional firmware-specific fallback getter.
+        }
         resolvedGetter = getter;
+        resolvedFallbackGetter = fallback;
         resolutionFailure = failure;
         resolvedType = type;
         return getter;
