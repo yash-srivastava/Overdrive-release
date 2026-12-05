@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_navigation_title">내비게이션 메뉴</string>
+    <string name="settings_navigation_subtitle">왼쪽 내비게이션 바에 고정할 항목을 선택하세요.</string>
+    <string name="settings_navigation_fixed_hint">대시보드, 설정 및 정보는 항상 표시됩니다.</string>
+    <string name="settings_navigation_reset">기본값으로 초기화</string>
+    <string name="settings_navigation_reset_done">내비게이션 메뉴가 복원되었습니다</string>
+    <string name="settings_navigation_shown">표시됨</string>
+    <string name="settings_navigation_hidden">숨김</string>
+    <string name="settings_navigation_option_state">%1$s, 내비게이션에 %2$s</string>
+</resources>

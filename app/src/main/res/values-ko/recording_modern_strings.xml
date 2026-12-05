@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="recording_library_loading">녹화 영상 로딩 중</string>
+    <string name="recording_library_refreshing">녹화 영상 새로고침 중</string>
+    <string name="recording_library_loading_more">녹화 영상 더 불러오는 중</string>
+    <string name="recording_library_page_error">추가 녹화 영상을 불러올 수 없습니다.</string>
+    <string name="recording_library_page_unavailable">추가 녹화 영상을 일시적으로 사용할 수 없습니다.</string>
+    <string name="recording_library_refresh_error">새로고침할 수 없습니다. 이미 로드된 녹화 영상을 표시합니다.</string>
+    <string name="recording_library_fatal_title">녹화 영상을 열 수 없음</string>
+    <string name="recording_library_fatal_body">녹화 서비스 및 저장 공간을 확인한 후 다시 시도하세요.</string>
+    <string name="recording_library_select">녹화 영상 선택</string>
+    <string name="recording_library_open_filters">녹화 영상 필터링</string>
+    <string name="recording_library_clear_search">장소 검색 지우기</string>
+    <string name="recording_preview_details">녹화 상세 정보</string>
+    <string name="cd_expand_recording_details">녹화 상세 정보 표시</string>
+    <string name="cd_collapse_recording_details">녹화 상세 정보 숨기기</string>
+    <string name="recording_item_description">%1$s, %2$s, %3$s. 녹화 열기.</string>
+    <string name="recording_item_selection_description">%1$s, %2$s, %3$s. %4$s</string>
+    <string name="recording_item_selected_action">선택됨. 선택을 취소하려면 두 번 탭하세요.</string>
+    <string name="recording_item_not_selected_action">선택되지 않음. 선택하려면 두 번 탭하세요.</string>
+    <string name="recording_item_select">%1$s 선택</string>
+    <string name="recording_item_deselect">%1$s 선택 해제</string>
+    <string name="cd_pause">일시정지</string>
+    <string name="cd_player_unmute">오디오 켜기</string>
+    <string name="cd_player_mute_audio">오디오 음소거</string>
+    <string name="video_player_buffering">동영상 로딩 중</string>
+    <string name="video_player_error_title">이 녹화 영상을 재생할 수 없음</string>
+    <string name="video_player_error_body">파일이 없거나 저장 장치의 연결이 끊어졌을 수 있습니다.</string>
+    <string name="video_player_retry">다시 시도</string>
+    <string name="video_player_next">다음 녹화 영상</string>
+    <string name="video_timeline_empty">이벤트 타임라인. 감지된 이벤트 없음.</string>
+    <string name="video_timeline_events">이벤트 타임라인. 감지된 이벤트 %1$d개. 가장 가까운 이벤트로 이동하려면 탭하세요.</string>
+    <string name="video_timeline_selected">%2$s의 %1$s 이벤트</string>
+</resources>

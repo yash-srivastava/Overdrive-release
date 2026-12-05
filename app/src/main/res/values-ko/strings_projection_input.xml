@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="projection_cluster_back">뒤로 가기</string>
+    <string name="projection_cluster_home">홈</string>
+    <string name="projection_cluster_volume_down">볼륨 −</string>
+    <string name="projection_cluster_volume_up">볼륨 +</string>
+    <string name="projection_cluster_control_unavailable">클러스터 제어를 사용할 수 없습니다. 활성 캐스트를 확인하고 업데이트 후 데몬을 다시 시작하세요.</string>
+</resources>
