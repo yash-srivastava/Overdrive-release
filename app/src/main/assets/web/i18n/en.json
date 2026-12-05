@@ -4412,7 +4412,15 @@
     "paint_atlantic_blue": "Atlantic Blue",
     "paint_deepsea_green": "Deepsea Green",
     "paint_cherry_red": "Cherry Red",
-    "paint_storm_grey": "Storm Grey"
+    "paint_storm_grey": "Storm Grey",
+    "interior_title": "Interior color",
+    "interior_hint": "The seats and trim of the car pictures on the home screen and the dashboard.",
+    "interior_default": "Model's own",
+    "interior_black": "Black",
+    "interior_grey": "Grey",
+    "interior_tan": "Tan",
+    "interior_blue_grey": "Blue-grey",
+    "interior_beige": "Beige"
   },
   "roi": {
     "editing": "EDITING",

@@ -38,7 +38,7 @@
     <script src="../shared/app-shell.js?v=27"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=3">
-    <link rel="stylesheet" href="../shared/vehicle-control.css?v=57">
+    <link rel="stylesheet" href="../shared/vehicle-control.css?v=58">
 </head>
 <body>
     <div class="app-layout">
@@ -154,6 +154,18 @@
                             <div class="vc-modal-actions">
                                 <button class="vc-modal-btn" id="colorModalCancel" data-i18n="common.cancel">Cancel</button>
                                 <button class="vc-modal-btn primary" id="colorModalApply" data-i18n="common.apply">Apply</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Interior colour of the car pictures (home screen, dashboard). -->
+                    <div class="vc-modal-overlay" id="interiorModal">
+                        <div class="vc-modal" role="dialog" aria-modal="true" aria-labelledby="interiorModalTitle">
+                            <div class="vc-modal-title" id="interiorModalTitle" data-i18n="vehicle.interior_title">Interior color</div>
+                            <div class="vc-modal-text" data-i18n="vehicle.interior_hint">The seats and trim of the car pictures on the home screen and the dashboard.</div>
+                            <div class="vc-interior-grid" id="interiorModalGrid" role="radiogroup" aria-labelledby="interiorModalTitle"></div>
+                            <div class="vc-modal-actions">
+                                <button class="vc-modal-btn" id="interiorModalClose" data-i18n="common.close">Close</button>
                             </div>
                         </div>
                     </div>

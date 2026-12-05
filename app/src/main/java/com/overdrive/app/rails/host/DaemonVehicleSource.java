@@ -137,6 +137,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         String modelId;
         String modelName;
         int paintArgb;
+        int interiorArgb;
         int phev = UNKNOWN;
         int rightHandDrive = UNKNOWN;
         int thermalLevel = UNKNOWN;
@@ -160,6 +161,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
             sentryLastEventLabel = o.sentryLastEventLabel; night = o.night; modelId = o.modelId;
             sentryLastEventId = o.sentryLastEventId; sentryLastEventStill = o.sentryLastEventStill; // lv2-sentry
             modelName = o.modelName; paintArgb = o.paintArgb; phev = o.phev; rightHandDrive = o.rightHandDrive;
+            interiorArgb = o.interiorArgb;
             thermalLevel = o.thermalLevel; socTempC = o.socTempC; frontLow = o.frontLow; frontHigh = o.frontHigh;
             rearLow = o.rearLow; rearHigh = o.rearHigh; critical = o.critical;
             brake = o.brake; brakeAtMs = o.brakeAtMs; energyMode = o.energyMode; // lv2-drive2
@@ -219,6 +221,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         out.modelId = s.modelId;
         out.modelName = s.modelName;
         out.paintArgb = s.paintArgb;
+        out.interiorArgb = s.interiorArgb;
         out.phev = s.phev;
         out.rightHandDrive = s.rightHandDrive;
         out.recording = s.recording;
@@ -1035,6 +1038,8 @@ final class DaemonVehicleSource implements RailsHost.Source {
             String id = v.optString("modelId", "");
             next.modelId = id.isEmpty() ? null : id;
             next.paintArgb = parseColor(v.optString("color", ""));
+            // the owner's interior colour for the car pictures; empty is the model's own
+            next.interiorArgb = parseColor(v.optString("interior", ""));
             // The car's own drive side (DiLink 5's steering-wheel setting, else DiLink 3's market), as the vehicle
             // page's seat tiles take it (#1844): the launcher lays its temperatures and seats out by it. The app's
             // driveSide defaults to "rhd", so it decides only for a car that says neither.

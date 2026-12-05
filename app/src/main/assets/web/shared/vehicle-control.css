@@ -172,6 +172,10 @@
     border-color: var(--primary);
     box-shadow: 0 0 0 2px var(--vc-pill-bg), 0 0 0 4px var(--primary);
 }
+/* The interior colour button: dashed while the model's own interior is kept, filled with the
+   chosen colour otherwise (vehicle-control.js sets the fill and a readable seat colour). */
+.vc-swatch-interior svg { width: 18px; height: 18px; }
+.vc-swatch-interior.active { border-style: solid; border-color: var(--vc-border); }
 
 /* Custom listbox: the WebView paints a native <select> popup with its own
    orange highlight that CSS cannot reach. The hidden <select> stays the
@@ -2034,6 +2038,39 @@ button.vc-pill:active { -webkit-transform: scale(.95); transform: scale(.95); }
 }
 [dir="rtl"] .vc-color-cell { margin: 0 0 8px 8px; }
 .vc-color-cell.active { box-shadow: 0 0 0 2px var(--vc-modal-bg), 0 0 0 4px var(--primary); }
+.vc-interior-grid {
+    display: -webkit-flex; display: flex;
+    -webkit-flex-wrap: wrap; flex-wrap: wrap;
+    margin: 4px 0 8px;
+}
+.vc-interior-cell {
+    display: -webkit-flex; display: flex;
+    -webkit-flex-direction: column; flex-direction: column;
+    -webkit-align-items: center; align-items: center;
+    width: 84px;
+    margin: 0 8px 10px 0;
+    padding: 8px 4px;
+    border-radius: var(--radius-md);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--vc-text-primary);
+    font: inherit;
+    font-size: var(--fs-label);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+}
+[dir="rtl"] .vc-interior-cell { margin: 0 0 10px 8px; }
+.vc-interior-cell.active { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
+.vc-interior-dot {
+    width: 44px; height: 44px;
+    margin-bottom: 6px;
+    border-radius: 50%;
+    border: 1px solid var(--vc-border);
+}
+/* the model's own interior: half light, half dark */
+.vc-interior-dot--own { background: linear-gradient(135deg, #D9CFBD 0, #D9CFBD 50%, #2B2B2E 50%, #2B2B2E 100%); }
+.vc-interior-name { text-align: center; line-height: 1.2; }
 .vc-color-hex-row {
     display: -webkit-flex; display: flex;
     -webkit-align-items: center; align-items: center;
@@ -2169,6 +2206,8 @@ html.vc-mode-lite .vc-lite-hero {
 :root[data-android-embed="1"] .vc-modal-btn,
 :root[data-android-embed="1"] .vc-loading-retry { min-height: 56px; }
 :root[data-android-embed="1"] .vc-color-cell { width: 48px; height: 48px; }
+:root[data-android-embed="1"] .vc-interior-cell { width: 96px; min-height: 96px; }
+:root[data-android-embed="1"] .vc-interior-dot { width: 52px; height: 52px; }
 @media (max-width: 768px) {
     :root[data-android-embed="1"] .vc-status-bar { height: auto; min-height: 56px; }
     :root[data-android-embed="1"] .vc-status-slot--mid { height: auto; min-height: 56px; }

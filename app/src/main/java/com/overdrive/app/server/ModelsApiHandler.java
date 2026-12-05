@@ -302,6 +302,8 @@ public class ModelsApiHandler {
                 selectedModelId != null ? selectedModelId : JSONObject.NULL);
         response.put("modelSource", modelSource);
         response.put("color", vehicle.optString("color", "#E8E8EC"));
+        // The interior colour of the car pictures (OverDrive Launcher, dashboard); "" is the model's own.
+        response.put("interior", vehicle.optString("interior", ""));
         // driveSide controls which front-axis door each BYD HAL area code
         // labels as "Front-left" vs "Front-right" in notifications. The
         // notifications page reads this field to paint the LHD/RHD picker.
@@ -455,6 +457,16 @@ public class ModelsApiHandler {
                 return;
             }
             patch.put("color", color);
+        }
+        if (incoming.has("interior")) {
+            // "#RRGGBB", or "" / "default" for the model's own interior
+            String interior = incoming.isNull("interior") ? "" : incoming.optString("interior", "");
+            if (interior.equalsIgnoreCase("default")) interior = "";
+            if (!interior.isEmpty() && !interior.matches("^#[0-9A-Fa-f]{6}$")) {
+                HttpResponse.sendJsonError(out, Messages.get("errors.models_invalid_color"));
+                return;
+            }
+            patch.put("interior", interior);
         }
         if (incoming.has("driveSide")) {
             String side = incoming.optString("driveSide", "").toLowerCase(java.util.Locale.ROOT);
