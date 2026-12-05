@@ -1601,6 +1601,7 @@ public class CameraDaemon {
         com.overdrive.app.rails.bar.BarHost.start();
         com.overdrive.app.rails.widgets.WidgetsHost.start(); // lv2-widgets: the launcher's widgets extension
         com.overdrive.app.rails.models.ModelsExtension.start(); // lv2-drive: car models for the launcher (never throws)
+        com.overdrive.app.rails.log.LauncherLogExtension.start(); // lv2-log: the launcher's lines in this log (debug, Braveheart)
         // lv2-panes: the launcher's app panes (rails extension "panes"); own thread, returns at once.
         try {
             com.overdrive.app.rails.panes.PaneHost.start();
@@ -3273,6 +3274,7 @@ public class CameraDaemon {
         com.overdrive.app.rails.bar.BarHost.stop("daemon-shutdown");
         com.overdrive.app.rails.widgets.WidgetsHost.stop("daemon-shutdown"); // lv2-widgets
         com.overdrive.app.rails.models.ModelsExtension.stop(); // lv2-drive
+        com.overdrive.app.rails.log.LauncherLogExtension.stop(); // lv2-log
         com.overdrive.app.rails.bundle.LauncherBundle.stop(); // lv2-bundle
         try {
             com.overdrive.app.rails.host.RailsHost.stop("daemon-shutdown");
