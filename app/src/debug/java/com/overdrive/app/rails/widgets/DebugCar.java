@@ -48,6 +48,9 @@ public final class DebugCar implements DebugCarHooks {
     private volatile int fan = 3;
     private volatile int seatHeatDriver = 2;
     private volatile int seatHeatPassenger = 0;
+    // ventilation, which BYD seats can't run with the heating: one on turns the other off
+    private volatile int seatVentDriver = 0;
+    private volatile int seatVentPassenger = 1;
     private volatile boolean steering = true;
     private volatile boolean defrostFront;
     private volatile boolean defrostRear;
@@ -175,7 +178,7 @@ public final class DebugCar implements DebugCarHooks {
         o.recirc = recirc ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.airDirection = 2;
         o.seatHeat[0] = seatHeatDriver; o.seatHeat[1] = seatHeatPassenger;
-        o.seatVent[0] = 0; o.seatVent[1] = 0;
+        o.seatVent[0] = seatVentDriver; o.seatVent[1] = seatVentPassenger;
         o.steeringHeat = steering ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.defrostFront = defrostFront ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.defrostRear = defrostRear ? VehicleSnapshot.YES : VehicleSnapshot.NO;
@@ -232,7 +235,19 @@ public final class DebugCar implements DebugCarHooks {
         if (path.endsWith("/seat")) {
             int pos = req.optInt("position", 1);
             int level = req.optInt("level", 0);
-            if ("heating".equals(action)) later(() -> { if (pos == 1) seatHeatDriver = level; else seatHeatPassenger = level; });
+            boolean heat = "heating".equals(action);
+            if (!heat && !"ventilation".equals(action)) return reply(false, "not_supported", "Not on the debug car");
+            // what the car was asked, for the emulator check of seats and sides
+            android.util.Log.i("DebugCar", "seat " + action + " position=" + pos + " level=" + level);
+            later(() -> {
+                if (heat) {
+                    if (pos == 1) seatHeatDriver = level; else seatHeatPassenger = level;
+                    if (level > 0) { if (pos == 1) seatVentDriver = 0; else seatVentPassenger = 0; }
+                } else {
+                    if (pos == 1) seatVentDriver = level; else seatVentPassenger = level;
+                    if (level > 0) { if (pos == 1) seatHeatDriver = 0; else seatHeatPassenger = 0; }
+                }
+            });
             return reply(true, "success", "Seat");
         }
         if (path.endsWith("/climate")) {
@@ -326,6 +341,7 @@ public final class DebugCar implements DebugCarHooks {
             case VehicleCommand.CLIMATE_SET_DEFROST: return yes((c.intArg == 0 ? defrostFront : defrostRear) == (c.intArg2 == 1));
             case VehicleCommand.CLIMATE_SET_STEERING_HEAT: return yes(steering == (c.intArg == 1));
             case VehicleCommand.SEAT_SET_HEAT: return yes((c.intArg == 0 ? seatHeatDriver : seatHeatPassenger) == c.intArg2);
+            case VehicleCommand.SEAT_SET_VENT: return yes((c.intArg == 0 ? seatVentDriver : seatVentPassenger) == c.intArg2);
             default: return VehicleSnapshot.UNKNOWN;
         }
     }

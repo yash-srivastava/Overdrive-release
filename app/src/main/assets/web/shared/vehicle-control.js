@@ -3285,10 +3285,6 @@ var VC = {
         });
 
         // Seat heating — cycles 0→1→2→0
-        var seatPositions = {
-            1: { x: 0.5, y: 0.4, z: 0.2 },   // driver
-            2: { x: -0.5, y: 0.4, z: 0.2 }    // passenger
-        };
         function seatLevelFeedbackMessage(kind, level) {
             var levelLabel = level === 1
                 ? (BYD.i18n.t('vehicle.level_low') || 'Low')
@@ -3310,8 +3306,8 @@ var VC = {
         }
 
         function showSeatLevelVfx(pos, kind, level) {
-            var sp = seatPositions[pos];
-            if (!sp || level <= 0) return;
+            if ((pos !== 1 && pos !== 2) || level <= 0) return;
+            var sp = self.seatGlowPosition(pos);
             if (kind === 'heating') {
                 var heatColor = level === 2 ? 0xFF4500 : 0xFF8C00;
                 self.triggerSonarVFX(sp.x, sp.y, sp.z, new THREE.Color(heatColor));
@@ -3455,7 +3451,7 @@ var VC = {
                 self.bindTileTapHold('btnSeatMemory' + pos,
                     function() {
                         // TAP → recall. Blue sonar at the driver seat.
-                        var sp = seatPositions[1];
+                        var sp = self.seatGlowPosition(1);
                         self.triggerSonarVFX(sp.x, sp.y, sp.z, new THREE.Color(0x00BFFF));
                         self.toast(BYD.i18n.t('vehicle.seat_memory_position', {pos: pos}), 'success');
                         self.apiPost('/api/vehicle/seat', { action: 'position', position: pos });
@@ -3463,7 +3459,7 @@ var VC = {
                     function() {
                         // LONG-PRESS → save current position. Green sonar to signal
                         // "stored" (distinct from the blue recall pulse).
-                        var sp = seatPositions[1];
+                        var sp = self.seatGlowPosition(1);
                         self.triggerSonarVFX(sp.x, sp.y, sp.z, new THREE.Color(0x00D4AA));
                         self.toast(BYD.i18n.t('vehicle.seat_memory_saved', {pos: pos}), 'success');
                         self.apiPost('/api/vehicle/seat', { action: 'save', position: pos });
@@ -5863,11 +5859,11 @@ var VC = {
         }
     },
 
-    /** Disable a tile the car does not have, with a tooltip that says so; re-enable otherwise. */
     /**
      * Seat 0 is the driver, 1 the passenger (the SDK's positions 1 and 2). The tiles are labelled
      * by side, so on a right-hand-drive car the driver's tiles move to the right and read "Right"
-     * (#1844). Only the car's own steering-wheel setting turns this on.
+     * (#1844). Only the car's own answer turns this on (DiLink 5's steering-wheel setting, else
+     * DiLink 3's market, as the server's seats.rightHandDrive says).
      */
     seatSideOnLeft: function(seat) {
         return this._seatRhd ? seat === 1 : seat === 0;
@@ -5877,9 +5873,21 @@ var VC = {
         return 'vehicle.' + (this.seatSideOnLeft(seat) ? 'driver_' : 'passenger_') + kind;
     },
 
+    /**
+     * Where seat {@code pos} (1 driver, 2 passenger) glows on the 3D car: +x is the car's left
+     * (the left doors sit at x 1.0), so the driver's seat is on the right of a right-hand-drive car.
+     */
+    seatGlowPosition: function(pos) {
+        var onLeft = this.seatSideOnLeft(pos - 1);
+        return { x: onLeft ? 0.5 : -0.5, y: 0.4, z: 0.2 };
+    },
+
     applySeatDriveSide: function(rhd) {
         if (this._seatRhd === rhd) return;
         this._seatRhd = rhd;
+        // A glow already running sits over the old side; the next updateSeatGlows starts it again.
+        this._stopSeatSonar('seat_1');
+        this._stopSeatSonar('seat_2');
         var panel = document.getElementById('panelSeats');
         if (panel) panel.classList.toggle('vc-seats-rhd', rhd);
         for (var seat = 0; seat < 2; seat++) {
@@ -5897,6 +5905,7 @@ var VC = {
         }
     },
 
+    /** Disable a tile the car does not have, with a tooltip that says so; re-enable otherwise. */
     setTileSupported: function(id, supported, missingKey, missingText, titleKey, titleText) {
         var btn = document.getElementById(id);
         if (!btn) return;
@@ -6646,12 +6655,6 @@ var VC = {
         if (!this._seatSonarIntervals) this._seatSonarIntervals = {};
         if (!this._seatSonarMeshes) this._seatSonarMeshes = {};
 
-        // Seat positions on the 3D model (approximate interior positions)
-        var seatPositions = {
-            1: { x: 0.5, y: 0.4, z: 0.2 },   // driver
-            2: { x: -0.5, y: 0.4, z: 0.2 }    // passenger
-        };
-
         for (var pos = 1; pos <= 2; pos++) {
             var heatLvl = this.vehicleState.seatHeat[pos - 1] || 0;
             var coolLvl = this.vehicleState.seatCool[pos - 1] || 0;
@@ -6672,7 +6675,8 @@ var VC = {
                 // Clear existing interval for this seat if any
                 this._stopSeatSonar(key);
 
-                var sp = seatPositions[pos];
+                // Seat position on the 3D model (approximate interior position), by drive side
+                var sp = this.seatGlowPosition(pos);
                 (function(seatKey, seatPos, seatColor) {
                     if (!self._seatSonarMeshes[seatKey]) self._seatSonarMeshes[seatKey] = [];
 
