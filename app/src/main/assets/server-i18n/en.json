@@ -984,6 +984,7 @@
     "climate_preset_fan_speed": "AC fan speed",
     "climate_preset_driver_seat_heat": "driver seat heating",
     "climate_preset_passenger_seat_heat": "passenger seat heating",
+    "climate_preset_steering_heat": "steering wheel heating",
     "airflow_mode_unsupported": "Airflow mode is not supported by this vehicle"
   },
   "automation": {
