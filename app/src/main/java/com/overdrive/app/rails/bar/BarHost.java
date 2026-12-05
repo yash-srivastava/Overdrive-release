@@ -88,6 +88,16 @@ public final class BarHost {
     private static final long REPAIR_WAIT_MS = 4_000L;
     /** After the foreground changes, how long its fullscreen flag may still be the previous app's. */
     private static final long FULLSCREEN_STALE_MS = 1_200L;
+    /**
+     * After a new app comes to the front, when the window manager's policy is read for a window that hides the status
+     * bar by its own flag (the visibility never says): soon, again once it has surely drawn, and once more for an app
+     * that starts slowly. A visibility that arrives reads it again a moment later.
+     */
+    private static final long[] WINDOW_CHECKS_MS = {400L, 1_500L, 4_000L};
+    private static final long WINDOW_CHECK_AFTER_VISIBILITY_MS = 300L;
+    private static final long WINDOW_READ_TIMEOUT_MS = 1_000L;
+    /** While the app in front is fullscreen by its window's flag: how often to look whether it still is. */
+    private static final long WINDOW_POLL_MS = 3_000L;
     private static final long HIDE_SETTLE_MS = 250L;
     /** Our bar steady for this long (its slide back in done) before BYD's bar is parked under it. */
     private static final long PARK_SETTLE_MS = 700L;
@@ -177,6 +187,15 @@ public final class BarHost {
     private int sysUiVisibility;
     /** The foreground app when the last system UI visibility arrived: whose fullscreen flag {@code apps} holds. */
     @Nullable private String fullscreenFor;
+    /** The last visibility's fullscreen flag: the app in front hides the status bar from a view. */
+    private boolean sysUiFull;
+    /**
+     * The app in front whose own window hides the status bar (FLAG_FULLSCREEN, a fullscreen theme), from the window
+     * manager's policy; null when it doesn't or that wasn't read yet. Only read while auto-hide is on.
+     */
+    @Nullable private String windowFullFor;
+    /** The next of {@link #WINDOW_CHECKS_MS} after the app in front changed. */
+    private int windowCheckRound;
     private long foregroundAt;
     private boolean hidePending;
     /** BYD's navigation bar is parked under our band (wanted; {@link BydBar#parked} has what is in force). */
@@ -776,10 +795,63 @@ public final class BarHost {
     }
 
     private final Runnable autoHideRecheck = () -> {
-        // Long enough in front: its fullscreen flag, unchanged, is its own.
+        // Long enough in front: its fullscreen flag, unchanged, is its own. No visibility came, so its window's flag
+        // is read now too (an app that hides the status bar with its window may change no visibility at all).
         fullscreenFor = apps.foreground;
+        checkWindowFullscreen();
         updateAutoHide();
     };
+
+    /** Whether the app in front draws full screen: by the visibility's flag, or by its own window's. */
+    private boolean fullscreenNow() {
+        return sysUiFull || (windowFullFor != null && windowFullFor.equals(apps.foreground));
+    }
+
+    private final Runnable windowCheck = this::checkWindowFullscreen;
+
+    private void scheduleWindowCheck(long delayMs) {
+        state.removeCallbacks(windowCheck);
+        state.postDelayed(windowCheck, delayMs);
+    }
+
+    /**
+     * Reads from the window manager's policy whether the app in front hides the status bar with its own window
+     * (FLAG_FULLSCREEN, a fullscreen theme): video players, games and cameras often do, and the visibility, which only
+     * carries a view's flags, never says. Only for auto-hide: nothing is read while it is off, at the home, under the
+     * climate panel, or when the visibility already says fullscreen. About 10 ms, on this thread.
+     */
+    private void checkWindowFullscreen() {
+        String fg = apps.foreground;
+        if (phase != BarContract.PHASE_UP || renderer == null || spec.autoHide != BarContract.AUTOHIDE_FULLSCREEN
+                || fg == null || apps.foregroundHome || isLauncher(fg) || expanded || sysUiFull) {
+            return;
+        }
+        BarSystem.TopWindow top = BarSystem.topWindow(display != null ? display.getDisplayId() : 0,
+                WINDOW_READ_TIMEOUT_MS);
+        if (top == null) return;
+        String full = top.fullscreen && fg.equals(top.pkg) ? fg : null;
+        // Not yet: the app may still be starting (its window not the top one yet). Read again later, a few times.
+        if (full == null && Objects.equals(fg, apps.foreground) && windowCheckRound + 1 < WINDOW_CHECKS_MS.length
+                && SystemClock.uptimeMillis() - foregroundAt < WINDOW_CHECKS_MS[WINDOW_CHECKS_MS.length - 1]) {
+            windowCheckRound++;
+            long due = foregroundAt + WINDOW_CHECKS_MS[windowCheckRound] - SystemClock.uptimeMillis();
+            scheduleWindowCheck(Math.max(WINDOW_CHECK_AFTER_VISIBILITY_MS, due));
+        }
+        // Fullscreen by its window: nothing tells when that flag goes, so look again now and then while it lasts (an
+        // app that leaves fullscreen and stays in front gets the bar back within that time).
+        if (full != null) scheduleWindowCheck(WINDOW_POLL_MS);
+        if (Objects.equals(full, windowFullFor)) return;
+        windowFullFor = full;
+        boolean now = fullscreenNow();
+        if (now == apps.fullscreen) return;
+        log.info("Bar: " + fg + (now ? " went fullscreen (its window hides the status bar)"
+                : " left fullscreen (its window shows the status bar)"));
+        apps.fullscreen = now;
+        fullscreenFor = fg;
+        sendApps();
+        updateAutoHide();
+        if (!parked) updatePark();
+    }
 
     private final Runnable autoHideCommit = () -> {
         if (!hidePending) return;
@@ -1008,13 +1080,19 @@ public final class BarHost {
         }
     }
 
-    /** Re-reads the foreground and running apps, keeping the fullscreen flag (it comes from the visibility). */
+    /** Re-reads the foreground and running apps, keeping the visibility's fullscreen flag (and the window's, for the same app). */
     private void readTasks() {
         String before = apps.foreground;
-        boolean fullscreen = apps.fullscreen;
         tasks.read(context, apps);
-        apps.fullscreen = fullscreen;
-        if (!Objects.equals(before, apps.foreground)) foregroundAt = SystemClock.uptimeMillis();
+        if (!Objects.equals(before, apps.foreground)) {
+            foregroundAt = SystemClock.uptimeMillis();
+            // A window's flag is read afresh for each app that comes to the front: one that was fullscreen when it
+            // left may not be when it comes back.
+            windowFullFor = null;
+            windowCheckRound = 0;
+            scheduleWindowCheck(WINDOW_CHECKS_MS[0]);
+        }
+        apps.fullscreen = fullscreenNow();
     }
 
     private void onSystemUi(int visibility) {
@@ -1025,9 +1103,12 @@ public final class BarHost {
         // when this arrives before the coalesced task notice.
         if (renderer != null) readTasks();
         fullscreenFor = apps.foreground;
-        boolean full = (visibility & View.SYSTEM_UI_FLAG_FULLSCREEN) != 0;
+        sysUiFull = (visibility & View.SYSTEM_UI_FLAG_FULLSCREEN) != 0;
+        boolean full = fullscreenNow();
         if (full != apps.fullscreen) log.info("Bar: " + apps.foreground + (full ? " went fullscreen" : " left fullscreen"));
         apps.fullscreen = full;
+        // An app's window flag shows in no visibility: read the policy once the change has settled.
+        if (!sysUiFull) scheduleWindowCheck(WINDOW_CHECK_AFTER_VISIBILITY_MS);
         if (navHiddenFor != null && !navHiddenFor.equals(fgKey())) navHiddenFor = null;
         sendApps();
         updateAutoHide();

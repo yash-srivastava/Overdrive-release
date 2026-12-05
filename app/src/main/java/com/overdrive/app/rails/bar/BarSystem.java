@@ -5,8 +5,12 @@ import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.os.SystemClock;
+import android.system.Os;
+import android.system.OsConstants;
+import android.system.StructPollfd;
 import android.view.InputDevice;
 import android.view.InputEvent;
 import android.view.KeyCharacterMap;
@@ -14,6 +18,7 @@ import android.view.KeyEvent;
 
 import androidx.annotation.Nullable;
 
+import java.io.FileDescriptor;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 
@@ -234,6 +239,156 @@ final class BarSystem {
         } catch (Throwable t) {
             return true;
         }
+    }
+
+    /** A display's top fullscreen window as the window manager's policy sees it. */
+    static final class TopWindow {
+        /** It hides the status bar: FLAG_FULLSCREEN, a theme's windowFullscreen, or the system UI flag. */
+        final boolean fullscreen;
+        /** Its app, or null when the window is not an activity's (or there is none). */
+        @Nullable final String pkg;
+
+        TopWindow(boolean fullscreen, @Nullable String pkg) {
+            this.fullscreen = fullscreen;
+            this.pkg = pkg;
+        }
+    }
+
+    /**
+     * Display displayId's top fullscreen window, from the window manager's own dump read in this process (no dumpsys
+     * process): its policy's mTopIsFullscreen and mTopFullscreenOpaqueWindowState. The system UI visibility every
+     * window hears carries the fullscreen flag only for an app that set it on a view, not for one that hides the
+     * status bar with its window's flag (a theme's windowFullscreen, FLAG_FULLSCREEN), and only this says so for
+     * those. Android 10 dumps the policy with each display; Android 9 has one policy, in the policy section. Null when
+     * unreadable. About 10 ms; at most timeoutMs.
+     */
+    @Nullable
+    static TopWindow topWindow(int displayId, long timeoutMs) {
+        TopWindow t = readTopWindow(new String[] {"displays"}, displayId, true, timeoutMs);
+        return t != null || Build.VERSION.SDK_INT >= 29 ? t : readTopWindow(new String[] {"policy"}, displayId, false,
+                timeoutMs);
+    }
+
+    @Nullable
+    private static TopWindow readTopWindow(String[] args, int displayId, boolean bySection, long timeoutMs) {
+        IBinder wm = serviceBinder("window");
+        if (wm == null) return null;
+        ParcelFileDescriptor[] pipe;
+        try {
+            pipe = ParcelFileDescriptor.createPipe();
+        } catch (Throwable t) {
+            return null;
+        }
+        try (ParcelFileDescriptor in = pipe[0]) {
+            try (ParcelFileDescriptor out = pipe[1]) {
+                // One way: the window manager writes on its own thread into its copy of the write end, which it
+                // closes when done; ours closes here, so the end of its dump is the end of the pipe.
+                wm.dumpAsync(out.getFileDescriptor(), args);
+            }
+            return parseTopWindow(in.getFileDescriptor(), displayId, bySection, timeoutMs);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Reads lines until both fields of displayId are seen (then stops, leaving the rest unread), the end, or the deadline. */
+    @Nullable
+    private static TopWindow parseTopWindow(FileDescriptor fd, int displayId, boolean bySection, long timeoutMs)
+            throws Exception {
+        long deadline = SystemClock.uptimeMillis() + timeoutMs;
+        StructPollfd poll = new StructPollfd();
+        poll.fd = fd;
+        poll.events = (short) OsConstants.POLLIN;
+        StructPollfd[] polls = {poll};
+        byte[] buf = new byte[8192];
+        StringBuilder line = new StringBuilder(256);
+        TopWindowLines lines = new TopWindowLines(displayId, bySection);
+        while (true) {
+            long left = deadline - SystemClock.uptimeMillis();
+            if (left <= 0) return null;
+            poll.revents = 0;
+            if (Os.poll(polls, (int) left) == 0) return null;
+            int n = Os.read(fd, buf, 0, buf.length);
+            if (n <= 0) break;
+            for (int i = 0; i < n; i++) {
+                char c = (char) (buf[i] & 0xff);
+                if (c != '\n') {
+                    if (line.length() < 4096) line.append(c);
+                    continue;
+                }
+                boolean done = lines.feed(line.toString());
+                line.setLength(0);
+                if (done) return lines.result();
+            }
+        }
+        return lines.result();
+    }
+
+    /**
+     * The window manager's dump, line by line, down to one display's top fullscreen window. Android 10 heads each
+     * display's part "Display: mDisplayId=N" and dumps that display's policy inside it; Android 9's policy section has
+     * one display's fields and no heading.
+     */
+    static final class TopWindowLines {
+        private static final String DISPLAY = "Display: mDisplayId=";
+        private static final String OWNER = "mTopFullscreenOpaqueWindowState=";
+        private static final String FULL = "mTopIsFullscreen=";
+        private final String heading;
+        private final boolean bySection;
+        private boolean inSection;
+        @Nullable private Boolean full;
+        @Nullable private String owner;
+        private boolean ownerSeen;
+        private boolean done;
+
+        TopWindowLines(int displayId, boolean bySection) {
+            this.heading = DISPLAY + displayId;
+            this.bySection = bySection;
+            this.inSection = !bySection;
+        }
+
+        /** Takes one line; true once nothing more is needed. */
+        boolean feed(String raw) {
+            if (done) return true;
+            String s = raw.trim();
+            if (bySection && s.startsWith(DISPLAY)) {
+                if (inSection) return done = true;
+                inSection = s.startsWith(heading) && !Character.isDigit(at(s, heading.length()));
+                return false;
+            }
+            if (!inSection) return false;
+            int k = s.indexOf(OWNER);
+            if (k >= 0) {
+                owner = windowPackage(s.substring(k + OWNER.length()));
+                ownerSeen = true;
+            }
+            k = s.indexOf(FULL);
+            if (k >= 0) full = s.startsWith("true", k + FULL.length());
+            return done = full != null && ownerSeen;
+        }
+
+        /** What was seen; null when the display's policy fields never came. */
+        @Nullable
+        TopWindow result() {
+            return full != null ? new TopWindow(full, owner) : null;
+        }
+    }
+
+    private static char at(String s, int i) {
+        return i < s.length() ? s.charAt(i) : ' ';
+    }
+
+    /** "Window{f2fedf4 u0 com.example/com.example.Main}" → "com.example"; null for "null" or a window not an activity's. */
+    @Nullable
+    static String windowPackage(String token) {
+        if (!token.startsWith("Window{")) return null;
+        int end = token.indexOf('}');
+        String body = end > 0 ? token.substring(7, end) : token.substring(7);
+        String[] parts = body.split(" ");
+        if (parts.length < 3 || !parts[1].matches("u\\d+")) return null;
+        String name = parts[2];
+        int slash = name.indexOf('/');
+        return slash > 0 ? name.substring(0, slash) : null;
     }
 
     // ── Input ────────────────────────────────────────────────────────────────────────────────────────────────────
