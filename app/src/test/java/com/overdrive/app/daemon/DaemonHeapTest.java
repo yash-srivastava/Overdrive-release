@@ -1,6 +1,7 @@
 package com.overdrive.app.daemon;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -10,6 +11,25 @@ public class DaemonHeapTest {
     @Before
     public void reset() {
         DaemonHeap.resetIntervalForTest();
+    }
+
+    @Test
+    public void growthMultiplierOnlyOnCheckedAndroidVersions() {
+        assertEquals("", DaemonHeap.launchArgs(28));
+        assertEquals("-XX:ForegroundHeapGrowthMultiplier=5 ", DaemonHeap.launchArgs(29));
+        assertEquals("-XX:ForegroundHeapGrowthMultiplier=5 ", DaemonHeap.launchArgs(31));
+        assertEquals("-XX:ForegroundHeapGrowthMultiplier=5 ", DaemonHeap.launchArgs(33));
+        assertEquals("", DaemonHeap.launchArgs(34));
+        assertEquals("", DaemonHeap.launchArgs(0));
+    }
+
+    @Test
+    public void multiplierStaysInsideArtsAcceptedRange() {
+        // ART refuses to start the VM above 5.0 (checked on Android 10 and 13).
+        String value = DaemonHeap.GROWTH_MULTIPLIER_ARG.substring(
+                DaemonHeap.GROWTH_MULTIPLIER_ARG.indexOf('=') + 1);
+        double multiplier = Double.parseDouble(value);
+        assertTrue(multiplier > 0.1 && multiplier <= 5.0);
     }
 
     @Test

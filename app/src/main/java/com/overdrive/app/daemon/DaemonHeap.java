@@ -14,6 +14,14 @@ public final class DaemonHeap {
     // Only the small per-app class is lifted; units already at 256/512 MB keep their cap.
     private static final long SMALL_GROWTH_LIMIT_BYTES = 128L * 1024 * 1024;
 
+    /**
+     * The largest value ART accepts (0.1-5.0 on Android 10 and 13); anything above stops the VM
+     * from starting, so it is only passed on the Android versions it was checked on.
+     */
+    static final String GROWTH_MULTIPLIER_ARG = "-XX:ForegroundHeapGrowthMultiplier=5";
+    private static final int GROWTH_MULTIPLIER_MIN_SDK = 29;
+    private static final int GROWTH_MULTIPLIER_MAX_SDK = 33;
+
     // Previous cumulative counters, for the per-line interval figures.
     private static long lastSampleMs;
     private static long lastGcTimeMs = -1;
@@ -35,6 +43,23 @@ public final class DaemonHeap {
         }
         return "Heap growth limit lifted: " + mb(before) + " -> "
                 + mb(Runtime.getRuntime().maxMemory()) + " MB";
+    }
+
+    /**
+     * Extra app_process VM options for the camera daemon, with a trailing space, or "".
+     *
+     * <p>A GC starts once the daemon has allocated dalvik.vm.heapmaxfree times the growth
+     * multiplier past its live data: 8 MB x 3 = 24 MB on the BYD units, so a daemon allocating
+     * a few MB a second collects every few seconds while driving. Each collection costs about
+     * the same whatever that headroom is (concurrent copying works on live objects, and its
+     * pauses stay well under a millisecond), so doubling the headroom to 48 MB halves the GC
+     * work for 24 MB more heap. -XX:HeapMaxFree / HeapMinFree / HeapTargetUtilization on the
+     * command line do nothing: app_process appends the dalvik.vm.* values after them and the
+     * last one wins. The multiplier has no such property on these units.
+     */
+    public static String launchArgs(int sdkInt) {
+        if (sdkInt < GROWTH_MULTIPLIER_MIN_SDK || sdkInt > GROWTH_MULTIPLIER_MAX_SDK) return "";
+        return GROWTH_MULTIPLIER_ARG + " ";
     }
 
     /**

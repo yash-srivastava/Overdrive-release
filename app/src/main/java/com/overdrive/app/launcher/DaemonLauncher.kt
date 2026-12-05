@@ -881,6 +881,7 @@ class DaemonLauncher(
             val appProcessLine =
                 "  CLASSPATH=${cameraClasspathPrefix()}$apkPath app_process " +
                 "-Djava.library.path=$nativeLibDir:/system/lib64:/vendor/lib64:/product/lib64:/odm/lib64 " +
+                com.overdrive.app.daemon.DaemonHeap.launchArgs(android.os.Build.VERSION.SDK_INT) +
                 "${proxyArgs}/system/bin " +
                 "--nice-name=$CAMERA_DAEMON_PROCESS " +
                 "com.overdrive.app.daemon.CameraDaemon " +
@@ -1179,6 +1180,7 @@ class DaemonLauncher(
             append("CLASSPATH=${cameraClasspathPrefix()}$apkPath ")
             append("app_process ")
             append("-Djava.library.path=$nativeLibDir:/system/lib64:/vendor/lib64:/product/lib64:/odm/lib64 ")
+            append(com.overdrive.app.daemon.DaemonHeap.launchArgs(android.os.Build.VERSION.SDK_INT))
             append(proxyArgs)
             append("/system/bin ")
             append("--nice-name=$CAMERA_DAEMON_PROCESS ")
