@@ -79,7 +79,9 @@ var VC = {
             supported: null,
             available: false,
             checked: false
-        }
+        },
+        // GET /api/vehicle/v2l: { supported, state, adapterConnected, remainingMinutes }.
+        v2l: {}
     },
 
     pollInterval: null,
@@ -111,6 +113,10 @@ var VC = {
     _acChargeCurrentRevision: 0,
     _acChargeCurrentFetchRevision: 0,
     _acChargeCurrentPendingRevision: 0,
+    _v2lPending: false,
+    // Once a car has shown V2L the row stays, so a failed read can never hide Stop.
+    _v2lSeen: false,
+    _v2lLastOn: false,
     _chargingScheduleRevision: 0,
     _chargingScheduleFetchRevision: 0,
     _scheduleDirty: false,
@@ -2374,6 +2380,7 @@ var VC = {
             this.fetchChargingSchedule();
             this.fetchChargeCap();
             this.fetchAcChargeCurrentLimit();
+            this.fetchV2l();
         }
         if (panelId === 'panelClimate') {
             this.fetchClimateSchedule();
@@ -3105,6 +3112,24 @@ var VC = {
             })(currentSegments[currentIndex]);
         }
         this.updateAcChargeCurrentUI();
+
+        // === V2L (SDK_ONLY, parked only) ===
+        // Starts or stops V2L. The car keeps its own timer; a start needs the adapter plugged in.
+        // Only a state read as off offers a start; any other state, unread included, offers Stop.
+        this.bindBtn('btnV2lToggle', function() {
+            var v2l = self.vehicleState.v2l || {};
+            if (self._v2lPending || !self._v2lSeen) return;
+            var start = v2l.state === 'off';
+            self._v2lPending = true;
+            self.updateV2lUI();
+            self.apiPost('/api/vehicle/v2l', { action: start ? 'start' : 'stop' }).then(function(result) {
+                self._v2lPending = false;
+                if (result && result.v2l) self.vehicleState.v2l = result.v2l;
+                self.updateV2lUI();
+                self.toastFromResult(result, null, null);
+                if (result && result.success) self.followV2l(start ? 'running' : 'off', 5);
+            });
+        });
 
         // === CLIMATE CONTROLS ===
         function submitClimateValue(field, next, request) {
@@ -4069,6 +4094,7 @@ var VC = {
         } else if (panel === 'panelCharging') {
             this.fetchChargingSchedule();
             this.fetchChargeCap();
+            this.fetchV2l();
         } else if (panel === 'panelClimate') {
             this.fetchClimateSchedule();
         } else if (panel === 'panelSound') {
@@ -6407,6 +6433,60 @@ var VC = {
                 || state.supported !== true
                 || state.available !== true;
         }
+    },
+
+    /**
+     * Shows the V2L block once the car has shown V2L, with the state and the car's time left.
+     * Stop stays usable when a later read fails, and the switch keeps the last known on or off.
+     */
+    updateV2lUI: function() {
+        var v2l = this.vehicleState.v2l || {};
+        if (v2l.supported === true) this._v2lSeen = true;
+        var section = document.getElementById('v2lSection');
+        if (section) section.style.display = this._v2lSeen ? '' : 'none';
+        if (/^(off|starting|running|stopping)$/.test(v2l.state || '')) {
+            this._v2lLastOn = v2l.state === 'running' || v2l.state === 'starting';
+        }
+        var start = v2l.state === 'off';
+        var btn = document.getElementById('btnV2lToggle');
+        if (btn) {
+            if (!start && this._v2lLastOn) btn.classList.add('on'); else btn.classList.remove('on');
+            btn.disabled = !!this._v2lPending || !this._v2lSeen
+                || (start && v2l.adapterConnected !== true);
+        }
+        var readout = document.getElementById('v2lReadout');
+        if (!readout) return;
+        var minutes = v2l.remainingMinutes;
+        if (v2l.state === 'running' && typeof minutes === 'number') {
+            readout.textContent = BYD.i18n.t('vehicle_control.v2l_running_left',
+                { h: Math.floor(minutes / 60), m: minutes % 60 });
+        } else if (v2l.state === 'off' && v2l.adapterConnected === false) {
+            readout.textContent = BYD.i18n.t('vehicle_control.v2l_no_adapter');
+        } else if (/^(off|starting|running|stopping)$/.test(v2l.state || '')) {
+            readout.textContent = BYD.i18n.t('vehicle_control.v2l_' + v2l.state);
+        } else {
+            readout.textContent = '—';
+        }
+    },
+
+    fetchV2l: function() {
+        var self = this;
+        return fetch('/api/vehicle/v2l').then(function(resp) {
+            return resp.json();
+        }).then(function(data) {
+            if (self._v2lPending || !data || !data.success) return;
+            self.vehicleState.v2l = data;
+            self.updateV2lUI();
+        }).catch(function(e) { console.debug('[VC] V2L GET threw', e); });
+    },
+
+    /** After a start or stop, reads V2L every 2 s until it reads as wanted, up to {@code tries}. */
+    followV2l: function(want, tries) {
+        var self = this;
+        if (tries <= 0 || (this.vehicleState.v2l || {}).state === want) return;
+        setTimeout(function() {
+            self.fetchV2l().then(function() { self.followV2l(want, tries - 1); });
+        }, 2000);
     },
 
     startAcChargeCurrentSync: function() {

@@ -620,6 +620,13 @@
                                         <button class="vc-seg" data-state="5" disabled data-i18n="vehicle_control.ac_max">Max</button>
                                     </div>
                                 </section>
+                                <section class="vc-block vc-block--divider" id="v2lSection" style="display:none;">
+                                    <div class="vc-block-head">
+                                        <span class="vc-block-title" data-i18n="vehicle_control.section_v2l">V2L</span>
+                                        <span class="vc-readout" id="v2lReadout" role="status">—</span>
+                                        <button class="vc-charge-switch" id="btnV2lToggle" title="Power devices from the charge port" data-i18n-attr="title:vehicle_control.v2l_title" disabled><span data-i18n="vehicle.switch_on">On</span></button>
+                                    </div>
+                                </section>
                             </div>
                         </div>
                         <!-- Driving-safety guards. The same settings as Automations → Safety, so
@@ -973,7 +980,7 @@
                 '../shared/vendor/gsap.min.js?v=12'
             ];
             var chain = window.VC_LITE ? [] : window.VC_VENDOR_CHAIN.slice();
-            chain.push('../shared/vehicle-control.js?v=vclite59');
+            chain.push('../shared/vehicle-control.js?v=vclite60');
             for (var i = 0; i < chain.length; i++) {
                 var s = document.createElement('script');
                 s.src = chain[i];

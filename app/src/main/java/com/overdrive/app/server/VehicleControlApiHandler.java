@@ -61,6 +61,8 @@ import java.util.Map;
  *   POST /api/vehicle/charge-cap         — { percent? 50..100, enabled? } SDK_ONLY (verified charge-stop backend)
  *   GET  /api/vehicle/ac-charge-current-limit  — { state, label, supported } SDK_ONLY
  *   POST /api/vehicle/ac-charge-current-limit  — { state: 1..5 } SDK_ONLY, readback verified
+ *   GET  /api/vehicle/v2l                      — { state, adapterConnected, remainingMinutes }
+ *   POST /api/vehicle/v2l                      — { action: start|stop } SDK_ONLY, parked only
  */
 public class VehicleControlApiHandler {
 
@@ -568,6 +570,16 @@ public class VehicleControlApiHandler {
         }
         if (cleanPath.equals("/api/vehicle/ac-charge-current-limit") && method.equals("POST")) {
             handleAcChargeCurrentLimit(out, body);
+            return true;
+        }
+
+        // GET/POST /api/vehicle/v2l
+        if (cleanPath.equals(V2lApiHandler.PATH) && method.equals("GET")) {
+            V2lApiHandler.handleStatus(out);
+            return true;
+        }
+        if (cleanPath.equals(V2lApiHandler.PATH) && method.equals("POST")) {
+            V2lApiHandler.handleAction(body, out);
             return true;
         }
 

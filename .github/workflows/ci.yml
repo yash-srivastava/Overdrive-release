@@ -68,6 +68,8 @@ jobs:
         run: node tools/tests/vehicle-state-hydration/run.cjs
       - name: Climate preset editing
         run: node tools/tests/climate-preset-edit/run.cjs
+      - name: V2L stop stays usable
+        run: node tools/tests/v2l-stop/run.cjs
       - name: Automation async picker lifecycle
         run: node app/src/test/js/automation_async_picker_harness.js
       - name: Connectionless BLE monitoring lifecycle
