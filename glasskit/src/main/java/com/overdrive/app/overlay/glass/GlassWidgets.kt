@@ -54,6 +54,8 @@ object GlassWidgets {
 
     /** The short name arrange mode's tray shows under each widget. */
     fun label(id: String, docs: GlassDocSource = registry): String {
+        // a ready-made widget's name in the host's language; its doc carries the English one
+        if (id.startsWith(BUNDLED)) bundledName(id.substring(BUNDLED.length))?.let { return gs(it) }
         if (isCustom(id)) return docs.doc(id)?.name?.takeIf { it.isNotBlank() } ?: gs(R.string.glass_w_widget)
         return when (id) {
             "battery" -> gs(R.string.glass_w_battery)
@@ -67,6 +69,18 @@ object GlassWidgets {
             "seats" -> gs(R.string.glass_w_seats)
             else -> gs(R.string.glass_w_shortcuts)
         }
+    }
+
+    // the templates' file stems the app ships (web/shared/widget-builder/templates)
+    private fun bundledName(stem: String): Int? = when (stem) {
+        "charge-ring" -> R.string.glass_tpl_charge_ring
+        "tyres-regen" -> R.string.glass_tpl_tyres_regen
+        "hazard-ahead" -> R.string.glass_tpl_hazard_ahead
+        "battery-pack" -> R.string.glass_tpl_battery_pack
+        "speed-power" -> R.string.glass_tpl_speed_power
+        "efficiency" -> R.string.glass_tpl_efficiency
+        "battery-rebuilt" -> R.string.glass_tpl_battery_rebuilt
+        else -> null
     }
 
     /** A custom or ready-made id is only shown once its doc is registered; one that isn't gets empty glass. */

@@ -319,8 +319,10 @@ class GlassHost(
     fun relocalize() {
         if (released) return
         GlassStrings.attach(context, localize)
+        // the cards' separator follows the host's language, as in init, before they lay out again
+        val lang = try { localize(context) } catch (t: Throwable) { context }
+        com.overdrive.glasskit.card.CardTxt.localeChanged(lang.resources.configuration.locales[0])
         for (i in hosted.indices) hosted[i].view.themeChanged()
-        com.overdrive.glasskit.card.CardTxt.localeChanged(context.resources.configuration.locales[0])
     }
 
     /** Ambient and drive loops stop and every change lands at once. */

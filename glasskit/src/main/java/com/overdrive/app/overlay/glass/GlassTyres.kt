@@ -1,7 +1,6 @@
 package com.overdrive.app.overlay.glass
 
 import android.graphics.Path
-import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -48,9 +47,9 @@ object GlassTyres {
     fun number(bar: Float, units: String): String {
         val kpa = (bar * 100f).roundToInt()
         return when (units) {
-            "psi" -> String.format(Locale.US, "%.1f", kpa * KPA_TO_PSI)
+            "psi" -> GlassStrings.fixed(kpa * KPA_TO_PSI, 1)
             "kpa" -> kpa.toString()
-            else -> String.format(Locale.US, "%.1f", kpa / 100.0)
+            else -> GlassStrings.fixed(kpa / 100.0, 1)
         }
     }
 

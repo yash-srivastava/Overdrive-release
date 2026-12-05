@@ -431,7 +431,7 @@ class GlassRoadSenseView(context: Context, env: GlassEnv, ticker: GlassTicker) :
         altText.statusIcon = GlassPaths.svg(DOT)
     }
 
-    private fun pct(g: Float) = if (g < 9.95f) "${(g * 10f).roundToInt() / 10f}" else "${g.roundToInt()}"
+    private fun pct(g: Float) = if (g < 9.95f) GlassStrings.fixed((g * 10f).roundToInt() / 10.0, 1) else "${g.roundToInt()}"
 
     private fun updateAlt() {
         if (terrain == null) return

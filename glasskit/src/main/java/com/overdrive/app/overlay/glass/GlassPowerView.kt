@@ -892,7 +892,7 @@ class GlassPowerView(context: Context, env: GlassEnv, ticker: GlassTicker) : Gla
 
     companion object {
         // the kW figure as it reads, made once per value: it changes on most frames while driving
-        private val TENTHS_TEXT = IntText(0, 99) { "${it / 10}.${it % 10}" }
+        private val TENTHS_TEXT = IntText(0, 99) { "${it / 10}${GlassStrings.decimalSeparator}${it % 10}" }
         private val WHOLE_TEXT = IntText(0, 1000) { it.toString() }
         private const val FLOW_FRAME_MS = 33L
         /** The car's parts, as bits for [drawObject] and [objectBounds]. */

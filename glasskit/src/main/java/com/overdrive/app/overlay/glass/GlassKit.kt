@@ -100,7 +100,7 @@ object GlassUnits {
     fun speedUnit(miles: Boolean) = if (miles) "mph" else "km/h"
     /** Wh per km as kWh per 100 km, or per 100 miles. */
     fun consumption(whPerKm: Int, miles: Boolean): String =
-        String.format(java.util.Locale.US, "%.1f %s", consumptionValue(whPerKm, miles), consumptionUnit(miles))
+        GlassStrings.fixed(consumptionValue(whPerKm, miles).toDouble(), 1) + " " + consumptionUnit(miles)
     fun consumptionValue(whPerKm: Int, miles: Boolean) = if (miles) whPerKm * KM_PER_MI / 10f else whPerKm / 10f
     fun consumptionValue(kwhPer100Km: Float, miles: Boolean) = if (miles) kwhPer100Km * KM_PER_MI else kwhPer100Km
     fun consumptionUnit(miles: Boolean) = if (miles) "kWh/100 mi" else "kWh/100 km"

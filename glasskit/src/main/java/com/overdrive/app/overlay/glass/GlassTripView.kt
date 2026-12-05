@@ -9,7 +9,6 @@ import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
-import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -92,11 +91,11 @@ class GlassTripView(context: Context, env: GlassEnv, ticker: GlassTicker) : Glas
         val nb = GlassEffBands.bounds(st.baselineWhPerKm)
         // relative to the car's usual figure, so say so; a hybrid's mixed figure isn't judged
         val nu = st.baselineWhPerKm?.takeIf { it > 0 && st.engine == false }?.let {
-            gs(R.string.glass_eff_vs_usual, String.format(Locale.US, "%.1f", GlassUnits.consumptionValue(it, miles)) + " " + GlassUnits.consumptionUnit(miles))
+            gs(R.string.glass_eff_vs_usual, GlassStrings.fixed(GlassUnits.consumptionValue(it, miles).toDouble(), 1) + " " + GlassUnits.consumptionUnit(miles))
         } ?: ""
         if (!nb.contentEquals(bounds) || nu != usualText) { bounds = nb; usualText = nu; meterColor = 0; layersChanged() }
         if (wh != null) {
-            effText = String.format(Locale.US, "%.1f", GlassUnits.consumptionValue(wh, miles))
+            effText = GlassStrings.fixed(GlassUnits.consumptionValue(wh, miles).toDouble(), 1)
             val (w, wc) = when {
                 // petrol covered part of the way (or may have), so the electric figure alone can't be judged
                 st.engine == true -> gs(R.string.glass_eff_engine) to t.text2
@@ -128,7 +127,7 @@ class GlassTripView(context: Context, env: GlassEnv, ticker: GlassTicker) : Glas
         val su = " " + GlassUnits.speedUnit(miles)
         cell(0, st.avgKmh?.takeIf { it > 0f }?.let { GlassUnits.speed(it, miles).roundToInt().toString() }, su)
         cell(1, st.topKmh?.takeIf { it > 0 }?.let { GlassUnits.speed(it.toFloat(), miles).roundToInt().toString() }, su)
-        cell(2, st.kwh?.takeIf { it > 0f }?.let { String.format(Locale.US, if (it < 100f) "%.1f" else "%.0f", it) }, " kWh")
+        cell(2, st.kwh?.takeIf { it > 0f }?.let { GlassStrings.fixed(it.toDouble(), if (it < 100f) 1 else 0) }, " kWh")
         val from = st.socStart?.takeIf { it > 0 }
         val to = st.socEnd?.takeIf { it > 0 }
         cell(3, when { from != null && to != null -> "$from→$to"; to != null -> "$to"; else -> null }, "%")
@@ -151,10 +150,10 @@ class GlassTripView(context: Context, env: GlassEnv, ticker: GlassTicker) : Glas
     // fuel burned, the cost and the trip's score after the time, as many as fit beside the efficiency column
     private fun extras(st: State): String {
         val parts = ArrayList<String>(3)
-        st.fuelL?.takeIf { it > 0f }?.let { parts.add(gs(R.string.glass_trip_fuel, String.format(Locale.US, "%.1f", it))) }
+        st.fuelL?.takeIf { it > 0f }?.let { parts.add(gs(R.string.glass_trip_fuel, GlassStrings.fixed(it.toDouble(), 1))) }
         val cur = st.currency
         st.cost?.takeIf { it > 0f && !cur.isNullOrEmpty() }?.let {
-            parts.add(cur + if (it < 100f) String.format(Locale.US, "%.1f", it) else it.roundToInt().toString())
+            parts.add(cur + if (it < 100f) GlassStrings.fixed(it.toDouble(), 1) else it.roundToInt().toString())
         }
         st.score?.takeIf { it > 0 }?.let { parts.add(gs(R.string.glass_trip_score, it)) }
         while (parts.isNotEmpty() && text.status.measureText(text.statusLead + SEP + parts.joinToString(SEP)) > RX0 - X0 - 14f) parts.removeAt(parts.size - 1)
@@ -168,7 +167,7 @@ class GlassTripView(context: Context, env: GlassEnv, ticker: GlassTicker) : Glas
         val key = if (decimal) (v * 10f).roundToInt() else -v.roundToInt() - 1
         if (key == shownTenths) return
         shownTenths = key
-        text.setValue(if (decimal) "${key / 10}.${key % 10}" else v.roundToInt().toString(), GlassUnits.distUnit(env.miles))
+        text.setValue(if (decimal) "${key / 10}${GlassStrings.decimalSeparator}${key % 10}" else v.roundToInt().toString(), GlassUnits.distUnit(env.miles))
     }
 
     private fun duration(m: Int) = when { m < 1 -> gs(R.string.glass_dur_lt_min); m < 60 -> gs(R.string.glass_dur_min, m); m % 60 == 0 -> gs(R.string.glass_dur_h, m / 60); else -> gs(R.string.glass_dur_h_min, m / 60, m % 60) }

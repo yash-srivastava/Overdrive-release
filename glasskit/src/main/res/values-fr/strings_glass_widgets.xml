@@ -14,6 +14,13 @@
     <string name="glass_w_controls">Commandes du véhicule</string>
     <string name="glass_w_shortcuts">Raccourcis</string>
     <string name="glass_w_seats">Positions des sièges</string>
+    <string name="glass_tpl_charge_ring">Anneau de charge</string>
+    <string name="glass_tpl_tyres_regen">Pneus et régén.</string>
+    <string name="glass_tpl_hazard_ahead">Danger devant</string>
+    <string name="glass_tpl_battery_pack">Pack batterie</string>
+    <string name="glass_tpl_speed_power">Vitesse et puissance</string>
+    <string name="glass_tpl_efficiency">Efficacité du trajet</string>
+    <string name="glass_tpl_battery_rebuilt">Cellule de batterie</string>
     <string name="glass_arrange_title">Modifier les widgets</string>
     <string name="glass_arrange_hint">Glissez pour déplacer · tirez un coin ou pincez pour redimensionner</string>
     <string name="glass_arrange_add">Ajouter un widget</string>
@@ -74,6 +81,7 @@
     <string name="glass_dyn_brake">FREIN</string>
     <string name="glass_dyn_gforce">FORCE G</string>
     <string name="glass_dyn_live_note">En direct pendant la conduite</string>
+    <string name="glass_dyn_rpm">%1$d tr/min</string>
     <string name="glass_picker_failed">Impossible de charger les automatisations</string>
     <string name="glass_picker_loading">Chargement des automatisations…</string>
     <string name="glass_picker_hint">Touchez-en une pour l’attribuer à cette touche</string>

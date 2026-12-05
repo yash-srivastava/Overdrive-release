@@ -9,7 +9,6 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.os.SystemClock
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
@@ -95,7 +94,7 @@ class GlassDynamicsView(context: Context, env: GlassEnv, ticker: GlassTicker) : 
         val rpm10 = if (motorRpm.isNaN()) Int.MIN_VALUE else (abs(motorRpm) / 10f).roundToInt() * 10
         if (rpm10 != shownRpm) {
             shownRpm = rpm10
-            rpmStr = if (rpm10 == Int.MIN_VALUE) "" else String.format(Locale.US, "%,d rpm", rpm10)
+            rpmStr = if (rpm10 == Int.MIN_VALUE) "" else gs(com.overdrive.glasskit.R.string.glass_dyn_rpm, rpm10)
         }
         newest = uptimeMs
         updateTexts(force = true)
@@ -159,7 +158,7 @@ class GlassDynamicsView(context: Context, env: GlassEnv, ticker: GlassTicker) : 
         return busy
     }
 
-    override fun onThemeChanged() { shaderNight = null; updateTexts(force = true) }
+    override fun onThemeChanged() { shaderNight = null; shownRpm = Int.MAX_VALUE; updateTexts(force = true) }
 
     override fun envChanged() { updateTexts(force = true); super.envChanged() }
 
@@ -310,7 +309,7 @@ class GlassDynamicsView(context: Context, env: GlassEnv, ticker: GlassTicker) : 
         private val SPEED_TEXT = IntText(0, 400) { it.toString() }
         private val KW_TEXT = IntText(-400, 800) { kw -> if (kw > 0) "+$kw kW" else if (kw < 0) "−${-kw} kW" else "0 kW" }
         private val PCT_TEXT = IntText(0, 100) { "$it%" }
-        private val G_TEXT = IntText(-120, 120) { gg -> String.format(Locale.US, "%s%.2f g", if (gg > 0) "+" else if (gg < 0) "−" else "", abs(gg) / 100f) }
+        private val G_TEXT = IntText(-120, 120) { gg -> (if (gg > 0) "+" else if (gg < 0) "−" else "") + GlassStrings.fixed(abs(gg) / 100.0, 2) + " g" }
         private const val H = 16
         private const val G_BASE_MS = 900L
         private const val STALE_MS = 3000L

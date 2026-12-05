@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.content.res.Resources
 import android.util.Log
 import androidx.annotation.StringRes
+import java.text.DecimalFormatSymbols
 import java.util.Locale
 
 /**
@@ -20,10 +21,12 @@ object GlassStrings {
     @Volatile private var res: Resources? = null
     @Volatile private var english: Resources? = null
     @Volatile private var warned = false
+    @Volatile private var separator = '.'
 
     /** [localize] maps [base] to a context in the host's language; a throw falls back to [base]'s own. */
     fun attach(base: Context, localize: (Context) -> Context = { it }) {
         res = try { localize(base).resources } catch (t: Throwable) { base.resources }
+        separator = try { res?.let { DecimalFormatSymbols.getInstance(it.configuration.locales[0]).decimalSeparator } ?: '.' } catch (t: Throwable) { '.' }
         english = try {
             base.createConfigurationContext(
                 Configuration(base.resources.configuration).apply { setLocale(Locale.ENGLISH) }).resources
@@ -37,6 +40,16 @@ object GlassStrings {
     fun get(@StringRes id: Int, vararg args: Any): String =
         try { res?.getString(id)?.let { String.format(Locale.US, it, *args) } ?: "" }
         catch (t: Throwable) { fallback(t) { english?.getString(id)?.let { String.format(Locale.US, it, *args) } } }
+
+    /** The host language's decimal separator: "2,4" in French, "2.4" in English. */
+    val decimalSeparator: Char get() = separator
+
+    /** [v] with [digits] decimals: ASCII digits like [get], with the host language's [decimalSeparator]. */
+    fun fixed(v: Double, digits: Int): String {
+        val s = String.format(Locale.US, "%.${digits}f", v)
+        val d = separator
+        return if (d == '.') s else s.replace('.', d)
+    }
 
     // A broken translation shows the English label, not a blank one.
     private inline fun fallback(t: Throwable, english: () -> String?): String {
