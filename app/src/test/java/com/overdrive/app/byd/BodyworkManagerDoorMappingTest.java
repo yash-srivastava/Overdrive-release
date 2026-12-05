@@ -24,8 +24,10 @@ public class BodyworkManagerDoorMappingTest {
         int end = source.indexOf("private int readDoorOpenState(", start);
         assertTrue(start >= 0 && end > start);
         String body = source.substring(start, end);
-        assertTrue(body.contains("UnifiedConfigManager.getVehicle()"));
+        assertTrue(body.contains(".loadConfig().optJSONObject(\"vehicle\")"));
+        assertTrue(body.contains("vehicle.optString(\"driveSide\", \"rhd\") : \"rhd\""));
         assertFalse(body.contains("forceReload"));
+        assertFalse("getVehicle() deep-copies the section", body.contains("getVehicle()"));
     }
 
     private static Path collectorSource() {

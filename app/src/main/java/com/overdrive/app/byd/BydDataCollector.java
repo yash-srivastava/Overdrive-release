@@ -13614,13 +13614,16 @@ public class BydDataCollector {
                 return doorDriveSideRhd;
             }
             try {
-                // getVehicle() reads through the config cache, which re-checks the file's mtime
-                // and bytes once a second. A forced reload here reparsed the whole ~50 KB config
-                // on every refresh (every 2 s while the OverDrive Launcher's rails read the doors)
-                // and dropped the cache for every other reader too.
-                org.json.JSONObject vehicle = com.overdrive.app.config.UnifiedConfigManager.getVehicle();
-                doorDriveSideRhd = !"lhd".equalsIgnoreCase(vehicle.optString("driveSide", "rhd"));
-                String ids = vehicle.optString(FRONT_DOOR_IDS_KEY, "");
+                // The config cache re-checks the file's mtime and bytes once a second. A forced
+                // reload here reparsed the whole ~50 KB config on every refresh (every 2 s while
+                // the OverDrive Launcher's rails read the doors) and dropped the cache for every
+                // other reader too. The two keys are read in place (UnifiedConfigManager's vehicle
+                // getter deep-copies the section) with its defaults: driveSide "rhd", no door ids.
+                org.json.JSONObject vehicle = com.overdrive.app.config.UnifiedConfigManager
+                        .loadConfig().optJSONObject("vehicle");
+                doorDriveSideRhd = !"lhd".equalsIgnoreCase(
+                        vehicle != null ? vehicle.optString("driveSide", "rhd") : "rhd");
+                String ids = vehicle != null ? vehicle.optString(FRONT_DOOR_IDS_KEY, "") : "";
                 frontDoorIdsStored = "crossed".equals(ids) ? Boolean.TRUE
                         : "area".equals(ids) ? Boolean.FALSE : null;
             } catch (Throwable t) {
