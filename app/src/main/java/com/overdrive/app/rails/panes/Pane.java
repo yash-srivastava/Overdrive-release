@@ -60,9 +60,27 @@ final class Pane implements PaneLayers.ProbeListener {
 
     private VirtualDisplay vd;
     volatile int displayId = -1;
+    /** The display's size and density now (touches map into it). */
     volatile int width;
     volatile int height;
     volatile int density;
+    /** What the launcher asked for (its tile); the display differs while it stands in for the head unit. */
+    private int askedWidth;
+    private int askedHeight;
+    private int askedDensity;
+    /**
+     * panezoom: the pane's app went to the head unit (its pane's Full screen, the dock, or a start from anywhere). The
+     * display stays, empty and parked, at the head unit's app size and density until an app is put back: an app keeps
+     * the Display it was started on and may size what it draws from it after the move. A renderer that does drew the
+     * tile's size stretched across the head unit ("zoomed") while the tile's display still reported the tile.
+     */
+    private boolean away;
+    /**
+     * panezoom: the pane's app can't resize (Android's size compatibility mode). It runs at the head unit's app size,
+     * which the launcher scales into the tile: Android keeps such an app at the first size it got, so one started at
+     * the tile's size stayed tile-sized full screen, letterboxed, and one started full screen tiny in the tile.
+     */
+    private boolean fixedSize;
     private boolean trusted;
     private int backdropArgb;
     @Nullable private SurfaceControl backdrop;
@@ -106,9 +124,9 @@ final class Pane implements PaneLayers.ProbeListener {
 
     /** Makes the display and its first output. False (the pane is then FAILED) when Android refuses. */
     boolean create(PaneSpec spec) {
-        width = spec.width;
-        height = spec.height;
-        density = spec.densityDpi;
+        width = askedWidth = spec.width;
+        height = askedHeight = spec.height;
+        density = askedDensity = spec.densityDpi;
         generation = 1;
         output = PaneLayers.output(layerName(), generation, width, height);
         VirtualDisplay.Callback cb = new VirtualDisplay.Callback() {
@@ -220,40 +238,81 @@ final class Pane implements PaneLayers.ProbeListener {
         ActivityInfo info = PaneTasks.activityInfo(shell, c);
         state.flags = PaneTasks.resizeable(info) ? state.flags & ~PanesContract.STATE_UNRESIZEABLE
                 : state.flags | PanesContract.STATE_UNRESIZEABLE;
+        // panezoom: first the size this app gets here (the tile's; the head unit's for one that can't resize), then an
+        // output of that size.
+        standDown(PaneTasks.sizeCompat(info));
         wake();
         // The app's first frame decides when the launcher reveals the pane.
         startProbe(PaneLayers.PROBE_LAUNCH, output);
         promotedTask = -1;
+        // The watchdog learns the app's task: the one here before (a replaced app moving out) is not this pane's.
+        taskId = -1;
         launchAt = SystemClock.uptimeMillis();
         missingSince = 0L;
         set(PanesContract.PHASE_LAUNCHING, PanesContract.REASON_NONE);
+        List<PaneTasks.Root> before = rootsHere(PaneTasks.roots());
         long t0 = SystemClock.elapsedRealtimeNanos();
         int r = PaneTasks.start(intent, displayId, ownerUid / 100_000);
         logger.info("Pane " + key + ": start " + c.flattenToShortString() + " on display " + displayId + " -> " + r
-                + " in " + (SystemClock.elapsedRealtimeNanos() - t0) / 1000 + " us");
+                + " in " + (SystemClock.elapsedRealtimeNanos() - t0) / 1000 + " us"
+                + (fixedSize ? " (can't resize: runs at the head unit's size " + width + "x" + height + ")" : ""));
         if (r < 0) {
             stopProbe(true);
             set(PanesContract.PHASE_REFUSED, PanesContract.REASON_START_FAILED);
+        } else {
+            moveOthersOut(before, a.packageName);
         }
         // Android focuses the display an app starts on; the head unit keeps focus until the pane is touched.
         host.refocusHeadUnit();
         host.watchSoon();
     }
 
-    /** Full screen on the head unit. */
+    /**
+     * Full screen on the head unit: the pane menu's Full screen, and (panezoom) the launcher opening this pane's app
+     * from the dock, the drawer, a tile or a widget, which used to start it and let Android move it out of the pane by
+     * itself. The app comes back to the pane when the pane shows again.
+     */
     void promote() {
         List<PaneTasks.Root> roots = PaneTasks.roots();
         PaneTasks.Root r = topRoot(roots);
-        if (r == null) return;
+        if (r == null) {
+            logger.info("Pane " + key + ": full screen asked, but nothing runs here");
+            return;
+        }
         int task = r.topTask();
+        // An app that takes the move live (it handles size changes itself, as map apps do to keep their map) reads its
+        // Display again while it relayouts on the head unit, within milliseconds: this display has the head unit's size
+        // by then. One Android relaunches on the move starts over there and gets it after the move (no relaunch here).
+        boolean live = handlesResize(r);
+        if (live) headUnitSize();
         if (PaneTasks.moveRoot(r.id, Display.DEFAULT_DISPLAY)) {
             promotedTask = task;
             taskId = task;
             PaneTasks.focusTask(task);
             set(PanesContract.PHASE_PROMOTED, PanesContract.REASON_NONE);
-            logger.info("Pane " + key + ": promoted task " + task);
+            logger.info("Pane " + key + ": promoted task " + task + (live ? " (moved live)" : ""));
+            standIn("its app went full screen");
+        } else if (live) {
+            standDown(fixedSize); // it stays: the pane's size again
         }
         host.watchSoon();
+    }
+
+    /** Whether the root's top activity takes a change of screen size without being relaunched. */
+    private boolean handlesResize(PaneTasks.Root r) {
+        ActivityInfo info = r.top == null ? null : PaneTasks.activityInfo(shell, r.top);
+        return info != null && (info.configChanges & ActivityInfo.CONFIG_SCREEN_SIZE) != 0;
+    }
+
+    /**
+     * The display takes the head unit's app size and density while its app is still on it, just before the move. Its
+     * output keeps the last frame: the frames of the other size are not the output's (and the launcher is leaving).
+     */
+    private void headUnitSize() {
+        int[] hu = headUnit();
+        if (hu == null) return;
+        if (probe != null) stopProbe(true);
+        setDisplaySize(hu[0], hu[1], hu[2]);
     }
 
     /** Moves {@code task} (or the head unit's front app) into this pane. */
@@ -280,6 +339,8 @@ final class Pane implements PaneLayers.ProbeListener {
             state.className = r.top.getClassName();
             app = new PaneApp(r.top.getPackageName(), null);
         }
+        // panezoom: the size it gets here first (see launch).
+        standDown(PaneTasks.sizeCompat(r.top == null ? null : PaneTasks.activityInfo(shell, r.top)));
         wake();
         startProbe(PaneLayers.PROBE_RESIZE, output);
         if (PaneTasks.moveRoot(r.id, displayId)) {
@@ -311,10 +372,30 @@ final class Pane implements PaneLayers.ProbeListener {
     // ── Size ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
     /**
+     * The launcher's size for this pane (its tile, at the head unit's density). The display takes it, unless it stands
+     * in for the head unit (panezoom: {@link #away}, {@link #fixedSize}); then it applies when an app that can resize
+     * comes back.
+     */
+    void resize(int w, int h, int dpi) {
+        if (vd == null || !PanesContract.validSize(w, h, dpi)) return;
+        askedWidth = w;
+        askedHeight = h;
+        askedDensity = dpi;
+        if (away) return;
+        if (fixedSize) {
+            // It keeps the head unit's size; that may have changed (a display-size setting).
+            int[] hu = headUnit();
+            if (hu != null) resizeDisplay(hu[0], hu[1], hu[2]);
+            return;
+        }
+        resizeDisplay(w, h, dpi);
+    }
+
+    /**
      * Relayouts the app once at the new size: a new output generation, which the display renders into after the
      * relayout settled. The launcher keeps showing the previous generation until then.
      */
-    void resize(int w, int h, int dpi) {
+    private void resizeDisplay(int w, int h, int dpi) {
         if (vd == null || !PanesContract.validSize(w, h, dpi)) return;
         if (w == width && h == height && dpi == density && next == null) return;
         synchronized (inputLock) {
@@ -344,6 +425,110 @@ final class Pane implements PaneLayers.ProbeListener {
         publish();
         PaneSurface s = nextSurface();
         if (s != null) host.sendSurface(this, s);
+    }
+
+    // ── panezoom: the head unit's size ───────────────────────────────────────────────────────────────────────────
+
+    /** The head unit's app area and density: what an app gets there full screen; null when unreadable. */
+    @Nullable
+    private int[] headUnit() {
+        try {
+            Display d = displays.getDisplay(Display.DEFAULT_DISPLAY);
+            if (d == null) return null;
+            android.graphics.Point p = new android.graphics.Point();
+            d.getSize(p);
+            android.util.DisplayMetrics m = new android.util.DisplayMetrics();
+            d.getMetrics(m);
+            return PanesContract.validSize(p.x, p.y, m.densityDpi) ? new int[] {p.x, p.y, m.densityDpi} : null;
+        } catch (Throwable unreadable) {
+            return null;
+        }
+    }
+
+    /** Resizes the display while it renders nowhere (parked): the next wake makes an output of the new size. */
+    private void setDisplaySize(int w, int h, int dpi) {
+        if (vd == null || (w == width && h == height && dpi == density)) return;
+        try {
+            vd.resize(w, h, dpi);
+        } catch (Throwable t) {
+            logger.warn("Pane " + key + ": resize failed: " + t);
+            return;
+        }
+        width = w;
+        height = h;
+        density = dpi;
+        state.width = w;
+        state.height = h;
+        state.densityDpi = dpi;
+    }
+
+    /**
+     * The pane's app went to the head unit: the display, empty now, parks and takes the head unit's app size and
+     * density until an app is put back ({@link #away}). Never shown meanwhile: the launcher covers a pane whose app is
+     * elsewhere.
+     */
+    private void standIn(String why) {
+        if (vd == null || away) return;
+        away = true;
+        if (probe != null) stopProbe(false);
+        if (next != null && next != output) {
+            retired.add(next);
+            next = null;
+        }
+        if (!parked) {
+            parked = true;
+            try {
+                vd.setSurface(null);
+            } catch (Throwable ignored) {
+                // It renders on into the last output; nothing shows it.
+            }
+            state.flags |= PanesContract.STATE_PARKED;
+        }
+        int[] hu = headUnit();
+        if (hu != null) setDisplaySize(hu[0], hu[1], hu[2]);
+        publish();
+        logger.info("Pane " + key + ": " + why + "; display " + displayId + " stands in for the head unit at " + width
+                + "x" + height + "@" + density);
+    }
+
+    /**
+     * An app comes into this pane: the display first takes the size the app gets here. One that can resize gets the
+     * launcher's (the tile's); one that can't ({@code fixed}, see {@link #fixedSize}) the head unit's app size, so its
+     * size never changes between the pane and full screen.
+     */
+    private void standDown(boolean fixed) {
+        if (vd == null) return;
+        boolean was = away;
+        away = false;
+        int[] hu = fixed ? headUnit() : null;
+        fixedSize = hu != null;
+        int w = hu != null ? hu[0] : askedWidth;
+        int h = hu != null ? hu[1] : askedHeight;
+        int dpi = hu != null ? hu[2] : askedDensity;
+        if (w == width && h == height && dpi == density) {
+            if (was) publish();
+            return;
+        }
+        if (parked) {
+            setDisplaySize(w, h, dpi);
+            publish();
+        } else {
+            resizeDisplay(w, h, dpi);
+        }
+    }
+
+    /**
+     * panezoom: the roots of other apps that were on this display before {@code pkg} was started here (the app it
+     * replaces) go to the head unit's background, as they do when the pane is released. Left under it, the old app
+     * showed in the tile again as soon as the new one went full screen.
+     */
+    private void moveOthersOut(List<PaneTasks.Root> before, String pkg) {
+        for (PaneTasks.Root r : before) {
+            if (r.holdsPackage(pkg)) continue;
+            boolean moved = PaneTasks.moveRootToBack(r.id);
+            logger.info("Pane " + key + ": " + (r.top == null ? "root " + r.id : r.top.getPackageName())
+                    + (moved ? " left for the head unit's background (replaced)" : " stays (no background move here)"));
+        }
     }
 
     private void startProbe(int kind, PaneLayers.Output target) {
@@ -469,7 +654,8 @@ final class Pane implements PaneLayers.ProbeListener {
      * ("returning") from the parked state until the new generation's first frame, so no stale frame shows.
      */
     private void wake() {
-        if (!parked) return;
+        // panezoom: standing in for the head unit, the display renders nothing until an app comes back (standDown).
+        if (!parked || away) return;
         parked = false;
         state.flags &= ~PanesContract.STATE_PARKED;
         startProbe(PaneLayers.PROBE_WAKE, PaneLayers.output(layerName(), ++generation, width, height));
@@ -502,6 +688,20 @@ final class Pane implements PaneLayers.ProbeListener {
             return;
         }
         PaneTasks.Root top = topRoot(roots);
+        if (top != null && away) {
+            // panezoom: something runs on a display standing in for the head unit. The pane's own app back by itself
+            // gets the pane's size again; anything else (a task the app opened here) goes to the head unit's
+            // background, as on release, so the app that left keeps reading the head unit's size.
+            String pkg = top.top == null ? null : PaneMap.packageOf(top.top);
+            boolean own = top.holdsPackage(state.packageName);
+            if (!own && PaneTasks.moveRootToBack(top.id)) {
+                logger.info("Pane " + key + ": " + pkg + " left for the head unit's background (its app is away)");
+                publish();
+                return;
+            }
+            standDown(PaneTasks.sizeCompat(top.top == null ? null : PaneTasks.activityInfo(shell, top.top)));
+            if (shown) wake();
+        }
         if (top != null) {
             taskId = top.topTask();
             missingSince = 0L;
@@ -524,6 +724,11 @@ final class Pane implements PaneLayers.ProbeListener {
         }
         if (missingSince == 0L) missingSince = now;
         PaneTasks.Root elsewhere = where(roots);
+        // panezoom: its app runs on the head unit now, however it got there (the dock or another start moves a running
+        // task out of the pane): the display stands in for the head unit.
+        if (elsewhere != null && elsewhere.displayId == Display.DEFAULT_DISPLAY) {
+            standIn("its app opened on the head unit");
+        }
         if (phase == PanesContract.PHASE_PROMOTED) {
             if (elsewhere != null && elsewhere.displayId == Display.DEFAULT_DISPLAY) {
                 publish();
@@ -553,6 +758,18 @@ final class Pane implements PaneLayers.ProbeListener {
             taskId = -1;
         }
         publish();
+    }
+
+    /**
+     * panezoom: Android moved task {@code task} to the head unit (a start from anywhere: BYD's own bar, a notification,
+     * another app). The pane's app: the display stands in now, while the app still relayouts there; the watchdog
+     * would see it up to a second later. A move that came back at once is corrected by the next look.
+     */
+    void taskOnHeadUnit(int task) {
+        if (vd == null || away || task <= 0 || task != taskId) return;
+        if (state.phase != PanesContract.PHASE_RUNNING && state.phase != PanesContract.PHASE_LAUNCHING) return;
+        standIn("its app opened on the head unit");
+        host.watchSoon();
     }
 
     /** The front root on this pane's display, or null. */
@@ -708,6 +925,8 @@ final class Pane implements PaneLayers.ProbeListener {
 
     String describe() {
         return key + "#" + id + " d" + displayId + " " + width + "x" + height + " gen " + generation
+                + (width != askedWidth || height != askedHeight ? " (tile " + askedWidth + "x" + askedHeight + ")" : "")
+                + (away ? " standing in" : "") + (fixedSize ? " fixed-size" : "")
                 + (parked ? " parked" : "") + (shown ? " shown" : " hidden") + " " + state;
     }
 }

@@ -102,6 +102,9 @@ public final class PaneHost {
     private long fastUntil;
     private int lastIme;
 
+    /** panezoom: Android's task-moved notices, while panes exist (host thread). */
+    @Nullable private PaneTaskMoves moves;
+
     /** Binder threads look panes up here for touches and keys. */
     private final ConcurrentHashMap<Integer, Pane> live = new ConcurrentHashMap<>();
     private final AtomicInteger touchRejects = new AtomicInteger();
@@ -143,6 +146,7 @@ public final class PaneHost {
                 }
                 panes.clear();
                 live.clear();
+                watchMoves();
                 dropClient();
             } finally {
                 done.countDown();
@@ -410,6 +414,7 @@ public final class PaneHost {
             return PanesContract.ERR_UNAVAILABLE;
         }
         live.put(p.id, p);
+        watchMoves();
         sendSurface(p, p.surface());
         p.publish();
         watchSoon();
@@ -445,6 +450,28 @@ public final class PaneHost {
     private void remove(Pane p) {
         panes.remove(p.id);
         live.remove(p.id);
+        watchMoves();
+    }
+
+    /** panezoom: listens for tasks moving to the head unit while there are panes, and only then. Host thread. */
+    private void watchMoves() {
+        if (panes.size() > 0 && !ended) {
+            if (moves == null) {
+                PaneTaskMoves m = new PaneTaskMoves(handler, this::onTaskOnHeadUnit);
+                if (m.start()) {
+                    moves = m;
+                } else {
+                    logger.info("Panes: no task-move notices on this Android; the watchdog catches apps leaving");
+                }
+            }
+        } else if (moves != null) {
+            moves.stop();
+            moves = null;
+        }
+    }
+
+    private void onTaskOnHeadUnit(int taskId) {
+        for (int i = 0; i < panes.size(); i++) panes.valueAt(i).taskOnHeadUnit(taskId);
     }
 
     /**
