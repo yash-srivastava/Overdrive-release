@@ -341,7 +341,7 @@ class VideoPlayerFragment : Fragment() {
         // File size meta
         val file = File(path)
         if (file.exists()) {
-            tvMeta.text = RecordingSizeFormatter.format(file.length())
+            tvMeta.text = RecordingSizeFormatter.format(tvMeta.context, file.length())
         } else {
             tvMeta.text = ""
         }

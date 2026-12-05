@@ -771,7 +771,8 @@ class RecordingsFragment : Fragment() {
                 "USB" -> getString(R.string.recording_preview_storage_usb)
                 else -> getString(R.string.recording_preview_not_available)
             }
-        root.findViewById<TextView>(R.id.tvPreviewSizeValue)?.text = recording.formattedSize
+        root.findViewById<TextView>(R.id.tvPreviewSizeValue)?.text =
+            com.overdrive.app.util.RecordingSizeFormatter.format(hostContext, recording.sizeBytes)
     }
 
     private fun showPreviewPlaceholder() {

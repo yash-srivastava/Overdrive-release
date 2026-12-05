@@ -2834,6 +2834,8 @@ public class SurveillanceIpcServer implements Runnable {
         if (!com.overdrive.app.logging.LogUploader.isUploadConfigured()) {
             response.put("success", false);
             response.put("error", "Log upload is not available in this build");
+            response.put("reason", "unavailable");
+            response.put("message", Messages.get("errors.logs_upload_unavailable"));
             return;
         }
         String daemon = request.optString("daemon", "");
@@ -2852,7 +2854,12 @@ public class SurveillanceIpcServer implements Runnable {
             response.put("code", res.code);
             response.put("daemon", daemon);
         } else {
+            // "error" stays English for Telegram; the app toast shows "message".
             response.put("error", res.error != null ? res.error : "upload failed");
+            if (res.reason != null) {
+                response.put("reason", res.reason);
+                response.put("message", Messages.get("errors.logs_upload_" + res.reason));
+            }
         }
     }
 

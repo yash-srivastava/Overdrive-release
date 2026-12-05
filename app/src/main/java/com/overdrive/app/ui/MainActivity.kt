@@ -4892,7 +4892,8 @@ open class MainActivity : AppCompatActivity() {
                     conn.disconnect()
                 }
             } catch (e: Exception) {
-                // Refused or timed out before the daemon accepted the connection.
+                android.util.Log.w("MainActivity", "SOH reset failed: ${e.message}")
+                // Unreachable only if the connection never opened: a slow reset can still be running.
                 daemonUnreachable = !connected && e is java.io.IOException
                 e.message ?: e.javaClass.simpleName
             }
@@ -5055,9 +5056,11 @@ open class MainActivity : AppCompatActivity() {
                     }
                 }
             } catch (e: Exception) {
+                android.util.Log.w("MainActivity", "Data reset failed: ${e.message}")
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
-                    Toast.makeText(this, getString(R.string.toast_reset_failed_with_error, e.message ?: ""), Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, getString(R.string.toast_reset_failed_with_error,
+                        getString(R.string.error_unknown)), Toast.LENGTH_LONG).show()
                 }
             }
         }

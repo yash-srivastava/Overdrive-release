@@ -25,6 +25,7 @@ import com.google.android.material.color.MaterialColors
 import com.overdrive.app.R
 import com.overdrive.app.config.UnifiedConfigManager
 import com.overdrive.app.overlay.OverlayPermissionChecker
+import com.overdrive.app.util.AppLocaleContext
 import kotlin.math.abs
 
 /**
@@ -71,12 +72,14 @@ object NavPromptOverlay {
             else -> (app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                 Configuration.UI_MODE_NIGHT_YES
         }
-        val cfg = Configuration(app.resources.configuration).apply {
+        // Start from the app language: below Android 13 the Application context keeps the system one.
+        val base = AppLocaleContext.of(app)
+        val cfg = Configuration(base.resources.configuration).apply {
             uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
                 if (nightYes) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
         }
         val ctx: Context = ContextThemeWrapper(
-            app.createConfigurationContext(cfg), R.style.Theme_Overdrive_M3,
+            base.createConfigurationContext(cfg), R.style.Theme_Overdrive_M3,
         )
 
         fun dp(v: Int): Int = TypedValue.applyDimension(

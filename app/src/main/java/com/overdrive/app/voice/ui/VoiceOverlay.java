@@ -34,6 +34,8 @@ public final class VoiceOverlay {
      */
     private final java.util.concurrent.atomic.AtomicLong requests = new java.util.concurrent.atomic.AtomicLong();
     private Context themed;
+    /** App language {@link #themed} was built for: a mid-drive language change rebuilds it. */
+    private String themedLocales;
     private WindowManager wm;
     private LinearLayout root;
     private VoiceOrbView orb;
@@ -191,7 +193,11 @@ public final class VoiceOverlay {
     }
 
     private Context themedContext() {
-        if (themed != null) return themed;
+        androidx.core.os.LocaleListCompat locales =
+                androidx.appcompat.app.AppCompatDelegate.getApplicationLocales();
+        String tags = locales.toLanguageTags();
+        Context cached = themed;
+        if (cached != null && tags.equals(themedLocales)) return cached;
         Configuration cfg = new Configuration(app.getResources().getConfiguration());
         boolean overridden = false;
         int mode = androidx.appcompat.app.AppCompatDelegate.getDefaultNightMode();
@@ -204,12 +210,11 @@ public final class VoiceOverlay {
                     | Configuration.UI_MODE_NIGHT_NO;
             overridden = true;
         }
-        androidx.core.os.LocaleListCompat locales =
-                androidx.appcompat.app.AppCompatDelegate.getApplicationLocales();
         if (!locales.isEmpty() && locales.get(0) != null) {
             cfg.setLocales(new android.os.LocaleList(locales.get(0)));
             overridden = true;
         }
+        themedLocales = tags;
         themed = overridden ? app.createConfigurationContext(cfg) : app;
         return themed;
     }

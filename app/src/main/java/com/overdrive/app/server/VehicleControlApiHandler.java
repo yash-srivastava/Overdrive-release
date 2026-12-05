@@ -770,6 +770,11 @@ public class VehicleControlApiHandler {
                 }
                 response.put("reason", reason);
                 String detail = com.overdrive.app.launcher.ClusterCast.getLastStartFailure();
+                if (diLink5 && detail != null
+                        && detail.contains("was not resolved before container enable")) {
+                    // Kept English in DiLink5ClusterCast for Custom Layouts: show the catalog text.
+                    detail = Messages.get("projection.internal_state_failed");
+                }
                 if (!diLink5 && (detail == null || detail.isEmpty())) {
                     // The verdict detail is diagnostic English: log it, show the verdict's reason.
                     String verdictDetail = com.overdrive.app.surveillance

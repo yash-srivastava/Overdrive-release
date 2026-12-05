@@ -46,9 +46,11 @@ object ProjectionLayoutTools {
                 toast(fragment, R.string.projection_tools_daemon_unavailable)
                 return@launch
             }
+            // The fragment's resources follow the app language; the Application context may not.
+            val roadSense = fragment.getString(R.string.cluster_layouts_roadsense)
             val labels = withContext(Dispatchers.IO) {
                 val result = HashMap<String, String>()
-                result[appContext.packageName] = appContext.getString(R.string.cluster_layouts_roadsense)
+                result[appContext.packageName] = roadSense
                 val presets = status.optJSONArray("presets") ?: JSONArray()
                 for (i in 0 until presets.length()) {
                     val slots = presets.optJSONObject(i)?.optJSONArray("slots") ?: continue
