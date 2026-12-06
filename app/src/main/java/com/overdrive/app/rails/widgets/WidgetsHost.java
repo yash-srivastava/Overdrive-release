@@ -38,7 +38,7 @@ import java.util.concurrent.Executors;
  * 5 s while the charging screen is up, the trip every 10 s, the schedules and seats every half minute or so, the
  * climate bookings from the cloud every 15 min) and sends only the sections that changed, one way. With no client,
  * nothing runs. Widget Builder docs: an index and one doc per call, so no transaction grows large; a change of the
- * store's version is announced.
+ * store's version or of the app's language is announced.
  *
  * <p>Attaching also makes sure the launcher's media listener is allowed: core runs {@code cmd notification
  * allow_listener} as the shell once, and journals it under the scratch root.
@@ -114,6 +114,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     private long tripAt, chargeAt, departAt, bookingsAt, rangeAt, placesAt, shortcutsAt, seatsAt, docsAt;
     private long unitsAt; // lv2-units
     private long docsVersion = Long.MIN_VALUE;
+    @Nullable private String docsLang;
     private int interest;
 
     private final class Client implements IBinder.DeathRecipient {
@@ -355,15 +356,20 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         }
     }
 
-    /** The Widget Builder store's version: a move is announced to every client. */
+    /**
+     * The Widget Builder store's version, and the app's language the ready-made widgets' words and names follow: a
+     * move is announced to every client.
+     */
     private void checkDocs() {
         long now = SystemClock.uptimeMillis();
         if (!due(now, docsAt, DOCS_MS)) return;
         docsAt = now;
         long v = WidgetDocs.version();
-        if (v == docsVersion) return;
+        String lang = com.overdrive.app.server.LocaleManager.get();
+        if (v == docsVersion && java.util.Objects.equals(lang, docsLang)) return;
         boolean first = docsVersion == Long.MIN_VALUE;
         docsVersion = v;
+        docsLang = lang;
         if (first) return;
         for (Client c : clients.toArray(new Client[0])) {
             try {
@@ -592,6 +598,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             try {
                 String raw = read(new File(com.overdrive.app.util.ScratchRoot.path(TEMPLATES + "index.json")));
                 JSONArray list = raw != null ? new JSONArray(raw) : null;
+                String lang = com.overdrive.app.server.LocaleManager.get();
                 for (int i = 0; list != null && i < list.length(); i++) {
                     JSONObject t = list.optJSONObject(i);
                     String file = t != null ? t.optString("file", "") : "";
@@ -600,7 +607,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
                     WidgetDocInfo d = new WidgetDocInfo();
                     d.id = "bundled:" + stem;
                     d.name = templateName(stem, t.optString("name", ""));
-                    d.updatedMs = new File(com.overdrive.app.util.ScratchRoot.path(TEMPLATES + file)).lastModified();
+                    d.updatedMs = bundledStamp(new File(com.overdrive.app.util.ScratchRoot.path(TEMPLATES + file)).lastModified(), lang);
                     d.bundled = true;
                     out.add(d);
                 }
@@ -608,6 +615,14 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
                 logger.warn("Widgets: templates unreadable: " + t);
             }
             return out;
+        }
+
+        /**
+         * A ready-made doc's updatedMs: its file's time moved by the app's language (English keeps it), one stamp per
+         * file and language, so a launcher fetches the doc's words again after a language switch.
+         */
+        static long bundledStamp(long fileMs, String lang) {
+            return fileMs + Math.max(com.overdrive.app.server.LocaleManager.SUPPORTED.indexOf(lang), 0);
         }
 
         /** A ready-made widget's name in the app's language (server-i18n widget_templates), else index.json's. */

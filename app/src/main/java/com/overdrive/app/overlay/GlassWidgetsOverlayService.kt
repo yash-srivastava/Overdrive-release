@@ -340,6 +340,8 @@ class GlassWidgetsOverlayService : Service() {
     private var docsList: List<String>? = null
     private var docsAsked: Set<String> = emptySet()
     private var docsFails = 0
+    // the language the ready-made widgets' words were last read in (io thread writes)
+    @Volatile private var bundledLang: String? = null
     // the seats widget is on screen: its list is read now, then every two minutes while parked (feed thread)
     @Volatile private var wantSeats = false
     private var lastSeats = 0L
@@ -420,6 +422,8 @@ class GlassWidgetsOverlayService : Service() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         GlassStrings.attach(this, AppLocaleContext::of)
+        // under the Auto language a system locale change lands here: the ready-made widgets' words come with their docs
+        if (bundledLang.let { it != null && it != widgetsLang() }) io?.post { docsList = null; docsAsked = emptySet() }
         val s = settings ?: return
         applyTheme(s)
         val dm = realMetrics()
@@ -1855,6 +1859,7 @@ class GlassWidgetsOverlayService : Service() {
             }
         }
         val lang = widgetsLang()
+        bundledLang = lang
         for (stem in stems) {
             val id = GlassWidgets.BUNDLED + stem
             // the id's pattern keeps the name to a plain file in the templates folder
