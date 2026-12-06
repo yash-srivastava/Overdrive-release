@@ -677,7 +677,10 @@
         var c = new T.Color(hexColor).convertSRGBToLinear();
         for (var i = 0; i < this.bodyPaintMeshes.length; i++) {
             var mat = this.bodyPaintMeshes[i].material;
-            if (mat && mat.color) { mat.color.copy(c); mat.needsUpdate = true; }
+            if (mat && mat.color) {
+                mat.color.copy(c).multiplyScalar(this.bodyPaintMeshes[i].userData.paintShade || 1);
+                mat.needsUpdate = true;
+            }
         }
         this._scheduleRender();
     };
@@ -754,26 +757,8 @@
                 ? modelEntry.paintMeshHint.toLowerCase()
                 : '';
 
-            // Same body-paint detector as vehicle-control._loadModelFromPath.
-            self.carModel.traverse(function (node) {
-                if (!node.isMesh) return;
-                var mat = node.material;
-                if (!mat || !mat.color) return;
-                if (mat.transparent || mat.opacity < 0.95) return;
-                if (paintMeshHint) {
-                    var paintName = ((node.name || '') + ' '
-                        + (mat.name || '')).toLowerCase();
-                    if (paintName.indexOf(paintMeshHint) < 0) return;
-                } else {
-                    var col = mat.color;
-                    var brightness = col.r * 0.299 + col.g * 0.587 + col.b * 0.114;
-                    if (brightness < 0.08) return;       // tyres / rubber
-                    if (brightness > 0.85) return;       // chrome / lights
-                    var metal = mat.metalness !== undefined ? mat.metalness : 0;
-                    if (metal >= 0.95) return;           // chrome
-                }
-                self.bodyPaintMeshes.push(node);
-            });
+            // Same body-paint detector as vehicle-control.findBodyPaintMeshes.
+            self.bodyPaintMeshes = findBodyPaintMeshes(self.carModel, paintMeshHint);
 
             // Orient the GLB. The BYD GLBs are authored facing -Z
             // (matches what vehicle-control.js documents: "the car
@@ -839,6 +824,68 @@
             }
         });
         return out.length ? new Float32Array(out) : null;
+    }
+
+    /**
+     * The meshes that take the owner's body paint, picked the way the car pictures of the OverDrive
+     * Launcher and the dashboard pick them (carbaker's CarMesh classify and authoredPaint): the
+     * manifest's paintMeshHint when the model has one; else every opaque part named as paint, with
+     * untextured trim authored as a shade of it (userData.paintShade: the shade's brightness against
+     * the paint's); else, for a model naming no paint, the brightness heuristic. Keep in step with
+     * vehicle-control.js findBodyPaintMeshes.
+     */
+    function findBodyPaintMeshes(root, paintMeshHint) {
+        var meshes = [];
+        root.traverse(function (node) {
+            if (node.isMesh && node.material && node.material.color) meshes.push(node);
+        });
+        function opaque(mat) { return !mat.transparent && mat.opacity > 0.9; }
+        function named(node, what) {
+            return ((node.name || '') + ' ' + (node.material.name || '')).toLowerCase().indexOf(what) >= 0;
+        }
+        var out = [];
+        var i, node, mat;
+        if (paintMeshHint) {
+            for (i = 0; i < meshes.length; i++) {
+                if (opaque(meshes[i].material) && named(meshes[i], paintMeshHint)) out.push(meshes[i]);
+            }
+            return out;
+        }
+        var paint = null;
+        for (i = 0; i < meshes.length; i++) {
+            if (opaque(meshes[i].material) && named(meshes[i], 'paint')) {
+                out.push(meshes[i]);
+                if (!paint) paint = meshes[i].material.color;
+            }
+        }
+        if (paint) {
+            var pl = Math.sqrt(paint.r * paint.r + paint.g * paint.g + paint.b * paint.b);
+            var sat = Math.max(paint.r, paint.g, paint.b) - Math.min(paint.r, paint.g, paint.b);
+            if (pl > 1e-4 && sat > 0.08) {
+                for (i = 0; i < meshes.length; i++) {
+                    node = meshes[i];
+                    mat = node.material;
+                    if (out.indexOf(node) >= 0 || !opaque(mat) || mat.map || mat.metalness > 0.6) continue;
+                    var c = mat.color;
+                    var cl = Math.sqrt(c.r * c.r + c.g * c.g + c.b * c.b);
+                    if (cl < 1e-4 || (c.r * paint.r + c.g * paint.g + c.b * paint.b) / (cl * pl) <= 0.995) continue;
+                    node.userData.paintShade = cl / pl;
+                    out.push(node);
+                }
+            }
+            return out;
+        }
+        for (i = 0; i < meshes.length; i++) {
+            mat = meshes[i].material;
+            var col = mat.color;
+            var brightness = col.r * 0.299 + col.g * 0.587 + col.b * 0.114;
+            var metal = mat.metalness !== undefined ? mat.metalness : 0;
+            // not glass, tyres and rubber (very dark), chrome or lights (very bright, or chrome-level metal)
+            if (opaque(mat) && mat.opacity >= 0.95 && brightness >= 0.08 && brightness <= 0.85 && metal < 0.95) {
+                out.push(meshes[i]);
+            }
+        }
+        return out;
     }
 
     function disposeModelTree(model) {

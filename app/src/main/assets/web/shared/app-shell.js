@@ -1093,7 +1093,7 @@
             }
 
             var s = document.createElement('script');
-            s.src = '../shared/ev-card-3d.js?v=3';
+            s.src = '../shared/ev-card-3d.js?v=4';
             s.async = true;
             s.setAttribute('data-overdrive-ev-card-3d', '1');
             s.onload = instantiate;
@@ -1655,7 +1655,7 @@
             var created = !vendorScript;
             if (created) {
                 vendorScript = document.createElement('script');
-                vendorScript.src = '../shared/ev-card-3d.js?v=3';
+                vendorScript.src = '../shared/ev-card-3d.js?v=4';
                 vendorScript.async = true;
                 vendorScript.setAttribute('data-overdrive-ev-card-3d', '1');
             }
