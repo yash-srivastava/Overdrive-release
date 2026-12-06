@@ -547,9 +547,10 @@ final class WidgetsSources {
      * The weather card's forecast from core's one weather cache ({@link com.overdrive.app.weather.WeatherTemperature}):
      * the current conditions, today and tomorrow, the hours from now and the air quality, with the place's name when
      * OverDrive's own geocoder has one. Memory only; while the card is [shown] it also kicks the cache's refresh
-     * (every 20 min, or after a 5 km move), which runs on its own thread.
+     * (every 20 min, or after a 5 km move), which runs on its own thread, with the air quality hourly only while the
+     * card shows it ([withAir], lv2-aqi: the owner hasn't hidden it).
      */
-    void weather(WidgetsState out, boolean shown, long nowWall) {
+    void weather(WidgetsState out, boolean shown, boolean withAir, long nowWall) {
         out.reset(WidgetsState.SECTION_WEATHER);
         double lat = Double.NaN, lon = Double.NaN;
         boolean located = false;
@@ -565,7 +566,7 @@ final class WidgetsSources {
             // no position
         }
         try {
-            if (shown && located) com.overdrive.app.weather.WeatherTemperature.refreshForWidget(lat, lon);
+            if (shown && located) com.overdrive.app.weather.WeatherTemperature.refreshForWidget(lat, lon, withAir);
             out.weatherStatus = weatherStatus(com.overdrive.app.weather.WeatherTemperature.widgetStatus(located));
             com.overdrive.app.weather.WeatherForecast f = com.overdrive.app.weather.WeatherTemperature.getCachedForecast();
             if (f == null) return;

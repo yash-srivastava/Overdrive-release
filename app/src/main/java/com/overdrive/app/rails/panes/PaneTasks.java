@@ -474,6 +474,34 @@ final class PaneTasks {
     }
 
     /**
+     * paneapps: whether a root on {@code rootDisplay} (of {@code tasks} tasks, top task {@code topTask}) is the screen a
+     * pane's start of its app opened on the head unit: just one task, an ordinary app's (never a home), the pane app's
+     * ({@code holdsApp}), and either the task the pane learned for this start ({@code paneTask}, which the app's own
+     * start took along) or one that wasn't on the head unit before the start ({@code before}): a task of the app the
+     * owner had there already is not the start's.
+     */
+    static boolean openedForStart(int rootDisplay, int tasks, boolean standard, boolean holdsApp, int topTask,
+            int paneTask, java.util.Set<Integer> before) {
+        if (rootDisplay != android.view.Display.DEFAULT_DISPLAY || tasks != 1 || !standard || !holdsApp || topTask <= 0) {
+            return false;
+        }
+        return topTask == paneTask || !before.contains(topTask);
+    }
+
+    /**
+     * paneapps: whether a pane that shows takes its app back from a root on {@code rootDisplay}: just the app's one task,
+     * an ordinary app's, where nothing shows it: the head unit's background (not {@code visible}), or a pane
+     * ({@code onPane}) that is hidden ({@code paneShows} false). Never from the head unit's front, a pane that shows,
+     * the cluster or any other display.
+     */
+    static boolean takesBack(int rootDisplay, boolean visible, int tasks, boolean standard, boolean onPane,
+            boolean paneShows) {
+        if (tasks != 1 || !standard) return false;
+        if (rootDisplay == android.view.Display.DEFAULT_DISPLAY) return !visible;
+        return onPane && !paneShows;
+    }
+
+    /**
      * Starts {@code intent} on {@code displayId} as the shell, in process ({@code am start-activity}'s own call),
      * falling back to the {@code am} command. Returns Android's start result: 0..3 started or brought forward,
      * {@link #START_SWITCHES_CANCELED} held back, negative refused, {@link Integer#MIN_VALUE} when neither path ran.

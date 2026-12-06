@@ -9,9 +9,9 @@ public final class WidgetsContract {
 
     /**
      * This contract's version; sections and actions are only ever added. 2 (lv2-weather): the weather section
-     * (WidgetsState.SECTION_WEATHER) and {@link #INTEREST_WEATHER}.
+     * (WidgetsState.SECTION_WEATHER) and {@link #INTEREST_WEATHER}. 3 (lv2-aqi): {@link #INTEREST_AIR}.
      */
-    public static final int VERSION = 2;
+    public static final int VERSION = 3;
 
     // ── Interest: what the launcher shows, so core reads those parts more often ──────────────────────────────────
     /** The charging screen is up: the session's figures every few seconds. */
@@ -23,6 +23,21 @@ public final class WidgetsContract {
      * after a 5 km move); a head unit that is idle, or parked overnight with the card out of sight, asks nothing for it.
      */
     public static final int INTEREST_WEATHER = 1 << 2;
+    /**
+     * lv2-aqi: with {@link #INTEREST_WEATHER}, the weather card shows the air quality (the owner hasn't hidden it), so
+     * core refreshes that too, hourly. Without it core asks Open-Meteo for no air quality for the card. A client older
+     * than version 3 never sends it: its weather card always showed the air quality ({@link #interestOf}).
+     */
+    public static final int INTEREST_AIR = 1 << 3;
+
+    /**
+     * lv2-aqi: what a client that attached with {@code clientVersion} asks for with {@code interest}: as sent, except
+     * that a client older than version 3, which can't send {@link #INTEREST_AIR}, gets the air quality with its weather.
+     */
+    public static int interestOf(int clientVersion, int interest) {
+        if (clientVersion < 3 && (interest & INTEREST_WEATHER) != 0) return interest | INTEREST_AIR;
+        return interest;
+    }
 
     // ── Actions (IRailsWidgets.act) ──────────────────────────────────────────────────────────────────────────────
     /** Runs automation {@code text} (a shortcut key; {@code arg} its slot). */

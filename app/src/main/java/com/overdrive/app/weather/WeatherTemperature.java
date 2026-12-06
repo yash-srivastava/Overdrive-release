@@ -29,9 +29,9 @@ import java.util.concurrent.locks.ReentrantLock;
  *   <li>{@link #refreshAsync(double, double)} (automations, Custom Layouts) kicks a background fetch once the cache
  *       is 10 min old. Cheap to call every poll.</li>
  *   <li>{@link #fetchNow(double, double)} (ABRP, Trip Briefing) does the same on the caller's thread, bounded.</li>
- *   <li>{@link #refreshForWidget(double, double)} (the weather card, only while the launcher shows it) every 20 min,
- *       or once the car moved 5 km, with the air quality; a head unit that is idle or parked overnight with the card
- *       out of sight asks nothing for it.</li>
+ *   <li>{@link #refreshForWidget(double, double, boolean)} (the weather card, only while the launcher shows it) every
+ *       20 min, or once the car moved 5 km, with the air quality hourly while the card shows that too; a head unit
+ *       that is idle or parked overnight with the card out of sight asks nothing for it.</li>
  * </ul>
  *
  * <p>Privacy: only the point rounded to two decimals (about 1 km) is sent, with a generic user agent and no
@@ -233,17 +233,26 @@ public final class WeatherTemperature {
 
     /**
      * The weather card is shown: refresh every 20 min, or once the car moved 5 km (not within 10 min of the last
-     * fetch), with the air quality hourly. Returns immediately; call it only while the card is in sight.
+     * fetch), with the air quality hourly while [withAir] (lv2-aqi: the owner hasn't hidden it; off, no air quality is
+     * asked for, and the next call with it on fetches it once it is due). Returns immediately; call it only while the
+     * card is in sight.
      */
-    public static void refreshForWidget(final double lat, final double lon) {
-        kick(lat, lon, WeatherRefreshPolicy.WIDGET_MAX_AGE_MS, WeatherRefreshPolicy.WIDGET_MOVED_FLOOR_MS, true, "card");
+    public static void refreshForWidget(final double lat, final double lon, boolean withAir) {
+        if (withAir != cardAir) {
+            cardAir = withAir;
+            logger.info(withAir ? "Weather: air quality on for the card again" : "Weather: air quality hidden on the card; not fetched");
+        }
+        kick(lat, lon, WeatherRefreshPolicy.WIDGET_MAX_AGE_MS, WeatherRefreshPolicy.WIDGET_MOVED_FLOOR_MS, withAir, "card");
     }
+
+    /** lv2-aqi: the card's last air quality choice, for the log. */
+    private static volatile boolean cardAir = true;
 
     private static void kick(double lat, double lon, long maxAgeMs, long movedFloorMs, boolean withAir, String who) {
         if (!WeatherRefreshPolicy.usable(lat, lon)) return; // no location yet
         long now = System.currentTimeMillis();
         boolean forecastDue = forecastDue(lat, lon, now, maxAgeMs, movedFloorMs);
-        boolean airDue = withAir && airDue(lat, lon, now);
+        boolean airDue = airDue(withAir, lat, lon, now);
         if (!forecastDue && !airDue) return; // fresh enough
         if (!fetchInFlight.compareAndSet(false, true)) return; // one fetch at a time
         try {
@@ -254,7 +263,7 @@ public final class WeatherTemperature {
                             try {
                                 long at = System.currentTimeMillis();
                                 if (forecastDue(lat, lon, at, maxAgeMs, movedFloorMs)) fetchForecast(lat, lon, WEATHER_CLIENT, who);
-                                if (withAir && airDue(lat, lon, at)) fetchAir(lat, lon);
+                                if (airDue(withAir, lat, lon, at)) fetchAir(lat, lon);
                             } finally {
                                 FETCH_LOCK.unlock();
                             }
@@ -274,11 +283,10 @@ public final class WeatherTemperature {
         return due && !WeatherRefreshPolicy.backedOff(now, lastFailureAtMs, failures);
     }
 
-    private static boolean airDue(double lat, double lon, long now) {
+    private static boolean airDue(boolean wanted, double lat, double lon, long now) {
         WeatherAir a = air;
-        boolean due = a == null || WeatherRefreshPolicy.due(a.fetchedAtMs, a.lat, a.lon, lat, lon, now,
-                WeatherRefreshPolicy.AIR_MAX_AGE_MS, WeatherRefreshPolicy.WIDGET_MOVED_FLOOR_MS);
-        return due && !WeatherRefreshPolicy.backedOff(now, airLastFailureAtMs, airFailures);
+        return WeatherRefreshPolicy.airDue(wanted, a == null ? 0L : a.fetchedAtMs, a == null ? Double.NaN : a.lat,
+                a == null ? Double.NaN : a.lon, lat, lon, now, airLastFailureAtMs, airFailures);
     }
 
     /**
