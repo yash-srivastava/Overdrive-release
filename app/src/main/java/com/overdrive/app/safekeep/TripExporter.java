@@ -1,5 +1,7 @@
 package com.overdrive.app.safekeep;
 
+import com.overdrive.app.server.LocaleManager;
+import com.overdrive.app.server.Messages;
 import com.overdrive.app.storage.removable.RemovableStorageFs;
 
 import com.overdrive.app.trips.TelemetrySample;
@@ -64,7 +66,7 @@ public final class TripExporter {
                 .append("<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document><name>").append(name).append("</name>\n")
                 .append("<Style id=\"route\"><LineStyle><color>ff2f80ed</color><width>4</width></LineStyle></Style>\n")
                 .append("<Placemark><name>").append(name).append("</name><description>")
-                .append(esc(String.format(Locale.US, "%.1f km · %d min", t.distanceKm, t.durationSeconds / 60)))
+                .append(esc(description(t)))
                 .append("</description><styleUrl>#route</styleUrl><LineString><tessellate>1</tessellate><coordinates>");
         int start = sb.length();
         Formatter numbers = new Formatter(sb, Locale.US);
@@ -102,7 +104,37 @@ public final class TripExporter {
     }
 
     public static String title(TripRecord t) {
-        return fmt("yyyy-MM-dd HH:mm", t.startTime) + String.format(Locale.US, " · %.1f km", t.distanceKm);
+        String key = "trip_export.track_name";
+        String when = fmt("yyyy-MM-dd HH:mm", t.startTime);
+        String km = String.format(labelLocale(key), "%.1f", t.distanceKm);
+        return label(key, when + " · " + km + " km", when, km);
+    }
+
+    private static String description(TripRecord t) {
+        String key = "trip_export.kml_description";
+        Locale loc = labelLocale(key);
+        String km = String.format(loc, "%.1f", t.distanceKm);
+        String min = String.format(loc, "%d", t.durationSeconds / 60);
+        return label(key, km + " km · " + min + " min", km, min);
+    }
+
+    /** Track names are read by people: the app language's decimal mark once its catalog has [key]. */
+    private static Locale labelLocale(String key) {
+        try {
+            return Messages.hasOwnTranslation(key) ? Locale.forLanguageTag(LocaleManager.get()) : Locale.US;
+        } catch (Throwable t) {
+            return Locale.US;
+        }
+    }
+
+    /** Catalog text for [key]; [english] when no catalog has it (JVM tests, boot before extraction). */
+    private static String label(String key, String english, Object... args) {
+        try {
+            String value = Messages.get(key, args);
+            return value == null || value.isEmpty() || value.equals(key) ? english : value;
+        } catch (Throwable t) {
+            return english;
+        }
     }
 
     private static String odTrip(TripRecord t) {

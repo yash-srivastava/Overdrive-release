@@ -2483,6 +2483,10 @@
     "name": "Tableau de bord OverDrive",
     "description": "Tableau de bord du véhicule, surveillance et alertes pour votre BYD"
   },
+  "trip_export": {
+    "track_name": "{0} · {1} km",
+    "kml_description": "{0} km · {1} min"
+  },
   "stepup": {
     "change_action_groups": "Modifier les groupes d'actions",
     "change_automatic_updates": "Modifier les mises à jour automatiques",

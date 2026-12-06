@@ -2484,6 +2484,10 @@
     "name": "OverDrive Dashboard",
     "description": "Vehicle dashboard, surveillance, and alerts for your BYD"
   },
+  "trip_export": {
+    "track_name": "{0} · {1} km",
+    "kml_description": "{0} km · {1} min"
+  },
   "stepup": {
     "change_action_groups": "Change action groups",
     "change_automatic_updates": "Change automatic updates",
