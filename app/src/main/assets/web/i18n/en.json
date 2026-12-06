@@ -356,6 +356,8 @@
     "rate": "Rate",
     "rating": "Rating",
     "ratingSaved": "Rating saved.",
+    "noRatings": "No ratings yet",
+    "ratingAria": "Rated {avg} out of 5 by {count} people",
     "unpublish": "Unpublish",
     "unpublished": "Listing removed from Community.",
     "report": "Report",
