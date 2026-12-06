@@ -11,26 +11,37 @@ import java.nio.file.Paths;
 import org.junit.Test;
 
 /**
- * Proximity unlock while the AC runs on a parked car is unlock-only:
- * power on + AC on + parked allows an unlock, and every other combination
- * (including power on with the AC off, or a moving car) denies it.
+ * Proximity unlock during a router-confirmed remote preconditioning session
+ * is unlock-only, and only when every condition holds at once: power on, a
+ * remote climate session active, AC on, parked, no driver present, doors
+ * closed, and no door opened since the session started. Dropping any one of
+ * them denies the exception, so an occupied car with the climate on never
+ * unlocks on an arrival.
  */
 public class AcParkedProximityTest {
 
     @Test
-    public void acOnAndParkedAllowsUnlockWhilePowerIsOn() {
-        assertTrue(AcParkedProximity.allowsUnlock(1, true, false));
-        assertTrue(AcParkedProximity.allowsUnlock(2, true, false));
+    public void remoteSessionAcOnAndParkedAllowsUnlockWhilePowerIsOn() {
+        assertTrue(AcParkedProximity.allowsUnlock(1, true, true, false, false, true, false));
+        assertTrue(AcParkedProximity.allowsUnlock(2, true, true, false, false, true, false));
     }
 
     @Test
-    public void powerOffAcOffOrMovingDeniesTheException() {
-        assertFalse(AcParkedProximity.allowsUnlock(0, true, false));
-        assertFalse(AcParkedProximity.allowsUnlock(0, false, false));
-        assertFalse(AcParkedProximity.allowsUnlock(1, false, false));
-        assertFalse(AcParkedProximity.allowsUnlock(1, true, true));
-        assertFalse(AcParkedProximity.allowsUnlock(1, false, true));
-        assertFalse(AcParkedProximity.allowsUnlock(-1, true, false));
+    public void anyMissingConditionDeniesTheException() {
+        // Power off, or no remote session (local AC, or an occupant's AC).
+        assertFalse(AcParkedProximity.allowsUnlock(0, true, true, false, false, true, false));
+        assertFalse(AcParkedProximity.allowsUnlock(1, false, true, false, false, true, false));
+        assertFalse(AcParkedProximity.allowsUnlock(-1, true, true, false, false, true, false));
+        // AC off.
+        assertFalse(AcParkedProximity.allowsUnlock(1, true, false, false, false, true, false));
+        // Moving (or unknown gear/speed, which counts as blocked).
+        assertFalse(AcParkedProximity.allowsUnlock(1, true, true, true, false, true, false));
+        // Driver present (positive belt/reminder evidence).
+        assertFalse(AcParkedProximity.allowsUnlock(1, true, true, false, true, true, false));
+        // A door open right now.
+        assertFalse(AcParkedProximity.allowsUnlock(1, true, true, false, false, false, false));
+        // A door opened since the remote session started, even if closed now.
+        assertFalse(AcParkedProximity.allowsUnlock(1, true, true, false, false, true, true));
     }
 
     @Test
@@ -40,14 +51,32 @@ public class AcParkedProximityTest {
         assertTrue(handler.contains("\"unlock\".equals(action) && AcParkedProximity.allowsUnlock(power)"));
         assertTrue(handler.contains("\"unlock\".equals(action) && AcParkedProximity.allowsUnlock(recheckedPower)"));
         // The lock dispatch keeps the strict power gate: no lock path may pass
-        // through the AC-parked exception.
+        // through the preconditioning exception.
         assertFalse(handler.contains("\"lock\".equals(action) && AcParkedProximity.allowsUnlock"));
 
+        // The app-process collector reads the daemon's remote session over
+        // the loopback channel; it must not use the daemon's direct read.
         String monitor = read("app/src/main/java/com/overdrive/app/remoteaccess/BluetoothAccessMonitor.java");
-        assertTrue(monitor.contains("AcParkedProximity.allowsUnlock(power)"));
+        assertTrue(monitor.contains("AcParkedProximity.allowsUnlockFromAppProcess(power)"));
+        assertFalse(monitor.contains("AcParkedProximity.allowsUnlock(power)"));
 
         String watchdog = read("app/src/main/java/com/overdrive/app/remoteaccess/ProximityCollectorWatchdog.java");
-        assertTrue(watchdog.contains("AcParkedProximity.isAcOnAndParked()"));
+        assertTrue(watchdog.contains("AcParkedProximity.isPreconditioningParked()"));
+        // The old AC-only exception is gone everywhere: no gate may arm on
+        // AC-on-parked alone.
+        assertFalse(watchdog.contains("AcParkedProximity.isAcOnAndParked()"));
+        assertFalse(monitor.contains("AcParkedProximity.isAcOnAndParked()"));
+        assertFalse(handler.contains("AcParkedProximity.isAcOnAndParked()"));
+    }
+
+    @Test
+    public void helperUsesTheRemoteSessionSignal() throws Exception {
+        String helper = read("app/src/main/java/com/overdrive/app/remoteaccess/AcParkedProximity.java");
+        assertTrue(helper.contains("isRemoteClimateActive()"));
+        assertTrue(helper.contains("readDriverOccupancyNow()"));
+        assertTrue(helper.contains("readAllDoorOpenStates()"));
+        assertTrue(helper.contains("allowsUnlockFromAppProcess"));
+        assertTrue(helper.contains("/api/vehicle/state"));
     }
 
     private static String read(String relativePath) throws Exception {

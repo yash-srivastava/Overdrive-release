@@ -672,9 +672,11 @@ public final class RemoteAccessApiHandler {
             boolean eligible = power == 0
                     && !UnifiedConfigManager.isVehicleOnOnlyMode()
                     && UnifiedConfigManager.isBluetoothKeepAliveEnabled();
-            // AC on a parked car (e.g. remote preconditioning) turns the car
+            // A router-confirmed remote preconditioning session turns the car
             // on: the actuator evaluator may still accept an arrival, unlock
-            // only. Switch-off carries below keep the strict value.
+            // only, and only while that session runs on a parked, empty car
+            // with no door opened since it started (see AcParkedProximity).
+            // Switch-off carries below keep the strict value.
             boolean unlockEligible = eligible || AcParkedProximity.allowsUnlock(power);
             com.overdrive.app.remoteaccess.SwitchOffRadioDropCarry switchOff =
                     nativeProof && !DiLink5Platform.isSelected() ? SWITCH_OFF_CARRY.computeIfAbsent(phone,
@@ -1503,8 +1505,9 @@ public final class RemoteAccessApiHandler {
             }
             BydDataCollector collector = BydDataCollector.getInstance();
             int power = readVehiclePowerNow();
-            // Unlock only: AC on a parked car still allows the unlock. A lock
-            // keeps the strict off-only gate.
+            // Unlock only: a router-confirmed remote preconditioning session
+            // on a parked, empty car still allows the unlock. A lock keeps
+            // the strict off-only gate.
             boolean powerAllowsAction = power == 0
                     || ("unlock".equals(action) && AcParkedProximity.allowsUnlock(power));
             if (!powerAllowsAction || UnifiedConfigManager.isVehicleOnOnlyMode()

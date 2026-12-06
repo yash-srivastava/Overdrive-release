@@ -93,10 +93,11 @@ public final class ProximityCollectorWatchdog {
     private static Gate gate() {
         try {
             if (!com.overdrive.app.monitor.AccMonitor.isAccStateAuthoritative()) return new Gate(false, false);
-            // ACC on only stops the collector unless the AC is running on a
-            // parked car, where proximity unlock must keep working.
+            // ACC on only stops the collector unless a router-confirmed remote
+            // preconditioning session is running on a parked, empty car, where
+            // proximity unlock must keep working.
             if (com.overdrive.app.monitor.AccMonitor.isAccOn()
-                    && !AcParkedProximity.isAcOnAndParked()) return new Gate(false, false);
+                    && !AcParkedProximity.isPreconditioningParked()) return new Gate(false, false);
             if (com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity")
                     || UnifiedConfigManager.isVehicleOnOnlyMode()) return new Gate(false, false);
             org.json.JSONObject settings = RemoteAccessSettings.read();
