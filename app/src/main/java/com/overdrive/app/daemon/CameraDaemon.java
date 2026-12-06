@@ -9551,6 +9551,10 @@ public class CameraDaemon {
         try {
             com.overdrive.app.briefing.daemon.DaemonBriefingEnv.onGear(gear);
         } catch (Throwable ignored) {}
+        try {
+            // Debug builds: allocation samples 5 and 15 minutes into a drive.
+            DaemonHeapProbe.onGear(gear);
+        } catch (Throwable ignored) {}
         // BYD100F drive mode window (#1002): float OverDrive's screen if the car is about to cover it.
         if (!redundant) {
             try {
