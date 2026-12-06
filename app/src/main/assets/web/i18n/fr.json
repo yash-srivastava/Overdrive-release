@@ -7595,6 +7595,8 @@
       "sent_confirmation_off": "Commande envoyée ; confirmation du véhicule désactivée",
       "lock_state_confirmed": "Verrouillage de la porte conducteur confirmé",
       "unlock_state_confirmed": "Déverrouillage de la porte conducteur confirmé",
+      "unlocked_by_key_button": "La porte conducteur a été déverrouillée avec le bouton de la clé, pas par OverDrive",
+      "unlocked_by_door_handle": "La porte conducteur a été déverrouillée par la poignée, pas par OverDrive",
       "unlock_confirmed_local_cloud_not_sent": "Déverrouillage de la porte conducteur confirmé par commande locale ; commande cloud non envoyée{detail}",
       "unlock_confirmed_without_command_cloud_not_sent": "Déverrouillage de la porte conducteur confirmé sans commande (échec de la commande locale : {failure}) ; commande cloud non envoyée{detail}",
       "unlock_confirmed_via_cloud": "Déverrouillage de la porte conducteur confirmé par commande cloud{detail}",

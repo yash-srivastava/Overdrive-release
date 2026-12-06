@@ -133,6 +133,9 @@ public final class KeyFobDaemonReceiver {
                                 if (d50fFrames != null) {
                                     String line = d50fFrames.line(bytes, mask);
                                     if (line != null) com.overdrive.app.daemon.CameraDaemon.log(line);
+                                    String owner = OwnerUnlockSignal.observe(bytes);
+                                    if (owner != null) com.overdrive.app.daemon.CameraDaemon.log(
+                                            KeyFobD50fExperiment.LOG_PREFIX + "owner unlock " + owner);
                                 }
                                 if (mask != -2) current.record(mask, SystemClock.elapsedRealtime());
                             } catch (ReflectiveOperationException | RuntimeException invalid) {

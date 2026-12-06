@@ -7201,6 +7201,8 @@
       "sent_confirmation_off": "הפקודה נשלחה; האישור מהרכב כבוי",
       "lock_state_confirmed": "מצב הנעילה של דלת הנהג אושר",
       "unlock_state_confirmed": "מצב הפתיחה של דלת הנהג אושר",
+      "unlocked_by_key_button": "דלת הנהג נפתחה בכפתור המפתח, לא על ידי OverDrive",
+      "unlocked_by_door_handle": "דלת הנהג נפתחה בידית הדלת, לא על ידי OverDrive",
       "unlock_confirmed_local_cloud_not_sent": "מצב הפתיחה של דלת הנהג אושר בפקודה מקומית; פקודת ענן לא נשלחה{detail}",
       "unlock_confirmed_without_command_cloud_not_sent": "מצב הפתיחה של דלת הנהג אושר בלי פקודה (הפקודה המקומית נכשלה: {failure}); פקודת ענן לא נשלחה{detail}",
       "unlock_confirmed_via_cloud": "מצב הפתיחה של דלת הנהג אושר בפקודת ענן{detail}",
