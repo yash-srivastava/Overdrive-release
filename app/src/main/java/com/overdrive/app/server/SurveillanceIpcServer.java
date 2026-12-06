@@ -409,6 +409,14 @@ public class SurveillanceIpcServer implements Runnable {
                 // (now persistent) connection or spam the log — catch per-line,
                 // reply with an error, and keep serving the next command.
                 try {
+                    // IMU batches (about 10 a second while driving) in the sidecar's exact shape skip the
+                    // JSON tree; any other line, or an odd batch, is parsed as JSON below.
+                    com.overdrive.app.roadsense.detect.ImuFrameCodec.Decoded imuBatch =
+                            com.overdrive.app.roadsense.detect.ImuFrameCodec.decodeLine(line);
+                    if (imuBatch != null) {
+                        handleImuBatch(imuBatch, out);
+                        continue;
+                    }
                     JSONObject request = new JSONObject(line);
                     boolean diLink5Authenticated = false;
                     if (request.has("signature") && request.has("request")) {
@@ -457,6 +465,29 @@ public class SurveillanceIpcServer implements Runnable {
         } catch (Exception e) {
             logger.error("Error handling client", e);
             try { client.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    /**
+     * handleCommand's IMU_BATCH case for a batch ImuFrameCodec.decodeLine already read: no reply, unless
+     * the pipeline throws, which is reported as handleCommand reports a failed command.
+     */
+    private void handleImuBatch(
+            com.overdrive.app.roadsense.detect.ImuFrameCodec.Decoded batch, PrintWriter out) {
+        try {
+            com.overdrive.app.roadsense.RoadSenseController rs =
+                    com.overdrive.app.daemon.CameraDaemon.getRoadSense();
+            if (rs != null) {
+                rs.onImuBatch(batch);
+            }
+        } catch (Exception e) {
+            logger.error("Error handling IPC command", e);
+            JSONObject response = new JSONObject();
+            try {
+                response.put("success", false);
+                response.put("error", e.getMessage());
+            } catch (Exception ignored) {}
+            out.println(response.toString());
         }
     }
 
