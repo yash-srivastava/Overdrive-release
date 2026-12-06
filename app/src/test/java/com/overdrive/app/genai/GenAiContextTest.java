@@ -134,6 +134,12 @@ public class GenAiContextTest {
         assertTrue(french.contains("OverDrive language (fr)"));
         assertTrue(french.contains(
                 "latest message or speech is clearly in another language"));
+        // App-inserted English turns (trip briefing kickoff, confirmation and
+        // context results) must not pull the reply away from the app language.
+        assertTrue(french.contains(
+                "starts with OVERDRIVE or OverDrive"));
+        assertTrue(french.contains(
+                "never changes the reply language"));
         assertTrue(french.contains(
                 "identifiers, JSON keys, enum values"));
 

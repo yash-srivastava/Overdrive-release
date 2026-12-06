@@ -416,7 +416,13 @@ public final class GenAiContext {
                 + "OverDrive language (" + language + "). If the user's "
                 + "latest message or speech is clearly in another language, "
                 + "reply in that language instead. For mixed-language input, "
-                + "use the language of the request. Keep identifiers, JSON "
+                + "use the language of the request. Text the app inserts "
+                + "in the conversation (it starts with OVERDRIVE or "
+                + "OverDrive, such as a trip briefing, a confirmation "
+                + "result or context data) is not the user's words and "
+                + "never changes the reply language; only what the user "
+                + "said or typed counts, such as the text after the USER "
+                + "REQUEST: marker. Keep identifiers, JSON "
                 + "keys, enum values, model names, code, commands, paths, "
                 + "units, and quoted telemetry unchanged.";
         String task = taskInstructions == null
