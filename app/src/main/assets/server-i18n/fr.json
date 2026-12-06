@@ -928,6 +928,7 @@
     "rate_limited": "Une commande est toujours en cours — patientez quelques secondes",
     "not_supported": "Cette commande n'est pas disponible en ce moment.",
     "not_equipped": "Cette voiture n'est pas équipée de cette fonction",
+    "v2l_no_adapter": "Branchez d'abord l'adaptateur V2L sur la prise de recharge",
     "find_car_label": "Localiser la voiture",
     "battery_heat_label": "Chauffage de la batterie",
     "close_all_windows_label": "Fermer toutes les vitres",
@@ -2518,6 +2519,7 @@
     "send_key_to_screen": "Envoyer une touche à l'écran de la voiture",
     "show_app_on_cluster": "Afficher une application sur le combiné",
     "speak_in_the_car": "Parler dans la voiture",
+    "switch_v2l": "Activer ou désactiver le V2L",
     "unlock_car": "Déverrouiller la voiture",
     "a_quick_control": "une commande rapide"
   },

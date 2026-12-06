@@ -2839,7 +2839,15 @@
     "section_charge_cap": "Limite de charge",
     "start_charge": "Démarrer",
     "section_ac_current": "Courant AC",
-    "ac_max": "Max"
+    "ac_max": "Max",
+    "section_v2l": "V2L",
+    "v2l_title": "Alimenter des appareils par la prise de recharge",
+    "v2l_off": "Désactivé",
+    "v2l_starting": "Démarrage",
+    "v2l_running": "Activé",
+    "v2l_running_left": "Activé, encore {h} h {m} min",
+    "v2l_stopping": "Arrêt en cours",
+    "v2l_no_adapter": "Adaptateur non branché"
   },
   "performance": {
     "tab_battery": "Batterie",
@@ -3425,6 +3433,14 @@
     "paint_deepsea_green": "Vert Deepsea",
     "paint_cherry_red": "Rouge Cerise",
     "paint_storm_grey": "Gris Orage",
+    "interior_title": "Couleur intérieure",
+    "interior_hint": "Les sièges et les garnitures de la voiture représentée sur l'écran d'accueil et dans le tableau de bord.",
+    "interior_default": "Celle du modèle",
+    "interior_black": "Noir",
+    "interior_grey": "Gris",
+    "interior_tan": "Fauve",
+    "interior_blue_grey": "Gris-bleu",
+    "interior_beige": "Beige",
     "model_load_timeout": "Le chargement du modèle a expiré. Appuyez sur Réessayer.",
     "engine_load_failed_retry": "Le moteur 3D n'a pas pu se charger. Appuyez sur Réessayer pour recharger."
   },
