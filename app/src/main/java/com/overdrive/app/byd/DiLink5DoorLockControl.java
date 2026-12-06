@@ -1,10 +1,14 @@
 package com.overdrive.app.byd;
 
+import android.os.Build;
 import android.os.IInterface;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -198,8 +202,16 @@ final class DiLink5DoorLockControl {
     }
 
     /**
+     * Sealion 7 DiLink 5 firmware builds verified on-car to expect inverted
+     * {@code setAllDoorsLock(int)} wire polarity ({@code 1}=UNLOCK, {@code 2}=LOCK).
+     * Other Sealion 7 firmwares keep standard values until confirmed on-car.
+     */
+    private static final Set<String> INVERTED_WRITE_FIRMWARES = Collections.unmodifiableSet(
+            new HashSet<>(Collections.singletonList("eng.scm.20260603.212028")));
+
+    /**
      * Maps the internal typed write domain ({@link #LOCK}=1, {@link #UNLOCK}=2) to the wire value
-     * passed to {@code setAllDoorsLock(int)}. On Sealion 7 DiLink 5 firmware, VHAL
+     * passed to {@code setAllDoorsLock(int)}. On verified Sealion 7 DiLink 5 firmware, VHAL
      * {@code ALL_DOORS_LOCK} ({@code 0x21403707}) uses inverted polarity ({@code 1}=UNLOCK,
      * {@code 2}=LOCK) despite {@code DOOR_LOCK_STATE_LOCK == 1} / {@code DOOR_LOCK_STATE_UNLOCK == 2}.
      */
@@ -210,8 +222,9 @@ final class DiLink5DoorLockControl {
 
     /**
      * True only when DiLink 5 is active and the user explicitly selected {@code sealion7}.
-     * Gates both inverted {@code setAllDoorsLock(int)} polarity and the OTA
-     * {@code getLFDoorLockStatus()} readback fallback so other DiLink 5 models are untouched.
+     * Gates the read-only OTA {@code getLFDoorLockStatus()} readback fallback so other DiLink 5
+     * models are untouched. Inverted {@code setAllDoorsLock(int)} writes are additionally pinned
+     * to verified firmware builds by {@link #shouldInvertWritePolarity()}.
      */
     static boolean isSealion7DoorLockModel() {
         try {
@@ -223,6 +236,23 @@ final class DiLink5DoorLockControl {
         } catch (Throwable unavailable) {
             return false;
         }
+    }
+
+    static boolean matchesInvertedWriteFirmware(String product, int sdk, String incremental) {
+        return sdk == Build.VERSION_CODES.R
+                && "DX_BYD_AUTO".equalsIgnoreCase(product)
+                && incremental != null
+                && INVERTED_WRITE_FIRMWARES.contains(incremental);
+    }
+
+    static boolean shouldInvertWritePolarity(boolean sealion7Model, String product,
+                                             int sdk, String incremental) {
+        return sealion7Model && matchesInvertedWriteFirmware(product, sdk, incremental);
+    }
+
+    static boolean shouldInvertWritePolarity() {
+        return shouldInvertWritePolarity(isSealion7DoorLockModel(),
+                Build.PRODUCT, Build.VERSION.SDK_INT, Build.VERSION.INCREMENTAL);
     }
 
     private static ReadResult unknownRead(Clock clock, String reason) {
@@ -243,7 +273,7 @@ final class DiLink5DoorLockControl {
     static Result setLocked(Object device, boolean locked, BooleanSupplier requestCurrent,
                             BooleanSupplier beforeWrite) {
         try {
-            return apply(new ReflectivePort(device, isSealion7DoorLockModel()), locked,
+            return apply(new ReflectivePort(device, shouldInvertWritePolarity()), locked,
                     requestCurrent, beforeWrite, systemClock());
         } catch (Exception unavailable) {
             return failed("typed door-lock rail unavailable ("
@@ -523,7 +553,9 @@ final class DiLink5DoorLockControl {
         if (otaDevice == null) return failed("typed door-lock rail unavailable (ota device missing)");
         try {
             boolean sealion7 = isSealion7DoorLockModel();
-            return apply(new OtaReadPort(new ReflectivePort(doorLockDevice, sealion7),
+            boolean invertWrite = shouldInvertWritePolarity(sealion7,
+                    Build.PRODUCT, Build.VERSION.SDK_INT, Build.VERSION.INCREMENTAL);
+            return apply(new OtaReadPort(new ReflectivePort(doorLockDevice, invertWrite),
                             new ReflectiveOtaLfReader(otaDevice, sealion7), systemClock()),
                     locked, requestCurrent, beforeWrite, systemClock());
         } catch (Exception unavailable) {
@@ -551,7 +583,7 @@ final class DiLink5DoorLockControl {
                                              BooleanSupplier beforeWrite) {
         try {
             return applyWithDelegatedEvidence(
-                    new ReflectivePort(doorLockDevice, isSealion7DoorLockModel()), locked,
+                    new ReflectivePort(doorLockDevice, shouldInvertWritePolarity()), locked,
                     gateStateApp, gateObservedElapsedMs, requestCurrent, beforeWrite, systemClock());
         } catch (Exception unavailable) {
             return failed("typed door-lock rail unavailable ("
