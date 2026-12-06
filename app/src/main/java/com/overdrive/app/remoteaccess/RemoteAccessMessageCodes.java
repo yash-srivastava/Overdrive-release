@@ -111,6 +111,8 @@ public final class RemoteAccessMessageCodes {
         exact("Fresh confirmed keyfob departure is required", "keyfob_departure_required");
         exact("A trusted phone is near the car; phone priority blocks keyfob locking", "keyfob_lock_phone_near");
         exact("The key was left inside after a phone lock; unlock with a trusted phone", "keyfob_unlock_key_inside");
+        exact("D50F keyfob experiment: key absence confirmed, but this experiment never locks the car from the key alone",
+                "keyfob_d50f_experiment_no_lock");
         exact("Newer signal revoked this transition", "newer_signal_revoked");
         exact("Learning mode: no vehicle command sent", "learning_mode_no_command");
         exact("Approach reading expired before the command", "approach_expired");
@@ -229,6 +231,8 @@ public final class RemoteAccessMessageCodes {
         PHRASES.put("collector started/refreshed; active=true", "phrase_collector_active");
         PHRASES.put("collector started/refreshed; active=false", "phrase_collector_inactive");
         PHRASES.put("collector not started: car app unavailable", "phrase_collector_no_app");
+        PHRASES.put("collector not started: A trusted phone is no longer paired", "phrase_collector_unpaired");
+        PHRASES.put("collector not started: Previous monitor is still stopping", "phrase_collector_stopping");
     }
 
     private RemoteAccessMessageCodes() {}

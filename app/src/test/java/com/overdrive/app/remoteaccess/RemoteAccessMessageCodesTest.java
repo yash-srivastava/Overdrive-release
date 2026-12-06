@@ -70,6 +70,12 @@ public class RemoteAccessMessageCodesTest {
         assertNotNull(code);
         assertEquals("phrase_no_network", code.argKeys.get("skipped"));
 
+        code = RemoteAccessMessageCodes.classify(
+                "Shared parked Bluetooth on (collector not started: A trusted phone is no longer paired)");
+        assertNotNull(code);
+        assertEquals("shared_bluetooth_on", code.key);
+        assertEquals("phrase_collector_unpaired", code.argKeys.get("outcome"));
+
         code = RemoteAccessMessageCodes.classify("Local command unconfirmed; cloud command failed: "
                 + DiLink5GateActuationPolicy.CLOUD_LEG_SKIP_LOCAL_AT_TARGET);
         assertNotNull(code);
