@@ -28,6 +28,16 @@ public final class PanesContract {
      */
     public static final String APP_OVERDRIVE_MAP = "com.overdrive.app.map";
 
+    // ── App flags ({@link PaneApp#flags}) ────────────────────────────────────────────────────────────────────────
+    /**
+     * projpane: the launcher offers phone projection (CarPlay, Android Auto) with this launch: the owner switched on
+     * "Phone projection in panes (experimental)" and the tile is at least {@link com.overdrive.rails.ProjectionApps#PANE_MIN_WIDTH}
+     * of the head unit wide. Core then runs the receiver on a display the head unit's full size and density (its
+     * window, margins and touch mapping exactly as full screen), which the launcher scales into the tile. Without it,
+     * or from a launcher that doesn't know it, core refuses them ({@link #REASON_DISPLAY_DENIED}).
+     */
+    public static final int APP_PROJECTION_OK = 1;
+
     // ── Status codes (attach, open) ──────────────────────────────────────────────────────────────────────────────
     public static final int OK = 0;
     /** The caller is not signed like the main app, or the rails are down. */
@@ -83,6 +93,15 @@ public final class PanesContract {
     public static final int REASON_TIMEOUT = 9;
     /** The display went away (core stopping, Android removed it). */
     public static final int REASON_DISPLAY_LOST = 10;
+    /**
+     * projpane: a phone projection app waits for the head unit to be landscape again: whenever its screen resumes it
+     * turns an upright screen to landscape (BYD's own rotation), so core never starts, moves or wakes it while upright.
+     */
+    public static final int REASON_PROJECTION_UPRIGHT = 11;
+    /** projpane: the phone projection app shows on the cluster (Custom Layouts' Navigator); it isn't taken from there. */
+    public static final int REASON_PROJECTION_CLUSTER = 12;
+    /** projpane: the tile is narrower than {@link com.overdrive.rails.ProjectionApps#PANE_MIN_WIDTH} of the head unit. */
+    public static final int REASON_PROJECTION_SMALL = 13;
 
     // ── State flags ({@link PaneState#flags}) ────────────────────────────────────────────────────────────────────
     /** The pane's display has input focus: keys and the IME go to its app. */
@@ -95,6 +114,11 @@ public final class PanesContract {
     public static final int STATE_PARKED = 8;
     /** Core renders the pane at reduced resolution (FidelityGate). */
     public static final int STATE_REDUCED = 16;
+    /**
+     * projpane: the pane's phone projection app is held parked while the head unit stands upright (its screen would
+     * turn the head unit to landscape as it resumed); it wakes once the screen is landscape again.
+     */
+    public static final int STATE_UPRIGHT_HOLD = 32;
 
     // ── Spec flags ({@link PaneSpec#flags}) ──────────────────────────────────────────────────────────────────────
     /** The floating pane; only naming and the parking order differ. */
@@ -160,6 +184,9 @@ public final class PanesContract {
             case REASON_OTHER_PANE: return "other-pane";
             case REASON_TIMEOUT: return "timeout";
             case REASON_DISPLAY_LOST: return "display-lost";
+            case REASON_PROJECTION_UPRIGHT: return "projection-upright";
+            case REASON_PROJECTION_CLUSTER: return "projection-cluster";
+            case REASON_PROJECTION_SMALL: return "projection-small";
             default: return "reason-" + reason;
         }
     }

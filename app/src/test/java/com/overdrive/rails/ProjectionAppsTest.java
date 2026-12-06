@@ -2,6 +2,7 @@ package com.overdrive.rails;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -45,6 +46,66 @@ public class ProjectionAppsTest {
         assertEquals(116, ProjectionApps.bandFor("com.byd.carplay.ui", 116, 0));
         assertEquals(84, ProjectionApps.bandFor("com.byd.carplay.ui", 84, 90));
         assertEquals(90, ProjectionApps.bandFor("com.byd.carplay.ui", 90, 90));
+    }
+
+    // ── projpane: phone projection in panes (experimental) ──────────────────────────────────────────────────────
+
+    @Test
+    public void onlySplitScreenSizedPanesOfferPhoneProjection() {
+        // The Seal's 1920 px: split screen's panes (890 px on the emulator, 46 %) and Clear's drive pane (995 px)
+        assertTrue(ProjectionApps.fitsPane(890, 1920));
+        assertTrue(ProjectionApps.fitsPane(995, 1920));
+        assertTrue(ProjectionApps.fitsPane(864, 1920)); // exactly 45 %
+        // The floating pane at its default scale (806 px) and smaller tiles do not
+        assertFalse(ProjectionApps.fitsPane(863, 1920));
+        assertFalse(ProjectionApps.fitsPane(806, 1920));
+        // Unknown sizes never fit
+        assertFalse(ProjectionApps.fitsPane(0, 1920));
+        assertFalse(ProjectionApps.fitsPane(890, 0));
+    }
+
+    @Test
+    public void eachReceiverIsKnownByItsOwnScreen() {
+        assertEquals("com.byd.carplay.ui.VideoActivity", ProjectionApps.screenOf("com.byd.carplay.ui"));
+        assertEquals("com.google.android.projection.sink.ui.AAPVideoActivity", ProjectionApps.screenOf("com.byd.androidauto"));
+        assertEquals("com.google.android.projection.sink.ui.AAPVideoActivity",
+                ProjectionApps.screenOf("com.google.android.projection.sink"));
+        assertNull(ProjectionApps.screenOf("com.google.android.apps.maps"));
+        assertNull(ProjectionApps.screenOf(null));
+    }
+
+    @Test
+    public void aPaneTakesPhoneProjectionOnlyAsTheOwnersExperimentWideLandscapeAndOffTheCluster() {
+        int ok = com.overdrive.rails.panes.PanesContract.APP_PROJECTION_OK;
+        int none = com.overdrive.rails.panes.PanesContract.REASON_NONE;
+        assertEquals(none, ProjectionApps.paneRefusal(ok, 890, 1920, false, false));
+        // Setting off (or a launcher that doesn't know the flag): "runs full screen", as before
+        assertEquals(com.overdrive.rails.panes.PanesContract.REASON_DISPLAY_DENIED,
+                ProjectionApps.paneRefusal(0, 890, 1920, false, false));
+        assertEquals(com.overdrive.rails.panes.PanesContract.REASON_PROJECTION_SMALL,
+                ProjectionApps.paneRefusal(ok, 806, 1920, false, false));
+        assertEquals(com.overdrive.rails.panes.PanesContract.REASON_PROJECTION_CLUSTER,
+                ProjectionApps.paneRefusal(ok, 890, 1920, false, true));
+        // Upright: its screen would turn the head unit to landscape as it resumed; said before "too narrow", as an
+        // upright screen's split panes are (turning it widens them)
+        assertEquals(com.overdrive.rails.panes.PanesContract.REASON_PROJECTION_UPRIGHT,
+                ProjectionApps.paneRefusal(ok, 890, 1920, true, false));
+        assertEquals(com.overdrive.rails.panes.PanesContract.REASON_PROJECTION_UPRIGHT,
+                ProjectionApps.paneRefusal(ok, 500, 1920, true, false));
+    }
+
+    @Test
+    public void uprightIsBydsPhysicalOrientationElseTheScreensShape() {
+        // BYD's reading wins, as the receivers read it (1 and 3 upright)
+        assertTrue(ProjectionApps.upright(1, 1920, 1080));
+        assertTrue(ProjectionApps.upright(3, 1920, 1080));
+        assertFalse(ProjectionApps.upright(0, 1080, 1920));
+        assertFalse(ProjectionApps.upright(2, 1080, 1920));
+        // Without it (not BYD firmware, or an unknown value): display 0 taller than wide
+        assertTrue(ProjectionApps.upright(null, 1080, 1920));
+        assertFalse(ProjectionApps.upright(null, 1920, 1080));
+        assertFalse(ProjectionApps.upright(7, 1920, 1080));
+        assertFalse(ProjectionApps.upright(null, 0, 0));
     }
 
     @Test

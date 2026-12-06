@@ -262,6 +262,25 @@ final class PaneTasks {
         }
     }
 
+    /**
+     * projpane: BYD's physical orientation of the head unit's panel (IWindowManager.getPhysicalWindowOrientation, BYD
+     * firmware only; what the projection receivers read before they turn the screen): 0 or 2 landscape, 1 or 3
+     * upright; null where Android has no such call.
+     */
+    @Nullable
+    static Integer physicalOrientation() {
+        try {
+            Object b = Class.forName("android.os.ServiceManager").getMethod("getService", String.class)
+                    .invoke(null, "window");
+            Object wm = Class.forName("android.view.IWindowManager$Stub").getMethod("asInterface", IBinder.class)
+                    .invoke(null, b);
+            Object o = wm == null ? null : wm.getClass().getMethod("getPhysicalWindowOrientation").invoke(wm);
+            return o instanceof Integer ? (Integer) o : null;
+        } catch (Throwable notBydOrRefused) {
+            return null;
+        }
+    }
+
     /** Gives input focus to {@code taskId}'s display and task. */
     static boolean focusTask(int taskId) {
         Object svc = tasks();

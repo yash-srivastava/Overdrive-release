@@ -1,6 +1,7 @@
 package com.overdrive.app.rails.panes;
 
 import android.content.Context;
+import android.hardware.display.DisplayManager;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Handler;
@@ -14,6 +15,7 @@ import androidx.annotation.Nullable;
 
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.rails.host.RailsExtensions;
+import com.overdrive.rails.ProjectionApps;
 import com.overdrive.rails.panes.IPaneCallback;
 import com.overdrive.rails.panes.IRailsPanes;
 import com.overdrive.rails.panes.PaneApp;
@@ -488,6 +490,92 @@ public final class PaneHost {
             return;
         }
         if (isPaneDisplay(PaneTasks.focusedDisplay())) PaneTasks.focusTask(front.topTask());
+    }
+
+    // ── projpane: phone projection in a pane ─────────────────────────────────────────────────────────────────────
+
+    private long uprightAt;
+    private boolean upright;
+
+    /**
+     * projpane: whether the head unit's screen stands upright now, as the projection receivers read it (BYD's
+     * physical orientation, else display 0's real size); read at most every 500 ms. Host thread.
+     */
+    boolean upright() {
+        long now = SystemClock.uptimeMillis();
+        if (uprightAt != 0L && now - uprightAt < 500L) return upright;
+        uprightAt = now;
+        int[] raw = headUnitRaw();
+        upright = ProjectionApps.upright(PaneTasks.physicalOrientation(), raw == null ? 0 : raw[0],
+                raw == null ? 0 : raw[1]);
+        return upright;
+    }
+
+    /** projpane: display 0's real size as it stands now (width, height, density), or null. */
+    @Nullable
+    private int[] headUnitRaw() {
+        try {
+            Context c = shell();
+            DisplayManager dm = c == null ? null : c.getSystemService(DisplayManager.class);
+            android.view.Display d = dm == null ? null : dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
+            if (d == null) return null;
+            android.graphics.Point p = new android.graphics.Point();
+            d.getRealSize(p);
+            android.util.DisplayMetrics m = new android.util.DisplayMetrics();
+            d.getRealMetrics(m);
+            return new int[] {p.x, p.y, m.densityDpi};
+        } catch (Throwable unreadable) {
+            return null;
+        }
+    }
+
+    /**
+     * projpane: display 0's real size and density, landscape (the longer side first) whichever way it stands: what a
+     * projection receiver's window takes there, as its phone picture is negotiated (CarPlay's panel size takes the
+     * longer side as its width). An upright head unit never turns a projection pane's display upright. Null when
+     * unreadable.
+     */
+    @Nullable
+    int[] headUnitReal() {
+        int[] raw = headUnitRaw();
+        if (raw == null) return null;
+        int w = Math.max(raw[0], raw[1]);
+        int h = Math.min(raw[0], raw[1]);
+        return PanesContract.validSize(w, h, raw[2]) ? new int[] {w, h, raw[2]} : null;
+    }
+
+    /**
+     * projpane: whether a task of {@code pkg} is on the cluster's projection display (Custom Layouts' Navigator, which
+     * the main app hosts): a pane never takes it from there.
+     */
+    boolean onCluster(@Nullable List<PaneTasks.Root> roots, @Nullable String pkg) {
+        if (roots == null || pkg == null) return false;
+        Context c = shell();
+        DisplayManager dm = c == null ? null : c.getSystemService(DisplayManager.class);
+        if (dm == null) return false;
+        for (PaneTasks.Root r : roots) {
+            if (r.displayId <= 0 || isPaneDisplay(r.displayId) || !r.holdsPackage(pkg)) continue;
+            android.view.Display d = dm.getDisplay(r.displayId);
+            if (d != null && ProjectionApps.isProjectionDisplay(d.getName())) return true;
+        }
+        return false;
+    }
+
+    /**
+     * projpane: a pane lets go of CarPlay's screen (replaced, closed, released): it hears what BYD's bar tells it when
+     * the driver leaves it, so it closes its screen and tells the iPhone the head unit took the screen. Moved to the
+     * head unit's background instead, its screen stayed there unseen, and its icon did nothing (its entry closes itself
+     * while the screen runs). Android Auto's entry brings its own screen forward, so it needs none.
+     */
+    void handOverCarPlay(String why) {
+        Context c = shell();
+        if (c == null) return;
+        try {
+            c.sendBroadcast(ProjectionApps.handOver(LAUNCHER));
+            logger.info("Panes: told CarPlay the head unit took its screen (" + why + ")");
+        } catch (Throwable t) {
+            logger.warn("Panes: CarPlay hand-over not sent: " + t);
+        }
     }
 
     /**
