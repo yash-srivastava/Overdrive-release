@@ -62,8 +62,14 @@ internal class WeatherScene {
     private var moonP = Float.NaN
     private var phase = 0.5f
 
-    /** The text over this sky reads best dark (a pale sky), else light. */
+    /** The text over this sky reads best dark (Clear's pale day), else light (always on Glass). */
     var darkInk = false
+        private set
+
+    /** How bright the sky is behind the text at the top and at the bottom, clouds and fog included (0..1). */
+    var topLuma = 0f
+        private set
+    var bottomLuma = 0f
         private set
 
     /** The sky's colour behind the text, for the host's scrims and chips. */
@@ -73,8 +79,13 @@ internal class WeatherScene {
     // ── paints and shaders ───────────────────────────────────────────────────────────────────
     private val skyPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
     private var skyKey = 0L
+    private var skyTopLuma = 0f
+    private var skyBottomLuma = 0f
+    private var cloudLit = Color.WHITE
+    private var cloudShade = Color.GRAY
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var sunGlow: Shader? = null
+    private var sunFace: Shader? = null
     private var moonGlow: Shader? = null
     private val disc = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rayPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -154,8 +165,8 @@ internal class WeatherScene {
         if (resized) {
             cloudKey = 0L
             skyKey = 0L
-            fogSprite?.recycle(); fogSprite = null
-            deck?.recycle(); deck = null
+            fogSprite = null
+            deck = null
             buildBolts()
             scatter()
         }
@@ -249,10 +260,10 @@ internal class WeatherScene {
         if (empty || w <= 0f) return 0L
         val falling = dropCount > 0 || flakeCount > 0 || look.lightning
         return when {
-            falling -> if (reduced) 83L else 50L
-            cloudCount > 0 || look.fog > 0f -> if (reduced) 125L else 83L
+            falling -> if (reduced) 125L else 66L
+            cloudCount > 0 || look.fog > 0f -> if (reduced) 200L else 100L
             // a clear sky: the sun's rays turn, the stars twinkle
-            else -> if (reduced) 200L else 125L
+            else -> if (reduced) 333L else 166L
         }
     }
 
@@ -278,6 +289,7 @@ internal class WeatherScene {
         bakeClouds()
         bakeFog()
         bakeMoon()
+        bakeInk()
     }
 
     private fun bakeSky() {
@@ -291,16 +303,17 @@ internal class WeatherScene {
         if (fogBoost > 0f && look.fog <= 0f) { top = mix(top, FOG_TINT, fogBoost * 0.5f); bot = mix(bot, FOG_TINT, fogBoost * 0.6f) }
         if (pale) {
             // Clear: softer by day, a muted slate by night; a storm stays a storm
-            val stormy = k == WeatherLook.STORM || k == WeatherLook.RAIN
+            val stormy = k == WeatherLook.STORM
             val toward = mix(PALE_NIGHT, Color.WHITE, daylight)
-            val f = (if (stormy) 0.34f else 0.6f) * (0.55f + 0.45f * daylight)
+            val f = (if (stormy) 0.22f else 0.62f) * (0.55f + 0.45f * daylight)
             top = mix(top, toward, f)
             bot = mix(bot, toward, f + 0.06f)
         }
         val mid = mix(top, bot, 0.42f)
         val key = (top.toLong() shl 32) xor (bot.toLong() and 0xFFFFFFFFL) xor (h.toLong() shl 8)
         skyMid = mid
-        darkInk = luma(mix(top, mid, 0.5f)) > 0.47f
+        skyTopLuma = luma(mix(top, mid, 0.5f))
+        skyBottomLuma = luma(mix(mid, bot, 0.6f))
         if (key == skyKey) return
         skyKey = key
         skyPaint.shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(top, mid, bot), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
@@ -310,10 +323,34 @@ internal class WeatherScene {
         sunGlow = RadialGradient(0f, 0f, 1f,
             intArrayOf(CardColor.alpha(warm, bloom), CardColor.alpha(warm, bloom * 0.32f), CardColor.clear(warm)),
             floatArrayOf(0f, 0.32f, 1f), Shader.TileMode.CLAMP)
+        // the disc itself: white-hot in the middle, warm at the rim (orange low in the sky)
+        val rim = mix(0xFFFFE08A.toInt(), 0xFFFFA65C.toInt(), twilight)
+        sunFace = RadialGradient(0f, 0f, 1f, intArrayOf(Color.WHITE, mix(0xFFFFFBEA.toInt(), 0xFFFFE2B8.toInt(), twilight), rim),
+            floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
         val cool = if (pale) 0xFFFFFFFF.toInt() else 0xFFDCE6FF.toInt()
         moonGlow = RadialGradient(0f, 0f, 1f,
             intArrayOf(CardColor.alpha(cool, 0.42f), CardColor.alpha(cool, 0.12f), CardColor.clear(cool)),
             floatArrayOf(0f, 0.35f, 1f), Shader.TileMode.CLAMP)
+    }
+
+    /**
+     * The ink over the whole scene: the sky's brightness under the clouds' cover and the fog. Glass keeps light text
+     * (its skies are made to carry it); Clear's pale skies take dark text when they are bright enough.
+     */
+    private fun bakeInk() {
+        val cloud = luma(mix(cloudLit, cloudShade, 0.35f))
+        val cover = if (deck != null) ((look.clouds - 0.6f) * 2.2f).coerceIn(0f, 0.92f) else look.clouds * 0.35f
+        var top = skyTopLuma * (1f - cover) + cloud * cover
+        var bottom = skyBottomLuma * (1f - look.clouds * 0.3f) + cloud * look.clouds * 0.3f
+        val fog = max(look.fog, fogBoost)
+        if (fog > 0f) {
+            val washL = luma(if (daylight > 0.5f) 0xFFE9EEF2.toInt() else 0xFF8D97A3.toInt())
+            top += (washL - top) * fog * 0.45f
+            bottom += (washL - bottom) * fog * 0.45f
+        }
+        topLuma = top
+        bottomLuma = bottom
+        darkInk = pale && (top + bottom) / 2f > 0.5f
         val drop = if (darkInk) 0xFF4E6E92.toInt() else Color.WHITE
         rainNear.color = CardColor.alpha(drop, if (darkInk) 0.55f else 0.5f)
         rainFar.color = CardColor.alpha(drop, if (darkInk) 0.32f else 0.26f)
@@ -380,8 +417,9 @@ internal class WeatherScene {
                 c.drawPath(rays, rayPaint)
                 c.restoreToCount(s)
             }
-            disc.color = CardColor.alpha(mix(0xFFFFF7E0.toInt(), 0xFFFFD08A.toInt(), twilight), min(1f, a * 1.15f))
-            c.drawCircle(pt[0], pt[1], r, disc)
+            // the disc stays bright through thin cloud; the clouds drawn after it pass in front
+            val da = (dimBehindText(pt[0], pt[1]) * (0.5f + 0.5f * veil) * if (shows) 1f else 0.35f).coerceIn(0f, 1f)
+            sunFace?.let { c.unitOval(glowPaint, it, pt[0], pt[1], r, r, (255 * da).roundToInt()) }
         }
         if (!moonP.isNaN() && moonP > -0.04f && moonP < 1.04f && daylight < 0.6f) {
             onArc(moonP, pt)
@@ -443,8 +481,11 @@ internal class WeatherScene {
 
     private fun bakeClouds() {
         val night = 1f - daylight
-        val litDay = if (look.dark > 0.5f) mix(0xFFC2CAD4.toInt(), 0xFF8C96A3.toInt(), (look.dark - 0.5f) * 2f) else mix(Color.WHITE, 0xFFC2CAD4.toInt(), look.dark * 2f)
-        val shadeDay = mix(0xFFB5C1CF.toInt(), 0xFF4A5462.toInt(), look.dark)
+        val d = look.dark
+        // fair-weather cumulus stay white; a deck of cloud is grey, and darker as it thickens
+        val litDay = if (d < 0.15f) mix(Color.WHITE, 0xFFE2E8EF.toInt(), d / 0.15f)
+            else mix(0xFFA9B4C1.toInt(), 0xFF5F6A78.toInt(), ((d - 0.15f) / 0.75f).coerceIn(0f, 1f))
+        val shadeDay = mix(0xFFB5C1CF.toInt(), 0xFF3E4754.toInt(), d)
         val litNight = mix(0xFF707D90.toInt(), 0xFF3C4554.toInt(), look.dark)
         val shadeNight = mix(0xFF3B4556.toInt(), 0xFF1E242E.toInt(), look.dark)
         var lit = mix(litDay, litNight, night)
@@ -453,18 +494,19 @@ internal class WeatherScene {
             lit = mix(lit, 0xFFFFC9A6.toInt(), twilight * 0.45f)
             shade = mix(shade, 0xFF8A6A78.toInt(), twilight * 0.35f)
         }
-        if (pale) { lit = mix(lit, Color.WHITE, 0.45f); shade = mix(shade, 0xFFC9D3DE.toInt(), 0.55f * daylight) }
+        if (pale && look.kind != WeatherLook.STORM) {
+            lit = mix(lit, Color.WHITE, 0.55f * daylight)
+            shade = mix(shade, 0xFFC9D3DE.toInt(), 0.55f * daylight)
+        }
+        cloudLit = lit
+        cloudShade = shade
         val key = (lit.toLong() shl 32) xor (shade.toLong() and 0xFFFFFFFFL) xor (w.toLong() shl 20) xor h.toLong()
         if (key == cloudKey && clouds[0] != null) return
         cloudKey = key
         val sw = (w * 0.5f).coerceIn(90f * u, 340f * u)
         val sh = sw * 0.44f
         val rnd = java.util.Random(seed * 31L + 7L)
-        for (i in 0 until SPRITES) {
-            clouds[i]?.recycle()
-            clouds[i] = cloudSprite(sw, sh, rnd, lit, shade, i)
-        }
-        deck?.recycle()
+        for (i in 0 until SPRITES) clouds[i] = cloudSprite(sw, sh, rnd, lit, shade, i)
         deck = if (look.clouds >= 0.8f) deckSprite(lit, shade) else null
     }
 
@@ -503,14 +545,23 @@ internal class WeatherScene {
         val c = Canvas(b)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         val rnd = java.util.Random(seed * 13L + 3L)
-        val n = 9
+        val n = 10
         for (j in 0 until n) {
             val cx = bw * (j + rnd.nextFloat()) / n
-            val r = bh * (0.55f + rnd.nextFloat() * 0.35f)
-            val cy = bh * (0.15f + rnd.nextFloat() * 0.35f)
-            p.shader = RadialGradient(cx, cy, r, intArrayOf(Color.WHITE, 0x00FFFFFF), null, Shader.TileMode.CLAMP)
-            c.drawCircle(cx, cy, r, p)
+            val r = bh * (0.42f + rnd.nextFloat() * 0.16f)
+            val cy = bh * (0.1f + rnd.nextFloat() * 0.3f)
+            p.shader = RadialGradient(0f, 0f, r, intArrayOf(Color.WHITE, Color.WHITE, 0x00FFFFFF), floatArrayOf(0f, 0.35f, 1f), Shader.TileMode.CLAMP)
+            // drawn at both edges too, so copies side by side join without a seam
+            for (dx in floatArrayOf(-bw.toFloat(), 0f, bw.toFloat())) {
+                val s = c.save()
+                c.translate(cx + dx, cy)
+                c.drawCircle(0f, 0f, r, p)
+                c.restoreToCount(s)
+            }
         }
+        // a band across the top keeps the deck whole
+        p.shader = LinearGradient(0f, 0f, 0f, bh * 0.75f, Color.WHITE, 0x00FFFFFF, Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, bw.toFloat(), bh * 0.75f, p)
         p.shader = LinearGradient(0f, 0f, 0f, bh.toFloat(), shade, lit, Shader.TileMode.CLAMP)
         p.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
         c.drawRect(0f, 0f, bw.toFloat(), bh.toFloat(), p)
@@ -549,7 +600,7 @@ internal class WeatherScene {
 
     private fun bakeFog() {
         val fog = max(look.fog, fogBoost)
-        if (fog <= 0f) { fogSprite?.recycle(); fogSprite = null; return }
+        if (fog <= 0f) { fogSprite = null; return }
         if (fogSprite != null) return
         val bw = max(8, (w / 3f).roundToInt())
         val bh = max(4, (h / 6f).roundToInt())
@@ -573,7 +624,7 @@ internal class WeatherScene {
     private fun drawFog(c: Canvas, t: Double) {
         val fog = max(look.fog, fogBoost)
         if (fog <= 0f) return
-        wash.color = CardColor.alpha(if (daylight > 0.5f || pale) 0xFFE9EEF2.toInt() else 0xFF8D97A3.toInt(), fog * 0.22f)
+        wash.color = CardColor.alpha(if (daylight > 0.5f) 0xFFE9EEF2.toInt() else 0xFF8D97A3.toInt(), fog * 0.22f)
         c.drawRect(0f, 0f, w, h, wash)
         val b = fogSprite ?: return
         for (k in 0 until 3) {
@@ -582,7 +633,8 @@ internal class WeatherScene {
             val speed = (5.0 + 3.0 * k) * u
             var x = (((t * speed * windDir) + k * w * 0.37) % bw).toFloat()
             if (x < 0f) x += bw
-            sprite.alpha = (fog * (0.55f + 0.15f * k) * if (daylight > 0.5f || pale) 255f else 150f).roundToInt().coerceIn(0, 255)
+            // softer by night, when a bright band would read as a stripe
+            sprite.alpha = (fog * (0.55f + 0.15f * k) * if (daylight > 0.5f) 255f else 120f).roundToInt().coerceIn(0, 255)
             dst.set(x - bw, y - h * 0.16f, x, y + h * 0.16f)
             c.drawBitmap(b, null, dst, sprite)
             dst.offset(bw, 0f)

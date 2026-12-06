@@ -227,7 +227,8 @@ public final class WeatherTemperature {
      * @param lon last-known longitude
      */
     public static void refreshAsync(final double lat, final double lon) {
-        kick(lat, lon, WeatherRefreshPolicy.AUTOMATION_MAX_AGE_MS, WeatherRefreshPolicy.AUTOMATION_MAX_AGE_MS, false);
+        kick(lat, lon, WeatherRefreshPolicy.AUTOMATION_MAX_AGE_MS, WeatherRefreshPolicy.AUTOMATION_MAX_AGE_MS, false,
+                "poll");
     }
 
     /**
@@ -235,10 +236,10 @@ public final class WeatherTemperature {
      * fetch), with the air quality hourly. Returns immediately; call it only while the card is in sight.
      */
     public static void refreshForWidget(final double lat, final double lon) {
-        kick(lat, lon, WeatherRefreshPolicy.WIDGET_MAX_AGE_MS, WeatherRefreshPolicy.WIDGET_MOVED_FLOOR_MS, true);
+        kick(lat, lon, WeatherRefreshPolicy.WIDGET_MAX_AGE_MS, WeatherRefreshPolicy.WIDGET_MOVED_FLOOR_MS, true, "card");
     }
 
-    private static void kick(double lat, double lon, long maxAgeMs, long movedFloorMs, boolean withAir) {
+    private static void kick(double lat, double lon, long maxAgeMs, long movedFloorMs, boolean withAir, String who) {
         if (!WeatherRefreshPolicy.usable(lat, lon)) return; // no location yet
         long now = System.currentTimeMillis();
         boolean forecastDue = forecastDue(lat, lon, now, maxAgeMs, movedFloorMs);
@@ -252,7 +253,7 @@ public final class WeatherTemperature {
                             FETCH_LOCK.lock();
                             try {
                                 long at = System.currentTimeMillis();
-                                if (forecastDue(lat, lon, at, maxAgeMs, movedFloorMs)) fetchForecast(lat, lon, WEATHER_CLIENT);
+                                if (forecastDue(lat, lon, at, maxAgeMs, movedFloorMs)) fetchForecast(lat, lon, WEATHER_CLIENT, who);
                                 if (withAir && airDue(lat, lon, at)) fetchAir(lat, lon);
                             } finally {
                                 FETCH_LOCK.unlock();
@@ -304,7 +305,7 @@ public final class WeatherTemperature {
                     WeatherRefreshPolicy.AUTOMATION_MAX_AGE_MS)) {
                 // Chain selector (proxy → direct) rather than a frozen proxy: a tailnet-only Tailscale listener would
                 // otherwise block the fetch while probing healthy, and weather's 3s budget can't afford it.
-                fetchForecast(lat, lon, WEATHER_FAST_CLIENT);
+                fetchForecast(lat, lon, WEATHER_FAST_CLIENT, "sync");
             }
         } finally {
             FETCH_LOCK.unlock();
@@ -313,7 +314,7 @@ public final class WeatherTemperature {
     }
 
     /** One forecast request for the rounded point; the cache and the disk copy on success. Call under FETCH_LOCK. */
-    private static boolean fetchForecast(double lat, double lon, OkHttpClient client) {
+    private static boolean fetchForecast(double lat, double lon, OkHttpClient client, String who) {
         double rl = WeatherRefreshPolicy.round2(lat), ro = WeatherRefreshPolicy.round2(lon);
         long started = System.currentTimeMillis();
         try {
@@ -325,8 +326,9 @@ public final class WeatherTemperature {
             }
             setForecast(f);
             failures = 0;
-            logger.debug(String.format(Locale.US, "weather: forecast t=%.1f°C code=%d, %d h, %d d, in %d ms",
-                    f.tempC, f.code, f.hourAtMs.length, f.dayStartMs.length, System.currentTimeMillis() - started));
+            // no position in the log: the forecast's own figures and who asked
+            logger.info(String.format(Locale.US, "Weather: forecast for %s, %.1f°C code %d, %d h, %d d, in %d ms",
+                    who, f.tempC, f.code, f.hourAtMs.length, f.dayStartMs.length, System.currentTimeMillis() - started));
             saveDisk();
             return true;
         } catch (Exception e) {
@@ -346,6 +348,7 @@ public final class WeatherTemperature {
             }
             air = a;
             airFailures = 0;
+            logger.info("Weather: air quality for the card, US AQI " + a.usAqi);
             saveDisk();
         } catch (Exception e) {
             failed(true, e.getClass().getSimpleName());
@@ -379,8 +382,11 @@ public final class WeatherTemperature {
             failures = Math.min(failures + 1, 30);
             lastFailureAtMs = now;
         }
-        logger.debug("weather " + (isAir ? "air" : "forecast") + " fetch failed (" + why + "); next try in "
-                + WeatherRefreshPolicy.backoffMs(isAir ? airFailures : failures) / 60_000L + " min");
+        int n = isAir ? airFailures : failures;
+        String line = "Weather: " + (isAir ? "air quality" : "forecast") + " fetch failed (" + why + "), " + n
+                + " in a row; next try in " + WeatherRefreshPolicy.backoffMs(n) / 60_000L + " min";
+        // the first of a run at info, the rest quietly
+        if (n == 1) logger.info(line); else logger.debug(line);
     }
 
     private static void setForecast(WeatherForecast f) {
@@ -450,7 +456,7 @@ public final class WeatherTemperature {
                         if (again == null || WeatherRefreshPolicy.due(again.fetchedAtMs, again.lat, again.lon, lat, lon,
                                 System.currentTimeMillis(), WeatherRefreshPolicy.ASSISTANT_MAX_AGE_MS,
                                 WeatherRefreshPolicy.ASSISTANT_MOVED_FLOOR_MS)) {
-                            fetchForecast(lat, lon, WEATHER_CLIENT);
+                            fetchForecast(lat, lon, WEATHER_CLIENT, "assistant");
                         }
                     } finally {
                         FETCH_LOCK.unlock();

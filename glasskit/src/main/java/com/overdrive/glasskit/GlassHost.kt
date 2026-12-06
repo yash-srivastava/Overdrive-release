@@ -346,6 +346,17 @@ class GlassHost(
             for (i in hosted.indices) hosted[i].view.envChanged()
         }
 
+    /**
+     * lv2-weather: someone is using the screen (a touch, the home coming into view): ambient scenes run for [holdMs]
+     * more, then hold still until the next wake. Cheap to call on every touch.
+     */
+    fun wakeAmbient(holdMs: Long) {
+        val now = android.os.SystemClock.uptimeMillis()
+        val expired = env.ambientUntilMs != 0L && now >= env.ambientUntilMs
+        env.ambientUntilMs = now + holdMs
+        if (expired) for (i in hosted.indices) hosted[i].view.envChanged()
+    }
+
     /** The glass body's opacity, 0.7–0.95 as the overlay offers it (0.82 by default). */
     var tint: Float
         get() = env.tint

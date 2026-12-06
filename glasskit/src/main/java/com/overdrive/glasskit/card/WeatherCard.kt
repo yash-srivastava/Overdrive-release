@@ -27,10 +27,11 @@ import kotlin.math.roundToInt
  * and large (feels like, wind, humidity, UV, rain chance, air quality, sunrise and sunset too, the place's name, the
  * sun's arc drawn). A tap on a square or a card turns it to its details and back; a large card already shows them all.
  *
- * Cost: the sky moves at its own low rate ([frameIntervalMs]: 8 to 20 frames a second, slower when the host is short
- * of GPU) only while parked, in sight and live; driving, reduce motion and a hidden home hold a still sky. The text
- * layer is baked into one bitmap when it changes (a new forecast, the hour, the ink), so a frame draws the sky and
- * one bitmap. Times follow the wall clock: the hours strip moves on as the hours pass, without new data.
+ * Cost: the sky moves at its own low rate ([frameIntervalMs]: 6 to 15 frames a second, 3 to 8 when the host is short
+ * of GPU) only while parked, in sight, live and in use (a few minutes after a touch); driving, reduce motion and a
+ * hidden home hold a still sky. The text layer is baked into one bitmap when it changes (a new forecast, the hour,
+ * the ink), so a frame draws the sky and one bitmap. Times follow the wall clock: the hours strip moves on as the
+ * hours pass, without new data.
  */
 class WeatherFace(ctx: Context) : CardFace(ctx) {
     override val parts = GlassDataSource.WEATHER
@@ -116,11 +117,17 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
     private val rainP = textPaint()
     private val plate = Paint(Paint.ANTI_ALIAS_FLAG)
     private val sheen = Paint()
+    private val scrim = Paint(Paint.ANTI_ALIAS_FLAG)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG)
     private val headFit = Fit()
     private val condFit = Fit()
+    /** An arrow pointing up (it is turned to where the wind blows): a shaft and an open head, unit length. */
     private val arrow = Path().apply {
-        moveTo(0f, -1f); lineTo(0.62f, 0.72f); lineTo(0f, 0.38f); lineTo(-0.62f, 0.72f); close()
+        moveTo(0f, 0.95f); lineTo(0f, -0.9f)
+        moveTo(-0.52f, -0.36f); lineTo(0f, -0.95f); lineTo(0.52f, -0.36f)
+    }
+    private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
 
     override fun hasData(data: GlassDataSource) = data.card(CardKeys.WEATHER)?.status == CardWeather.READY
@@ -439,13 +446,19 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
         when (shape) {
             GlassShape.PILL, GlassShape.STRIP -> {
                 scene.setArc(EMPTY)
-                if (shape == GlassShape.STRIP) stripRoom()
+                if (shape == GlassShape.STRIP) {
+                    stripRoom()
+                    val x = pad + 52f * u
+                    tempRect.set(x, tempBase - bigSize * u * 0.8f, x + tw + 18f * u + max(text.measureText(condition), faint.measureText(hiLo)), tempBase)
+                } else {
+                    tempRect.set(pad, tempBase - bigSize * u * 0.8f, pad + tw, tempBase)
+                }
             }
             GlassShape.SQUARE -> {
                 arcBox.set(w * 0.46f, padY + 6f * u, w - pad * 0.6f, h * 0.5f)
                 scene.setArc(arcBox)
                 tempRect.set(pad, tempBase - bigSize * u * 0.8f, pad + tw, tempBase)
-                headRect.set(pad, padY, w - pad, padY + 18f * u)
+                headRect.set(pad, padY, pad + label.measureText(header), padY + 18f * u)
                 scene.avoid(0, tempRect); scene.avoid(1, headRect)
             }
             else -> {
@@ -457,7 +470,8 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
                 if (arcBox.width() < 80f * u) arcBox.left = w * 0.5f
                 scene.setArc(arcBox)
                 tempRect.set(pad, tempBase - bigSize * u * 0.8f, colX + colW, tempBase)
-                headRect.set(pad, padY, w - pad, padY + 18f * u)
+                // the header's name only (the note at its right end is small): the noon sun shines above the card's middle
+                headRect.set(pad, padY, pad + label.measureText(header), padY + 18f * u)
                 scene.avoid(0, tempRect); scene.avoid(1, headRect)
             }
         }
@@ -493,6 +507,8 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
 
     override fun frameIntervalMs(): Long {
         if (!ready || !env.allows(GlassEnv.Loop.AMBIENT, false)) return 0L
+        // a home left alone holds its sky still, until the next touch
+        if (env.ambientUntilMs != 0L && SystemClock.uptimeMillis() >= env.ambientUntilMs) return 0L
         return scene.frameMs(env.lowFidelity)
     }
 
@@ -555,26 +571,59 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
         c.restoreToCount(save)
     }
 
+    /**
+     * Soft scrims behind the text where the sky behind it is bright for light text (or dark for dark text): the text
+     * keeps its contrast whatever drifts behind it.
+     */
+    private fun drawScrims(c: Canvas) {
+        if (!ready || tempRect.isEmpty) return
+        val top = scene.topLuma
+        val a = if (darkInk) ((0.68f - top) * 1.2f).coerceIn(0f, 0.34f) else ((top - 0.2f) * 1.1f).coerceIn(0f, 0.3f)
+        val color = if (darkInk) Color.WHITE else Color.BLACK
+        if (a > 0.01f) {
+            val rx = max(tempRect.width() * 0.75f, 120f * u)
+            val ry = max(tempRect.height() * 1.1f, 60f * u)
+            scrim.shader = android.graphics.RadialGradient(0f, 0f, 1f,
+                intArrayOf(CardColor.alpha(color, a), CardColor.alpha(color, a * 0.45f), CardColor.clear(color)),
+                floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+            val sv = c.save()
+            c.translate(tempRect.left + tempRect.width() * 0.45f, tempRect.centerY())
+            c.scale(rx, ry)
+            c.drawCircle(0f, 0f, 1f, scrim)
+            c.restoreToCount(sv)
+        }
+        val bottom = scene.bottomLuma
+        val b = if (darkInk) ((0.66f - bottom) * 1.1f).coerceIn(0f, 0.3f) else ((bottom - 0.22f) * 1.0f).coerceIn(0f, 0.26f)
+        if (b > 0.01f && (hourN > 0 || tileN > 0) && !stripRect.isEmpty && shape != GlassShape.STRIP) {
+            val y0 = stripRect.top - 24f * u
+            scrim.shader = LinearGradient(0f, y0, 0f, h, CardColor.clear(color), CardColor.alpha(color, b), Shader.TileMode.CLAMP)
+            c.drawRect(0f, y0, w, h, scrim)
+        }
+        scrim.shader = null
+    }
+
     private fun bakeInfo(c: Canvas) {
         if (!t.flat) {
             // the glass's sheen over the sky
             sheen.shader = LinearGradient(0f, 0f, 0f, h * 0.5f, 0x1FFFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
             c.drawRect(0f, 0f, w, h * 0.5f, sheen)
         }
+        drawScrims(c)
         when (shape) {
             GlassShape.PILL -> {
                 WeatherGlyph.draw(c, if (ready) glyph else WeatherGlyph.CLOUD, pad - 2f * u, padY - 2f * u, 30f * u, darkInk, if (ready) 1f else 0.6f)
-                temp.draw(c, pad, tempBase, big)
+                if (ready) temp.draw(c, pad, tempBase, big)
             }
             GlassShape.STRIP -> {
                 val gs = 40f * u
                 WeatherGlyph.draw(c, if (ready) glyph else WeatherGlyph.CLOUD, pad, h / 2f - gs / 2f, gs, darkInk, if (ready) 1f else 0.6f)
                 val x = pad + gs + 12f * u
-                temp.draw(c, x, tempBase, big)
-                val cx = x + temp.width(big) + 18f * u
                 if (!ready) {
-                    c.drawText(fitTo(message, faint, w - cx - pad), 0, fitTo(message, faint, w - cx - pad).length, cx, h / 2f + faint.textSize * 0.35f, faint)
+                    val m = fitTo(message, text, w - x - pad)
+                    c.drawText(m, 0, m.length, x, h / 2f + text.textSize * 0.35f, text)
                 } else {
+                    temp.draw(c, x, tempBase, big)
+                    val cx = x + temp.width(big) + 18f * u
                     val room = (if (hourN > 0) stripRect.left - 16f * u else w - pad) - cx
                     val cond = condFit.of(condition, text, room)
                     c.drawText(cond, 0, cond.length, cx, condBase, text)
@@ -584,13 +633,14 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
             }
             else -> {
                 drawHeader(c)
-                temp.draw(c, pad, tempBase, big)
                 if (!ready) {
-                    val y = if (shape == GlassShape.SQUARE) hiLoBase else tempBase + 30f * u
-                    val m = fitTo(message, faint, w - pad * 2)
-                    c.drawText(m, 0, m.length, pad, min(y, h - padY), faint)
+                    // calm: the sky, the card's name and why there is nothing yet
+                    WeatherGlyph.draw(c, WeatherGlyph.CLOUD, pad - 2f * u, padY + 26f * u, 40f * u, darkInk, 0.75f)
+                    val m = fitTo(message, text, w - pad * 2)
+                    c.drawText(m, 0, m.length, pad, padY + 26f * u + 40f * u + text.textSize * 1.2f, text)
                     return
                 }
+                temp.draw(c, pad, tempBase, big)
                 if (shape == GlassShape.SQUARE) {
                     if (page == 0) {
                         val cond = condFit.of(condition, text, w - pad * 2)
@@ -663,15 +713,20 @@ class WeatherFace(ctx: Context) : CardFace(ctx) {
             val vb = tileRect.bottom - 10f * u
             tile.value.draw(c, l + px, vb, tileValue)
             var x = l + px + tile.value.width(tileValue) + 7f * u
-            if (tile.kind == T_WIND && tile.level == 1) {
+            // what fits after the value: the words first (where the wind comes from, the band), then the arrow
+            val room = tileRect.right - px - x
+            val subW = if (tile.sub.isEmpty()) 0f else tileSub.measureText(tile.sub)
+            val arrowW = 7f * u * 2f + 6f * u
+            if (tile.kind == T_WIND && tile.level == 1 && subW + arrowW <= room) {
                 // an arrow downwind, then where it comes from
                 val s = c.save()
-                val ar = 6f * u
+                val ar = 7f * u
                 c.translate(x + ar, vb - tileValue.textSize * 0.35f)
                 c.rotate(tile.angle)
                 c.scale(ar, ar)
-                fill.color = ink2
-                c.drawPath(arrow, fill)
+                arrowPaint.color = ink2
+                arrowPaint.strokeWidth = 1.7f * u / ar
+                c.drawPath(arrow, arrowPaint)
                 c.restoreToCount(s)
                 x += ar * 2f + 6f * u
             }

@@ -70,6 +70,11 @@ class GlassEnv {
      * sky) run slower and lighter.
      */
     var lowFidelity = false
+    /**
+     * lv2-weather: ambient scenes run until this uptime (ms) and then hold still; 0 runs them without a limit. A host
+     * moves it on while someone uses the screen ([com.overdrive.glasskit.GlassHost.wakeAmbient]).
+     */
+    var ambientUntilMs = 0L
     var tint = 0.82f
     var scale = 1f
     /** Data the launcher summary doesn't carry yet renders in its degraded form. */
@@ -83,6 +88,7 @@ class GlassEnv {
         lastSeenMin = o.lastSeenMin; units = o.units; miles = o.miles; tint = o.tint; scale = o.scale
         fahrenheit = o.fahrenheit // lv2-units
         lowFidelity = o.lowFidelity // lv2-weather
+        ambientUntilMs = o.ambientUntilMs
         powerLive = o.powerLive; roadLive = o.roadLive; controlsLive = o.controlsLive
     }
 
