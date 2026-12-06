@@ -4875,6 +4875,7 @@ open class MainActivity : AppCompatActivity() {
         actionIoExecutor.execute {
             var connected = false
             var daemonUnreachable = false
+            var slowReply = false
             val failure: String? = try {
                 val conn = com.overdrive.app.util.DaemonHttpClient.open(
                     "/api/performance/soh/reset", "POST", 5000, 15000)
@@ -4895,7 +4896,9 @@ open class MainActivity : AppCompatActivity() {
                 android.util.Log.w("MainActivity", "SOH reset failed: ${e.message}")
                 // Unreachable only if the connection never opened: a slow reset can still be running.
                 daemonUnreachable = !connected && e is java.io.IOException
-                e.message ?: e.javaClass.simpleName
+                slowReply = connected && e is java.net.SocketTimeoutException
+                // The exception text stays in the log; the toast shows catalog text.
+                getString(R.string.error_unknown)
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
@@ -4905,6 +4908,8 @@ open class MainActivity : AppCompatActivity() {
                     daemonUnreachable -> Toast.makeText(this,
                         getString(R.string.toast_soh_reset_failed_daemon_unreachable),
                         Toast.LENGTH_LONG).show()
+                    slowReply -> Toast.makeText(this,
+                        getString(R.string.toast_soh_reset_slow_reply), Toast.LENGTH_LONG).show()
                     else -> Toast.makeText(this,
                         getString(R.string.toast_soh_reset_failed_with_message, failure),
                         Toast.LENGTH_LONG).show()
