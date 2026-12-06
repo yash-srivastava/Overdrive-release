@@ -1045,20 +1045,50 @@ public final class BydDeviceHelper {
         return null;
     }
 
+    // The value fields of each event value class, looked up once (null where the class has none):
+    // getField made a new Field on every read, and a NoSuchFieldException with its stack where the
+    // field is missing (boxed values, events without a string or float).
+    private static final String[] VALUE_FIELD_NAMES = {"intValue", "doubleValue", "floatValue", "stringValue"};
+    private static final int INT_VALUE = 0;
+    private static final int DOUBLE_VALUE = 1;
+    private static final int FLOAT_VALUE = 2;
+    private static final int STRING_VALUE = 3;
+    private static final java.util.concurrent.ConcurrentHashMap<Class<?>, Field[]> VALUE_FIELDS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** What type.getField(VALUE_FIELD_NAMES[which]) returns, or null where it throws. */
+    static Field valueField(Class<?> type, int which) {
+        Field[] fields = VALUE_FIELDS.get(type);
+        if (fields == null) {
+            fields = new Field[VALUE_FIELD_NAMES.length];
+            for (int i = 0; i < fields.length; i++) {
+                try {
+                    fields[i] = type.getField(VALUE_FIELD_NAMES[i]);
+                } catch (Exception absent) {
+                    fields[i] = null;
+                }
+            }
+            Field[] raced = VALUE_FIELDS.putIfAbsent(type, fields);
+            if (raced != null) fields = raced;
+        }
+        return fields[which];
+    }
+
     /**
      * Extract intValue from a BYDAutoEventValue object.
      */
     public static int getIntValue(Object eventValue) {
         if (eventValue == null) return Integer.MIN_VALUE;
+        // Direct field access — BYDAutoEventValue.intValue is public
+        Field f = valueField(eventValue.getClass(), INT_VALUE);
         try {
-            // Direct field access — BYDAutoEventValue.intValue is public
-            Field f = eventValue.getClass().getField("intValue");
-            return f.getInt(eventValue);
+            if (f != null) return f.getInt(eventValue);
         } catch (Exception e) {
-            // Try as Integer directly (some get() calls return boxed primitives)
-            if (eventValue instanceof Integer) return (Integer) eventValue;
-            if (eventValue instanceof Number) return ((Number) eventValue).intValue();
+            // As when the field is missing.
         }
+        // Try as Integer directly (some get() calls return boxed primitives)
+        if (eventValue instanceof Integer) return (Integer) eventValue;
+        if (eventValue instanceof Number) return ((Number) eventValue).intValue();
         return Integer.MIN_VALUE;
     }
 
@@ -1067,19 +1097,20 @@ public final class BydDeviceHelper {
      */
     public static double getDoubleValue(Object eventValue) {
         if (eventValue == null) return Double.NaN;
+        Field f = valueField(eventValue.getClass(), DOUBLE_VALUE);
         try {
-            Field f = eventValue.getClass().getField("doubleValue");
-            return f.getDouble(eventValue);
+            if (f != null) return f.getDouble(eventValue);
         } catch (Exception e) {
-            if (eventValue instanceof Double) return (Double) eventValue;
-            if (eventValue instanceof Number) return ((Number) eventValue).doubleValue();
+            // As when the field is missing.
         }
+        if (eventValue instanceof Double) return (Double) eventValue;
+        if (eventValue instanceof Number) return ((Number) eventValue).doubleValue();
         // Some feature ids are carried as a 32-bit float rather than a double. Without this the
         // read returned NaN and the channel looked absent on those trims — indistinguishable from
         // a dead getter, which is exactly the ambiguity that makes a missing value hard to diagnose.
+        Field ff = valueField(eventValue.getClass(), FLOAT_VALUE);
         try {
-            Field ff = eventValue.getClass().getField("floatValue");
-            return ff.getFloat(eventValue);
+            if (ff != null) return ff.getFloat(eventValue);
         } catch (Exception ignored) { /* not a float-carrying event */ }
         return Double.NaN;
     }
@@ -1089,12 +1120,13 @@ public final class BydDeviceHelper {
      */
     public static String getStringValue(Object eventValue) {
         if (eventValue == null) return null;
+        Field f = valueField(eventValue.getClass(), STRING_VALUE);
         try {
-            Field f = eventValue.getClass().getField("stringValue");
-            return (String) f.get(eventValue);
+            if (f != null) return (String) f.get(eventValue);
         } catch (Exception e) {
-            if (eventValue instanceof String) return (String) eventValue;
+            // As when the field is missing.
         }
+        if (eventValue instanceof String) return (String) eventValue;
         return null;
     }
 
