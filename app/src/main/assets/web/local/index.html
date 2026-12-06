@@ -3014,13 +3014,13 @@
 
     <script src="../shared/auth.js?v=18"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
-    <script src="../shared/core.js?v=32"></script>
+    <script src="../shared/core.js?v=33"></script>
     <script src="../shared/module-faults-dashboard.js?v=1"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <!-- Load Leaflet after the dashboard markup to avoid blocking its parsing
          on slow connections; keep it ahead of the map module. -->
     <script src="../shared/leaflet.js"></script>
-    <script src="../shared/map.js?v=12"></script>
+    <script src="../shared/map.js?v=13"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
@@ -3089,14 +3089,14 @@
                     element.hidden = true;
                     return;
                 }
-                var percent = (-soc).toFixed(1) + '%';
+                var percent = BYD.units.num(-soc, 1) + '%';
                 var kwh = reading.deltaKwh;
                 var hasKwh = typeof kwh === 'number' && isFinite(kwh)
                     && kwh < 0 && kwh > -500;
                 var key = hasKwh
                     ? 'dashboard.parked_drain_kwh' : 'dashboard.parked_drain';
                 var vars = { soc: percent };
-                if (hasKwh) vars.kwh = (-kwh).toFixed(1);
+                if (hasKwh) vars.kwh = BYD.units.num(-kwh, 1);
                 var translated = BYD.i18n.t(key, vars);
                 element.textContent = translated && translated !== key
                     ? translated
@@ -3641,7 +3641,7 @@
             // Whole numbers without ".0"; one decimal only when the car reports one.
             percentText: function(value) {
                 var rounded = Math.round(value * 10) / 10;
-                return (rounded % 1 === 0 ? rounded.toFixed(0) : rounded.toFixed(1)) + '%';
+                return (rounded % 1 === 0 ? rounded.toFixed(0) : BYD.units.num(rounded, 1)) + '%';
             },
             // The car's Wi-Fi client radio (not the hotspot), via /api/network/wifi.
             wifiEnabled: null,
@@ -4893,7 +4893,7 @@
                     && isFinite(batteryVoltage)
                     && batteryVoltage > 0;
                 setText('dash12v', batteryFresh
-                    ? batteryVoltage.toFixed(1) + 'V' : '--');
+                    ? BYD.units.num(batteryVoltage, 1) + 'V' : '--');
                 var socPercent = (status.soc && status.soc.percent !== undefined) ? status.soc.percent : null;
                 if (typeof socPercent === 'number' && isFinite(socPercent)) {
                     var socText = BYD.dashboard.percentText(socPercent);

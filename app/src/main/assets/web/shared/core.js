@@ -696,17 +696,17 @@ BYD.units = {
         if (km == null || isNaN(km)) return '--';
         if (this.mode === 'mi') {
             var mi = km * this.KM_TO_MI;
-            return (decimals != null ? mi.toFixed(decimals) : Math.round(mi)) + ' mi';
+            return (decimals != null ? this.num(mi, decimals) : Math.round(mi)) + ' mi';
         }
-        return (decimals != null ? km.toFixed(decimals) : Math.round(km)) + ' km';
+        return (decimals != null ? this.num(km, decimals) : Math.round(km)) + ' km';
     },
 
     /** Format a speed value (stored in km/h) for display. */
     speed(kmh, decimals) {
         if (kmh == null || isNaN(kmh)) return '--';
         var d = decimals != null ? decimals : 1;
-        if (this.mode === 'mi') return (kmh * this.KM_TO_MI).toFixed(d) + ' mph';
-        return kmh.toFixed(d) + ' km/h';
+        if (this.mode === 'mi') return this.num(kmh * this.KM_TO_MI, d) + ' mph';
+        return this.num(kmh, d) + ' km/h';
     },
 
     /** Return just the distance unit label. */
@@ -865,15 +865,15 @@ BYD.units = {
     KPA_TO_PSI: 0.1450377,
 
     /**
-     * Convert a kPa reading to the display value (number string, no label).
+     * Convert a kPa reading to the display value (number string in the app language, no label).
      * Decimals per unit: kPa integer (TPMS step ≈ 3 kPa), PSI one decimal
      * (matches the server's psi field rounding), bar two decimals.
      */
     pressureVal(kPa) {
         if (kPa == null || isNaN(kPa)) return '--';
         if (this.pressureMode === 'kpa') return String(Math.round(kPa));
-        if (this.pressureMode === 'bar') return (kPa / 100).toFixed(2);
-        return (kPa * this.KPA_TO_PSI).toFixed(1);
+        if (this.pressureMode === 'bar') return this.num(kPa / 100, 2);
+        return this.num(kPa * this.KPA_TO_PSI, 1);
     },
 
     /** Format a kPa reading with its unit label, e.g. "36.5 PSI". */
@@ -1814,7 +1814,7 @@ BYD.core = {
                     && isFinite(voltage)
                     && voltage > 0;
                 if (el) el.textContent = voltageFresh
-                    ? voltage.toFixed(1) + 'V' : '--';
+                    ? BYD.units.num(voltage, 1) + 'V' : '--';
             }
 
             // ACC status
