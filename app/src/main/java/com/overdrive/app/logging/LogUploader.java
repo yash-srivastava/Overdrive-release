@@ -76,7 +76,7 @@ public final class LogUploader {
         }
         String content;
         try {
-            content = readTail(logFilePath, MAX_TAIL_BYTES);
+            content = readTailWithPrevious(logFilePath, MAX_TAIL_BYTES);
         } catch (Exception e) {
             return Result.failure("read_failed", "Could not read log: " + e.getMessage());
         }
@@ -92,6 +92,32 @@ public final class LogUploader {
             return Result.failure("network", e.getMessage() != null ? e.getMessage() : "upload failed");
         }
     }
+
+    /**
+     * #1911: the launcher rotates a daemon log to {@code <log>.1} on restart and when it grows past
+     * 5 MB. When the current file is shorter than the budget, the rest comes from the end of the
+     * previous generation, older text first and marked, so a restart doesn't hide what led up to it.
+     */
+    static String readTailWithPrevious(String path, long maxBytes) throws Exception {
+        String current = readTail(path, maxBytes);
+        long used = current == null ? 0 : current.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        long room = maxBytes - used - PREVIOUS_LOG_MARKER_BYTES;
+        if (room < MIN_PREVIOUS_LOG_BYTES) return current;
+        String previous;
+        try {
+            previous = readTail(path + ".1", room);
+        } catch (Exception unreadable) {
+            return current;
+        }
+        if (previous == null || previous.isEmpty()) return current;
+        return previous + (previous.endsWith("\n") ? "" : "\n")
+                + "----- previous log above (" + new File(path).getName() + ".1); current log below -----\n"
+                + (current == null ? "" : current);
+    }
+
+    private static final long PREVIOUS_LOG_MARKER_BYTES = 128;
+    /** Not worth adding less than this of the previous generation. */
+    private static final long MIN_PREVIOUS_LOG_BYTES = 16 * 1024;
 
     /** Read at most {@code maxBytes} from the END of the file (UTF-8). */
     static String readTail(String path, long maxBytes) throws Exception {
