@@ -493,48 +493,59 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 The latest release in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
 
-### v67.0: Meet OverDrive Launcher, a Home Screen Made for Your Car, Plus Navigator on the Head Unit & 60+ Improvements
+### v68.0: AI-Designed Cluster Layouts, a Portrait Home Screen, Live Weather & 50+ Improvements
 
-#### 🚀 OverDrive Launcher
+#### 🤖 Custom Layouts, Designed by AI
 
-Your head unit finally gets a home screen built for driving. OverDrive Launcher ships with this update and stays off until you switch it on in **Settings → Home launcher**. One tap brings BYD's home back whenever you want it.
+- **Describe it, get it** — Tell the Dashboard Builder what you want on your cluster and the AI designs the layout for you. Try any design live on the cluster before saving it.
+- **More to build with** — 37 new readings, plus text, clock and indicator-lamp elements, and the car's lamps and outlines show while you edit.
+- **Meridian** — A new heritage twin-dial design, with a needle sweep at start-up while you're in P.
 
-- **Four looks** — **Glass** for depth and shine, **Day** for bright sunshine, **Clear** for a calm, minimal screen, and **Auto** to switch with the light. A fresh home starts in Clear.
-- **A home for every moment** — 8 ready-made layouts, each with its own **Park**, **Drive** and **Charging** view, so the screen changes when the car does. Rearrange anything on a 12×6 grid and keep up to 6 layouts of your own.
-- **Your car, in 3D** — Your model in your paint, right on the home screen. Drag to spin it around.
-- **Live apps on the home screen** — Up to 4 live app panes per layout, plus floating and split views, including an OverDrive Map pane. They're real apps you can touch, not thumbnails.
-- **Driving views** — Glass and Clear driving screens show your lane, the traffic around you and your lights.
-- **About 25 cards** — Climate, vehicle controls, Sentry with its latest still, trips, charging and more, all in your units.
-- **Every reading is a shortcut** — Tap anything in the top strip or the Clear header to open what it shows. The bottom bar keeps your dock, climate and editor one tap away.
-- **Portrait too** — The whole home reflows for portrait screens, with its own climate panel.
-- **Plays nicely with CarPlay and Android Auto** — A slim bar over CarPlay and Android Auto, and leaving CarPlay through it tells your iPhone the screen has changed hands.
+#### 🏠 OverDrive Launcher
+
+- **Weather card** — A live sky on your home screen, with the conditions now, the next hours, today's and tomorrow's high and low, and air quality. It only asks for the forecast while the card is on screen, and the sky holds still when the home is left alone.
+- **A home for portrait screens** — Upright screens get their own layout for every mode, on a 6×12 grid you can rearrange and resize just like landscape. Your landscape layouts stay exactly as they were, and the grid no longer runs under OverDrive's bar.
+- **CarPlay and Android Auto in panes (experimental)** — Switch it on in **Customise → Behaviour** to run your phone in split screen or a wide pane, at full quality and fully touchable.
+- **Climate zones and Screen off** — Pick Auto, Single or Dual zones so a one-zone car shows one temperature, Full climate in the bar always shows at least what Balanced does, and Screen off turns the backlight off like BYD's own bar (a touch brings it back).
 
 #### ✨ New
 
-- **Navigator on the head unit** — A live, touchable copy of the app shown on your cluster, right on the head unit.
-- **Sealion 7** — Seat and mirror positions are read and saved, the speed-limit warning joins the switch-off-at-ignition list, and the lane-assist Off actions are confirmed with the car.
-- **Climate** — Long-press the temperature for a quick 17–33 °C wheel.
-- **Dashboard** — Tap the lock to unlock (with a confirmation), and the climate row opens the climate panel.
-- **DiLink 5 ADB** — "Restart ADB in classic mode", when you want the classic connection back.
-- **Languages** — Complete Italian and Portuguese (Brazil), more French, and dates that follow the app's language across the web pages.
+- **V2L from Vehicle Controls** — See whether V2L is off, starting, on or stopping, with the time left on the car's timer, and switch it from your phone. It only starts with the car parked, and Stop always works.
+- **Car pictures** — Brake and tail lamps light up on every model, interiors look real, and you can pick your car's interior colour on the Vehicle page.
+- **Climate shortcuts** — iPhone Shortcut climate presets can now turn the steering wheel heater on or off, or leave it as it is.
+- **DiLink 5 HDMI clusters** — An opt-in test mode lets untested HDMI-cluster head units, such as the Shark 6, try the full cluster window and Custom Layouts.
+- **Seal D50F and Atto 3 Evo (D50F) proximity** — Phone proximity now works on these head units, and an opt-in key-fob detection experiment is here, with its switches and departure locking saving properly.
+- **Languages** — Lots more French, including the launcher, Dashboard Builder and V2L, plus Korean, more Italian, Portuguese (Brazil) and Hebrew. Numbers, sizes, money, dates and units now follow your language across the app, web pages, widgets and notifications, and voice replies stay in your language.
 
 #### ⚡ Optimizations
 
-- **Smoother factory dashcam** — Clips are paced by capture time, for a steady frame rate even under load.
-- **Timeline** — Falls back to another decoder, with software last, when the hardware one can't start.
-- **Reverse** — No drive recording starts in R, and the cameras are released sooner.
+- **Lighter while driving** — Far less memory churn on the head unit during a drive, from car data, cameras, the IMU, the status bar and background checks. The camera service also collects memory half as often.
+- **Faster Custom Layouts start** — The cluster's road and traffic models run on their own and start in a fraction of the time.
+- **Lighter Sentry** — While parked, Wi-Fi and mobile data are only switched on again when they're actually off.
+- **Better log uploads** — Repetitive log lines are trimmed so an upload covers hours instead of minutes, and a short log is filled in from the one before it.
 
 #### 🛠️ Fixes
 
-- **Sentry** — Stays on and keeps the panel lit when the car's power reading gets stuck on OFF.
-- **Key-fob lock** — After a parked unlock, it waits for a door to open first.
-- **Seats** — Memory works on DiLink 5 right-hand-drive cars, and controls for seat equipment your car doesn't have are hidden.
-- **Recordings** — Fullscreen keeps the clip's shape, Dashcam clips get the right layout tag on DiLink 5, and the list stays under its header on wide screens.
-- **Stability** — A rare freeze between the drivetrain check and battery health estimates is gone.
-- **And more** — The voice pill no longer sticks on "Thinking…", reset results report real failures, OverDrive says when auto-start was re-applied after an update, and the cluster keeps your saved Full setting while CarPlay has the screen.
+- **360° recording in D** — Fixed the v67 crash that restarted the 4-camera recording every time you shifted into D.
+- **Sealion 7 door locks** — Locking and unlocking from OverDrive work on the car itself, the lock state reads back correctly, and an unlock the car refuses while armed falls back to BYD Cloud.
+- **Atto 2 DM-i (BYD100F)** — When the cameras stop responding, OverDrive backs off until you switch on, change gear or unlock, so the car's own 360° view isn't kept busy.
+- **DiLink 5 recording overlay** — An empty passenger seat no longer shows as buckled, speed and gear stay shown (greyed) through short data gaps, and the trip chart's speed line no longer breaks up.
+- **RoadSense on DiLink 5** — Detects road hazards again, using GPS speed when the car's speed isn't available.
+- **SafeKeep** — Uploads start when the car is on and in P, instead of waiting for switch-off.
+- **Right-hand-drive seats** — On DiLink 3 too, the Vehicle page and the launcher's dials, seat cards, bar seat key and Clear's temperature now work the seat on their own side.
+- **Panes** — An app opened full screen from a pane no longer looks zoomed, a pane keeps the app you chose, the dock and drawer open a pane's app through its pane, and panes come back after OverDrive restarts.
+- **Wallpaper** — Choosing a photo always opens a picker, even on head units without one, and the Animated wallpaper shows (or says why it's paused).
+- **Bar** — Slides away over more fullscreen apps, such as video players and cameras.
+- **Driving data** — Car events can no longer fall minutes behind during a long drive, so traffic, blind spot and speed signs stay current.
+- **Cluster traffic** — Cars no longer all fade out at once on a short data pause, or blink when the radar changes its mind between a car and a bike.
+- **Key mapping** — No more pointless app restart on every drive when Android won't connect the key-mapping service.
+- **Updates on DiLink 5** — No more "update from the in-car app" warning, which doesn't apply there.
+- **Tighter security** — The live view stream and OverDrive's internal connections only answer OverDrive itself, and requests from the head unit without a sign-in are refused.
+- **And more** — Trip Briefing greets you for the right time of day, and the factory dashcam card notes that recording alongside the 360° recorder can halve its frame rate.
 
 ### Earlier releases
 
+- **v67.0** — Meet OverDrive Launcher, a Home Screen Made for Your Car, Plus Navigator on the Head Unit & 60+ Improvements
 - **v66.4** — Smoother DiLink 3 Recording, CarPlay on the Sealion 7 Cluster, Vietnamese & 30+ Improvements
 - **v66.3** — Smarter Custom Layouts Traffic, Sealion 7 Fixes, Lighter DiLink 3 Recording & 80+ Improvements
 - **v66.2** — Parked Impact Recording, Editable Climate Presets, Lighter Sentry & 50+ Improvements
