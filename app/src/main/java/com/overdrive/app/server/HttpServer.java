@@ -1364,11 +1364,11 @@ public class HttpServer {
                 if (!serveStaticFile(out, "local/wireguard.html")) {
                     HttpResponse.sendError(out, 404, "wireguard.html not found");
                 }
-            } else if (path.equals("/trips.html") || path.equals("/trips")) {
+            } else if (pathOnly.equals("/trips.html") || pathOnly.equals("/trips")) {
                 if (!serveStaticFile(out, "local/trips.html")) {
                     HttpResponse.sendError(out, 404, "trips.html not found");
                 }
-            } else if (path.equals("/charging.html") || path.equals("/charging")) {
+            } else if (pathOnly.equals("/charging.html") || pathOnly.equals("/charging")) {
                 if (!serveStaticFile(out, "local/charging.html")) {
                     HttpResponse.sendError(out, 404, "charging.html not found");
                 }
@@ -1497,7 +1497,7 @@ public class HttpServer {
                 // Legacy view page - redirect
                 HttpResponse.sendHtml(out, "<html><head><meta http-equiv='refresh' content='0;url=/'></head></html>");
             } else {
-                HttpResponse.sendError(out, 404, "Not Found");
+                HttpResponse.sendError(out, 404, Messages.get("errors.page_not_found"));
             }
         } catch (HttpRequestHead.HeadException e) {
             // Fail before authentication/routing: do not echo attacker-supplied

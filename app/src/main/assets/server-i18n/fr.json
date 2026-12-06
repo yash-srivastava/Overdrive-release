@@ -21,6 +21,7 @@
     "invalid_device_token": "Jeton d'appareil invalide",
     "invalid_request_with_detail": "Requête invalide : {0}",
     "internal_server_error": "Erreur interne du serveur",
+    "page_not_found": "Page introuvable",
     "bydcloud_not_configured": "Cloud BYD non configuré",
     "bydcloud_not_configured_setup_required": "Le Cloud BYD n'est pas configuré. Configurez d'abord les identifiants.",
     "shortcut_token_unavailable": "Impossible de créer un jeton de raccourci : révoquez-en d'abord un (10 au maximum), ou réessayez.",

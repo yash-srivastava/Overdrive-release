@@ -204,6 +204,11 @@
 
   // ── editor tables ─────────────────────────────────────────────────────────
   const PALETTE = ['glowAccent', 'glowGood', 'glowWarn', 'glowDanger', 'regen', 'fuel', 'accent', 'good', 'warn', 'danger', 'text', 'text2', 'text3', 'etch', 'white'];
+  /** A swatch is named in the page language; its tooltip also shows the token formulas use. */
+  function nameSwatch(b, name) {
+    const nm = trOr('colour_name.' + name, name);
+    b.title = nm === name ? name : nm + ' (' + name + ')'; b.setAttribute('aria-label', nm);
+  }
   // [min, max ('W'/'H' = the glass size), step]
   const GEO = {
     x: [0, 'W', 0.5], y: [0, 'H', 0.5], w: [4, 'W', 1], h: [2, 'H', 1], cx: [0, 'W', 0.5], cy: [0, 'H', 0.5],
@@ -1447,7 +1452,7 @@
       const row = el('div', 'wb-colors wb-mt', host);
       PALETTE.forEach(name => {
         const b = btn(raw === name ? 'on' : '', row, '', () => { src[key] = name; changed(); renderInspector(); });
-        b.style.background = color.css(TOKENS[S.theme][name]); b.title = name; b.setAttribute('aria-label', name);
+        b.style.background = color.css(TOKENS[S.theme][name]); nameSwatch(b, name);
         b.setAttribute('aria-pressed', raw === name ? 'true' : 'false');
       });
       el('div', 'wb-note', host, esc(tr('theme_colours_note')));
@@ -1704,7 +1709,7 @@
       }
       PALETTE.forEach(name => {
         const b = btn(cur === name ? 'on' : '', row, '', () => { src[key] = name; changed(); renderInspector(); });
-        b.style.background = color.css(TOKENS[S.theme][name]); b.title = name; b.setAttribute('aria-label', name);
+        b.style.background = color.css(TOKENS[S.theme][name]); nameSwatch(b, name);
         b.setAttribute('aria-pressed', cur === name ? 'true' : 'false');
       });
       el('div', 'wb-note', p, cur && PALETTE.indexOf(cur) < 0 && cur !== 'none' ? trHtml('colour_custom', { c: code(cur) }) : esc(tr('theme_colours_note')));
