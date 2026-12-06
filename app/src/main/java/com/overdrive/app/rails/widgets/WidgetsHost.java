@@ -37,7 +37,8 @@ import java.util.concurrent.Executors;
  * 5 s while the charging screen is up, the trip every 10 s, the schedules and seats every half minute or so, the
  * climate bookings from the cloud every 15 min, the weather cache every few seconds) and sends only the sections that
  * changed, one way. With no client, nothing runs. The forecast itself is refreshed only while a launcher shows a
- * weather card ({@link WidgetsContract#INTEREST_WEATHER}). Widget Builder docs: an index and one doc per call, so no
+ * weather card ({@link WidgetsContract#INTEREST_WEATHER}), and its air quality only while the card shows that too
+ * ({@link WidgetsContract#INTEREST_AIR}, lv2-aqi). Widget Builder docs: an index and one doc per call, so no
  * transaction grows large; a change of the store's version or of the app's language is announced.
  *
  * <p>Attaching also makes sure the launcher's media listener is allowed: core runs {@code cmd notification
@@ -124,11 +125,14 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     private final class Client implements IBinder.DeathRecipient {
         final IWidgetsCallback callback;
         final int uid;
+        /** lv2-aqi: the contract version it attached with (what its interest bits can say). */
+        int version;
         int interest;
 
-        Client(IWidgetsCallback callback, int uid, int interest) {
+        Client(IWidgetsCallback callback, int uid, int version, int interest) {
             this.callback = callback;
             this.uid = uid;
+            this.version = version;
             this.interest = interest;
         }
 
@@ -169,7 +173,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         if (!RailsExtensions.callerAllowed("widgets.attach")) return RailsContract.STATUS_REFUSED;
         if (callback == null || ended) return RailsContract.STATUS_INVALID;
         final int uid = getCallingUid();
-        worker.post(() -> addClient(callback, uid, interest));
+        worker.post(() -> addClient(callback, uid, clientVersion, interest));
         return RailsContract.STATUS_OK;
     }
 
@@ -239,11 +243,11 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
 
     // ── clients and the feed (worker thread) ─────────────────────────────────────────────────────────────────────
 
-    private void addClient(IWidgetsCallback callback, int uid, int interest) {
+    private void addClient(IWidgetsCallback callback, int uid, int version, int interest) {
         Client c = find(callback);
         if (c == null) {
             if (clients.size() >= MAX_CLIENTS) drop(clients.get(0), "replaced");
-            c = new Client(callback, uid, interest);
+            c = new Client(callback, uid, version, interest);
             try {
                 callback.asBinder().linkToDeath(c, 0);
             } catch (RemoteException dead) {
@@ -254,6 +258,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             // the launcher's media listener: allowed once, as the shell, and journalled
             actions.execute(ListenerGrant::ensure);
         } else {
+            c.version = version;
             c.interest = interest;
         }
         updateInterest();
@@ -290,7 +295,9 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
 
     private void updateInterest() {
         int i = 0;
-        for (Client c : clients) i |= c.interest;
+        for (Client c : clients) i |= WidgetsContract.interestOf(c.version, c.interest); // lv2-aqi: an older client's card shows the air
+        // lv2-aqi: the owner showed the air quality again: core's next look at the card fetches it if it is due
+        if ((i & WidgetsContract.INTEREST_AIR) != 0 && (interest & WidgetsContract.INTEREST_AIR) == 0) weatherAt = 0L;
         if ((i & WidgetsContract.INTEREST_CHARGING) != 0 && (interest & WidgetsContract.INTEREST_CHARGING) == 0) chargeAt = 0L;
         // lv2-weather: a card came into sight: look at the cache (and kick a due refresh) on the next tick
         if ((i & WidgetsContract.INTEREST_WEATHER) != 0 && (interest & WidgetsContract.INTEREST_WEATHER) == 0) weatherAt = 0L;
@@ -322,7 +329,8 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             // lv2-units: OverDrive's own settings stay real under the scripted car (its scene names the car's °C or °F)
             sources.settingsUnits(scratch);
             // lv2-weather: the weather is the real one for the emulator's position, not the scripted car's
-            sources.weather(scratch, (interest & WidgetsContract.INTEREST_WEATHER) != 0, wall);
+            sources.weather(scratch, (interest & WidgetsContract.INTEREST_WEATHER) != 0,
+                    (interest & WidgetsContract.INTEREST_AIR) != 0, wall);
         } else {
             boolean charging = (interest & WidgetsContract.INTEREST_CHARGING) != 0;
             if (all || due(now, tripAt, TRIP_MS)) { tripAt = now; sources.trip(scratch); }
@@ -340,7 +348,8 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             if (all || due(now, seatsAt, SEATS_MS)) { seatsAt = now; sources.seats(scratch); }
             if (all || due(now, weatherAt, WEATHER_MS)) { // lv2-weather
                 weatherAt = now;
-                sources.weather(scratch, (interest & WidgetsContract.INTEREST_WEATHER) != 0, wall);
+                sources.weather(scratch, (interest & WidgetsContract.INTEREST_WEATHER) != 0,
+                        (interest & WidgetsContract.INTEREST_AIR) != 0, wall); // lv2-aqi
             }
         }
         int mask = primed ? scratch.differingSections(sent) : WidgetsState.SECTIONS_ALL;

@@ -45,6 +45,30 @@ class WeatherRefreshPolicyTest {
         assertTrue(WeatherRefreshPolicy.due(0L, 0.0, 0.0, lat, lon, t0, age, floor))
     }
 
+    /** lv2-aqi: the card's air quality, hourly while the card shows it, never while the owner hides it. */
+    @Test
+    fun theCardsAirQualityIsAskedForOnlyWhileItShows() {
+        fun due(wanted: Boolean, airAt: Long, at: Long, toLat: Double = lat, failAt: Long = 0L, failures: Int = 0) =
+            WeatherRefreshPolicy.airDue(wanted, airAt, lat, lon, toLat, lon, at, failAt, failures)
+        // shown: none yet is due, then hourly
+        assertTrue(due(true, 0L, t0))
+        assertFalse(due(true, t0, t0 + 59 * min))
+        assertTrue(due(true, t0, t0 + 60 * min))
+        // or 5 km away, ten minutes on
+        assertFalse(due(true, t0, t0 + 9 * min, toLat = lat + 0.1))
+        assertTrue(due(true, t0, t0 + 10 * min, toLat = lat + 0.1))
+        // hidden: never, however old or far (no hourly call)
+        assertFalse(due(false, 0L, t0))
+        assertFalse(due(false, t0, t0 + 5 * 60 * min))
+        assertFalse(due(false, t0, t0 + 10 * min, toLat = lat + 0.1))
+        // shown again: due at once when it is old, not before
+        assertTrue(due(true, t0, t0 + 5 * 60 * min))
+        assertFalse(due(true, t0, t0 + 30 * min))
+        // and failures still back off
+        assertFalse(due(true, 0L, t0 + min, failAt = t0, failures = 1))
+        assertTrue(due(true, 0L, t0 + 2 * min, failAt = t0, failures = 1))
+    }
+
     @Test
     fun theAutomationsKeepTheirTenMinuteCache() {
         val age = WeatherRefreshPolicy.AUTOMATION_MAX_AGE_MS
