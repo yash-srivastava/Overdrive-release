@@ -58,6 +58,18 @@ final class WeatherRefreshPolicy {
         return movedFloorMs < maxAgeMs && age >= movedFloorMs && km(atLat, atLon, lat, lon) > MOVED_KM;
     }
 
+    /**
+     * lv2-aqi: whether the card's air quality is due at [now]: only while the card shows it ([wanted]: the owner
+     * hasn't hidden it), and then when there is none ([airAtMs] 0), it is [AIR_MAX_AGE_MS] old, or it is from 5 km
+     * away and [WIDGET_MOVED_FLOOR_MS] old; never while failures back off.
+     */
+    static boolean airDue(boolean wanted, long airAtMs, double airLat, double airLon, double lat, double lon, long now,
+                          long lastFailureAtMs, int failures) {
+        if (!wanted) return false;
+        return due(airAtMs, airLat, airLon, lat, lon, now, AIR_MAX_AGE_MS, WIDGET_MOVED_FLOOR_MS)
+                && !backedOff(now, lastFailureAtMs, failures);
+    }
+
     /** The wait after [failures] failures in a row. */
     static long backoffMs(int failures) {
         if (failures <= 0) return 0L;
