@@ -131,6 +131,7 @@ object LanguagePickerDialog {
         com.overdrive.app.overlay.StatusOverlayService.refreshTheme(context)
         com.overdrive.app.roadsense.overlay.RoadSenseOverlayService.relocalizeIfRunning()
         com.overdrive.app.overlay.GlassWidgetsOverlayService.relocalizeIfRunning()
+        com.overdrive.app.services.DaemonKeepaliveService.relocalizeIfRunning()
     }
 
     /**

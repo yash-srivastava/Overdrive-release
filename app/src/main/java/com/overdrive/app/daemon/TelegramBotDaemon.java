@@ -3488,7 +3488,7 @@ public class TelegramBotDaemon {
         // existed but was empty/unreadable — the user should still learn the
         // install failed.
         try { RemovableStorageFs.delete(hint); } catch (Exception ignored) {}
-        if (reason == null) reason = "unknown (see head unit)";
+        if (reason == null) reason = tr("update.unknown_reason");
         return reason;
     }
     

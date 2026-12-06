@@ -121,11 +121,22 @@ window.SK = (function () {
 
     function fmtBytes(n) {
         n = Number(n) || 0;
-        if (n < 1024) return n + ' B';
+        if (n < 1024) return BYD.units.size(n, 'B', 0);
         var u = ['KB', 'MB', 'GB', 'TB'];
         var i = -1;
         do { n = n / 1024; i++; } while (n >= 1024 && i < u.length - 1);
-        return (n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1) : n.toFixed(2)) + ' ' + u[i];
+        return BYD.units.size(n, u[i], n >= 100 ? 0 : n >= 10 ? 1 : 2);
+    }
+
+    // The daemon sends the reset day as yyyy-MM-dd; show it in the app language ("5 janvier").
+    function fmtDay(iso) {
+        var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+        if (!m) return iso || '';
+        try {
+            return new Date(+m[1], m[2] - 1, +m[3]).toLocaleDateString(BYD.i18n.getLang(), { day: 'numeric', month: 'long' });
+        } catch (e) {
+            return iso;
+        }
     }
 
     function fmtAgo(ts) {
@@ -560,7 +571,7 @@ window.SK = (function () {
             mh = '<div class="sk-sub">' + esc(t('safekeep.mobile_month', 'Mobile data this month')) + '</div>'
                 + '<div class="storage-bar"><div class="storage-fill" style="width:' + pctm + '%"></div></div>'
                 + '<div class="storage-info"><span>' + esc(fmtBytes(used)) + '</span><span>'
-                + esc(cap > 0 ? t('safekeep.of_cap_resets', 'of {cap} · resets {date}', { cap: fmtBytes(cap), date: mob.resetsOn || '' }) : t('safekeep.no_mobile', 'mobile data off')) + '</span></div>';
+                + esc(cap > 0 ? t('safekeep.of_cap_resets', 'of {cap} · resets {date}', { cap: fmtBytes(cap), date: fmtDay(mob.resetsOn) }) : t('safekeep.no_mobile', 'mobile data off')) + '</span></div>';
         }
         $('skMobile').innerHTML = mh;
 

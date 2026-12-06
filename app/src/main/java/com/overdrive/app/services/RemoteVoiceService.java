@@ -1185,7 +1185,8 @@ public final class RemoteVoiceService extends Service {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
         NotificationManager manager =
                 (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        if (manager == null || manager.getNotificationChannel(CHANNEL_ID) != null) return;
+        // Always re-register: an existing channel keeps its first name otherwise.
+        if (manager == null) return;
         NotificationChannel channel = new NotificationChannel(
                 CHANNEL_ID, com.overdrive.app.util.AppLocaleContext.INSTANCE.of(this).getString(com.overdrive.app.R.string.notif_channel_remote_voice), NotificationManager.IMPORTANCE_MIN);
         channel.setShowBadge(false);

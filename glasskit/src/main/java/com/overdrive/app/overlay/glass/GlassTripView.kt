@@ -153,7 +153,7 @@ class GlassTripView(context: Context, env: GlassEnv, ticker: GlassTicker) : Glas
         st.fuelL?.takeIf { it > 0f }?.let { parts.add(gs(R.string.glass_trip_fuel, GlassStrings.fixed(it.toDouble(), 1))) }
         val cur = st.currency
         st.cost?.takeIf { it > 0f && !cur.isNullOrEmpty() }?.let {
-            parts.add(cur + if (it < 100f) GlassStrings.fixed(it.toDouble(), 1) else it.roundToInt().toString())
+            parts.add(GlassStrings.money(cur.orEmpty(), if (it < 100f) GlassStrings.fixed(it.toDouble(), 1) else it.roundToInt().toString()))
         }
         st.score?.takeIf { it > 0 }?.let { parts.add(gs(R.string.glass_trip_score, it)) }
         while (parts.isNotEmpty() && text.status.measureText(text.statusLead + SEP + parts.joinToString(SEP)) > RX0 - X0 - 14f) parts.removeAt(parts.size - 1)

@@ -986,7 +986,11 @@ class DaemonsFragment : Fragment() {
                             val header = buildString {
                                 appendLine(getString(R.string.log_header_title, localizedName))
                                 appendLine(getString(R.string.log_header_source, logPath))
-                                appendLine(getString(R.string.log_header_exported, java.util.Date().toString()))
+                                val locale = ctx.resources.configuration.locales[0] ?: java.util.Locale.getDefault()
+                                val exportedAt = java.text.DateFormat.getDateTimeInstance(
+                                    java.text.DateFormat.MEDIUM, java.text.DateFormat.MEDIUM, locale
+                                ).format(java.util.Date())
+                                appendLine(getString(R.string.log_header_exported, exportedAt))
                                 if (totalLines > 10000) {
                                     appendLine(getString(R.string.log_header_truncated, totalLines))
                                 }

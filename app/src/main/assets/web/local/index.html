@@ -3014,7 +3014,7 @@
 
     <script src="../shared/auth.js?v=18"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
-    <script src="../shared/core.js?v=31"></script>
+    <script src="../shared/core.js?v=32"></script>
     <script src="../shared/module-faults-dashboard.js?v=1"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <!-- Load Leaflet after the dashboard markup to avoid blocking its parsing
@@ -4231,7 +4231,7 @@
                     var bits = [];
                     var stripPower = Number(c.powerKw || c.chargingPowerKW || 0);
                     if (stripPower > 0 && c.powerSource !== 'nominalPlaceholder') {
-                        bits.push((c.isEstimated ? '~' : '') + stripPower.toFixed(1) + ' kW');
+                        bits.push((c.isEstimated ? '~' : '') + BYD.units.num(stripPower, 1) + ' kW');
                     }
                     if (c.timeToFullMin && c.timeToFullMin > 0) {
                         var ttf = Math.floor(c.timeToFullMin / 60) + BYD.units.hourSuffix(true) + ' ' + (c.timeToFullMin % 60) + BYD.units.minuteSuffix(true, true);
@@ -4242,7 +4242,7 @@
                             || c.sessionEnergyEstimated === true
                             || c.sessionEnergySource !== 'metered_counter';
                         bits.push((sessionEnergyApproximate ? '~' : '+')
-                            + c.sessionKwh.toFixed(1) + ' kWh');
+                            + BYD.units.num(c.sessionKwh, 1) + ' kWh');
                     }
                     if (!bits.length) bits.push(BYD.i18n.t('charge.state_charging') || 'Charging');
                     var textEl = document.getElementById('dashGlanceChargeText');
@@ -4516,7 +4516,7 @@
                     var chargePower = Number(charging.powerKw || charging.chargingPowerKW || 0);
                     if (chargePower > 0 && charging.powerSource !== 'nominalPlaceholder') {
                         var powerText = (charging.isEstimated ? '~' : '')
-                            + chargePower.toFixed(1) + ' kW';
+                            + BYD.units.num(chargePower, 1) + ' kW';
                         detailKey = 'dashboard.drive_detail_charging';
                         detailFallback = 'Charging at ' + powerText;
                         detailVars = { power: powerText };
@@ -5031,7 +5031,7 @@
                     var dashboardPowerText = c.charging
                             && dashboardPower > 0
                             && c.powerSource !== 'nominalPlaceholder'
-                        ? (c.isEstimated ? '~' : '') + dashboardPower.toFixed(1) + ' kW'
+                        ? (c.isEstimated ? '~' : '') + BYD.units.num(dashboardPower, 1) + ' kW'
                         : '--';
                     setText('dashChargePower', dashboardPowerText);
                     var dashboardEnergyApproximate = c.sessionEnergyIncomplete === true
@@ -5039,7 +5039,7 @@
                         || c.sessionEnergySource !== 'metered_counter';
                     setText('dashChargeKwh', (c.sessionKwh && c.sessionKwh > 0)
                         ? (dashboardEnergyApproximate ? '~' : '')
-                            + c.sessionKwh.toFixed(1) + ' kWh'
+                            + BYD.units.num(c.sessionKwh, 1) + ' kWh'
                         : '--');
                     if (c.charging && c.timeToFullMin && c.timeToFullMin > 0) {
                         setText('dashChargeTtf', Math.floor(c.timeToFullMin / 60) + BYD.units.hourSuffix(true) + ' ' + (c.timeToFullMin % 60) + BYD.units.minuteSuffix(true, true));

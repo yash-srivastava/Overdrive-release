@@ -715,6 +715,32 @@ BYD.units = {
     /** Return just the speed unit label. */
     speedLabel() { return this.mode === 'mi' ? 'mph' : 'km/h'; },
 
+    /** Number with fixed decimals in the app language ("12,3" in French), without grouping. */
+    num(value, decimals) {
+        var v = Number(value), d = decimals || 0;
+        try {
+            return v.toLocaleString(BYD.i18n.getLang(),
+                { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: false });
+        } catch (e) {
+            return v.toFixed(d);
+        }
+    },
+
+    /** Size with a storage.unit_* unit ("12,3 Mo" in French); unit is B, KB, MB, GB or TB. */
+    size(value, unit, decimals) {
+        var n = this.num(value, decimals), key = 'storage.unit_' + unit.toLowerCase(), v = null;
+        try { v = BYD.i18n.t(key, { n: n }); } catch (e) { /* English below */ }
+        return v && v !== key ? v : n + ' ' + unit;
+    },
+
+    /** Amount with the currency symbol where the app language puts it ("€3.45", "3,45 €"). */
+    money(value, sym, decimals) {
+        var n = this.num(value, decimals != null ? decimals : 2), s = sym == null ? '' : String(sym), v = null;
+        try { v = BYD.i18n.t('common.money_amount', { sym: s, n: n }); } catch (e) { /* English below */ }
+        // Some symbols carry a trailing space ("CHF "), which an amount-first order leaves at the end.
+        return (v && v !== 'common.money_amount' ? v : s + n).trim();
+    },
+
     _timeLocaleHe() {
         var lang = '';
         try {
@@ -2101,7 +2127,7 @@ BYD.core = {
             if (isCharging) {
                 if (powerKW > 0 && powerSource !== 'nominalPlaceholder') {
                     evPower.textContent = (isEstimated ? '~' : '')
-                        + powerKW.toFixed(1) + ' kW';
+                        + BYD.units.num(powerKW, 1) + ' kW';
                 } else {
                     // The nominal placeholder is not a measurement. Keep the charging
                     // state visible until a direct or data-derived value is available.
@@ -2127,7 +2153,7 @@ BYD.core = {
         const evSohEl = document.getElementById('evSohValue');
         const evSohRow = document.getElementById('evSohRow');
         if (evSohEl && status.soh && status.soh.percent > 0) {
-            evSohEl.textContent = status.soh.percent.toFixed(1) + '%';
+            evSohEl.textContent = BYD.units.num(status.soh.percent, 1) + '%';
             evSohEl.style.color = status.soh.percent >= 90 ? 'var(--success)' : status.soh.percent >= 80 ? 'var(--primary)' : status.soh.percent >= 70 ? 'var(--warning)' : 'var(--danger)';
             if (evSohRow) evSohRow.style.display = '';
         }

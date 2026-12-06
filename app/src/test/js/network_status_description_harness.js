@@ -22,7 +22,8 @@ async function main() {
         hsProxyClientsDesc: proxyDesc, hsClientTunnelDesc: tunnelDesc };
     const context = vm.createContext({
         BYD: { i18n: { t: key => key === 'network.enable_desc' && translated ? translated
-            : key === 'network.client_tunnel_desc_fmt' ? 'Tunnel {tp} / {rp}' : key } },
+            : key === 'network.client_tunnel_desc_fmt' ? 'Tunnel {tp} / {rp}' : key },
+            units: { size: (v, unit, d) => v.toFixed(d) + ' ' + unit } },
         performance: { now: () => 1000 },
         setInterval: () => 1,
         document: {

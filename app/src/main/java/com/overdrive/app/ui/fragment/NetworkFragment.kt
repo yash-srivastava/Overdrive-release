@@ -351,7 +351,8 @@ class NetworkFragment : Fragment() {
             snap.optLong("rxBytes", 0L) + snap.optLong("txBytes", 0L)
         val cap = snap.optLong("dataCapMb", 0L)
         val label = if (cap > 0L) {
-            getString(R.string.network_usage_fmt, formatBytes(used), "$cap MB")
+            getString(R.string.network_usage_fmt, formatBytes(used),
+                getString(R.string.recording_size_mb, String.format(sizeLocale(), "%d", cap)))
         } else {
             getString(R.string.network_usage_nolimit_fmt, formatBytes(used))
         }
@@ -397,12 +398,22 @@ class NetworkFragment : Fragment() {
 
     // ============== Formatting ==============
 
-    private fun formatBytes(bytes: Long): String = when {
-        bytes < 1024L -> "$bytes B"
-        bytes < 1024L * 1024L -> String.format("%.1f KB", bytes / 1024.0)
-        bytes < 1024L * 1024L * 1024L -> String.format("%.1f MB", bytes / (1024.0 * 1024.0))
-        else -> String.format("%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+    /** Digits and unit symbols in the app language (e.g. "12,3 Mo"), base 1024. */
+    private fun formatBytes(bytes: Long): String {
+        val locale = sizeLocale()
+        return when {
+            bytes < 1024L -> getString(R.string.recording_size_b, String.format(locale, "%d", bytes))
+            bytes < 1024L * 1024L ->
+                getString(R.string.recording_size_kb, String.format(locale, "%.1f", bytes / 1024.0))
+            bytes < 1024L * 1024L * 1024L ->
+                getString(R.string.recording_size_mb, String.format(locale, "%.1f", bytes / (1024.0 * 1024.0)))
+            else ->
+                getString(R.string.recording_size_gb, String.format(locale, "%.2f", bytes / (1024.0 * 1024.0 * 1024.0)))
+        }
     }
+
+    private fun sizeLocale(): java.util.Locale =
+        resources.configuration.locales[0] ?: java.util.Locale.getDefault()
 
     private fun formatDuration(seconds: Long): String {
         if (seconds <= 0L) return "--"

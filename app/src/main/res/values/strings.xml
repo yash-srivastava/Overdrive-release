@@ -953,6 +953,13 @@
     <string name="cloudflared_no_output">cloudflared produced no output</string>
     <string name="cloudflared_start_cancelled">Cloudflared was stopped before it started</string>
     <string name="daemon_status_prepare_failed">Could not prepare daemon start: %1$s</string>
+    <!-- ADB shell failures on the daemon cards; %1$s / %2$s carry raw shell output or error detail. -->
+    <string name="adb_error_port_closed">ADB is not enabled (port 5555 closed)</string>
+    <string name="adb_error_auth_pending">Waiting for ADB authorization: accept the Android prompt</string>
+    <string name="adb_error_deadline">ADB command timed out (%1$d s)</string>
+    <string name="adb_error_exit_code">Exit code %1$d: %2$s</string>
+    <string name="adb_error_script_write_failed">Could not write the script: %1$s</string>
+    <string name="adb_error_execution_failed">Execution failed: %1$s</string>
     <string name="cloudflared_error_paid_token">Paid version requires a token</string>
     <string name="zrok_error_no_token">❌ No Zrok token configured. Tap to configure.</string>
     <string name="singbox_status_running">Sing-box proxy running on port 8119</string>
@@ -1459,6 +1466,7 @@
     <string name="recording_preview_storage">Storage</string>
     <string name="recording_preview_file_size">File size</string>
     <!-- Recording file sizes; %1$s is the number already formatted for the language (e.g. "12.3"). -->
+    <string name="recording_size_tb">%1$s TB</string>
     <string name="recording_size_gb">%1$s GB</string>
     <string name="recording_size_mb">%1$s MB</string>
     <string name="recording_size_kb">%1$s KB</string>

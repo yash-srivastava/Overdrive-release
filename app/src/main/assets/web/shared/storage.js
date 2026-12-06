@@ -138,9 +138,14 @@ BYD.storagePage = {
     },
 
     _fmtMb(mb) {
-        return mb >= 1000
-            ? this._tr('recording.unit_gb', { n: mb / 1000 })
-            : this._tr('recording.unit_mb', { n: mb });
+        if (!(mb >= 1000)) return this._tr('recording.unit_mb', { n: mb });
+        let n;
+        try {
+            n = (mb / 1000).toLocaleString(BYD.i18n.getLang(), { maximumFractionDigits: 1, useGrouping: false });
+        } catch (e) {
+            n = String(Math.round(mb / 100) / 10);
+        }
+        return this._tr('recording.unit_gb', { n: n });
     },
 
     _enqueueWrite(task) {

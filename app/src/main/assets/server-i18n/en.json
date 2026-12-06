@@ -968,6 +968,7 @@
     "rate_limited": "A command is still in progress — wait a few seconds",
     "not_supported": "This control isn't available right now",
     "not_equipped": "This car doesn't have this feature",
+    "v2l_no_adapter": "Plug the V2L adapter into the charge port first",
     "find_car_label": "Find car",
     "battery_heat_label": "Battery heat",
     "close_all_windows_label": "Close all windows",
@@ -2484,6 +2485,10 @@
     "name": "OverDrive Dashboard",
     "description": "Vehicle dashboard, surveillance, and alerts for your BYD"
   },
+  "trip_export": {
+    "track_name": "{0} · {1} km",
+    "kml_description": "{0} km · {1} min"
+  },
   "stepup": {
     "change_action_groups": "Change action groups",
     "change_automatic_updates": "Change automatic updates",
@@ -2514,6 +2519,7 @@
     "send_key_to_screen": "Send a key to the car screen",
     "show_app_on_cluster": "Show an app on the cluster screen",
     "speak_in_the_car": "Speak in the car",
+    "switch_v2l": "Switch V2L on or off",
     "unlock_car": "Unlock the car",
     "a_quick_control": "a quick control"
   },

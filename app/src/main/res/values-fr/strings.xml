@@ -1877,6 +1877,12 @@
     <string name="cloudflared_no_output">cloudflared n’a produit aucune sortie</string>
     <string name="cloudflared_start_cancelled">Cloudflared a été arrêté avant de démarrer</string>
     <string name="daemon_status_prepare_failed">Impossible de préparer le démarrage du service : %1$s</string>
+    <string name="adb_error_port_closed">ADB n’est pas activé (port 5555 fermé)</string>
+    <string name="adb_error_auth_pending">En attente de l’autorisation ADB : acceptez la fenêtre Android</string>
+    <string name="adb_error_deadline">Délai de la commande ADB dépassé (%1$d s)</string>
+    <string name="adb_error_exit_code">Code de sortie %1$d : %2$s</string>
+    <string name="adb_error_script_write_failed">Impossible d’écrire le script : %1$s</string>
+    <string name="adb_error_execution_failed">Échec de l’exécution : %1$s</string>
     <string name="cloudflared_error_paid_token">La version payante nécessite un jeton</string>
     <string name="zrok_error_no_token">❌ Aucun jeton Zrok configuré. Appuyez pour configurer.</string>
     <string name="singbox_status_running">Proxy Sing-box actif sur le port 8119</string>
@@ -2034,6 +2040,7 @@
     <string name="recording_preview_duration">Durée</string>
     <string name="recording_preview_storage">Stockage</string>
     <string name="recording_preview_file_size">Taille du fichier</string>
+    <string name="recording_size_tb">%1$s To</string>
     <string name="recording_size_gb">%1$s Go</string>
     <string name="recording_size_mb">%1$s Mo</string>
     <string name="recording_size_kb">%1$s Ko</string>

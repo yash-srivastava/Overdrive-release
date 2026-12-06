@@ -87,6 +87,7 @@ public final class VehicleActuatorBridge {
     public static final String DILINK5_AC_CHARGE_LIMIT_READ = "ac_charge_limit_read";
     public static final String DILINK5_AC_CHARGE_LIMIT_CONFIG = "ac_charge_limit_config";
     public static final String DILINK5_CALIBRATION_READ = "calibration_read";
+    public static final String DILINK5_V2L_READ = "v2l_read";
     // The shell-identity start is this daemon's normal path; log it once, and again after a failure.
     private static volatile boolean diLink5ShellStartLogged;
     public static final String DILINK5_RESULT_SETPOINT = "result_setpoint";
@@ -709,6 +710,13 @@ public final class VehicleActuatorBridge {
                 context, newDiLink5BridgeIntent(DILINK5_CALIBRATION_READ), false);
         return result != null && result.getBoolean("success", false)
                 ? result.getString(DILINK5_CALIBRATION_READ) : null;
+    }
+
+    /** V2L state, adapter and time left, read in the app process where the charging device answers. */
+    public static org.json.JSONObject readDiLink5V2l(android.content.Context context) {
+        // A status read uses no ACC, so a lease about to expire must not reject it.
+        return dispatchDiLink5Json(
+                context, newDiLink5BridgeIntent(DILINK5_V2L_READ), false, false);
     }
 
     public static final class DiLink5AcChargeLimitSample {
