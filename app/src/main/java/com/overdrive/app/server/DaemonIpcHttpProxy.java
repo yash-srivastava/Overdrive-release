@@ -7,9 +7,12 @@ import org.json.JSONObject;
 import java.io.OutputStream;
 import java.util.Iterator;
 
-/** Shared IPC response handling for HTTP handlers; routing and authorization stay with callers. */
+/**
+ * Shared IPC response handling for HTTP handlers; routing and authorization stay with callers. The
+ * command runs in this process (SurveillanceIpcServer.dispatchInProcess): the IPC port does not take
+ * these commands from the shell UID, which a TCP round trip to ourselves arrives as.
+ */
 final class DaemonIpcHttpProxy {
-    private static final int READ_TIMEOUT_MS = 3000;
 
     private final DaemonLogger logger;
     private final String logPrefix;
@@ -37,7 +40,7 @@ final class DaemonIpcHttpProxy {
             throws Exception {
         JSONObject response = null;
         try {
-            response = DaemonIpcClient.sendOrThrow(requestFor(command, fields), READ_TIMEOUT_MS);
+            response = SurveillanceIpcServer.dispatchInProcess(requestFor(command, fields));
         } catch (Exception e) {
             logger.error(logPrefix + "IPC communication error: " + e.getMessage());
         }
