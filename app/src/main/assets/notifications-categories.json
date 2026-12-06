@@ -131,6 +131,15 @@
       "note": "Fires when any door, hood, or trunk is closed while parked (ACC OFF)"
     },
     {
+      "id": "vehicle.camp.battery_low",
+      "label": "Camp battery low",
+      "group": "Charging",
+      "defaultEnabled": true,
+      "severity": "warn",
+      "defaultClickUrl": "/vehicle-control.html",
+      "note": "Camp mode on the tray socket: the battery fell below the camp level"
+    },
+    {
       "id": "vehicle.charging.started",
       "label": "Charging started",
       "group": "Charging",
