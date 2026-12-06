@@ -62,6 +62,9 @@ class GlassCardView internal constructor(
     /** Where the controls' actions go; null shows them but refuses every press. */
     var actions: GlassCardActions? = null
 
+    /** lv2-weather: hears the card come into sight or leave it (its own visibility or an ancestor's, attachment). */
+    var onSight: ((Boolean) -> Unit)? = null
+
     private val glass = CardGlass()
     private val pos = FloatArray(2)
     private var laidX = Float.NaN
@@ -138,8 +141,9 @@ class GlassCardView internal constructor(
     override fun onThemeChanged() = relayout()
 
     override fun envChanged() {
-        face.onHidden(cardEnv.hidden)
+        face.onHidden(cardEnv.hidden || !inSight)
         super.envChanged()
+        if (cardEnv.hidden) scheduleFaceFrame() // lv2-weather: the face's own loop stops with the host
     }
 
     // ── drawing ──────────────────────────────────────────────────────────────
@@ -157,11 +161,45 @@ class GlassCardView internal constructor(
         if (fogged) {
             val save = c.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), stalePaint)
             face.draw(c)
+            if (face.coversGlass) glass.drawEdge(c)
             c.restoreToCount(save)
             drawFog(c)
         } else {
             face.draw(c)
+            if (face.coversGlass) glass.drawEdge(c)
         }
+        scheduleFaceFrame()
+    }
+
+    // ── lv2-weather: a face's own slow loop, off the shared ticker ───────────────────────────
+
+    private val faceFrame = Runnable {
+        faceFrameQueued = false
+        invalidate()
+    }
+    private var faceFrameQueued = false
+    private var inSight = true
+
+    /** The next frame of the face's own loop, at its interval, while the card is attached, in sight and live. */
+    private fun scheduleFaceFrame() {
+        val ms = if (isAttachedToWindow && inSight && !cardEnv.hidden && !fogged) face.frameIntervalMs() else 0L
+        if (ms <= 0L) {
+            if (faceFrameQueued) { removeCallbacks(faceFrame); faceFrameQueued = false }
+            return
+        }
+        if (!faceFrameQueued) {
+            faceFrameQueued = true
+            postOnAnimationDelayed(faceFrame, ms)
+        }
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        if (inSight == isVisible) return
+        inSight = isVisible
+        face.onHidden(!isVisible || cardEnv.hidden)
+        if (isVisible) invalidate() else scheduleFaceFrame()
+        onSight?.invoke(isVisible)
     }
 
     /** Stale and showing it: a card on the host's own data stays live when core is away. */
@@ -303,6 +341,8 @@ class GlassCardView internal constructor(
 
     override fun onDetachedFromWindow() {
         removeCallbacks(longPress)
+        removeCallbacks(faceFrame) // lv2-weather
+        faceFrameQueued = false
         tracking = false
         clearPress()
         super.onDetachedFromWindow()
