@@ -115,6 +115,40 @@ public class Sealion7DoorLockTest {
     }
 
     @Test
+    public void invertedWritePolarityIsPinnedToVerifiedSealion7Firmware() {
+        // Verified Sealion 7 June build -> reversed wire values (2 = LOCK, 1 = UNLOCK).
+        boolean verified = DiLink5DoorLockControl.shouldInvertWritePolarity(
+                true, "DX_BYD_AUTO", 30, "eng.scm.20260603.212028");
+        assertTrue(verified);
+        assertEquals(2, DiLink5DoorLockControl.wireWriteState(DiLink5DoorLockControl.LOCK, verified));
+        assertEquals(1, DiLink5DoorLockControl.wireWriteState(DiLink5DoorLockControl.UNLOCK, verified));
+
+        // Other Sealion 7 firmwares keep standard values (1 = LOCK, 2 = UNLOCK) until confirmed.
+        boolean otherBuild = DiLink5DoorLockControl.shouldInvertWritePolarity(
+                true, "DX_BYD_AUTO", 30, "eng.scm.20260920.214554");
+        assertFalse(otherBuild);
+        assertEquals(1, DiLink5DoorLockControl.wireWriteState(DiLink5DoorLockControl.LOCK, otherBuild));
+        assertEquals(2, DiLink5DoorLockControl.wireWriteState(DiLink5DoorLockControl.UNLOCK, otherBuild));
+
+        assertFalse(DiLink5DoorLockControl.shouldInvertWritePolarity(
+                true, "DX_BYD_AUTO", 30, "eng.scm.20250101.000000"));
+        assertFalse(DiLink5DoorLockControl.shouldInvertWritePolarity(
+                true, "DX_BYD_AUTO", 30, null));
+        assertFalse(DiLink5DoorLockControl.shouldInvertWritePolarity(
+                true, "DX_BYD_AUTO", 30, ""));
+
+        // Wrong product, SDK, or unconfirmed vehicle model never invert.
+        assertFalse(DiLink5DoorLockControl.shouldInvertWritePolarity(
+                false, "DX_BYD_AUTO", 30, "eng.scm.20260603.212028"));
+        assertFalse(DiLink5DoorLockControl.shouldInvertWritePolarity(
+                true, "OTHER_AUTO", 30, "eng.scm.20260603.212028"));
+        assertFalse(DiLink5DoorLockControl.shouldInvertWritePolarity(
+                true, null, 30, "eng.scm.20260603.212028"));
+        assertFalse(DiLink5DoorLockControl.shouldInvertWritePolarity(
+                true, "DX_BYD_AUTO", 31, "eng.scm.20260603.212028"));
+    }
+
+    @Test
     public void sealion7OtaLockAndLocalUnlockWriteInvertedWireValuesAndConfirm() {
         FakeClock clock = new FakeClock();
         InvertedTypedPort typed = new InvertedTypedPort();
@@ -160,6 +194,28 @@ public class Sealion7DoorLockTest {
         String readBody = control.substring(readStart, readEnd);
         assertTrue(readBody.contains("new ReflectivePort(device, false)"));
         assertFalse(readBody.contains("isSealion7DoorLockModel"));
+        assertFalse(readBody.contains("shouldInvertWritePolarity"));
+
+        // Write entry points pin inverted polarity to verified firmware while OTA readback keeps model gate.
+        int setLockedStart = control.indexOf("    static Result setLocked(Object device, boolean locked, BooleanSupplier requestCurrent,\n");
+        int setLockedEnd = control.indexOf("    static Result apply(NativePort port,", setLockedStart);
+        assertTrue(setLockedStart > 0 && setLockedEnd > setLockedStart);
+        assertTrue(control.substring(setLockedStart, setLockedEnd)
+                .contains("new ReflectivePort(device, shouldInvertWritePolarity())"));
+
+        int otaWriteStart = control.indexOf("    static Result setLockedViaOta(");
+        int otaWriteEnd = control.indexOf("    static final long DILINK5_GATE_EVIDENCE_WRITE_MAX_AGE_MS", otaWriteStart);
+        assertTrue(otaWriteStart > 0 && otaWriteEnd > otaWriteStart);
+        String otaWriteBody = control.substring(otaWriteStart, otaWriteEnd);
+        assertTrue(otaWriteBody.contains("shouldInvertWritePolarity(sealion7,"));
+        assertTrue(otaWriteBody.contains("new ReflectivePort(doorLockDevice, invertWrite)"));
+        assertTrue(otaWriteBody.contains("new ReflectiveOtaLfReader(otaDevice, sealion7)"));
+
+        int delegatedStart = control.indexOf("    static Result applyWithDelegatedEvidence(Object doorLockDevice,");
+        int delegatedEnd = control.indexOf("    static Result applyWithDelegatedEvidence(NativePort typed,", delegatedStart);
+        assertTrue(delegatedStart > 0 && delegatedEnd > delegatedStart);
+        assertTrue(control.substring(delegatedStart, delegatedEnd)
+                .contains("new ReflectivePort(doorLockDevice, shouldInvertWritePolarity())"));
 
         String collector = read("app/src/main/java/com/overdrive/app/byd/BydDataCollector.java");
         int otaReadStart = collector.indexOf("    private void readDiLink5OtaLock(Object device, String modeGeneration) {");
