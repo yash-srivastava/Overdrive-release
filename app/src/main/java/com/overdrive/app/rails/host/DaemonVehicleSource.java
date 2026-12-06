@@ -244,7 +244,8 @@ final class DaemonVehicleSource implements RailsHost.Source {
         out.doorsKnown = s.doorsKnown;
         out.bootOpen = s.bootOpen;
         out.chargePortOpen = s.chargePortOpen;
-        out.mirrorsFolded = UNKNOWN; // no verified fold-state read on these cars yet
+        // no verified fold-state read on these cars yet: find one on a debug build with GET /api/debug/seat/read?group=mirror
+        out.mirrorsFolded = UNKNOWN;
         out.climateAuto = s.climateAuto;
         out.sync = s.sync;
         out.climateZones = s.climateZones;
