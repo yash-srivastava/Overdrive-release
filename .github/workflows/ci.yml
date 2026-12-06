@@ -62,6 +62,8 @@ jobs:
         run: node tools/tests/genai-localized-contracts/run.cjs
       - name: Link manager cancellation UI
         run: node tools/tests/link-manager-cancellation/ui.test.cjs
+      - name: Widget preview decimal mark
+        run: node app/src/test/js/widget_engine_decimal_mark_harness.js
       - name: Remote view localized clear
         run: node tools/tests/remote-view-localized-clear/run.cjs
       - name: Vehicle state hydration
