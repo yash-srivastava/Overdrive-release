@@ -2687,7 +2687,7 @@ const TRIPS = {
         const kwh = Number(r.kwhPer100Km);
         if (isFinite(kwh) && kwh > 0) {
             tt += row(this._rangeT('trip.range_cal.expected_use'),
-                this._rangeLtr(BYD.units.per100Val(kwh).toFixed(1) + ' ' + BYD.units.consumptionLabel()));
+                this._rangeLtr(BYD.units.num(BYD.units.per100Val(kwh), 1) + ' ' + BYD.units.consumptionLabel()));
         }
         const cal = r.calibration;
         if (cal && cal.sharePct > 0) tt += row(this._rangeT('trip.range_cal.calibration_row'), cal.sharePct + '%');
@@ -2876,7 +2876,7 @@ const TRIPS = {
             const v = Math.min(maxD, Math.max(minD, Number(input.value) || startD));
             valueEl.textContent = String(v);
             const kwh100 = usable / toKm(v) * 100;
-            rateEl.textContent = this._rangeLtr('≈ ' + BYD.units.per100Val(kwh100).toFixed(1) + ' ' + BYD.units.consumptionLabel());
+            rateEl.textContent = this._rangeLtr('≈ ' + BYD.units.num(BYD.units.per100Val(kwh100), 1) + ' ' + BYD.units.consumptionLabel());
             input.setAttribute('aria-valuetext', v + ' ' + distLbl);
         };
         input.addEventListener('input', update);
@@ -3773,7 +3773,7 @@ const TRIPS = {
         // SoC the car reported at this row ('--' on trips recorded without per-row SoC)
         const socTrack = this._socTrackFor(samples);
         const socAtIdx = socTrack ? socTrack.at[idx] : NaN;
-        this.setEl('sliderSoc', isFinite(socAtIdx) ? socAtIdx.toFixed(1) : '--');
+        this.setEl('sliderSoc', isFinite(socAtIdx) ? BYD.units.num(socAtIdx, 1) : '--');
 
         // 2. Sync Map Marker with heading rotation
         if (this.leafletMap && this.sliderMarker && this._telemetryHasGps(s)) {
@@ -4404,7 +4404,7 @@ const TRIPS = {
                 const avgGap = moments.coastBrakeEvents.reduce((s, e) => s + (e.coastGapMs || e.coast_gap_ms || 0), 0) / moments.coastBrakeEvents.length / 1000;
                 moment('<path d="M5 22h14M5 2h14"/><path d="M17 22v-4.17a2 2 0 0 0-.59-1.42L12 12l-4.41 4.41A2 2 0 0 0 7 17.83V22M7 2v4.17a2 2 0 0 0 .59 1.42L12 12l4.41-4.41A2 2 0 0 0 17 6.17V2"/>',
                     'avg_coast_gap', 'Avg Coast Gap', 'Average time between lifting the accelerator and pressing the brake. Longer gaps = better anticipation.',
-                    avgGap.toFixed(1) + BYD.units.secondSuffix(true));
+                    BYD.units.num(avgGap, 1) + BYD.units.secondSuffix(true));
             }
         }
         if (moments.pedalSmoothnessWindows) {
@@ -4413,7 +4413,7 @@ const TRIPS = {
                 : 0;
             moment('<path d="M3 3v18h18"/><path d="M18 17V9M13 17V5M8 17v-3"/>',
                 'pedal_smoothness', 'Pedal Smoothness (σ)', 'Standard deviation of pedal input changes. Lower σ = smoother, more consistent pedal work.',
-                avgSmooth.toFixed(1));
+                BYD.units.num(avgSmooth, 1));
         }
 
         items.forEach(item => {
@@ -4862,7 +4862,7 @@ const TRIPS = {
             const socAtPoint = socTrack ? socTrack.at[highlightIdx] : NaN;
             if (isFinite(socAtPoint)) {
                 ctx.fillStyle = 'rgba(245,158,11,0.8)';
-                ctx.fillText(this._labelValue(tl('trip.timeline.soc', 'SoC'), socAtPoint.toFixed(1) + '%'), tx + 8, ty + 60);
+                ctx.fillText(this._labelValue(tl('trip.timeline.soc', 'SoC'), BYD.units.num(socAtPoint, 1) + '%'), tx + 8, ty + 60);
             }
         }
         if (!reused || highlightIdx === undefined) {
@@ -4950,9 +4950,9 @@ const TRIPS = {
             ctx.font = '10px Inter, sans-serif';
             ctx.textAlign = 'right';
             if (Math.abs(socY(socTrack.first) - socY(socTrack.last)) >= 11) {
-                ctx.fillText(socTrack.first.toFixed(1) + '%', w - 2, socY(socTrack.first) + 3);
+                ctx.fillText(BYD.units.num(socTrack.first, 1) + '%', w - 2, socY(socTrack.first) + 3);
             }
-            ctx.fillText(socTrack.last.toFixed(1) + '%', w - 2, socY(socTrack.last) + 3);
+            ctx.fillText(BYD.units.num(socTrack.last, 1) + '%', w - 2, socY(socTrack.last) + 3);
 
             // SoC line through the readings, broken where they stop for longer than _socHoldMs
             ctx.beginPath();

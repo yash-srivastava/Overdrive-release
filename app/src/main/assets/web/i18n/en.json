@@ -6264,6 +6264,8 @@
     "st_waiting": "Waiting",
     "st_idle": "Up to date",
     "last_upload": "Last upload {ago}",
+    "speed_mbps": "{n} Mbps",
+    "speed_kbps": "{n} kbps",
     "to_upload": "{size} to upload",
     "all_saved": "All saved",
     "n_failed": "{n} failed",

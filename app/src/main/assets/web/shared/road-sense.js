@@ -2713,7 +2713,7 @@ BYD.roadSense = {
     },
 
     _bsFramingLabel(key, v) {
-        if (key === 'zoom') return v.toFixed(2) + '×';
+        if (key === 'zoom') return BYD.units.num(v, 2) + '×';
         var n = (key === 'angle') ? Math.round(v) : Math.round(v * 100);
         return (n > 0 ? '+' : '') + n + (key === 'angle' ? '°' : '%');
     },

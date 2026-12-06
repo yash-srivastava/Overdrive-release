@@ -12,6 +12,16 @@
         return key;
     }
 
+    // Number with the app language's decimal mark ("12,3" in French).
+    function num(value, decimals) {
+        try {
+            if (window.BYD && BYD.units && typeof BYD.units.num === 'function') {
+                return BYD.units.num(value, decimals);
+            }
+        } catch (e) {}
+        return value.toFixed(decimals);
+    }
+
     // Date and time in the app language and the head unit's 12/24 h setting.
     function dateTime(ms) {
         var lang = window.BYD && BYD.i18n && BYD.i18n.getLang ? BYD.i18n.getLang() : undefined;
@@ -2540,14 +2550,14 @@
                     if (item.distanceKm != null) {
                         var distance = Number(item.distanceKm);
                         if (isFinite(distance)) {
-                            detailParts.push(t('genai.history_km', { value: distance.toFixed(1) }));
+                            detailParts.push(t('genai.history_km', { value: num(distance, 1) }));
                         }
                     }
                     if (item.energyUsedKwh != null) {
                         var tripEnergy = Number(item.energyUsedKwh);
                         if (isFinite(tripEnergy)) {
                             detailParts.push(
-                                t('genai.history_kwh', { value: tripEnergy.toFixed(1) }));
+                                t('genai.history_kwh', { value: num(tripEnergy, 1) }));
                         }
                     }
                     if (item.overallScore != null) {
@@ -2561,14 +2571,14 @@
                         var chargeEnergy = Number(item.energyAdded);
                         if (isFinite(chargeEnergy)) {
                             detailParts.push(
-                                t('genai.history_kwh', { value: chargeEnergy.toFixed(1) }));
+                                t('genai.history_kwh', { value: num(chargeEnergy, 1) }));
                         }
                     }
                     if (item.peakPower != null) {
                         var peakPower = Number(item.peakPower);
                         if (isFinite(peakPower)) {
                             detailParts.push(
-                                t('genai.history_kw_peak', { value: peakPower.toFixed(1) }));
+                                t('genai.history_kw_peak', { value: num(peakPower, 1) }));
                         }
                     }
                     if (item.startSoc != null && item.endSoc != null) {
@@ -2697,7 +2707,7 @@
                     meta.className = 'ai-result-meta';
                     var rating = Number(item.ratingAvg || 0);
                     meta.textContent = (isFinite(rating) && rating > 0
-                        ? rating.toFixed(1) + '★ · ' : '')
+                        ? num(rating, 1) + '★ · ' : '')
                         + t('genai.community_downloads', { count: item.downloadCount || 0 });
                     card.appendChild(meta);
                     var controls = document.createElement('div');

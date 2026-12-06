@@ -140,7 +140,7 @@ const ABRP = {
         sec = parseInt(sec) || 0;
         if (sec < 60) return sec + BYD.units.secondSuffix(true);
         var s = BYD.units.minuteSuffix(true, true);
-        return (sec % 60 === 0) ? (sec / 60) + s : (sec / 60).toFixed(1) + s;
+        return (sec % 60 === 0) ? (sec / 60) + s : BYD.units.num(sec / 60, 1) + s;
     },
 
     onSlider() {
@@ -338,21 +338,21 @@ const ABRP = {
     updateTelemetryTable(t) {
         const fields = {
             tlm_utc:         t.utc != null ? new Date(t.utc * 1000).toLocaleTimeString(BYD.i18n.getLang()) : '--',
-            tlm_soc:         t.soc != null ? t.soc.toFixed(1) + '%' : '--%',
-            tlm_power:       t.power != null ? t.power.toFixed(1) + ' kW' : '-- kW',
+            tlm_soc:         t.soc != null ? BYD.units.num(t.soc, 1) + '%' : '--%',
+            tlm_power:       t.power != null ? BYD.units.num(t.power, 1) + ' kW' : '-- kW',
             tlm_speed:       t.speed != null ? BYD.units.speed(t.speed) : '-- ' + BYD.units.speedLabel(),
             tlm_lat:         t.lat != null ? t.lat.toFixed(6) : '--',
             tlm_lon:         t.lon != null ? t.lon.toFixed(6) : '--',
             tlm_is_charging: t.is_charging != null ? (t.is_charging ? BYD.i18n.t('common.yes') : BYD.i18n.t('common.no')) : '--',
             tlm_is_dcfc:     t.is_dcfc != null ? (t.is_dcfc ? BYD.i18n.t('common.yes') : BYD.i18n.t('common.no')) : '--',
             tlm_is_parked:   t.is_parked != null ? (t.is_parked ? BYD.i18n.t('common.yes') : BYD.i18n.t('common.no')) : '--',
-            tlm_elevation:   t.elevation != null ? t.elevation.toFixed(1) + ' m' : '-- m',
-            tlm_heading:     t.heading != null ? t.heading.toFixed(1) + '°' : '--°',
-            tlm_ext_temp:    t.ext_temp != null ? t.ext_temp.toFixed(1) + ' °C' : '-- °C',
-            tlm_batt_temp:   t.batt_temp != null ? t.batt_temp.toFixed(1) + ' °C' : '-- °C',
+            tlm_elevation:   t.elevation != null ? BYD.units.num(t.elevation, 1) + ' m' : '-- m',
+            tlm_heading:     t.heading != null ? BYD.units.num(t.heading, 1) + '°' : '--°',
+            tlm_ext_temp:    t.ext_temp != null ? BYD.units.num(t.ext_temp, 1) + ' °C' : '-- °C',
+            tlm_batt_temp:   t.batt_temp != null ? BYD.units.num(t.batt_temp, 1) + ' °C' : '-- °C',
             tlm_odometer:    t.odometer != null ? BYD.units.dist(t.odometer, 1) : '-- ' + BYD.units.distLabel(),
-            tlm_soh:         t.soh != null ? t.soh.toFixed(1) + '%' : '--%',
-            tlm_capacity:    t.capacity != null ? t.capacity.toFixed(2) + ' kWh' : '-- kWh'
+            tlm_soh:         t.soh != null ? BYD.units.num(t.soh, 1) + '%' : '--%',
+            tlm_capacity:    t.capacity != null ? BYD.units.num(t.capacity, 2) + ' kWh' : '-- kWh'
         };
 
         for (const [id, value] of Object.entries(fields)) {
@@ -369,28 +369,28 @@ const ABRP = {
 
         // SOC + battery bar
         if (t.soc != null) {
-            setEl('vehicleSoc', t.soc.toFixed(1) + '%');
+            setEl('vehicleSoc', BYD.units.num(t.soc, 1) + '%');
             const bar = document.getElementById('vehicleBatteryBar');
             if (bar) bar.style.width = Math.min(100, Math.max(0, t.soc)) + '%';
         }
 
         // Power
-        setEl('vehiclePower', t.power != null ? t.power.toFixed(1) + ' kW' : '-- kW');
+        setEl('vehiclePower', t.power != null ? BYD.units.num(t.power, 1) + ' kW' : '-- kW');
 
         // Speed
         setEl('vehicleSpeed', t.speed != null ? BYD.units.speed(t.speed) : '-- ' + BYD.units.speedLabel());
 
         // Ext temp
-        setEl('vehicleTemp', t.ext_temp != null ? t.ext_temp.toFixed(1) + ' °C' : '-- °C');
+        setEl('vehicleTemp', t.ext_temp != null ? BYD.units.num(t.ext_temp, 1) + ' °C' : '-- °C');
 
         // Battery temp
-        setEl('vehicleBattTemp', t.batt_temp != null ? t.batt_temp.toFixed(1) + ' °C' : '-- °C');
+        setEl('vehicleBattTemp', t.batt_temp != null ? BYD.units.num(t.batt_temp, 1) + ' °C' : '-- °C');
 
         // Odometer
         setEl('vehicleOdometer', t.odometer != null ? BYD.units.dist(t.odometer) : '-- ' + BYD.units.distLabel());
 
         // SOH
-        setEl('vehicleSoh', t.soh != null ? BYD.i18n.t('abrp.soh_value', {value: t.soh.toFixed(1)}) : BYD.i18n.t('abrp.soh_unknown'));
+        setEl('vehicleSoh', t.soh != null ? BYD.i18n.t('abrp.soh_value', {value: BYD.units.num(t.soh, 1)}) : BYD.i18n.t('abrp.soh_unknown'));
 
         // Vehicle status badge
         const statusEl = document.getElementById('vehicleStatus');

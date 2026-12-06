@@ -994,7 +994,7 @@ BYD.performance = {
 
     _formatOne(value) {
         if (!isFinite(value)) return '--';
-        return value.toFixed(1).replace(/\.0$/, '');
+        return this._localNum(value, 0, 1);
     },
     
     async fetchData() {
@@ -1155,7 +1155,7 @@ BYD.performance = {
         if (el) {
             if (typeof value === 'number' && !isNaN(value)) {
                 // Format number: show 1 decimal place, remove trailing .0
-                el.textContent = value.toFixed(1).replace(/\.0$/, '') + (suffix || '');
+                el.textContent = this._localNum(value, 0, 1) + (suffix || '');
             } else if (value === '--' || value == null || value === '') {
                 // Placeholder value
                 el.textContent = '--' + (suffix || '');
@@ -1501,7 +1501,7 @@ BYD.performance = {
 
                 this._drawHoverPoint(ctx, x, y, s.color, 6);
 
-                tooltipData.push({ label: s.label, value: value.toFixed(1), color: s.color });
+                tooltipData.push({ label: s.label, value: this._localNum(value, 1, 1), color: s.color });
             }
         });
         
