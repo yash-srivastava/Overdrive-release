@@ -201,6 +201,37 @@ public final class BydCarSettings {
         }
     }
 
+    /**
+     * BYD's own display day/night, {@code CarSettings.Global "sys_day_or_night"} (BYD's framework reads it from
+     * {@code content://carsettings/global}): the headlight-linked day or night the head unit dims its screen for. Read
+     * only, for the "car day/night" log line; what its values mean is not confirmed on a car yet. Integer.MIN_VALUE when
+     * the key, the table or the provider isn't there (asked again only after a minute).
+     */
+    public int readDisplayDayNight() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now < globalRetryAt) return Integer.MIN_VALUE;
+        ContentResolver cr = resolver();
+        if (cr == null) return Integer.MIN_VALUE;
+        try {
+            Method m = globalGetInt;
+            if (m == null) {
+                m = Class.forName(CLS_GLOBAL).getMethod("getInt", ContentResolver.class, String.class);
+                globalGetInt = m;
+            }
+            Object v = m.invoke(null, cr, KEY_SYS_DAY_OR_NIGHT);
+            return v instanceof Integer ? (Integer) v : Integer.MIN_VALUE;
+        } catch (Throwable t) {
+            globalRetryAt = now + 60_000L;
+            logger.debug("readDisplayDayNight failed: " + t.getMessage());
+            return Integer.MIN_VALUE;
+        }
+    }
+
+    private static final String CLS_GLOBAL = "android.provider.CarSettings$Global";
+    private static final String KEY_SYS_DAY_OR_NIGHT = "sys_day_or_night";
+    private volatile Method globalGetInt;
+    private volatile long globalRetryAt;
+
     /** Write an int setting (only allowlisted keys). Returns true on success. */
     public boolean writeInt(String key, int value) {
         CarSetting s = find(key);

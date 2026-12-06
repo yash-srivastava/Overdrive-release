@@ -20,7 +20,8 @@ import java.util.Calendar;
  * {@code lv2_debug_car} holding a scene name ({@code park}, {@code charging} or {@code drive}; optionally
  * followed by {@code offline} to make the feed stop). lv2-drive2: the words {@code phev} (a plug-in hybrid: fuel, its
  * electric and fuel ranges, EV and HEV in turn while driving) and {@code rhd} (a right-hand-drive car) may follow, and
- * lv2-units: {@code fahrenheit} (a car whose climate shows °F). It feeds the snapshot the mocks' values, moves while driving,
+ * lv2-units: {@code fahrenheit} (a car whose climate shows °F), lv2-daynight: {@code day} (the sun up; it is down otherwise)
+ * and {@code light1} … {@code light5} (the light sensor's level, bright to dark). It feeds the snapshot the mocks' values, moves while driving,
  * and carries out commands against its own state after a car-like delay, so read-back confirms them; while driving
  * it refuses what the real driving gates refuse. Delete the file to give the real collector back.
  */
@@ -113,6 +114,16 @@ public final class DebugCar implements DebugCarHooks {
         return fahrenheit() ? Math.round(c * 9f / 5f + 32f) : Math.round(c);
     }
 
+    /** lv2-daynight: the level a "light1" … "light5" word gives the car's light sensor, else unknown. */
+    private int lightLevel() {
+        String sc = scene;
+        if (sc == null) return VehicleSnapshot.UNKNOWN;
+        for (String w : sc.split("\\s+")) {
+            if (w.length() == 6 && w.startsWith("light") && w.charAt(5) >= '1' && w.charAt(5) <= '5') return w.charAt(5) - '0';
+        }
+        return VehicleSnapshot.UNKNOWN;
+    }
+
     /** lv2-drive2: a modifier word after the scene ("drive phev rhd"). */
     private boolean has(String word) {
         String sc = scene;
@@ -199,7 +210,10 @@ public final class DebugCar implements DebugCarHooks {
         o.sentryLastEventKind = VehicleSnapshot.EVENT_PERSON;
         o.sentryLastEventAtMs = sentryAtMs;
         o.sentryLastEventLabel = "person";
-        o.night = VehicleSnapshot.YES;
+        // lv2-daynight: the sun is down unless the scene says "day"; the light sensor's level from "light1" (bright) to
+        // "light5" (dark), unknown without one (as a car without the sensor)
+        o.night = has("day") ? VehicleSnapshot.NO : VehicleSnapshot.YES;
+        o.lightLevel = lightLevel();
         o.modelId = "seal"; o.modelName = "Seal"; o.paintArgb = 0xFFD8E6EC; o.phev = VehicleSnapshot.NO;
         o.rightHandDrive = VehicleSnapshot.NO;
         // lv2-drive2: the modifiers

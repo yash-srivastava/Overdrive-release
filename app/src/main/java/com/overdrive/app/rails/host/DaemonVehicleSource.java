@@ -66,6 +66,13 @@ final class DaemonVehicleSource implements RailsHost.Source {
      */
     static final long CONFIG_MS = 5_000L;
     private static final long ENV_MS = 60_000L;
+    /**
+     * The car's light sensor, for the launcher's Auto day/night: a new reading must hold 20 s there before it counts,
+     * so this is fresh enough and cheap (one SDK getter).
+     */
+    private static final long LIGHT_MS = 5_000L;
+    /** BYD's own display day/night (CarSettings), only logged on change: a provider query, so less often. */
+    private static final long DISPLAY_DAY_NIGHT_MS = 15_000L;
     /** A speed reading older than this is unknown. */
     private static final long SPEED_MAX_AGE_MS = 1_500L;
     /** The feed reads the ADAS monitor at most this often (each read builds an immutable snapshot). */
@@ -85,6 +92,12 @@ final class DaemonVehicleSource implements RailsHost.Source {
     private long speedAt, turnAt, chargingAt, bodyAt, climateAt, sentryAt, eventsAt, thermalAt, energyAt, capAt,
             configAt, envAt;
     private long energyModeAt; // lv2-drive2
+    private long lightAt, displayDayNightAt;
+    /** What the last "car day/night" line said: the light level's band, BYD's display day/night, the GPS sunset. */
+    private int loggedLightBand = Integer.MAX_VALUE, loggedDisplayDayNight = Integer.MAX_VALUE,
+            loggedSun = Integer.MAX_VALUE;
+    private int displayDayNight = Integer.MIN_VALUE;
+    private long loggedLightAt;
     private final StopLamp stopLamp = new StopLamp(); // lv2-drive2
     private long turnLeftOnAt = -1L, turnRightOnAt = -1L;
     private long eventsTotal = -1L;
@@ -160,6 +173,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         String sentryLastEventId; // lv2-sentry
         int sentryLastEventStill = UNKNOWN;
         int night = UNKNOWN;
+        int lightLevel = UNKNOWN;
         String modelId;
         String modelName;
         int paintArgb;
@@ -184,7 +198,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
             defrostFront = o.defrostFront; defrostRear = o.defrostRear; sentryArmed = o.sentryArmed;
             recording = o.recording; sentryEventsToday = o.sentryEventsToday;
             sentryLastEventKind = o.sentryLastEventKind; sentryLastEventAtMs = o.sentryLastEventAtMs;
-            sentryLastEventLabel = o.sentryLastEventLabel; night = o.night; modelId = o.modelId;
+            sentryLastEventLabel = o.sentryLastEventLabel; night = o.night; lightLevel = o.lightLevel; modelId = o.modelId;
             sentryLastEventId = o.sentryLastEventId; sentryLastEventStill = o.sentryLastEventStill; // lv2-sentry
             modelName = o.modelName; paintArgb = o.paintArgb; phev = o.phev; rightHandDrive = o.rightHandDrive;
             interiorArgb = o.interiorArgb;
@@ -244,6 +258,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         out.sentryLastEventId = s.sentryLastEventId; // lv2-sentry
         out.sentryLastEventStill = s.sentryLastEventStill;
         out.night = s.night;
+        out.lightLevel = s.lightLevel;
         out.modelId = s.modelId;
         out.modelName = s.modelName;
         out.paintArgb = s.paintArgb;
@@ -670,6 +685,15 @@ final class DaemonVehicleSource implements RailsHost.Source {
             readEnv();
             changed = true;
         }
+        if (due(now, displayDayNightAt, DISPLAY_DAY_NIGHT_MS)) {
+            displayDayNightAt = now;
+            displayDayNight = com.overdrive.app.byd.BydCarSettings.getInstance().readDisplayDayNight();
+        }
+        if (due(now, lightAt, LIGHT_MS)) {
+            lightAt = now;
+            readLight(collector);
+            changed = true;
+        }
         if (changed) {
             synchronized (shared) {
                 shared.copyFrom(next);
@@ -688,6 +712,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         speedAt = turnAt = chargingAt = bodyAt = climateAt = sentryAt = eventsAt = thermalAt = energyAt = capAt =
                 configAt = envAt = 0L;
         energyModeAt = 0L; // lv2-drive2
+        lightAt = displayDayNightAt = 0L;
         eventsTotal = -1L;
         latestEvent = null; // lv2-sentry
     }
@@ -1107,17 +1132,43 @@ final class DaemonVehicleSource implements RailsHost.Source {
                             java.time.LocalDate.now(zone), gps.getLatitude(), gps.getLongitude(), zone);
             if (st == null) {
                 next.night = UNKNOWN;
-            } else if (st.alwaysUp) {
-                next.night = NO;
-            } else if (st.alwaysDown) {
-                next.night = YES;
             } else {
                 java.time.LocalTime t = java.time.LocalTime.now(zone);
-                int minute = t.getHour() * 60 + t.getMinute();
-                next.night = minute < st.sunriseMinute || minute >= st.sunsetMinute ? YES : NO;
+                // lv2-daynight: wrap-aware, so a sunset after local midnight no longer reads as night nearly all day
+                next.night = st.isNightAt(t.getHour() * 60 + t.getMinute()) ? YES : NO;
             }
         } catch (Throwable unavailable) {
             next.night = UNKNOWN;
+        }
+    }
+
+    /**
+     * The car's light sensor for the launcher's Auto day/night: BYD's level, 1 brightest (over 230 lux) to 5 darkest
+     * (under 80 lux), unknown without a sensor. One "car day/night" line whenever its band (1, 2 to 4, 5, unknown), BYD's
+     * own display day/night or the GPS sunset changes, so a drive at dusk shows which of the car's signals switch.
+     */
+    private void readLight(BydDataCollector collector) {
+        int level = UNKNOWN;
+        try {
+            int v = collector != null ? collector.readLightIntensityNow() : UNKNOWN;
+            if (v >= 1 && v <= 5) level = v;
+        } catch (Throwable unavailable) {
+            level = UNKNOWN;
+        }
+        next.lightLevel = level;
+        int band = level == UNKNOWN ? 0 : level == 1 ? 1 : level == 5 ? 5 : 3;
+        long now = SystemClock.elapsedRealtime();
+        // the light alone at most once a minute: dappled shade on a drive flips it every few seconds
+        boolean lightDue = band != loggedLightBand && (loggedLightAt == 0L || now - loggedLightAt >= 60_000L);
+        if (lightDue || displayDayNight != loggedDisplayDayNight || next.night != loggedSun) {
+            loggedLightAt = now;
+            loggedLightBand = band;
+            loggedDisplayDayNight = displayDayNight;
+            loggedSun = next.night;
+            log.info("car day/night: light sensor " + (level == UNKNOWN ? "-" : String.valueOf(level))
+                    + ", BYD display " + (displayDayNight == Integer.MIN_VALUE ? "-" : String.valueOf(displayDayNight))
+                    + " (sys_day_or_night), sun " + (next.night == YES ? "down" : next.night == NO ? "up" : "-")
+                    + " (GPS)");
         }
     }
 
