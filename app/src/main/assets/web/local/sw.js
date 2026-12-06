@@ -56,7 +56,12 @@
 //
 // v5: ev-card-3d.js side-view auto-fit accounts for perspective, so wide
 // cards (phone drawer) no longer crop the bumpers; sprite cache v5 too.
-const CACHE_VERSION = 'overdrive-3d-v5';
+//
+// v6: ev-card-3d.js picks the body paint the way the car pictures do (parts
+// named as paint before the brightness test), so the Tang's and Destroyer
+// 05's dark bodies take the owner's colour instead of their lamps and
+// chrome; sprite cache v6 too.
+const CACHE_VERSION = 'overdrive-3d-v6';
 
 // Static, APK-bundled assets that the EV card needs on every page.
 // Same-origin only — the daemon serves these with public, max-age=86400,

@@ -59,7 +59,12 @@ final class DaemonVehicleSource implements RailsHost.Source {
     private static final long THERMAL_MS = 5_000L;
     private static final long ENERGY_SLOW_MS = 10_000L;
     private static final long CHARGE_CAP_MS = 30_000L;
-    private static final long CONFIG_MS = 30_000L;
+    /**
+     * The vehicle settings (model, paint, interior colour, drive side) and tyre limits, read again this often: the
+     * fallback for a write in another process. A write in the daemon (the vehicle page's POST /api/models/selected)
+     * reads them on the next pass ({@link #onConfigChanged}), so the launcher re-bakes the car within a second or two.
+     */
+    static final long CONFIG_MS = 5_000L;
     private static final long ENV_MS = 60_000L;
     /** A speed reading older than this is unknown. */
     private static final long SPEED_MAX_AGE_MS = 1_500L;
@@ -87,6 +92,11 @@ final class DaemonVehicleSource implements RailsHost.Source {
     private SentryEvent latestEvent;
     private long latestSeenAt;
     private volatile boolean refreshSoon;
+    /** The vehicle section changed in this process: read the settings on the reader's next pass. */
+    private volatile boolean configSoon;
+    /** Runs inside the config's file lock, so it only raises the flag (no I/O). */
+    private final com.overdrive.app.config.UnifiedConfigManager.ConfigChangeListener configListener =
+            (section, config) -> onConfigChanged(section);
 
     // Feed-thread state.
     private com.overdrive.app.monitor.GearMonitor gearMonitor;
@@ -100,6 +110,22 @@ final class DaemonVehicleSource implements RailsHost.Source {
 
     DaemonVehicleSource(DaemonLogger log) {
         this.log = log;
+        com.overdrive.app.config.UnifiedConfigManager.addListener(configListener);
+    }
+
+    /** Any thread: a config section was written in this process; the vehicle's (or a whole-file save) reads again. */
+    void onConfigChanged(String section) {
+        if (configWatches(section)) configSoon = true;
+    }
+
+    /** Whether a write of {@code section} can change what {@link #readConfig} reads. */
+    static boolean configWatches(String section) {
+        return "vehicle".equals(section) || "all".equals(section) || "tyres".equals(section);
+    }
+
+    /** Whether the reader reads the settings now: a write here asked for it, or the fallback period has passed. */
+    static boolean configDue(boolean asked, long now, long at) {
+        return asked || due(now, at, CONFIG_MS);
     }
 
     /** The fields only the reader thread can produce. */
@@ -632,7 +658,9 @@ final class DaemonVehicleSource implements RailsHost.Source {
             readChargeTarget(collector);
             changed = true;
         }
-        if (due(now, configAt, CONFIG_MS)) {
+        boolean configAsked = configSoon;
+        configSoon = false;
+        if (configDue(configAsked, now, configAt)) {
             configAt = now;
             readConfig();
             changed = true;

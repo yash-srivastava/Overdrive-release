@@ -605,22 +605,39 @@ var VC = {
     },
 
     _saveSelected: function(patch) {
-        // Fire-and-forget: a failed save just means next reload reverts. We don't
-        // block the UI on the round-trip so the user feels the click immediately.
-        try {
-            var xhr = new XMLHttpRequest();
-            xhr.open('POST', '/api/models/selected', true);
-            xhr.setRequestHeader('Content-Type', 'application/json');
-            xhr.send(JSON.stringify(patch));
-        } catch(e) {}
-        // Sidebar EV card mirrors the same /api/models/selected. Tell it
-        // to re-fetch so the silhouette + paint colour update instantly,
-        // without waiting for a page navigation.
-        try {
-            if (window.OverdriveAppShell && typeof window.OverdriveAppShell.refreshVehicle === 'function') {
-                window.OverdriveAppShell.refreshVehicle();
+        // The UI doesn't wait for the round-trip, so the click is felt at once; a save that
+        // fails says so. fetch(), never XMLHttpRequest: inside the app's WebView only fetch()
+        // writes reach the daemon as writes (AndroidBridge.httpWrite). An XHR POST is re-sent
+        // by the WebView's request intercept as a GET, so a colour picked on the head unit was
+        // never saved (the 3D view showed it; the launcher, dashboard and next visit did not).
+        var self = this;
+        function saved(ok) {
+            if (!ok) {
+                self.toast(BYD.i18n.t('errors.save_failed'), 'error');
+                return;
             }
-        } catch(e) {}
+            // Sidebar EV card mirrors the same /api/models/selected. Tell it to re-fetch
+            // once the save has landed (a re-read racing the write repainted the old colour).
+            try {
+                if (window.OverdriveAppShell && typeof window.OverdriveAppShell.refreshVehicle === 'function') {
+                    window.OverdriveAppShell.refreshVehicle();
+                }
+            } catch(e) {}
+        }
+        try {
+            fetch('/api/models/selected', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(patch),
+                credentials: 'same-origin'
+            }).then(function(response) {
+                return response.json().then(function(reply) {
+                    return response.ok && !!reply && reply.ok === true;
+                }, function() { return false; });
+            }).then(saved, function() { saved(false); });
+        } catch(e) {
+            saved(false);
+        }
     },
 
     initThreeJS: function() {
@@ -1098,57 +1115,26 @@ var VC = {
                     ? modelEntry.paintMeshHint.toLowerCase()
                     : '';
 
+                // The body paint panels, picked the way the launcher's and the dashboard's
+                // car pictures pick them (see findBodyPaintMeshes).
+                var painted = self.findBodyPaintMeshes(self.carModel, paintMeshHint);
+                for (var pi = 0; pi < painted.length; pi++) {
+                    var paintNode = painted[pi];
+                    var paintMat = paintNode.material;
+                    // Store original color for reference
+                    paintNode.userData.originalColor = paintMat.color.clone();
+                    paintNode.userData.isBodyPaint = true;
+                    // Apply the user's chosen color (a trim shade keeps its tone of it)
+                    paintMat.color.copy(self.baseColor).multiplyScalar(paintNode.userData.paintShade || 1);
+                    paintMat.needsUpdate = true;
+                    self.bodyPaintMeshes.push(paintNode);
+                }
                 self.carModel.traverse(function(node) {
-                    if (node.isMesh) {
-                        // Identify body paint panels vs glass/chrome/rubber/interior
-                        // Body paint: opaque, non-transparent, typically the largest colored surfaces
-                        var mat = node.material;
-                        var isBodyPaint = false;
-
-                        // Some GLBs use a dark factory paint that looks like tyre
-                        // rubber to the generic brightness heuristic, or name an
-                        // accent rim "bodypaint". Their manifest hint identifies
-                        // the exact body mesh/material and takes precedence.
-                        if (paintMeshHint) {
-                            var paintName = ((node.name || '') + ' '
-                                + (mat && mat.name ? mat.name : '')).toLowerCase();
-                            isBodyPaint = !!(mat && mat.color
-                                && !mat.transparent && mat.opacity > 0.9
-                                && paintName.indexOf(paintMeshHint) >= 0);
-                        } else if (mat && !mat.transparent && mat.opacity > 0.9) {
-                            // Check if it's NOT glass (glass is usually transparent or has low opacity)
-                            // Check if it's NOT black rubber/tyre (very dark, roughness ~1)
-                            // Check if it's NOT chrome (metalness ~1, very light color)
-                            var col = mat.color;
-                            if (col) {
-                                var brightness = col.r * 0.299 + col.g * 0.587 + col.b * 0.114;
-                                var isVeryDark = brightness < 0.08;  // black rubber, tyres
-                                var isVeryBright = brightness > 0.85; // chrome, lights
-                                var isGlass = mat.transparent || (mat.opacity < 0.95);
-                                var metalness = mat.metalness !== undefined ? mat.metalness : 0;
-
-                                // Body paint: mid-range brightness, not chrome-level metalness
-                                if (!isVeryDark && !isVeryBright && !isGlass && metalness < 0.95) {
-                                    isBodyPaint = true;
-                                }
-                            }
-                        }
-
-                        if (isBodyPaint) {
-                            // Store original color for reference
-                            node.userData.originalColor = mat.color.clone();
-                            node.userData.isBodyPaint = true;
-                            // Apply the user's chosen color
-                            mat.color.set(self.baseColor);
-                            mat.needsUpdate = true;
-                            self.bodyPaintMeshes.push(node);
-                        }
-
-                        // Keep the model's original material for everything else
-                        if (mat && mat.isMeshStandardMaterial) {
-                            mat.envMapIntensity = 0.6;
-                            mat.needsUpdate = true;
-                        }
+                    // Keep the model's original material for everything else
+                    var mat = node.isMesh ? node.material : null;
+                    if (mat && mat.isMeshStandardMaterial) {
+                        mat.envMapIntensity = 0.6;
+                        mat.needsUpdate = true;
                     }
                 });
 
@@ -1509,6 +1495,71 @@ var VC = {
             }
         }
         this._acSonarMeshes = [];
+    },
+
+    /**
+     * The meshes that take the owner's body paint, picked the way the car pictures of the OverDrive
+     * Launcher and the dashboard pick them (carbaker's CarMesh classify and authoredPaint), so a colour
+     * lands on the same panels everywhere: the manifest's paintMeshHint when the model has one; else
+     * every opaque part named as paint, with untextured trim authored as a shade of that paint (its
+     * userData.paintShade is the shade's brightness against the paint's); else, for a model naming
+     * no paint, the brightness heuristic. A brightness test alone missed dark factory paints (Tang,
+     * Destroyer 05: lamps and chrome took the colour, the body kept its own). Keep in step with
+     * ev-card-3d.js findBodyPaintMeshes.
+     */
+    findBodyPaintMeshes: function(root, paintMeshHint) {
+        var meshes = [];
+        root.traverse(function(node) {
+            if (node.isMesh && node.material && node.material.color) meshes.push(node);
+        });
+        function opaque(mat) { return !mat.transparent && mat.opacity > 0.9; }
+        function named(node, what) {
+            return ((node.name || '') + ' ' + (node.material.name || '')).toLowerCase().indexOf(what) >= 0;
+        }
+        var out = [];
+        var i, node, mat;
+        if (paintMeshHint) {
+            for (i = 0; i < meshes.length; i++) {
+                if (opaque(meshes[i].material) && named(meshes[i], paintMeshHint)) out.push(meshes[i]);
+            }
+            return out;
+        }
+        var paint = null;
+        for (i = 0; i < meshes.length; i++) {
+            if (opaque(meshes[i].material) && named(meshes[i], 'paint')) {
+                out.push(meshes[i]);
+                if (!paint) paint = meshes[i].material.color;
+            }
+        }
+        if (paint) {
+            var pl = Math.sqrt(paint.r * paint.r + paint.g * paint.g + paint.b * paint.b);
+            var sat = Math.max(paint.r, paint.g, paint.b) - Math.min(paint.r, paint.g, paint.b);
+            if (pl > 1e-4 && sat > 0.08) {
+                for (i = 0; i < meshes.length; i++) {
+                    node = meshes[i];
+                    mat = node.material;
+                    if (out.indexOf(node) >= 0 || !opaque(mat) || mat.map || mat.metalness > 0.6) continue;
+                    var c = mat.color;
+                    var cl = Math.sqrt(c.r * c.r + c.g * c.g + c.b * c.b);
+                    if (cl < 1e-4 || (c.r * paint.r + c.g * paint.g + c.b * paint.b) / (cl * pl) <= 0.995) continue;
+                    node.userData.paintShade = cl / pl;
+                    out.push(node);
+                }
+            }
+            return out;
+        }
+        for (i = 0; i < meshes.length; i++) {
+            mat = meshes[i].material;
+            // Not glass (transparent), not black rubber or tyres (very dark), not chrome or lights
+            // (very bright, or chrome-level metalness).
+            var col = mat.color;
+            var brightness = col.r * 0.299 + col.g * 0.587 + col.b * 0.114;
+            var metalness = mat.metalness !== undefined ? mat.metalness : 0;
+            if (opaque(mat) && mat.opacity >= 0.95 && brightness >= 0.08 && brightness <= 0.85 && metalness < 0.95) {
+                out.push(meshes[i]);
+            }
+        }
+        return out;
     },
 
     // ==================== COLOR PICKER ====================
@@ -1900,7 +1951,7 @@ var VC = {
         for (var i = 0; i < this.bodyPaintMeshes.length; i++) {
             var mesh = this.bodyPaintMeshes[i];
             if (mesh.material && mesh.material.color) {
-                mesh.material.color.copy(linearColor);
+                mesh.material.color.copy(linearColor).multiplyScalar(mesh.userData.paintShade || 1);
                 mesh.material.needsUpdate = true;
             }
         }
@@ -1989,31 +2040,37 @@ var VC = {
          *                            Either callback may be null.
          */
         refreshManifest: function(onChanged, onResult) {
-            var xhr = new XMLHttpRequest();
-            xhr.open('POST', '/api/models/manifest/refresh', true);
-            xhr.timeout = 15000;  // generous: a 302 + Azure blob read on slow LTE
-            xhr.onload = function() {
-                if (xhr.status < 200 || xhr.status >= 300) {
-                    if (onResult) onResult(true); // treat non-2xx as stale
-                    return;
-                }
-                try {
-                    var resp = JSON.parse(xhr.responseText);
-                    var stale = !!(resp && resp.stale);
-                    if (resp && resp.updated && resp.manifest && onChanged) {
-                        onChanged(resp.manifest);
-                    }
-                    if (onResult) onResult(stale);
-                } catch(e) {
-                    if (onResult) onResult(true);
-                }
-            };
-            // Local server is on loopback so onerror/ontimeout almost never fires —
-            // a network failure manifests as `stale:true` in the response body.
-            // But cover the timeout path in case the server itself stalls.
-            xhr.onerror = function() { if (onResult) onResult(true); };
-            xhr.ontimeout = function() { if (onResult) onResult(true); };
-            xhr.send();
+            // fetch(), not XMLHttpRequest: the app's WebView re-sends an XHR POST as a GET,
+            // which this endpoint refuses, so the in-app page never revalidated (and showed stale).
+            var finished = false;
+            function result(stale) {
+                if (finished) return;
+                finished = true;
+                if (onResult) onResult(stale);
+            }
+            // generous: a 302 + Azure blob read on slow LTE. Local server is on loopback, so a
+            // network failure shows as `stale:true` in the reply; this covers a stalled server.
+            var timer = setTimeout(function() { result(true); }, 15000);
+            try {
+                fetch('/api/models/manifest/refresh', { method: 'POST', credentials: 'same-origin' })
+                    .then(function(response) {
+                        if (!response.ok) return null; // treat non-2xx as stale
+                        return response.json();
+                    })
+                    .then(function(resp) {
+                        clearTimeout(timer);
+                        if (finished) return;
+                        if (!resp) { result(true); return; }
+                        if (resp.updated && resp.manifest && onChanged) onChanged(resp.manifest);
+                        result(!!resp.stale);
+                    }, function() {
+                        clearTimeout(timer);
+                        result(true);
+                    });
+            } catch(e) {
+                clearTimeout(timer);
+                result(true);
+            }
         },
 
         findEntry: function(manifest, id) {
