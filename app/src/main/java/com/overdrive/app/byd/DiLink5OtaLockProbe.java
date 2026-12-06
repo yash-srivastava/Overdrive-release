@@ -19,11 +19,13 @@ import java.lang.reflect.Method;
 final class DiLink5OtaLockProbe {
     static final String LINE_PREFIX = "DI5 lock rails: ";
     static final String GETTER = "getLFDoorLockState";
+    static final String FALLBACK_GETTER = "getLFDoorLockStatus";
     static final long PROBE_INTERVAL_MS = 5_000L;
     static final long LOG_INTERVAL_MS = 30_000L;
 
     private static volatile Class<?> resolvedType;
     private static volatile Method resolvedGetter;
+    private static volatile Method resolvedFallbackGetter;
     private static volatile String resolutionFailure;
 
     private DiLink5OtaLockProbe() {}
@@ -68,6 +70,10 @@ final class DiLink5OtaLockProbe {
      * readiness fields by reflection. Never throws.
      */
     static Snapshot probe(Object otaDevice) {
+        return probe(otaDevice, DiLink5DoorLockControl.isSealion7DoorLockModel());
+    }
+
+    static Snapshot probe(Object otaDevice, boolean allowStatusFallback) {
         if (otaDevice == null) return nullDevice();
         String ota;
         long callMs = 0L;
@@ -79,6 +85,16 @@ final class DiLink5OtaLockProbe {
                 long startedNs = System.nanoTime();
                 try {
                     Object value = getter.invoke(otaDevice);
+                    int primary = value instanceof Number ? ((Number) value).intValue() : Integer.MIN_VALUE;
+                    if (allowStatusFallback && primary != 1 && primary != 2) {
+                        Method fallback = fallbackLockGetter(otaDevice.getClass());
+                        if (fallback != null) {
+                            Object alt = fallback.invoke(otaDevice);
+                            if (alt instanceof Number) {
+                                value = alt;
+                            }
+                        }
+                    }
                     callMs = (System.nanoTime() - startedNs) / 1_000_000L;
                     ota = value instanceof Number
                             ? Integer.toString(((Number) value).intValue())
@@ -198,9 +214,25 @@ final class DiLink5OtaLockProbe {
         }
     }
 
+    /**
+     * Cached {@code int getLFDoorLockStatus()} fallback for confirmed Sealion 7 DiLink 5 builds
+     * where {@code getLFDoorLockState()} returns {@code -1}. Callers must gate invocations on
+     * {@link DiLink5DoorLockControl#isSealion7DoorLockModel()}. Returns null when absent or mismatched.
+     */
+    static Method fallbackLockGetter(Class<?> type) {
+        if (type == null) return null;
+        try {
+            resolveGetter(type);
+            return resolvedType == type ? resolvedFallbackGetter : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     private static Method resolveGetter(Class<?> type) {
         if (resolvedType == type) return resolvedGetter;
         Method getter = null;
+        Method fallback = null;
         String failure = null;
         try {
             Method candidate = type.getMethod(GETTER);
@@ -214,7 +246,16 @@ final class DiLink5OtaLockProbe {
         } catch (Throwable t) {
             failure = "exc:" + t.getClass().getSimpleName();
         }
+        try {
+            Method candidate = type.getMethod(FALLBACK_GETTER);
+            if (candidate.getReturnType() == int.class) {
+                fallback = candidate;
+            }
+        } catch (Throwable ignored) {
+            // Optional firmware-specific fallback getter.
+        }
         resolvedGetter = getter;
+        resolvedFallbackGetter = fallback;
         resolutionFailure = failure;
         resolvedType = type;
         return getter;
