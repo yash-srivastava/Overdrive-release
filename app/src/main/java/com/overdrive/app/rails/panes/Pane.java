@@ -54,6 +54,11 @@ final class Pane implements PaneLayers.ProbeListener {
     private static final int HELD_TRIES = 6;
     /** panenav: a root that didn't move off the display is tried again after this. */
     private static final long OUT_RETRY_MS = 10_000L;
+    /**
+     * projpane: how long after a start a projection receiver's screen opening on the head unit is this pane's: CarPlay's
+     * service opens it once the phone answers (0.4-1.5 s on the car, 2026-12-01/02).
+     */
+    private static final long SCREEN_WAIT_MS = 8_000L;
 
     final int id;
     final String key;
@@ -113,6 +118,15 @@ final class Pane implements PaneLayers.ProbeListener {
     private int heldTries;
     /** panenav: roots moved (or tried) off the display from under the pane's app, by root id, with the time. */
     private final java.util.HashMap<Integer, Long> outTried = new java.util.HashMap<>(4);
+    /**
+     * projpane: the pane's app is a phone projection receiver the owner's experiment let in: its display is the head
+     * unit's full size and density (see {@link ProjectionApps}).
+     */
+    private boolean projection;
+    /** projpane: until when (uptime ms) the receiver's screen, opened on the head unit by its own service, comes here. */
+    private long screenUntil;
+    /** projpane: parked, and kept so while the head unit stands upright ({@link PanesContract#STATE_UPRIGHT_HOLD}). */
+    private boolean uprightHold;
 
     boolean shown;
     long hiddenSince = SystemClock.uptimeMillis();
@@ -230,14 +244,25 @@ final class Pane implements PaneLayers.ProbeListener {
         // panenav: what runs here before this app: the app it replaces leaves, also when this one can't start. Left,
         // the next look saw it running and named it this pane's app (OverDrive Map in the tile the owner had changed).
         List<PaneTasks.Root> before = rootsHere(PaneTasks.roots());
-        if (ProjectionApps.isProjection(a.packageName)) {
-            // carplay: never in a pane: it would turn an upright screen to landscape as it comes forward, and its picture
-            // is made for the whole head unit. The pane says so and offers it full screen.
-            set(PanesContract.PHASE_REFUSED, PanesContract.REASON_DISPLAY_DENIED);
-            logger.info("Pane " + key + ": " + a.packageName + " is a phone projection app; not started in a pane");
-            moveOthersOut(before, a.packageName);
-            return;
+        boolean receiver = ProjectionApps.isProjection(a.packageName);
+        if (receiver) {
+            // carplay: a phone projection app turns an upright screen to landscape as it comes forward, and its picture
+            // is made for the whole head unit. projpane: so only as the owner's experiment (the launch's
+            // APP_PROJECTION_OK), in a wide tile, while landscape and not from the cluster; refused, the pane says why.
+            int[] hu = host.headUnitReal();
+            int why = ProjectionApps.paneRefusal(a.flags, askedWidth, hu == null ? 0 : Math.max(hu[0], hu[1]),
+                    host.upright(), host.onCluster(PaneTasks.roots(), a.packageName));
+            if (why != PanesContract.REASON_NONE) {
+                set(PanesContract.PHASE_REFUSED, why);
+                logger.info("Pane " + key + ": " + a.packageName + " is a phone projection app; not started in this pane ("
+                        + PanesContract.reasonName(why) + ")");
+                moveOthersOut(before, a.packageName);
+                return;
+            }
         }
+        // projpane: before the size, which follows it (headUnit)
+        projection = receiver;
+        screenUntil = 0L;
         ComponentName c = a.className != null ? new ComponentName(a.packageName, a.className)
                 : PaneTasks.launcherEntry(shell, a.packageName);
         if (PaneMap.named(a.packageName, a.className)) c = PaneMap.component(); // odmap: OverDrive Map, its own task
@@ -261,7 +286,7 @@ final class Pane implements PaneLayers.ProbeListener {
                 : state.flags | PanesContract.STATE_UNRESIZEABLE;
         // panezoom: first the size this app gets here (the tile's; the head unit's for one that can't resize), then an
         // output of that size.
-        standDown(PaneTasks.sizeCompat(info));
+        standDown(projection || PaneTasks.sizeCompat(info));
         wake();
         // The app's first frame decides when the launcher reveals the pane.
         startProbe(PaneLayers.PROBE_LAUNCH, output);
@@ -271,11 +296,20 @@ final class Pane implements PaneLayers.ProbeListener {
         launchAt = SystemClock.uptimeMillis();
         missingSince = 0L;
         set(PanesContract.PHASE_LAUNCHING, PanesContract.REASON_NONE);
+        if (projection && takeScreen(PaneTasks.roots(), "running on the head unit")) {
+            // projpane: its screen runs already (CarPlay's entry only closes itself then): it moved here, nothing starts.
+            moveOthersOut(before, a.packageName);
+            return;
+        }
         long t0 = SystemClock.elapsedRealtimeNanos();
         int r = PaneTasks.start(intent, displayId, ownerUid / 100_000);
         logger.info("Pane " + key + ": start " + c.flattenToShortString() + " on display " + displayId + " -> " + r
                 + " in " + (SystemClock.elapsedRealtimeNanos() - t0) / 1000 + " us"
-                + (fixedSize ? " (can't resize: runs at the head unit's size " + width + "x" + height + ")" : ""));
+                + (projection ? " (phone projection: the head unit's full size " + width + "x" + height + "@" + density
+                        + ", scaled into the tile)"
+                        : fixedSize ? " (can't resize: runs at the head unit's size " + width + "x" + height + ")" : ""));
+        // projpane: CarPlay's service opens its screen with no display once the phone answers: on the head unit
+        if (projection && r >= 0) screenUntil = SystemClock.uptimeMillis() + SCREEN_WAIT_MS;
         moveOthersOut(before, a.packageName);
         if (r < 0) {
             stopProbe(true);
@@ -286,6 +320,35 @@ final class Pane implements PaneLayers.ProbeListener {
         // Android focuses the display an app starts on; the head unit keeps focus until the pane is touched.
         host.refocusHeadUnit();
         host.watchSoon();
+    }
+
+    /**
+     * projpane: the receiver's own video screen ({@link ProjectionApps#screenOf}), in a root of its own on the head
+     * unit, comes here: one already running there (the pane then starts nothing), or the one its service opened there
+     * for this pane's start (CarPlay's starts it with no display, and Android puts a new task on the head unit). It
+     * relaunches here at the same size, as on the cluster. True once moved.
+     */
+    private boolean takeScreen(@Nullable List<PaneTasks.Root> roots, String why) {
+        String pkg = app == null ? null : app.packageName;
+        String screen = ProjectionApps.screenOf(pkg);
+        if (roots == null || screen == null || vd == null) return false;
+        for (PaneTasks.Root r : roots) {
+            if (r.displayId != Display.DEFAULT_DISPLAY || r.tasks.length != 1 || r.top == null) continue;
+            if (!screen.equals(r.top.getClassName()) || !r.holdsPackage(pkg)) continue;
+            if (!PaneTasks.moveRoot(r.id, displayId)) {
+                logger.info("Pane " + key + ": " + pkg + "'s screen (task " + r.topTask() + ", " + why
+                        + ") did not move here from the head unit");
+                return false;
+            }
+            taskId = r.topTask();
+            screenUntil = 0L;
+            logger.info("Pane " + key + ": " + pkg + "'s screen (task " + taskId + ", " + why
+                    + ") moved here from the head unit");
+            host.refocusHeadUnit();
+            host.watchSoon();
+            return true;
+        }
+        return false;
     }
 
     /** panenav: a new app is put here (a launch, a demote): earlier held starts and move attempts are done with. */
@@ -321,6 +384,7 @@ final class Pane implements PaneLayers.ProbeListener {
         }
         int r = PaneTasks.start(intent, displayId, ownerUid / 100_000);
         logger.info("Pane " + key + ": held start of " + pkg + " asked again -> " + r);
+        if (projection && r >= 0) screenUntil = SystemClock.uptimeMillis() + SCREEN_WAIT_MS; // projpane
         if (r < 0) {
             heldUntil = 0L;
             stopProbe(true);
@@ -396,13 +460,21 @@ final class Pane implements PaneLayers.ProbeListener {
         }
         // Only a root holding just that one task moves: another app is never dragged along.
         if (r == null || r.tasks.length != 1 || r.displayId == displayId) return;
-        if (r.top != null && ProjectionApps.isProjection(r.top.getPackageName())) {
-            // carplay: a phone projection app stays where it is (see launch); the pane keeps what it had.
-            logger.info("Pane " + key + ": " + r.top.getPackageName() + " is a phone projection app; not moved here");
-            return;
+        boolean receiver = r.top != null && ProjectionApps.isProjection(r.top.getPackageName());
+        if (receiver) {
+            // carplay: a phone projection app stays where it is (see launch); the pane keeps what it had. projpane: but
+            // this pane's own receiver comes back from full screen, while the head unit is landscape.
+            boolean own = projection && promotedTask > 0 && r.holds(promotedTask);
+            if (!own || host.upright()) {
+                logger.info("Pane " + key + ": " + r.top.getPackageName() + " is a phone projection app; not moved here"
+                        + (own ? " while the head unit stands upright" : ""));
+                return;
+            }
         }
         int moving = r.topTask();
         newApp(); // panenav: what was here before goes once it is here (watch)
+        projection = receiver; // projpane
+        screenUntil = 0L;
         if (r.top != null) {
             // panenav: by the name the launcher knows it by (OverDrive Map's, not OverDrive's)
             state.packageName = PaneMap.packageOf(r.top);
@@ -410,7 +482,7 @@ final class Pane implements PaneLayers.ProbeListener {
             app = new PaneApp(state.packageName, null);
         }
         // panezoom: the size it gets here first (see launch).
-        standDown(PaneTasks.sizeCompat(r.top == null ? null : PaneTasks.activityInfo(shell, r.top)));
+        standDown(projection || PaneTasks.sizeCompat(r.top == null ? null : PaneTasks.activityInfo(shell, r.top)));
         wake();
         startProbe(PaneLayers.PROBE_RESIZE, output);
         if (PaneTasks.moveRoot(r.id, displayId)) {
@@ -502,6 +574,8 @@ final class Pane implements PaneLayers.ProbeListener {
     /** The head unit's app area and density: what an app gets there full screen; null when unreadable. */
     @Nullable
     private int[] headUnit() {
+        // projpane: a projection receiver's window is the head unit's full screen, laid out under both bars
+        if (projection) return host.headUnitReal();
         try {
             Display d = displays.getDisplay(Display.DEFAULT_DISPLAY);
             if (d == null) return null;
@@ -595,6 +669,7 @@ final class Pane implements PaneLayers.ProbeListener {
     private void moveOthersOut(List<PaneTasks.Root> before, String pkg) {
         for (PaneTasks.Root r : before) {
             if (r.holdsPackage(pkg)) continue;
+            if (r.holdsPackage(ProjectionApps.CARPLAY)) host.handOverCarPlay("replaced in pane " + key); // projpane
             boolean moved = host.toBackground(r); // panenav: also where Android 10's background move is missing
             logger.info("Pane " + key + ": " + nameOf(r)
                     + (moved ? " left for the head unit's background (replaced)" : " stays (no background move here)"));
@@ -615,6 +690,7 @@ final class Pane implements PaneLayers.ProbeListener {
             Long tried = outTried.get(r.id);
             if (tried != null && now - tried < OUT_RETRY_MS) continue;
             outTried.put(r.id, now);
+            if (r.holdsPackage(ProjectionApps.CARPLAY)) host.handOverCarPlay("under " + pkg + " in pane " + key); // projpane
             boolean moved = host.toBackground(r);
             logger.info("Pane " + key + ": " + nameOf(r) + (moved ? " left for the head unit's background (under "
                     + pkg + ")" : " stays under " + pkg + " (no background move here)"));
@@ -746,6 +822,18 @@ final class Pane implements PaneLayers.ProbeListener {
     private void wake() {
         // panezoom: standing in for the head unit, the display renders nothing until an app comes back (standDown).
         if (!parked || away) return;
+        if (projection && host.upright()) {
+            // projpane: its screen would turn the head unit to landscape as it resumed: it stays parked until landscape.
+            if (!uprightHold) logger.info("Pane " + key + ": stays parked while the head unit stands upright");
+            uprightHold = true;
+            state.flags |= PanesContract.STATE_UPRIGHT_HOLD;
+            publish();
+            return;
+        }
+        if (uprightHold) {
+            uprightHold = false;
+            state.flags &= ~PanesContract.STATE_UPRIGHT_HOLD;
+        }
         parked = false;
         state.flags &= ~PanesContract.STATE_PARKED;
         startProbe(PaneLayers.PROBE_WAKE, PaneLayers.output(layerName(), ++generation, width, height));
@@ -777,6 +865,14 @@ final class Pane implements PaneLayers.ProbeListener {
             publish();
             return;
         }
+        // projpane: the receiver's service opened its screen on the head unit for this pane's start: it comes here.
+        // While its launcher entry still shows here the pane already reads as running, so only the start's window counts.
+        if (projection && now < screenUntil && takeScreen(roots, "opened for this pane's start")) {
+            publish();
+            return;
+        }
+        // projpane: held parked while upright, it wakes once the head unit is landscape again
+        if (uprightHold && shown && !host.upright()) wake();
         PaneTasks.Root top = topRoot(roots);
         if (top != null && away) {
             // panezoom: something runs on a display standing in for the head unit. The pane's own app back by itself
@@ -789,10 +885,15 @@ final class Pane implements PaneLayers.ProbeListener {
                 publish();
                 return;
             }
-            standDown(PaneTasks.sizeCompat(top.top == null ? null : PaneTasks.activityInfo(shell, top.top)));
+            standDown(projection || PaneTasks.sizeCompat(top.top == null ? null : PaneTasks.activityInfo(shell, top.top)));
             if (shown) wake();
         }
         if (top != null && app != null) clearUnder(roots, app.packageName, now); // panenav
+        // projpane: its screen shows here: the start's wait for it is over
+        if (top != null && projection && top.top != null
+                && top.top.getClassName().equals(ProjectionApps.screenOf(app == null ? null : app.packageName))) {
+            screenUntil = 0L;
+        }
         if (top != null) {
             taskId = top.topTask();
             missingSince = 0L;
@@ -816,6 +917,14 @@ final class Pane implements PaneLayers.ProbeListener {
         if (missingSince == 0L) missingSince = now;
         if (phase == PanesContract.PHASE_LAUNCHING && now < heldUntil) {
             // panenav: Android holds its start back: it waits here, even while its own task sits on the head unit.
+            publish();
+            return;
+        }
+        if (projection && now < screenUntil) {
+            // projpane: the receiver's launcher entry closed itself; its screen is still to open (on the head unit, from
+            // where it comes here): the pane is still starting, not ended.
+            state.phase = PanesContract.PHASE_LAUNCHING;
+            state.reason = PanesContract.REASON_NONE;
             publish();
             return;
         }
@@ -864,6 +973,12 @@ final class Pane implements PaneLayers.ProbeListener {
     void taskOnHeadUnit(int task) {
         if (vd == null || away || task <= 0 || task != taskId) return;
         if (state.phase != PanesContract.PHASE_RUNNING && state.phase != PanesContract.PHASE_LAUNCHING) return;
+        // projpane: a receiver's screen opening for this pane's start can take its entry's task to the head unit with it
+        // (Android put both in one task there, 2026-12-06); the next look brings it here (takeScreen), no stand-in.
+        if (projection && SystemClock.uptimeMillis() < screenUntil) {
+            host.watchSoon();
+            return;
+        }
         standIn("its app opened on the head unit");
         host.watchSoon();
     }
@@ -952,6 +1067,10 @@ final class Pane implements PaneLayers.ProbeListener {
                 // Behind the head unit's front task, so the launcher stays in front and resumed. Moved to the front,
                 // the app covers the home; moving the launcher back over it at once races its stop, and Android 10
                 // then stops the launcher in front: a black screen with only the bar.
+                // projpane: CarPlay's screen closes itself (and tells the iPhone) rather than wait unseen behind
+                for (PaneTasks.Root r : here) {
+                    if (!close && r.holdsPackage(ProjectionApps.CARPLAY)) host.handOverCarPlay("pane " + key + " released");
+                }
                 for (PaneTasks.Root r : here) PaneTasks.moveRootToBack(r.id);
                 List<PaneTasks.Root> left = close ? java.util.Collections.emptyList() : rootsHere(PaneTasks.roots());
                 if (!left.isEmpty()) {
@@ -1022,7 +1141,8 @@ final class Pane implements PaneLayers.ProbeListener {
     String describe() {
         return key + "#" + id + " d" + displayId + " " + width + "x" + height + " gen " + generation
                 + (width != askedWidth || height != askedHeight ? " (tile " + askedWidth + "x" + askedHeight + ")" : "")
-                + (away ? " standing in" : "") + (fixedSize ? " fixed-size" : "")
+                + (away ? " standing in" : "") + (fixedSize ? " fixed-size" : "") + (projection ? " projection" : "")
+                + (uprightHold ? " upright-hold" : "")
                 + (parked ? " parked" : "") + (shown ? " shown" : " hidden") + " " + state;
     }
 }

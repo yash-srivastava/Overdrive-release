@@ -5,14 +5,23 @@ import android.content.Intent;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.overdrive.rails.panes.PanesContract;
+
 /**
  * BYD's phone projection receivers, Apple CarPlay and Android Auto, as core's bar, the panes and the launcher treat
  * them. Shared by core and the launcher so both sides decide the same way.
  *
  * <p>Both draw the phone's picture between BYD's status bar and BYD's bar with fixed margins, in a window laid out
  * under every bar (so no inset or margin moves it), and both turn an upright screen to landscape whenever they come
- * forward. So they never go into a pane, our bar is no taller than BYD's while one is in front, and leaving CarPlay
- * tells it the head unit took the screen back, as BYD's bar does.
+ * forward. So our bar is no taller than BYD's while one is in front, and leaving CarPlay tells it the head unit took
+ * the screen back, as BYD's bar does.
+ *
+ * <p>projpane: they go into a pane only as an experiment the owner switches on, in a tile at least
+ * {@link #PANE_MIN_WIDTH} of the head unit wide, while the head unit is landscape: core runs them on a display the
+ * head unit's full size and density, so the picture they negotiated with the phone (the head unit's height less both
+ * bars) and their touch mapping stay exactly as full screen, and the launcher scales that display into the tile. Their
+ * screen ({@link #screenOf}) is not exported: CarPlay's service opens it with no display (Android puts a new one on
+ * the head unit), and core moves it into the pane.
  */
 public final class ProjectionApps {
     private ProjectionApps() {}
@@ -32,12 +41,65 @@ public final class ProjectionApps {
     public static final String ACTION_CLOSE_CARPLAY = "byd.intent.action.CLOSE_CARPLAY_BY_NAVIGATIONBAR";
     public static final String EXTRA_DEST = "dest";
 
+    /** projpane: the narrowest pane, as a share of the head unit's width, that offers a phone projection app. */
+    public static final float PANE_MIN_WIDTH = 0.45f;
+
+    /** CarPlay's video screen (not exported; its service opens it). */
+    public static final String CARPLAY_SCREEN = "com.byd.carplay.ui.VideoActivity";
+    /** Android Auto's video screen, under both of its packages (not exported; its launcher entry opens it). */
+    public static final String ANDROID_AUTO_SCREEN = "com.google.android.projection.sink.ui.AAPVideoActivity";
+
     /** The name prefix of the display the main app shows a projection app on for the cluster. */
     public static final String DISPLAY_PREFIX = "OverDriveProjection-";
 
     /** Whether {@code pkg} is one of the phone projection receivers. */
     public static boolean isProjection(@Nullable String pkg) {
         return CARPLAY.equals(pkg) || ANDROID_AUTO.equals(pkg) || ANDROID_AUTO_SINK.equals(pkg);
+    }
+
+    /** projpane: the receiver's video screen activity, or null for an app that isn't a projection receiver. */
+    @Nullable
+    public static String screenOf(@Nullable String pkg) {
+        if (CARPLAY.equals(pkg)) return CARPLAY_SCREEN;
+        if (ANDROID_AUTO.equals(pkg) || ANDROID_AUTO_SINK.equals(pkg)) return ANDROID_AUTO_SCREEN;
+        return null;
+    }
+
+    /**
+     * projpane: whether a pane {@code paneWidthPx} wide may hold a phone projection app on a head unit whose longer
+     * side is {@code headUnitWidthPx}: at least {@link #PANE_MIN_WIDTH} of it (split screen's panes and the wide
+     * tiles), so the scaled phone picture stays readable. False while either is unknown.
+     */
+    public static boolean fitsPane(int paneWidthPx, int headUnitWidthPx) {
+        return paneWidthPx > 0 && headUnitWidthPx > 0 && paneWidthPx >= Math.ceil(PANE_MIN_WIDTH * headUnitWidthPx);
+    }
+
+    /**
+     * projpane: why a phone projection app can't go into a pane now, as a {@link PanesContract} reason, or
+     * {@link PanesContract#REASON_NONE}: the launch didn't offer it ({@link PanesContract#APP_PROJECTION_OK}: the
+     * owner's setting is off), the head unit stands upright (the receiver would turn it as its screen resumed; turning
+     * it also widens an upright screen's narrow tiles, so that is said first), the cluster shows it, or the tile is too
+     * narrow ({@link #fitsPane}).
+     */
+    public static int paneRefusal(int appFlags, int paneWidthPx, int headUnitWidthPx, boolean upright, boolean onCluster) {
+        if ((appFlags & PanesContract.APP_PROJECTION_OK) == 0) return PanesContract.REASON_DISPLAY_DENIED;
+        if (upright) return PanesContract.REASON_PROJECTION_UPRIGHT;
+        if (onCluster) return PanesContract.REASON_PROJECTION_CLUSTER;
+        if (!fitsPane(paneWidthPx, headUnitWidthPx)) return PanesContract.REASON_PROJECTION_SMALL;
+        return PanesContract.REASON_NONE;
+    }
+
+    /**
+     * projpane: whether the head unit's screen stands upright, as the receivers read it: BYD's physical orientation
+     * ({@code physical}, IWindowManager.getPhysicalWindowOrientation, BYD firmware only) 1 or 3 is upright, 0 or 2
+     * landscape; without it, display 0's real size ({@code width} x {@code height}) taller than wide.
+     */
+    public static boolean upright(@Nullable Integer physical, int width, int height) {
+        if (physical != null) {
+            if (physical == 0 || physical == 2) return false;
+            if (physical == 1 || physical == 3) return true;
+        }
+        return width > 0 && height > width;
     }
 
     /** Whether a display of this name is the cluster's projection display. */
