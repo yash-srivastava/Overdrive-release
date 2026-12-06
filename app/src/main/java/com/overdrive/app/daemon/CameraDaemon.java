@@ -9550,6 +9550,10 @@ public class CameraDaemon {
             com.overdrive.app.monitor.ParkedPosition.get().onGear(gear);
         } catch (Throwable ignored) {}
         try {
+            // dock-native: OverDrive's bar steps aside in R for BYD's reverse view (posts and returns).
+            com.overdrive.app.rails.bar.BarHost.onGearChanged(gear);
+        } catch (Throwable ignored) {}
+        try {
             com.overdrive.app.briefing.daemon.DaemonBriefingEnv.onGear(gear);
         } catch (Throwable ignored) {}
         try {
