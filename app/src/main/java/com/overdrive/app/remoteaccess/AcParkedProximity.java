@@ -106,6 +106,12 @@ public final class AcParkedProximity {
 
     /** Shared live evaluation: latch first, then the pure predicate. */
     private static boolean evaluate(int power, boolean remoteClimateActive) {
+        // No remote session: skip the vehicle reads (this runs on every car-on gate check).
+        if (!remoteClimateActive) {
+            updateDoorLatch(false, true);
+            return false;
+        }
+        if (power <= 0) return false;
         boolean doorsClosed = isDoorsClosed();
         updateDoorLatch(remoteClimateActive, doorsClosed);
         Boolean driverPresent = readDriverPresent();
