@@ -8549,7 +8549,7 @@ var VC = {
                 }
                 if (kpaEl) {
                     kpaEl.textContent = (mode === 'kpa')
-                        ? data.psi.toFixed(1) + ' PSI'
+                        ? (U && U.num ? U.num(data.psi, 1) : data.psi.toFixed(1)) + ' PSI'
                         : (data.kPa || 0) + ' kPa';
                 }
             } else {
