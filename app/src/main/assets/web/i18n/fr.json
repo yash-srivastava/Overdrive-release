@@ -523,6 +523,7 @@
     "surveillance_update_failed": "Échec de la mise à jour de la surveillance",
     "duration": "Durée",
     "label_value": "{label} : {value}",
+    "money_amount": "{n} {sym}",
     "copied": "Copié",
     "saved": "Enregistré",
     "tz_group_common": "Courants",

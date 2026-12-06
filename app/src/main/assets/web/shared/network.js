@@ -179,7 +179,7 @@ const NetworkPage = {
         // which is what the limit is actually measured against.
         const used = this.fmtBytes((s.dataUsedBytes || 0) + (s.sessionBytes || 0));
         const label = s.dataCapMb > 0
-            ? used + ' / ' + s.dataCapMb + ' MB'
+            ? used + ' / ' + BYD.units.size(s.dataCapMb, 'MB', 0)
             : used + ' — ' + this.t('network.no_limit', 'no limit');
         this.text('hsUsage', label);
     },
@@ -400,10 +400,10 @@ const NetworkPage = {
 
     fmtBytes(bytes) {
         bytes = Number(bytes) || 0;
-        if (bytes < 1024) return bytes + ' B';
-        if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
-        if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
-        return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+        if (bytes < 1024) return BYD.units.size(bytes, 'B', 0);
+        if (bytes < 1024 * 1024) return BYD.units.size(bytes / 1024, 'KB', 1);
+        if (bytes < 1024 * 1024 * 1024) return BYD.units.size(bytes / (1024 * 1024), 'MB', 1);
+        return BYD.units.size(bytes / (1024 * 1024 * 1024), 'GB', 2);
     },
 
     fmtDuration(seconds) {

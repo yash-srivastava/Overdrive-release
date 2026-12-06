@@ -23,7 +23,8 @@ const pending = [];
 const sandbox = {
     window: { devicePixelRatio: 2 }, AbortController, console,
     document: { getElementById: node, querySelectorAll: () => pills },
-    BYD: { i18n: { t: k => k }, units: { distVal: x => x, per100Val: x => x, effVal: x => x } },
+    BYD: { i18n: { t: k => k }, units: { distVal: x => x, per100Val: x => x, effVal: x => x,
+        num: (v, d) => v.toFixed(d), money: (v, sym, d) => sym + v.toFixed(d) } },
     fetch: (url, options) => new Promise(resolve => pending.push({ url, options, resolve }))
 };
 vm.runInNewContext(source + '\n;this.page = TRIPS;', sandbox);

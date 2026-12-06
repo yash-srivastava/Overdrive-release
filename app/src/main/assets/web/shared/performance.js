@@ -1999,7 +1999,7 @@ BYD.performance = {
             }
             isCharging = latest.charging;
         }
-        this.updateElement('socKwh', currentKwh != null ? currentKwh.toFixed(1) + ' kWh' : '-- kWh');
+        this.updateElement('socKwh', currentKwh != null ? this._localNum(currentKwh, 1, 1) + ' kWh' : '-- kWh');
         
         // Min/Max/Avg
         this.updateElement('socMin', stats.minSoc != null ? stats.minSoc.toFixed(0) + '%' : '--%');
@@ -2011,7 +2011,7 @@ BYD.performance = {
         
         // Update EV Battery Card
         this.updateElement('evSocValue', current != null ? current.toFixed(0) : '--');
-        this.updateElement('evKwhValue', currentKwh != null ? currentKwh.toFixed(1) : '--');
+        this.updateElement('evKwhValue', currentKwh != null ? this._localNum(currentKwh, 1, 1) : '--');
         this.updateElement('evRangeValue', currentRange != null ? BYD.units.dist(currentRange) : '-- ' + BYD.units.distLabel());
         this.updateElement('evChargingStatus', isCharging ? BYD.i18n.t('performance.status_charging') : BYD.i18n.t('performance.status_idle'));
         const evChargingStatus = document.getElementById('evChargingStatus');
@@ -2037,12 +2037,12 @@ BYD.performance = {
             if (latest.soh && latest.soh > 0) {
                 const sohEl = document.getElementById('evSohValue');
                 if (sohEl && sohEl.textContent === '--%') {
-                    sohEl.textContent = latest.soh.toFixed(1) + '%';
+                    sohEl.textContent = this._localNum(latest.soh, 1, 1) + '%';
                 }
                 // Also update battery health card if not yet populated
                 const sohValEl = document.getElementById('sohValue');
                 if (sohValEl && sohValEl.textContent === '--%') {
-                    sohValEl.textContent = latest.soh.toFixed(1) + '%';
+                    sohValEl.textContent = this._localNum(latest.soh, 1, 1) + '%';
                 }
                 const badge = document.getElementById('sohBadge');
                 if (badge && badge.style.display === 'none') {
@@ -2259,7 +2259,7 @@ BYD.performance = {
         // SOC value
         ctx.fillStyle = this.colors.soc;
         ctx.font = 'bold 16px JetBrains Mono, monospace';
-        ctx.fillText(point.soc.toFixed(1) + '%', tooltipX + boxPadding, tooltipY + boxPadding + 30);
+        ctx.fillText(this._localNum(point.soc, 1, 1) + '%', tooltipX + boxPadding, tooltipY + boxPadding + 30);
         
         // kWh remaining (if available)
         let yOffset = 48;
@@ -2277,7 +2277,7 @@ BYD.performance = {
             ctx.lineTo(bx + 5, by + 4);
             ctx.closePath();
             ctx.fill();
-            ctx.fillText(point.kwh.toFixed(1) + ' kWh', bx + 12, tooltipY + boxPadding + yOffset);
+            ctx.fillText(this._localNum(point.kwh, 1, 1) + ' kWh', bx + 12, tooltipY + boxPadding + yOffset);
             yOffset += 16;
         }
         
@@ -2400,10 +2400,10 @@ BYD.performance = {
         const cells = lo !== null && hi !== null && hi >= lo;
         card.style.display = (cells || pack !== null) ? '' : 'none';
         this.updateElement('hvCellSpread', cells ? String(Math.round((hi - lo) * 1000)) : '--');
-        this.updateElement('hvCellMin', lo !== null ? lo.toFixed(3) + ' V' : '--');
-        this.updateElement('hvCellMax', hi !== null ? hi.toFixed(3) + ' V' : '--');
+        this.updateElement('hvCellMin', lo !== null ? this._localNum(lo, 3, 3) + ' V' : '--');
+        this.updateElement('hvCellMax', hi !== null ? this._localNum(hi, 3, 3) + ' V' : '--');
         this.updateElement('hvPackVolt', pack !== null ? Math.round(pack) + ' V' : '--');
-        this.updateElement('hvCellTemp', temp !== null ? temp.toFixed(1) + '°C' : '--');
+        this.updateElement('hvCellTemp', temp !== null ? this._localNum(temp, 1, 1) + '°C' : '--');
     },
 
     updateBatteryHealthUI() {
@@ -2414,16 +2414,16 @@ BYD.performance = {
         const vs = d.voltageStats || {};
 
         // 12V stats
-        this.updateElement('volt12vCurrent', c.voltage12v ? c.voltage12v.toFixed(2) + 'V' : '--V');
-        this.updateElement('volt12vMin', vs.min ? vs.min.toFixed(2) + 'V' : '--V');
-        this.updateElement('volt12vMax', vs.max ? vs.max.toFixed(2) + 'V' : '--V');
-        this.updateElement('volt12vAvg', vs.avg ? vs.avg.toFixed(2) + 'V' : '--V');
+        this.updateElement('volt12vCurrent', c.voltage12v ? this._localNum(c.voltage12v, 2, 2) + 'V' : '--V');
+        this.updateElement('volt12vMin', vs.min ? this._localNum(vs.min, 2, 2) + 'V' : '--V');
+        this.updateElement('volt12vMax', vs.max ? this._localNum(vs.max, 2, 2) + 'V' : '--V');
+        this.updateElement('volt12vAvg', vs.avg ? this._localNum(vs.avg, 2, 2) + 'V' : '--V');
 
         // SOH
         const soh = c.soh;
-        this.updateElement('sohValue', soh != null ? soh.toFixed(1) + '%' : '--%');
-        this.updateElement('evSohValue', soh != null ? soh.toFixed(1) + '%' : '--%');
-        this.updateElement('estCapacity', c.estimatedCapacityKwh ? c.estimatedCapacityKwh.toFixed(1) + ' kWh' : '-- kWh');
+        this.updateElement('sohValue', soh != null ? this._localNum(soh, 1, 1) + '%' : '--%');
+        this.updateElement('evSohValue', soh != null ? this._localNum(soh, 1, 1) + '%' : '--%');
+        this.updateElement('estCapacity', c.estimatedCapacityKwh ? this._localNum(c.estimatedCapacityKwh, 1, 1) + ' kWh' : '-- kWh');
 
         // SOH badge
         const badge = document.getElementById('sohBadge');
@@ -2437,9 +2437,9 @@ BYD.performance = {
         }
 
         // Thermal
-        this.updateElement('tempHighVal', c.tempHigh != null ? c.tempHigh.toFixed(1) + '°C' : '--°C');
-        this.updateElement('tempLowVal', c.tempLow != null ? c.tempLow.toFixed(1) + '°C' : '--°C');
-        this.updateElement('tempDeltaVal', c.tempDelta != null ? c.tempDelta.toFixed(1) + '°C' : '--°C');
+        this.updateElement('tempHighVal', c.tempHigh != null ? this._localNum(c.tempHigh, 1, 1) + '°C' : '--°C');
+        this.updateElement('tempLowVal', c.tempLow != null ? this._localNum(c.tempLow, 1, 1) + '°C' : '--°C');
+        this.updateElement('tempDeltaVal', c.tempDelta != null ? this._localNum(c.tempDelta, 1, 1) + '°C' : '--°C');
         
         const status = c.thermalStatus || '--';
         const statusEl = document.getElementById('thermalStatus');
@@ -2564,7 +2564,7 @@ BYD.performance = {
 
         this._drawBatteryGrid(ctx, padding, W, cH, min, range,
             voltage ? Math.ceil(min) : Math.ceil(min / step) * step,
-            max, step, voltage ? v => v.toFixed(1) + 'V' : t => t + '°C');
+            max, step, voltage ? v => this._localNum(v, 1, 1) + 'V' : t => t + '°C');
 
         if (voltage) {
             const warnY = yAt(11.5);
@@ -2624,12 +2624,12 @@ BYD.performance = {
         if (voltage) {
             ctx.fillStyle = series[0].color;
             ctx.font = 'bold 16px JetBrains Mono, monospace';
-            ctx.fillText(point.voltage.toFixed(2) + 'V', textX, textY + 30);
+            ctx.fillText(this._localNum(point.voltage, 2, 2) + 'V', textX, textY + 30);
         } else {
             visibleSeries.forEach(s => {
                 ctx.fillStyle = s.color;
                 ctx.font = '12px JetBrains Mono, monospace';
-                ctx.fillText(BYD.i18n.t(s.label, {value: point[s.key].toFixed(1)}), textX, textY + yOff);
+                ctx.fillText(BYD.i18n.t(s.label, {value: this._localNum(point[s.key], 1, 1)}), textX, textY + yOff);
                 yOff += lineHeight;
             });
         }
@@ -2725,10 +2725,7 @@ BYD.performance = {
         var calTs = (data.calibration && data.calibration.timestampMs) ? data.calibration.timestampMs : 0;
         var calDateStr = '';
         if (calTs > 0) {
-            var cd = new Date(calTs);
-            calDateStr = cd.getFullYear() + '-' +
-                ('0' + (cd.getMonth() + 1)).slice(-2) + '-' +
-                ('0' + cd.getDate()).slice(-2);
+            calDateStr = new Date(calTs).toLocaleDateString(BYD.i18n.getLang(), { day: 'numeric', month: 'short', year: 'numeric' });
         }
 
         // The direct OEM health index is already a complete percentage and does not
@@ -2748,11 +2745,11 @@ BYD.performance = {
             // verified date, every other source hides the fallback caption.
             if (percentEl) {
                 percentEl.style.display = '';
-                percentEl.textContent = displaySoh.toFixed(1) + '%';
+                percentEl.textContent = this._localNum(displaySoh, 1, 1) + '%';
             }
             if (fallbackEl) {
                 if (displaySource === 'calibration') {
-                    var capPct = (calSoh > 0 ? calSoh : displaySoh).toFixed(1);
+                    var capPct = this._localNum(calSoh > 0 ? calSoh : displaySoh, 1, 1);
                     fallbackEl.textContent = BYD.i18n.t('soh.fallback_caption', {pct: capPct, date: calDateStr});
                     fallbackEl.hidden = false;
                 } else {
@@ -2777,7 +2774,7 @@ BYD.performance = {
         var calEl = document.getElementById('sohCalibrationAnchor');
         if (calEl) {
             if (calSoh > 0 && displaySource !== 'calibration') {
-                calEl.textContent = BYD.i18n.t('soh.last_verified', {pct: calSoh.toFixed(1), date: calDateStr});
+                calEl.textContent = BYD.i18n.t('soh.last_verified', {pct: this._localNum(calSoh, 1, 1), date: calDateStr});
                 calEl.style.display = 'block';
             } else {
                 calEl.style.display = 'none';
@@ -2789,7 +2786,7 @@ BYD.performance = {
         var sourceEl = document.getElementById('sohCapacitySource');
         if (summaryEl) {
             if (nominalSet) {
-                var pieces = [data.nominalCapacityKwh.toFixed(1) + ' ' + BYD.i18n.t('soh.kwh_unit')];
+                var pieces = [this._localNum(data.nominalCapacityKwh, 1, 1) + ' ' + BYD.i18n.t('soh.kwh_unit')];
                 if (data.modelId) pieces.push(this._formatModelId(data.modelId));
                 summaryEl.textContent = pieces.join(' · ');
             } else {
@@ -2802,7 +2799,7 @@ BYD.performance = {
         }
 
         // Metadata
-        setEl('sohDetailNominal', nominalSet ? data.nominalCapacityKwh.toFixed(1) + ' kWh' : '--');
+        setEl('sohDetailNominal', nominalSet ? this._localNum(data.nominalCapacityKwh, 1, 1) + ' kWh' : '--');
 
         if (data.lastUpdated && data.lastUpdated > 0) {
             var d = new Date(data.lastUpdated);
@@ -2840,8 +2837,8 @@ BYD.performance = {
                 banner.style.display = '';
                 if (bodyEl) {
                     bodyEl.textContent = BYD.i18n.t('soh.frame_mismatch_body', {
-                        peak: fa.peakKwh.toFixed(1),
-                        nominal: data.nominalCapacityKwh.toFixed(1)
+                        peak: this._localNum(fa.peakKwh, 1, 1),
+                        nominal: this._localNum(data.nominalCapacityKwh, 1, 1)
                     });
                 }
                 if (actionBtn && !actionBtn._sohWired) {
@@ -2893,7 +2890,7 @@ BYD.performance = {
             if (r.ok) {
                 if (BYD.core && BYD.core.showToast) {
                     BYD.core.showToast(
-                        BYD.i18n.t('soh.observed_value_saved', { kwh: rounded.toFixed(1) }),
+                        BYD.i18n.t('soh.observed_value_saved', { kwh: self._localNum(rounded, 1, 1) }),
                         'success');
                 }
                 // Re-fetch so the banner hides and the headline updates without a reload.
