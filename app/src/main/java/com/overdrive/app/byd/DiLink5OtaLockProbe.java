@@ -16,7 +16,7 @@ import java.lang.reflect.Method;
  * thread, never on the fast-poll thread. Nothing here registers a listener, writes a property
  * or re-acquires the SDK singleton.
  */
-final class DiLink5OtaLockProbe {
+public final class DiLink5OtaLockProbe {
     static final String LINE_PREFIX = "DI5 lock rails: ";
     static final String GETTER = "getLFDoorLockState";
     static final String FALLBACK_GETTER = "getLFDoorLockStatus";
@@ -212,6 +212,38 @@ final class DiLink5OtaLockProbe {
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    /**
+     * Read live driver-door lock state from {@code otaDevice}: {@code 1} (unlocked), {@code 2}
+     * (locked), or {@code -1} when unavailable. Falls back to {@code getLFDoorLockStatus()} on
+     * confirmed Sealion 7 DiLink 5 profiles when {@code getLFDoorLockState()} is non-binary.
+     */
+    public static int readLockRaw(Object otaDevice) {
+        if (otaDevice == null) return -1;
+        try {
+            Method primary = lockGetter(otaDevice.getClass());
+            if (primary != null) {
+                Object val = primary.invoke(otaDevice);
+                if (val instanceof Number) {
+                    int n = ((Number) val).intValue();
+                    if (n == 1 || n == 2) return n;
+                }
+            }
+            if (DiLink5DoorLockControl.isSealion7DoorLockModel()) {
+                Method fallback = fallbackLockGetter(otaDevice.getClass());
+                if (fallback != null) {
+                    Object alt = fallback.invoke(otaDevice);
+                    if (alt instanceof Number) {
+                        int n = ((Number) alt).intValue();
+                        if (n == 1 || n == 2) return n;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // Best-effort read; callers fall back to daemon lock snapshot.
+        }
+        return -1;
     }
 
     /**

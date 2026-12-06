@@ -203,8 +203,9 @@ public class KeyFobD50fExperimentTest {
         int probe = handler.indexOf("String keyFobPlatformFailure = KeyFobAccessMonitor.platformFailure();");
         assertTrue("the probe follows the settings refresh in status()", status >= 0 && probe > status);
         assertEquals(1, count(handler, "KeyFobAccessMonitor.platformFailure()"));
+        assertTrue(handler.contains("boolean keyFobLockPlatform = KeyFobAccessMonitor.lockPlatformSupported(keyFobPlatform);"));
         assertTrue(handler.contains(".put(\"keyFob\", keyFobPlatform)\n"
-                + "                        .put(\"keyFobLock\", keyFobPlatform)"));
+                + "                        .put(\"keyFobLock\", keyFobLockPlatform)"));
         // The SDK attach runs before the state lock: on a status read and before the save response.
         assertTrue(handler.contains("KeyFobAccessMonitor.prepareD50fProbe();\n"
                 + "            long after = queryLong(path, \"after\", -1);\n"

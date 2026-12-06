@@ -6,6 +6,7 @@ import android.os.Build;
 import android.os.SystemClock;
 import android.util.Log;
 import com.overdrive.app.byd.BydDeviceHelper;
+import com.overdrive.app.byd.DiLink5OtaLockProbe;
 import com.overdrive.app.byd.OtaReportListeners;
 import com.overdrive.app.camera.dilink5.DiLink5Platform;
 import com.overdrive.app.config.UnifiedConfigManager;
@@ -72,6 +73,11 @@ public final class KeyFobAccessMonitor {
     private final boolean daemonReceiver;
     // #1860: the D50F experiment takes the same daemon-owned path (fixed per worker; a toggle restarts it).
     private final boolean d50fExperiment;
+    // Sealion 7 DiLink 5: app-process CarGeneralAdapterManager 0x2140440a burst receiver (approach-only).
+    private final boolean sealion7Receiver;
+    private final Sealion7KeyFobReceiver sealion7KeyFob;
+    private int lastObservedDriverLock = -1;
+    private boolean pendingPostLockSettle;
     private volatile String d50fPlatform = "ok";
     private boolean daemonRequested;
     private long daemonGeneration = -1L, daemonSequence, daemonCheckedMs = -1L;
@@ -82,6 +88,8 @@ public final class KeyFobAccessMonitor {
         this.config = settings;
         d50fExperiment = KeyFobD50fExperiment.active(Build.MODEL, settings);
         daemonReceiver = com.overdrive.app.camera.DiLink100Platform.isByd100f() || d50fExperiment;
+        sealion7Receiver = !daemonReceiver && Sealion7KeyFobReceiver.platformSupported();
+        sealion7KeyFob = sealion7Receiver ? new Sealion7KeyFobReceiver(events::wake) : null;
         if (d50fExperiment) Log.i(TAG, "D50F experiment: daemon-owned receiver and key search");
         marker = this.context.getSharedPreferences(MARKER_PREFS, Context.MODE_PRIVATE);
         cleanupPending = marker.getBoolean(MARKER, false);
@@ -187,7 +195,7 @@ public final class KeyFobAccessMonitor {
 
     private boolean scopeAllowsReceiver() {
         return KeyFobEventEvaluator.eligibleScope(power, driverLock,
-                config.optBoolean("keyFobLockEnabled"));
+                !sealion7Receiver && config.optBoolean("keyFobLockEnabled"));
     }
 
     private String ineligibleScopeReason() {
@@ -282,15 +290,19 @@ public final class KeyFobAccessMonitor {
                         }
                     }
                     if (daemonReceiver && accepting) pollDaemon();
+                    if (sealion7Receiver && accepting && !sealion7KeyFob.isBinderAlive()) {
+                        events.fail(generation, "receiver_unavailable");
+                    }
                 }
                 if (hasCleanupFailure()) break;
+                if (sealion7Receiver && accepting) sealion7KeyFob.tick(SystemClock.elapsedRealtime());
                 // Presence continues across ON/OFF until parked lock is confirmed.
                 // Locked parking removes the instrument listener and stops searches;
                 // the independent passive CAN receiver remains available for unlock.
                 // A callback wakes this queue; no six-second blocking wait steals
                 // scope reads, CAN frames or the existing two-second heartbeat.
                 presenceSearch.tick(SystemClock.elapsedRealtime(),
-                        initialized && !vehicleOnOnly && power == 0 && driverLock >= 0
+                        !sealion7Receiver && initialized && !vehicleOnOnly && power == 0 && driverLock >= 0
                                 && config.optBoolean("keyFobLockEnabled"),
                         KeyFobPresenceCycle.shouldPause(power, driverLock));
                 if (hasCleanupFailure()) break;
@@ -319,7 +331,7 @@ public final class KeyFobAccessMonitor {
                     // The edge's fresh scope read may be the first confirmation
                     // of locking; retire active search evidence before relaying it.
                     presenceSearch.tick(SystemClock.elapsedRealtime(),
-                            initialized && !vehicleOnOnly && power == 0 && driverLock >= 0
+                            !sealion7Receiver && initialized && !vehicleOnOnly && power == 0 && driverLock >= 0
                                     && config.optBoolean("keyFobLockEnabled"),
                             KeyFobPresenceCycle.shouldPause(power, driverLock));
                 }
@@ -337,6 +349,10 @@ public final class KeyFobAccessMonitor {
                 long untilNext = Math.min(nextScope, nextHeartbeat) - SystemClock.elapsedRealtime();
                 untilNext = Math.min(untilNext,
                         presenceSearch.wakeInMs(SystemClock.elapsedRealtime()));
+                if (sealion7Receiver) {
+                    untilNext = Math.min(untilNext,
+                            sealion7KeyFob.wakeInMs(SystemClock.elapsedRealtime()));
+                }
                 events.await(Math.max(1, Math.min(SCOPE_INTERVAL_MS, untilNext)));
             }
         } catch (InterruptedException interrupted) {
@@ -359,6 +375,12 @@ public final class KeyFobAccessMonitor {
 
     private void initialize() throws Exception {
         verifyPlatform();
+        if (sealion7Receiver) {
+            Context bydContext = BydDeviceHelper.withBydPermissionBypass(context);
+            otaDevice = BydDeviceHelper.getDevice(
+                    "android.hardware.bydauto.ota.BYDAutoOtaDevice", bydContext);
+            return;
+        }
         Class<?> ids = Class.forName("android.hardware.bydauto.BYDAutoFeatureIds");
         Object features = Class.forName("android.hardware.bydauto.BYDAutoDeviceFeaturesMap")
                 .getMethod("getFeatureIdsFromDevice", int.class).invoke(null, OTA);
@@ -390,6 +412,11 @@ public final class KeyFobAccessMonitor {
             () -> com.overdrive.app.byd.dilink5.Dilink5SdkInjector.ensure(null));
 
     private static void verifyPlatform() throws Exception {
+        if (Sealion7KeyFobReceiver.platformSupported()) return;
+        verifyNativePlatform();
+    }
+
+    private static void verifyNativePlatform() throws Exception {
         if (!nativePlatform()) throw new UnsupportedOperationException("not_native_platform");
         boolean d50f = KeyFobD50fExperiment.active();
         // BYD100F: the feature ids are hidden API, so without the exemption getField reports them missing.
@@ -438,9 +465,32 @@ public final class KeyFobAccessMonitor {
         }
     }
 
+    /** True only on platforms that also support active key-fob departure search/locking. */
+    public static boolean lockPlatformSupported() {
+        return platformSupported() && !Sealion7KeyFobReceiver.platformSupported();
+    }
+
+    /** Derived from an already-completed {@link #platformFailure()} probe without re-probing. */
+    public static boolean lockPlatformSupported(boolean keyFobPlatform) {
+        return keyFobPlatform && !Sealion7KeyFobReceiver.platformSupported();
+    }
+
     private void readScope() {
         power = KeyFobSourceRecovery.protocolPower(VehiclePowerReader.readNow(context));
         driverLock = -1;
+        if (sealion7Receiver) {
+            int raw = DiLink5OtaLockProbe.readLockRaw(otaDevice);
+            if (raw == 1 || raw == 2) {
+                driverLock = raw;
+            } else {
+                driverLock = DiLink5DaemonPowerReader.recentDriverLock(DiLink5DaemonPowerReader.MAX_SAMPLE_AGE_MS);
+            }
+            if (lastObservedDriverLock == 1 && driverLock == 2) pendingPostLockSettle = true;
+            else if (driverLock == 1) pendingPostLockSettle = false;
+            if (driverLock == 1 || driverLock == 2) lastObservedDriverLock = driverLock;
+            scopeObservedMs = SystemClock.elapsedRealtime();
+            return;
+        }
         try {
             Object value = getInt.invoke(manager, OTA, lockFeature);
             if (value instanceof Integer && ((Integer) value == 1 || (Integer) value == 2))
@@ -481,6 +531,10 @@ public final class KeyFobAccessMonitor {
         changeGeneration();
         if (daemonReceiver) {
             activateDaemon();
+            return;
+        }
+        if (sealion7Receiver) {
+            activateSealion7();
             return;
         }
         try {
@@ -610,9 +664,47 @@ public final class KeyFobAccessMonitor {
         return OtaReportListeners.contains(otaDevice, listener);
     }
 
+    private void activateSealion7() {
+        final long listenerGeneration = generation;
+        boolean armSettle = pendingPostLockSettle;
+        pendingPostLockSettle = false;
+        long quietMs = RemoteAccessSettings.postLockQuietMs(RemoteAccessSettings.effective(config));
+        boolean subscribed = sealion7KeyFob.activate(context, listenerGeneration, armSettle, quietMs,
+                (mask, atMs) -> {
+                    if (!accepting || !running || generation != listenerGeneration) return;
+                    events.offer(listenerGeneration, mask, atMs);
+                });
+        if (!subscribed) {
+            reason = "registration_failed";
+            deactivate();
+            return;
+        }
+        registered = true;
+        tableRegistered = true;
+        accepting = true;
+        readScope();
+        vehicleOnOnly = UnifiedConfigManager.isVehicleOnOnlyMode();
+        if (!stillConsented() || vehicleOnOnly || !scopeAllowsReceiver()) {
+            reason = vehicleOnOnly ? "vehicle_on_only" : ineligibleScopeReason();
+            deactivate();
+            return;
+        }
+        reason = "listening";
+        Log.i(TAG, "Sealion 7 keyfob receiver active (postLockSettle=" + armSettle + ")");
+    }
+
     private void deactivate() { deactivate(false); }
 
     private void deactivate(boolean explicitReconciliation) {
+        if (sealion7Receiver) {
+            boolean hadReceiver = accepting || registered || tableRegistered;
+            accepting = false;
+            if (hadReceiver) changeGeneration();
+            registered = false;
+            tableRegistered = false;
+            if (sealion7KeyFob != null) sealion7KeyFob.deactivate();
+            return;
+        }
         if (daemonReceiver) {
             boolean hadReceiver = accepting || registered || tableRegistered;
             accepting = false;
@@ -704,6 +796,7 @@ public final class KeyFobAccessMonitor {
     }
 
     private static void reconcileAbandonedTable(Context context) {
+        if (Sealion7KeyFobReceiver.platformSupported()) return;
         Context app = context.getApplicationContext();
         Context owner = app != null ? app : context;
         SharedPreferences prefs = owner.getSharedPreferences(MARKER_PREFS, Context.MODE_PRIVATE);

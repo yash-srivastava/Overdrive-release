@@ -1047,7 +1047,8 @@ public final class RemoteAccessApiHandler {
                         !UnifiedConfigManager.isVehicleOnOnlyMode());
                 // Without edge observation no door counts as used: only the hold's time limit ends it.
                 presence = keyFobPresence.observe(presenceObservation, SystemClock.elapsedRealtime(),
-                        settings.optBoolean("keyFobLockEnabled") && !UnifiedConfigManager.isVehicleOnOnlyMode(),
+                        settings.optBoolean("keyFobLockEnabled") && KeyFobAccessMonitor.lockPlatformSupported()
+                                && !UnifiedConfigManager.isVehicleOnOnlyMode(),
                         entryDoorObserverRegistered ? lastEntryDoorEdgeElapsed : -1L);
                 if (settings.optBoolean("keyFobLockEnabled")
                         && hasFreshKeyFobApproach(SystemClock.elapsedRealtime())) {
@@ -2663,6 +2664,7 @@ public final class RemoteAccessApiHandler {
         // just saved, so the save response already reports the keyfob as available.
         String keyFobPlatformFailure = KeyFobAccessMonitor.platformFailure();
         boolean keyFobPlatform = keyFobPlatformFailure == null;
+        boolean keyFobLockPlatform = KeyFobAccessMonitor.lockPlatformSupported(keyFobPlatform);
         JSONObject result = new JSONObject().put("success", true).put("sequence", sequence).put("sessionId", SESSION_ID)
                 .put("config", new JSONObject(effectiveConfig.toString()))
                 .put("savedConfig", new JSONObject(config.toString())).put("signal", value).put("signals", signals)
@@ -2689,8 +2691,8 @@ public final class RemoteAccessApiHandler {
                         .put("bluetooth", BluetoothPlatformSupport.connectedRssiSupported())
                         .put("bluetoothReconnect", BluetoothPlatformSupport.reconnectSupported())
                         .put("keyFob", keyFobPlatform)
-                        .put("keyFobLock", keyFobPlatform)
-                        .put("keyFobUnlockOnly", false).put("maxPhones", 8)
+                        .put("keyFobLock", keyFobLockPlatform)
+                        .put("keyFobUnlockOnly", keyFobPlatform && !keyFobLockPlatform).put("maxPhones", 8)
                         .put("actionsLocked", RemoteAccessSettings.actionsLocked()));
         // #1860: the D50F keyfob experiment switch is offered on D50F only.
         if (com.overdrive.app.remoteaccess.KeyFobD50fExperiment.isD50f()) {
@@ -3049,7 +3051,8 @@ public final class RemoteAccessApiHandler {
             away = MultiPhoneProximityPolicy.allAway(phones, now, staleMs);
             if (away) {
                 boolean fobDetection = config.optBoolean("keyFobEnabled") && KeyFobAccessMonitor.platformSupported();
-                boolean fobConfigured = fobDetection && config.optBoolean("keyFobLockEnabled");
+                boolean fobConfigured = fobDetection && KeyFobAccessMonitor.lockPlatformSupported()
+                        && config.optBoolean("keyFobLockEnabled");
                 boolean fobDetected = fobDetection && (hasFreshKeyFobApproach(now) || hasFreshKeyFobPresence(now));
                 // allowsLock requires power=0. While on, omit ONLY the optional absence
                 // wait for the read-only signal; a detected physical key still vetoes.
@@ -3109,7 +3112,8 @@ public final class RemoteAccessApiHandler {
             }
         }
         boolean fobDetection = config.optBoolean("keyFobEnabled") && KeyFobAccessMonitor.platformSupported();
-        boolean fobConfigured = fobDetection && config.optBoolean("keyFobLockEnabled");
+        boolean fobConfigured = fobDetection && KeyFobAccessMonitor.lockPlatformSupported()
+                && config.optBoolean("keyFobLockEnabled");
         if (RemoteAccessSettings.lockWithKeyInside(effectiveConfig) || RemoteAccessSettings.phonePriority(effectiveConfig))
             return priorityLockConsensus(phoneDeparture, now, fobDetection, fobConfigured);
         if (fobDetection && (hasFreshKeyFobApproach(now) || hasFreshKeyFobPresence(now))) return false;
@@ -3225,7 +3229,8 @@ public final class RemoteAccessApiHandler {
      */
     private static boolean phoneVetoesLock(long now) {
         boolean fobDetection = config.optBoolean("keyFobEnabled") && KeyFobAccessMonitor.platformSupported();
-        boolean fobConfigured = fobDetection && config.optBoolean("keyFobLockEnabled");
+        boolean fobConfigured = fobDetection && KeyFobAccessMonitor.lockPlatformSupported()
+                && config.optBoolean("keyFobLockEnabled");
         if (fobDetection && (hasFreshKeyFobApproach(now) || hasFreshKeyFobPresence(now))) return false;
         if (fobConfigured && !keyFobPresence.allowsLock(now)) return false;
         return blockingPhoneText(now) != null;
