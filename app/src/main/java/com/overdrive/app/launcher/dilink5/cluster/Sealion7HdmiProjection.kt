@@ -13,6 +13,12 @@ import org.json.JSONObject
 /** Opt-in full HDMI navigation window for the vehicle and firmware measured on-car. */
 object Sealion7HdmiProjection {
     const val CONFIG_KEY = "sealion7FullHdmiProjection"
+    /**
+     * #1827 opt-in test mode, off by default: lets an untested HDMI-cluster head unit of the same
+     * firmware family (e.g. Shark 6) try this full window and Custom Layouts. It bypasses only the
+     * firmware pin and the Sealion 7 model selection; the physical panel check stays.
+     */
+    const val EXPERIMENT_KEY = "di5HdmiClusterExperiment"
     internal const val WIDTH = 1920
     internal const val HEIGHT = 720
     /**
@@ -21,8 +27,10 @@ object Sealion7HdmiProjection {
      */
     private val SUPPORTED_FIRMWARE = setOf("eng.scm.20260603.212028", "eng.scm.20260920.214554")
 
+    /** The measured Sealion 7 switch only; the #1827 test mode is offered separately. */
     @JvmStatic
-    fun isSupported(context: Context): Boolean = findDisplay(context, requireOptIn = false) != null
+    fun isSupported(context: Context): Boolean =
+        isTestedFirmware() && findDisplay(context, requireOptIn = false) != null
 
     @JvmStatic
     fun isEnabled(context: Context): Boolean = findDisplay(context) != null
@@ -36,13 +44,68 @@ object Sealion7HdmiProjection {
 
     // The HDMI sink may disappear during shutdown. Ignition observation only needs
     // the same explicit model, build and switch that authorize this transport.
+    // Never widened by the #1827 test mode: ACC detection stays as it is on every other car.
     @JvmStatic
-    fun isIgnitionEvidenceEnabled(): Boolean = isVehicleConfigured(requireOptIn = true)
+    fun isIgnitionEvidenceEnabled(): Boolean = isTestedFirmware() && isVehicleConfigured(requireOptIn = true)
 
-    private fun isVehicleConfigured(requireOptIn: Boolean): Boolean = try {
-        isTestedFirmware() && matchesVehicleConfig(UnifiedConfigManager.readDurableConfigStrict(), requireOptIn)
+    /**
+     * An HDMI-cluster head unit that may offer the #1827 test mode: the same Android 11-13 DX_BYD_AUTO
+     * family, not a measured Sealion 7 build, and not a D50F (its cluster never shows our windows, #1750).
+     */
+    @JvmStatic
+    fun isExperimentHeadUnit(): Boolean =
+        isExperimentHeadUnit(Build.PRODUCT, Build.VERSION.SDK_INT, Build.VERSION.INCREMENTAL, Build.MODEL)
+
+    internal fun isExperimentHeadUnit(product: String?, sdk: Int, incremental: String?, model: String?): Boolean =
+        ClusterTransport.isAaosHdmiFirmware(product, sdk) && !matchesFirmware(product, sdk, incremental) &&
+            !model.orEmpty().trim().startsWith("D50F", ignoreCase = true)
+
+    @JvmStatic
+    fun isExperimentOn(projection: JSONObject?): Boolean = projection?.opt(EXPERIMENT_KEY) == true
+
+    /** True while this head unit runs the full window under the #1827 test mode. */
+    @JvmStatic
+    fun isExperimentActive(): Boolean = isExperimentHeadUnit() && try {
+        isExperimentOn(UnifiedConfigManager.readDurableConfigStrict().optJSONObject("projection"))
     } catch (_: Exception) {
         false
+    }
+
+    /**
+     * Whether the Instrument Full owner journal is restored on this head unit. Independent of every
+     * switch, so turning the test mode off (or a restart) still puts the instrument mode back.
+     */
+    @JvmStatic
+    fun mayRestoreInstrumentMode(): Boolean =
+        mayRestoreInstrumentMode(Build.PRODUCT, Build.VERSION.SDK_INT, Build.VERSION.INCREMENTAL, Build.MODEL)
+
+    internal fun mayRestoreInstrumentMode(product: String?, sdk: Int, incremental: String?, model: String?): Boolean =
+        matchesFirmware(product, sdk, incremental) || isExperimentHeadUnit(product, sdk, incremental, model)
+
+    /** Whether a new Instrument Full session may open now (tested firmware, or the test mode on). */
+    @JvmStatic
+    fun mayOpenInstrumentMode(): Boolean = isTestedFirmware() || isExperimentActive()
+
+    private fun isVehicleConfigured(requireOptIn: Boolean): Boolean = try {
+        admissionRejection(
+            isTestedFirmware(), isExperimentHeadUnit(), UnifiedConfigManager.readDurableConfigStrict(), requireOptIn,
+        ) == null
+    } catch (_: Exception) {
+        false
+    }
+
+    /** Null when the full window is admitted; [requireOptIn] false asks only whether the measured switch is offered. */
+    internal fun admissionRejection(
+        testedFirmware: Boolean,
+        experimentHeadUnit: Boolean,
+        config: JSONObject,
+        requireOptIn: Boolean,
+    ): String? = when {
+        testedFirmware -> configRejection(config, requireOptIn)
+        !experimentHeadUnit -> "unsupported firmware"
+        !requireOptIn -> "untested firmware"
+        isExperimentOn(config.optJSONObject("projection")) -> null
+        else -> "untested firmware and the HDMI cluster test mode is off"
     }
 
     internal fun matchesVehicleConfig(config: JSONObject, requireOptIn: Boolean): Boolean {
@@ -62,12 +125,13 @@ object Sealion7HdmiProjection {
     internal fun createConfigRejection(
         deadlineMs: Long,
         testedFirmware: Boolean = isTestedFirmware(),
+        experimentHeadUnit: Boolean = isExperimentHeadUnit(),
         read: (Long) -> JSONObject? = UnifiedConfigManager::readDurableConfigBefore,
     ): String? {
-        if (!testedFirmware) return "unsupported firmware"
+        if (!testedFirmware && !experimentHeadUnit) return "unsupported firmware"
         return try {
             val config = read(deadlineMs) ?: return "durable config lock busy"
-            configRejection(config, requireOptIn = true)
+            admissionRejection(testedFirmware, experimentHeadUnit, config, requireOptIn = true)
         } catch (error: Exception) {
             "durable config unavailable (${error.javaClass.simpleName})"
         }

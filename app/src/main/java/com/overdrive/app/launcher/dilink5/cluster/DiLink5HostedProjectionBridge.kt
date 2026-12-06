@@ -532,7 +532,7 @@ object DiLink5HostedProjectionBridge {
         val daemonContext = context ?: return null
         val shell = shellDisplayContext(
             daemonContext,
-            sealion7Hdmi = ownership.sealion7Hdmi && Sealion7HdmiProjection.isTestedFirmware(),
+            sealion7Hdmi = ownership.sealion7Hdmi && Sealion7HdmiProjection.mayRestoreInstrumentMode(),
         ) ?: return null
         return try {
             val manager = shell.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager

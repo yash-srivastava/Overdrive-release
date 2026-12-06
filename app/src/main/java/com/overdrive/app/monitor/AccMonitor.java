@@ -483,7 +483,7 @@ public class AccMonitor {
         }
         try {
             if (clusterRecoveryOwner &&
-                    com.overdrive.app.launcher.dilink5.cluster.Sealion7HdmiProjection.isTestedFirmware()) {
+                    com.overdrive.app.launcher.dilink5.cluster.Sealion7HdmiProjection.mayRestoreInstrumentMode()) {
                 com.overdrive.app.launcher.DiLink5ClusterCast.onInstrumentAccOn();
             }
         } catch (Throwable t) {
