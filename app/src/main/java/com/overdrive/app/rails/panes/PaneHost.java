@@ -601,6 +601,16 @@ public final class PaneHost {
         return false;
     }
 
+    /** paneapps: whether the pane on display {@code displayId} shows now; false for a display that is no pane's. */
+    boolean paneShows(int displayId) {
+        if (displayId <= 0) return false;
+        for (int i = 0; i < panes.size(); i++) {
+            Pane p = panes.valueAt(i);
+            if (p.displayId == displayId) return p.shown;
+        }
+        return false;
+    }
+
     // ── To the launcher (host thread, one way) ───────────────────────────────────────────────────────────────────
 
     void sendSurface(Pane p, PaneSurface s) {

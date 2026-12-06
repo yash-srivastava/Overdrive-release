@@ -37,6 +37,14 @@ public final class PanesContract {
      * or from a launcher that doesn't know it, core refuses them ({@link #REASON_DISPLAY_DENIED}).
      */
     public static final int APP_PROJECTION_OK = 1;
+    /**
+     * paneapps: not a start. The pane shows again and asks for its app back, which is away ({@link #PHASE_MOVED}): in
+     * the head unit's background (another pane replaced it there) or in a pane that is hidden now (the park and drive
+     * layouts sharing it). Core moves its task here only while nothing shows it elsewhere (never from the head unit's
+     * front, a pane that shows, the cluster or another display), looking again for a moment while the pane shows; the
+     * pane otherwise keeps its state.
+     */
+    public static final int APP_TAKE_BACK = 2;
 
     // ── Status codes (attach, open) ──────────────────────────────────────────────────────────────────────────────
     public static final int OK = 0;
