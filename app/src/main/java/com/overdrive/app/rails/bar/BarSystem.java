@@ -497,10 +497,15 @@ final class BarSystem {
             for (Method c : a.getClass().getMethods()) {
                 if (!"startActivityAsUser".equals(c.getName())) continue;
                 Class<?>[] p = c.getParameterTypes();
-                // (IApplicationThread caller, String callingPackage, Intent, String resolvedType, IBinder resultTo,
-                //  String resultWho, int requestCode, int flags, ProfilerInfo, Bundle options, int userId)
+                // Android 10: (IApplicationThread caller, String callingPackage, Intent, String resolvedType,
+                //  IBinder resultTo, String resultWho, int requestCode, int flags, ProfilerInfo, Bundle options,
+                //  int userId). lv2-addapp: Android 11 and later add String callingFeatureId after callingPackage; that
+                //  one was never found there, so every start through core failed on DiLink 4/5 (the bar editor
+                //  opened from Customise didn't open, and dock launches fell back to the shared launcher).
                 if (p.length == 11 && p[1] == String.class && p[2] == android.content.Intent.class
-                        && p[9] == Bundle.class && p[10] == int.class) {
+                        && p[9] == Bundle.class && p[10] == int.class
+                        || p.length == 12 && p[1] == String.class && p[2] == String.class
+                        && p[3] == android.content.Intent.class && p[10] == Bundle.class && p[11] == int.class) {
                     found = c;
                     break;
                 }
@@ -509,8 +514,10 @@ final class BarSystem {
             taskManager = atm = a;
             startAsUser = m = found;
         }
-        Object r = m.invoke(atm, null, SHELL_PACKAGE, intent, null, null, null, 0, 0, null, options,
-                userId < 0 ? 0 : userId);
+        int user = userId < 0 ? 0 : userId;
+        Object r = m.getParameterTypes().length == 12
+                ? m.invoke(atm, null, SHELL_PACKAGE, null, intent, null, null, null, 0, 0, null, options, user)
+                : m.invoke(atm, null, SHELL_PACKAGE, intent, null, null, null, 0, 0, null, options, user);
         return r instanceof Integer ? (Integer) r : 0;
     }
 
